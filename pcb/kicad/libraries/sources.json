@@ -1,0 +1,191 @@
+{
+  "KiCad": "10.0.8",
+  "symbols": [
+    {
+      "local_symbol": "CUSTOM_AO4407A",
+      "source": "CUSTOM:AO4407A",
+      "note": "AO4407A uses generic PMOS drawing with manufacturer SOIC-8 pin mapping"
+    },
+    {
+      "local_symbol": "Connector_Barrel_Jack_Switch",
+      "source": "Connector:Barrel_Jack_Switch",
+      "note": "Flattened installed KiCad 10.0.8 symbol; grouped pins expanded without changing connectivity"
+    },
+    {
+      "local_symbol": "Connector_USB_C_Receptacle_USB2.0_16P",
+      "source": "Connector:USB_C_Receptacle_USB2.0_16P",
+      "note": "Flattened installed KiCad 10.0.8 symbol; grouped pins expanded without changing connectivity"
+    },
+    {
+      "local_symbol": "Connector_Generic_Conn_01x02",
+      "source": "Connector_Generic:Conn_01x02",
+      "note": "Flattened installed KiCad 10.0.8 symbol; grouped pins expanded without changing connectivity"
+    },
+    {
+      "local_symbol": "Connector_Generic_Conn_01x04",
+      "source": "Connector_Generic:Conn_01x04",
+      "note": "Flattened installed KiCad 10.0.8 symbol; grouped pins expanded without changing connectivity"
+    },
+    {
+      "local_symbol": "Device_C",
+      "source": "Device:C",
+      "note": "Flattened installed KiCad 10.0.8 symbol; grouped pins expanded without changing connectivity"
+    },
+    {
+      "local_symbol": "Device_C_Polarized",
+      "source": "Device:C_Polarized",
+      "note": "Flattened installed KiCad 10.0.8 symbol; grouped pins expanded without changing connectivity"
+    },
+    {
+      "local_symbol": "Device_D_Schottky",
+      "source": "Device:D_Schottky",
+      "note": "Flattened installed KiCad 10.0.8 symbol; grouped pins expanded without changing connectivity"
+    },
+    {
+      "local_symbol": "Device_D_Zener",
+      "source": "Device:D_Zener",
+      "note": "Flattened installed KiCad 10.0.8 symbol; grouped pins expanded without changing connectivity"
+    },
+    {
+      "local_symbol": "Device_Fuse",
+      "source": "Device:Fuse",
+      "note": "Flattened installed KiCad 10.0.8 symbol; grouped pins expanded without changing connectivity"
+    },
+    {
+      "local_symbol": "Device_L",
+      "source": "Device:L",
+      "note": "Flattened installed KiCad 10.0.8 symbol; grouped pins expanded without changing connectivity"
+    },
+    {
+      "local_symbol": "Device_LED",
+      "source": "Device:LED",
+      "note": "Flattened installed KiCad 10.0.8 symbol; grouped pins expanded without changing connectivity"
+    },
+    {
+      "local_symbol": "Device_R",
+      "source": "Device:R",
+      "note": "Flattened installed KiCad 10.0.8 symbol; grouped pins expanded without changing connectivity"
+    },
+    {
+      "local_symbol": "Driver_Motor_TMC2209_LA",
+      "source": "Driver_Motor:TMC2209-LA",
+      "note": "Flattened installed KiCad 10.0.8 symbol; grouped pins expanded without changing connectivity"
+    },
+    {
+      "local_symbol": "Regulator_Switching_TPS54302",
+      "source": "Regulator_Switching:TPS54302",
+      "note": "KiCad 10.0.8 symbol with the local TI DDC0006A footprint assigned"
+    },
+    {
+      "local_symbol": "Switch_SW_Push",
+      "source": "Switch:SW_Push",
+      "note": "Flattened installed KiCad 10.0.8 symbol; grouped pins expanded without changing connectivity"
+    },
+    {
+      "local_symbol": "Transistor_BJT_MMBT3904",
+      "source": "Transistor_BJT:MMBT3904",
+      "note": "Flattened installed KiCad 10.0.8 symbol; grouped pins expanded without changing connectivity"
+    },
+    {
+      "local_symbol": "power_PWR_FLAG",
+      "source": "power:PWR_FLAG",
+      "note": "Flattened installed KiCad 10.0.8 symbol; grouped pins expanded without changing connectivity"
+    },
+    {
+      "local_symbol": "RF_Module_ESP32_WROOM_32UE",
+      "source": "RF_Module:ESP32-WROOM-32UE",
+      "note": "Classic ESP32 module pinout shared with 32E; external-antenna UE identity and land pattern; native schematic/netlist verified."
+    },
+    {
+      "local_symbol": "Protected_SN74LVC1G132",
+      "source": "TI SCES546E DBV pin table",
+      "note": "Project functional block; original pin positions retained. Explicit NAND/Schmitt labels and hysteresis glyph. Same DBV/SOT-23-5 footprint."
+    },
+    {
+      "local_symbol": "Interface_USB_CP2102N-Axx-xQFN24",
+      "source": "Interface_USB:CP2102N-Axx-xQFN24",
+      "note": "Installed KiCad 10.0.8 symbol, pins checked against the manufacturer pin table."
+    },
+    {
+      "local_symbol": "Power_Protection_TPD4E05U06DQA",
+      "source": "Power_Protection:TPD4E05U06DQA",
+      "note": "KiCad 10.0.8 symbol with the inherited TPD4EUSB30 definition expanded. Pin numbers verified against TI SLVSBO7O, Table 4-2."
+    },
+    {
+      "local_symbol": "Logic_74LVC1G125",
+      "source": "74xGxx:74LVC1G125",
+      "note": "KiCad 10.0.8 single tri-state buffer with the project SOT-23-5 footprint. DBV pins verified against TI SCES223U, section 4."
+    }
+  ],
+  "footprints": {
+    "Physiclaw:Connector_BarrelJack_BarrelJack_CUI_PJ-102BH_Horizontal": "Connector_BarrelJack:BarrelJack_CUI_PJ-102AH_Horizontal",
+    "Physiclaw:Fuse_Fuse_0603_1608Metric": "Fuse:Fuse_0603_1608Metric",
+    "Physiclaw:Package_SO_SOIC-8_3.9x4.9mm_P1.27mm": "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm",
+    "Physiclaw:Resistor_SMD_R_0603_1608Metric": "Resistor_SMD:R_0603_1608Metric",
+    "Physiclaw:Diode_SMD_D_SOD-123": "Diode_SMD:D_SOD-123",
+    "Physiclaw:Diode_SMD_D_SMB": "Diode_SMD:D_SMB",
+    "Physiclaw:Capacitor_THT_CP_Radial_D8.0mm_P3.50mm": "Capacitor_THT:CP_Radial_D8.0mm_P3.50mm",
+    "Physiclaw:Capacitor_SMD_C_1206_3216Metric": "Capacitor_SMD:C_1206_3216Metric",
+    "Physiclaw:Capacitor_SMD_C_0603_1608Metric": "Capacitor_SMD:C_0603_1608Metric",
+    "Physiclaw:Capacitor_SMD_C_0805_2012Metric": "Capacitor_SMD:C_0805_2012Metric",
+    "Physiclaw:LED_SMD_LED_0603_1608Metric": "LED_SMD:LED_0603_1608Metric",
+    "Physiclaw:Button_Switch_SMD_SW_SPST_TS1187A": "Button_Switch_SMD:SW_SPST_TL3342",
+    "Physiclaw:Package_TO_SOT_SMD_SOT-23": "Package_TO_SOT_SMD:SOT-23",
+    "Physiclaw:Connector_USB_USB_C_Receptacle_HRO_TYPE-C-31-M-12": "Connector_USB:USB_C_Receptacle_HRO_TYPE-C-31-M-12",
+    "Physiclaw:Package_DFN_QFN_VQFN-28-1EP_5x5mm_P0.5mm_EP3.7x3.7mm_ThermalVias": "Package_DFN_QFN:VQFN-28-1EP_5x5mm_P0.5mm_EP3.7x3.7mm_ThermalVias",
+    "Physiclaw:Connector_JST_JST_XH_B4B-XH-A_1x04_P2.50mm_Vertical": "Connector_JST:JST_XH_B4B-XH-A_1x04_P2.50mm_Vertical",
+    "Physiclaw:Resistor_SMD_R_1206_3216Metric": "Resistor_SMD:R_1206_3216Metric",
+    "Physiclaw:Diode_SMD_D_SMA": "Diode_SMD:D_SMA",
+    "Physiclaw:TerminalBlock_TerminalBlock_MaiXu_MX126-5.0-02P_1x02_P5.00mm": "TerminalBlock:TerminalBlock_MaiXu_MX126-5.0-02P_1x02_P5.00mm",
+    "Physiclaw:MountingHole_3.2mm_M3_Pad": "MountingHole:MountingHole_3.2mm_M3_Pad",
+    "Physiclaw:TestPoint_Pad_D1.0mm": "TestPoint:TestPoint_Pad_D1.0mm",
+    "Physiclaw:RF_Module_ESP32-WROOM-32UE": "RF_Module:ESP32-WROOM-32UE",
+    "Physiclaw:Resistor_SMD_R_0402_1005Metric": "Resistor_SMD:R_0402_1005Metric",
+    "Physiclaw:Package_TO_SOT_SMD_SOT-23-5": "Package_TO_SOT_SMD:SOT-23-5",
+    "Physiclaw:Capacitor_SMD_C_1210_3225Metric": "Capacitor_SMD:C_1210_3225Metric",
+    "Physiclaw:Bourns_SRP5050FA": "Bourns SRP5050FA recommended layout, https://www.bourns.com/docs/product-datasheets/srp5050fa.pdf",
+    "Physiclaw:Capacitor_SMD_C_0402_1005Metric": "Capacitor_SMD:C_0402_1005Metric",
+    "Physiclaw:SiliconLabs_CP2102N_QFN24": "Silicon Labs CP2102N Rev. 1.5, §7.2, figure and table 7.2. Body and courtyard from KiCad Package_DFN_QFN_QFN-24-1EP_4x4mm_P0.5mm_EP2.6x2.6mm",
+    "Physiclaw:Texas_DQA0010_USON-10": "TI SLVSBO7O, DQA0010A land and stencil examples, pages 29–30. Body and outlines from KiCad Package_SON:USON-10_2.5x1.0mm_P0.5mm. https://www.ti.com/lit/ds/symlink/tpd4e05u06.pdf"
+  },
+  "modifications": {
+    "Physiclaw:TestPoint_Pad_D1.0mm_Compact": "Derived from the vendored KiCad TestPoint:TestPoint_Pad_D1.0mm. The courtyard diameter is reduced to 1.5 mm. The 1.0 mm copper and mask pad is retained.",
+    "Physiclaw:RF_Module_ESP32-WROOM-32UE": "KiCad 10 ESP32-WROOM-32UE manufacturer land pattern. The 12 exposed-pad holes use 0.32 mm drills and 0.62 mm lands. Official Espressif STEP with verified offset.",
+    "Physiclaw:Package_DFN_QFN_VQFN-28-1EP_5x5mm_P0.5mm_EP3.7x3.7mm_ThermalVias": "The 16 exposed-pad holes use 0.32 mm drills and 0.62 mm lands.",
+    "Texas_DDC0006A": "TI TPS54302 datasheet, DDC0006A drawing 4214841/E. 1.10 × 0.60 mm lands, 0.95 mm pitch, 2.70 mm row spacing. The solder mask opening extends 0.05 mm beyond each copper edge. Body graphics and 3D envelope adapted from the local KiCad TSOT-23-6 footprint.",
+    "Physiclaw:Button_Switch_SMD_SW_SPST_TS1187A": "XKB TS-1187A-B-A-B. Dedicated 1.00 × 0.75 mm rounded paste windows follow drawing SP-A0162-41 Rev 01. The TL3342 STEP file is a body envelope.",
+    "Physiclaw:Connector_JST_JST_XH_B4B-XH-A_1x04_P2.50mm_Vertical": "JST XH, four circuits and 2.50 mm pitch. Finished drill target 1.00 mm with 1.70 × 1.95 mm copper lands.",
+    "Physiclaw:Connector_BarrelJack_BarrelJack_CUI_PJ-102BH_Horizontal": "Derived from installed KiCad PJ-102AH footprint; PJ-102BH Rev 1.05 confirms identical 6.0/3.0/4.7 mm terminal locations and 1.0 x 1.6 mm plated slots. Selected MPN PJ-102BH has a 2.5 mm center pin."
+  },
+  "models": {
+    "PJ-102BH-envelope.wrl": {
+      "url": "https://raw.githubusercontent.com/physiclaw/PhysiClaw-MC/16f81de927e8b9bbbb11daad7947c36dfdb795ad/pcb/kicad/libraries/3d/PJ-102BH-envelope.wrl",
+      "note": "Project-authored from Same Sky PJ-102BH Rev 1.05; 2.5 mm center pin, 5.5 mm mating plug. PJ-102AH upstream footprint is the matching mechanical template.",
+      "sha256": "eec48f4d5a2a870571efc429d6dc5db0297737fa780bded65f8b2cde3ec3d707"
+    },
+    "HRO-TYPE-C-31-M-12-envelope.wrl": {
+      "url": "https://raw.githubusercontent.com/physiclaw/PhysiClaw-MC/16f81de927e8b9bbbb11daad7947c36dfdb795ad/pcb/kicad/libraries/3d/HRO-TYPE-C-31-M-12-envelope.wrl",
+      "note": "Project-authored from cited package/connector drawings",
+      "sha256": "c88220a3f5239cd581f34016e1db0eeb22c69afc3b34349f8f074c18d40db8b8"
+    },
+    "TMC2209-envelope.wrl": {
+      "url": "https://raw.githubusercontent.com/physiclaw/PhysiClaw-MC/16f81de927e8b9bbbb11daad7947c36dfdb795ad/pcb/kicad/libraries/3d/TMC2209-envelope.wrl",
+      "note": "Project-authored from cited package/connector drawings",
+      "sha256": "e49a4f0f9ad239b52c571b42f241f6a248832bf2dd6352512d1e9cadbd1b8805"
+    },
+    "MX126-5.0-02P-envelope.wrl": {
+      "url": "https://raw.githubusercontent.com/physiclaw/PhysiClaw-MC/16f81de927e8b9bbbb11daad7947c36dfdb795ad/pcb/kicad/libraries/3d/MX126-5.0-02P-envelope.wrl",
+      "note": "Project-authored from cited package/connector drawings",
+      "sha256": "5f21ddb5e987c53deb3bad55a17e09e3700e1d41bf6c161f48282dbd002b56d8"
+    },
+    "ESP32-WROOM-32UE.step": {
+      "url": "https://www.espressif.com/sites/default/files/3dmodel/ESP32-WROOM-32UE%203D%20Model.STEP",
+      "sha256": "831f0313c8c5c96c1eef71fb35d307b6790c781b29bdf7d49c81c803dbca5a1e"
+    },
+    "SRP5050FA-envelope.wrl": {
+      "url": "https://raw.githubusercontent.com/physiclaw/PhysiClaw-MC/16f81de927e8b9bbbb11daad7947c36dfdb795ad/pcb/kicad/libraries/3d/SRP5050FA-envelope.wrl",
+      "note": "Project body and terminal envelope from Bourns SRP5050FA dimensions. The fitted Cjiang FEXL0550A has the same 5.5 × 5.3 × 4.8 mm nominal body and 4.3 × 1.1 mm terminal faces. Cjiang FEXL series specification, mechanical dimensions: https://datasheet.lcsc.com/datasheet/pdf/f40adaf039c1475297db7da23c31da4d.pdf",
+      "sha256": "c4bd844453c576f9152ef758d25502572a71f2a573368a5792cc8a3fdaf4110e"
+    }
+  }
+}

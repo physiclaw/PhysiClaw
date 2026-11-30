@@ -1,0 +1,13 @@
+/output/
+
+# KiCad local state and backups
+*.kicad_prl
+~*.lck
+_autosave-*
+\#auto_saved_files\#
+*-save.kicad_pcb
+*.kicad_pcb-bak
+*.kicad_sch-bak
+*-backups/
+fp-info-cache
+.history/
