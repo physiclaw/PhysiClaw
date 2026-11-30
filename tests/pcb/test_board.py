@@ -1004,26 +1004,58 @@ class TestPlacementGeometry:
                 }
                 assert actual == pin_nets
 
-    def test_solenoid_base_and_gate_traces_run_directly_on_top(self, subtests):
-        for net, start_ref, start_pin, end_ref, end_pin in (
-            ("SOL_ENABLE", "R22", "1", "R21", "2"),
-            ("SOL_ENABLE", "R21", "2", "TP14", "1"),
-            ("SOL_ENABLE", "TP14", "1", "Q7", "1"),
-            ("SOL_ENABLE", "R22", "1", "Q7", "1"),
-            ("SOL_GATE_SINK", "Q7", "3", "R45", "1"),
-            ("SOL_GATE", "R45", "2", "Q6", "4"),
+    def test_solenoid_base_and_collector_have_short_direct_top_traces(self, subtests):
+        for net, start_ref, start_pin, end_ref, end_pin, limit in (
+            ("SOL_ENABLE", "R21", "2", "Q7", "1", 4.5),
+            ("SOL_ENABLE", "R21", "2", "R22", "1", 3.5),
+            ("SOL_ENABLE", "R22", "1", "TP14", "1", 2.0),
+            ("SOL_GATE_SINK", "Q7", "3", "R45", "1", 2.0),
         ):
             with subtests.test(net=net, start=start_ref, end=end_ref):
                 start = self.top_trace_contact(start_ref, start_pin)
                 end = self.top_trace_contact(end_ref, end_pin)
                 length = self.top_trace_length(net, start, end)
+                assert length < limit
                 assert length == pytest.approx(math.dist(start, end), abs=5e-08)
                 assert not self.through_via_positions(net)
 
-        base = self.pad_xy("R21", "2")
-        pulldown = self.pad_xy("R22", "1")
-        assert base[1] == pulldown[1]
-        assert math.dist(base, pulldown) < 1.6
+    def test_solenoid_gate_trace_passes_between_q6_pins_3_and_4(self):
+        gate = self.top_trace_contact("Q6", "4")
+        resistor = self.top_trace_contact("R45", "2")
+        pullup = self.top_trace_contact("R33", "2")
+        assert not self.through_via_positions("SOL_GATE")
+        length = self.top_trace_length("SOL_GATE", resistor, gate)
+        assert length < 7.0
+        assert length == pytest.approx(shortest_45_length(resistor, gate))
+
+        source = next(p for p in self.footprints["Q6"].pads if p.number == "3")
+        left, _, right, _ = source.bounds(source.size)
+        mid_y = (gate[1] + source.xy[1]) / 2
+        across_gap = [
+            s
+            for s in self.segments["F.Cu", "SOL_GATE"]
+            if all(y == pytest.approx(mid_y, abs=1e-6) for _, y in segment_ends(s))
+        ]
+        entry = min(at for segment in across_gap for at in segment_ends(segment))
+        assert entry[0] < left
+        assert pullup[0] > right
+        crossing = self.top_trace_length("SOL_GATE", entry, pullup, segments=across_gap)
+        assert crossing == pytest.approx(math.dist(entry, pullup))
+        assert self.top_trace_length("SOL_GATE", resistor, pullup) == pytest.approx(
+            self.top_trace_length("SOL_GATE", resistor, entry) + crossing
+        )
+
+    def test_solenoid_bypass_capacitors_share_a_short_12v_feed(self):
+        source = self.pad_xy("Q6", "1")
+        ceramic = self.pad_xy("C28", "1")
+        bulk = self.pad_xy("C34", "1")
+        length = self.top_trace_length("V12", source, bulk)
+        assert length < 4.5
+        assert length == pytest.approx(math.dist(source, bulk))
+        assert length == pytest.approx(
+            self.top_trace_length("V12", source, ceramic)
+            + self.top_trace_length("V12", ceramic, bulk)
+        )
 
     def test_solenoid_indicator_routing_and_silkscreen(self, subtests):
         output, ground = (self.pad_xy("J5", pin) for pin in ("1", "2"))
@@ -1189,7 +1221,7 @@ class TestPlacementGeometry:
         assert source[1] == load[1]
         assert output_length == pytest.approx(math.dist(source, load), abs=5e-08)
         gate, probe, enable = (
-            self.pad_xy(ref, pin)
+            self.top_trace_contact(ref, pin)
             for ref, pin in (("U10", "4"), ("TP12", "1"), ("U12", "1"))
         )
         assert gate[1] == enable[1]
