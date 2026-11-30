@@ -30,7 +30,7 @@ def test_release_checkout_preserves_annotated_tags():
 
 def test_ci_uv_versions_cannot_drift():
     versions = set()
-    for filename in ("ci.yml", "package.yml", "release.yml"):
+    for filename in ("ci.yml", "package.yml", "pcb.yml", "release.yml"):
         workflow = YAML(typ="safe").load(WORKFLOWS / filename)
         pins = [
             step["with"]["version"]

@@ -1,19 +1,23 @@
 """Refresh the inline KiCad artwork and component index in the standalone HTML."""
 
-import base64
 import csv
 import math
-import subprocess
 from collections import defaultdict
 from html import escape
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-from tools.board_data import ref_key
-from tools.board_routes import board_routes, pad_id, trace_connections
-from tools.inspection_views import SVG, board_bounds, board_edges, draw, stroke_boxes
-from tools.kicad_board import children, loads, rotate, values
-from tools.routing_labels import area, bounds, routing_labels
+from pcb.tools.board_data import ref_key
+from pcb.tools.board_routes import board_routes, pad_id, trace_connections
+from pcb.tools.inspection_views import (
+    SVG,
+    board_bounds,
+    board_edges,
+    draw,
+    stroke_boxes,
+)
+from pcb.tools.kicad_board import children, read_kicad, rotate, values
+from pcb.tools.routing_labels import area, bounds, routing_labels
 
 UI = Path(__file__).resolve().parent / "explorer"
 
@@ -131,7 +135,7 @@ def package_art(node, fp, group):
 
         if kind != "fp_line":
             contours.append(points)
-        corners = [rotate(*point, fp.angle) for point in points]
+        corners = [rotate(x, y, fp.angle) for x, y in points]
         board_points = [(fp.xy[0] + u, fp.xy[1] + v) for u, v in corners]
         strokes.extend(stroke_boxes(board_points, 0.14))
     # Internal markings, screw heads and polarity symbols are smaller than the housing.
@@ -210,7 +214,7 @@ def routing_art(board, parts, capped_drills):
         raise ValueError("Routed arcs need a matching SVG arc.")
     routes, markers = board_routes(board)
     connections = trace_connections(board, routes)
-    branch_refs = defaultdict(set)
+    branch_refs: dict[int, set[str]] = defaultdict(set)
     for i, route in enumerate(routes):
         connection = connections[i]
         branch_refs[connection].update(
@@ -393,7 +397,7 @@ def routing_ruler(axis, origin, length, view_origin, view_length):
     return ET.tostring(svg, encoding="unicode")
 
 
-def schematic_html(schematic, folder, parts, pdf):
+def schematic_html(schematic, folder, parts):
     sheets = {}
     for path in folder.glob("*.svg"):
         art = ET.parse(path).getroot()
@@ -402,7 +406,8 @@ def schematic_html(schematic, folder, parts, pdf):
         sheet_path = next(s for s in labels if s.startswith("Sheet: "))
         name = sheet_path.removeprefix("Sheet: ").strip("/") or "System overview"
         # An SVG title becomes a tooltip over the entire drawing.
-        art.remove(art.find(SVG + "title"))
+        if (title := art.find(SVG + "title")) is not None:
+            art.remove(title)
         sheets[page] = name, art
 
         # KiCad draws each label twice: searchable text followed by its visible glyphs.
@@ -421,7 +426,7 @@ def schematic_html(schematic, folder, parts, pdf):
                 link.extend(group[i:end])
                 group[i:end] = [link]
 
-    root = loads(schematic.read_text(encoding="utf-8"))
+    root = read_kicad(schematic)
     _, overview = sheets[1]
     for sheet in children(root, "sheet"):
         instances = children(sheet, "instances")[0]
@@ -437,20 +442,11 @@ def schematic_html(schematic, folder, parts, pdf):
             stroke="none",
         )
 
-    sections = []
-    for index, (page, (name, art)) in enumerate(sorted(sheets.items()), 1):
-        # KiCad's PDF and SVG exporters position active-low pin overbars differently.
-        # Print the PDF's own vector artwork, keeping each page's glyph IDs private.
-        printed = subprocess.check_output(
-            ["pdftocairo", "-f", str(index), "-l", str(index), "-svg", pdf, "-"]
-        )
-        src = base64.b64encode(printed).decode("ascii")
-        sections.append(
-            f'<section class="sheet" id="sheet-{page}" aria-label="{escape(name)}">'
-            f"{ET.tostring(art, encoding='unicode')}"
-            f'<img class="print-sheet" alt="" src="data:image/svg+xml;base64,{src}"></section>'
-        )
-    return "\n".join(sections)
+    return "\n".join(
+        f'<section class="sheet" id="sheet-{page}" aria-label="{escape(name)}">'
+        f"{ET.tostring(art, encoding='unicode')}</section>"
+        for page, (name, art) in sorted(sheets.items())
+    )
 
 
 def bom_html(rows, fitted_count):
@@ -517,7 +513,7 @@ def write_board_pages(output, board, schematic, plots, capped_drills):
     write_page(
         "schematic",
         "Motion controller schematic",
-        schematic_html(schematic, plots, parts, output / "schematic.pdf"),
+        schematic_html(schematic, plots, parts),
         extra_css="\n" + (UI / "schematic.css").read_text(encoding="utf-8"),
     )
 

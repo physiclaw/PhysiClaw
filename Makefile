@@ -1,4 +1,4 @@
-.PHONY: test-bootstrap test test-cov test-all-cov test-fast test-encoding test-encoding-0 test-encoding-1 test-slow test-integration test-all testall test-studio-ui mutate lint fmt typecheck loc help firmware pcb-build bump build publish release release-check release-start release-status release-approve release-watch docs-deploy check-site-assets \
+.PHONY: test-bootstrap test test-cov test-all-cov test-fast test-encoding test-encoding-0 test-encoding-1 test-slow test-integration test-all testall test-studio-ui mutate lint fmt typecheck loc help firmware pcb-build pcb-check bump build publish release release-check release-start release-status release-approve release-watch docs-deploy check-site-assets \
         manual hw-help hw-parts hw-build hw-check hw-step hw-print hw-manual hw-manual-pdf hw-sourcing hw-url hw-drawing hw-rebuild hw-preflight hw-prepare hw-verify hw-publish hw-release _hw-package
 
 PY ?= uv run
@@ -51,6 +51,7 @@ help:
 	@echo "  fmt                   - ruff format (repository Python files)"
 	@echo "  typecheck             - mypy on application and hardware port (scope in [tool.mypy])"
 	@echo "  loc                   - Total = Code + Test + Text (NO_COLOR=1 for plain output)"
+	@echo "  pcb-check             - run controller PCB geometry and routing viewer tests"
 	@echo "  pcb-build             - check the controller PCB and build JLC order files and review views"
 	@echo "  firmware [ARGS=...]    - rebuild fluidnc.zip, preserve output/.cache; ARGS=--help for options"
 	@echo "  bump [VERSION=X.Y.Z]   - increment a stable version's patch number by default."
@@ -130,6 +131,9 @@ loc:
 # Example: make firmware ARGS="--tag v4.1.0 --out /tmp/fluidnc.zip"
 firmware:
 	@$(PY) firmware/firmware.py $(ARGS)
+
+pcb-check:
+	$(PY) --locked --group dev pytest -m "" tests/pcb
 
 pcb-build:
 	@$(PY) pcb/build.py $(ARGS)

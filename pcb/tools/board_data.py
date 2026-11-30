@@ -6,6 +6,8 @@ import re
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
 
+from pcb.tools.kicad_board import Pad, Point, rotate
+
 THERMAL_DRILL_MM = 0.32
 
 
@@ -22,7 +24,10 @@ def write_csv(path, headers, rows):
 
 
 def ref_key(ref):
-    prefix, number = re.fullmatch(r"([A-Z]+)([0-9]+)", ref).groups()
+    match = re.fullmatch(r"([A-Z]+)([0-9]+)", ref)
+    if match is None:
+        raise ValueError(f"Expected a reference such as R1, got {ref!r}")
+    prefix, number = match.groups()
     return prefix, int(number)
 
 
@@ -81,9 +86,10 @@ def assembly(
         if not f.attributes.intersection({"board_only", "dnp"})
     }
     schematic = {
-        c.get("ref"): c
+        c.attrib["ref"]: c
         for c in ET.parse(netlist).findall("./components/comp")
-        if not c.get("ref").startswith("#") and c.find("property[@name='dnp']") is None
+        if not c.attrib["ref"].startswith("#")
+        and c.find("property[@name='dnp']") is None
     }
     require(
         parts.keys() == schematic.keys(),
@@ -108,7 +114,9 @@ def assembly(
         f = parts[ref]
         c = schematic[ref]
         fields = {field.get("name"): field.text for field in c.findall("fields/field")}
-        mpn, code = fields["MPN"], fields["LCSC"]
+        mpn, code = fields.get("MPN"), fields.get("LCSC")
+        if not mpn or not code:
+            raise ValueError(f"{ref}: enter both MPN and LCSC in the schematic")
         land = f.land
         require(
             all(f.fields[k] == fields[k] for k in ("MPN", "LCSC"))
@@ -167,7 +175,7 @@ def assembly(
         ],
         audit,
     )
-    bom_rows = {"SMT": [], "THT": []}
+    bom_rows: dict[str, list[tuple[str, str, str, int, str]]] = {"SMT": [], "THT": []}
     purchase = []
     for (process, mpn, code, package), refs in sorted(grouped.items()):
         designators = ",".join(refs)
@@ -216,8 +224,22 @@ def assembly(
     }
 
 
+def drill_hit(start: Point, end: Point, diameter: float):
+    """Identify a drill by its unordered cutter endpoints at Excellon precision."""
+    a, b = sorted((round(x, 3), round(y, 3)) for x, y in (start, end))
+    return a, b, round(diameter, 3)
+
+
+def pad_drill_hit(pad: Pad):
+    w, h = pad.drill
+    diameter = min(w, h)
+    dx, dy = rotate((w - diameter) / 2, (h - diameter) / 2, pad.angle)
+    x, y = pad.xy
+    return drill_hit((x - dx, y - dy), (x + dx, y + dy), diameter)
+
+
 def read_drill(path):
-    """Read KiCad's absolute metric Excellon, including two-endpoint G85 slots."""
+    """Read KiCad's metric round hits and G85 slots in board coordinates."""
     text = path.read_text(encoding="utf-8")
     require("METRIC" in text and "G90" in text, "Unexpected drill format")
     tools = dict(re.findall(r"^T(\d+)C([\d.]+)$", text, re.M))
@@ -230,22 +252,11 @@ def read_drill(path):
         if not line.startswith("X"):
             continue
         match = re.fullmatch(point + "(?:G85" + point + ")?", line)
-        require(match, "Unsupported drill record: " + line)
-        x, y = float(match[1]), -float(match[2])
-        if match[3] is None:
-            result.append((x, y, diameter, diameter, 0))
-            continue
-        end_x, end_y = float(match[3]), -float(match[4])
-        dx, dy = end_x - x, end_y - y
-        result.append(
-            (
-                (x + end_x) / 2,
-                (y + end_y) / 2,
-                diameter,
-                diameter + math.hypot(dx, dy),
-                math.degrees(math.atan2(dy, dx)) % 180,
-            )
-        )
+        if match is None:
+            raise ValueError("Unsupported drill record: " + line)
+        start = (float(match[1]), -float(match[2]))
+        end = start if match[3] is None else (float(match[3]), -float(match[4]))
+        result.append(drill_hit(start, end, diameter))
     return result
 
 
@@ -296,7 +307,7 @@ def rounded_geometry(rows):
 
 def geometry(board, cam, fill_and_cap, out):
     expected = {
-        "PTH": [(x, y, drill, drill, 0) for x, y, drill in board.vias],
+        "PTH": [drill_hit((x, y), (x, y), drill) for x, y, drill in board.vias],
         "NPTH": [],
     }
     thermal_counts = {"U2": 12, "U5": 16, "U6": 16}
@@ -323,14 +334,12 @@ def geometry(board, cam, fill_and_cap, out):
             if not w:
                 continue
             kind = "NPTH" if pad.kind == "np_thru_hole" else "PTH"
-            diameter, length = sorted(pad.drill)
-            if kind == "PTH" and length != diameter:
+            if kind == "PTH" and w != h:
                 require(
-                    length >= 2 * diameter,
+                    max(w, h) >= 2 * min(w, h),
                     f"{ref}.{pad.number}: JLC plated slot length must be at least twice its width",
                 )
-            angle = (pad.angle + (90 if h > w else 0)) % 180 if h != w else 0
-            expected[kind].append((x, y, diameter, length, angle))
+            expected[kind].append(pad_drill_hit(pad))
             if ref in thermal_counts:
                 require(
                     kind == "PTH" and pad.net == "GND" and w == h == THERMAL_DRILL_MM,
@@ -352,11 +361,11 @@ def geometry(board, cam, fill_and_cap, out):
 
     for kind, native in expected.items():
         require(
-            rounded_geometry(observed[kind]) == rounded_geometry(native),
+            Counter(observed[kind]) == Counter(native),
             kind + " drill geometry differs from CAD",
         )
     holes = sorted(thermals)
-    fill_drills = Counter((x, -y, d, d, 0) for _, _, x, y, d in holes)
+    fill_drills = Counter(drill_hit((x, -y), (x, -y), d) for _, _, x, y, d in holes)
     plated_drills = Counter(observed["PTH"])
     require(
         all(count == plated_drills[drill] == 1 for drill, count in fill_drills.items()),
@@ -376,7 +385,7 @@ def geometry(board, cam, fill_and_cap, out):
     return {
         "PTH_including_slots": len(expected["PTH"]),
         "NPTH": len(expected["NPTH"]),
-        "plated_slots": sum(w != h for _, _, w, h, _ in expected["PTH"]),
+        "plated_slots": sum(start != end for start, end, _ in expected["PTH"]),
         "filled_and_capped": len(holes),
         "test_pads": len(probes),
     }
@@ -407,7 +416,8 @@ def check_paste(board, path):
             tool = m[1]
         if line.endswith("D03*"):
             m = re.fullmatch(r"X(-?\d+)Y(-?\d+)D03\*", line)
-            require(m, "Unsupported paste flash")
+            if m is None:
+                raise ValueError("Unsupported paste flash")
             observed.append((int(m[1]) / 1e6, -int(m[2]) / 1e6, *apertures[tool]))
     for f in board.footprints:
         for pad in f.pads:

@@ -1,0 +1,186 @@
+name: PCB
+
+on:
+  push:
+    branches: [main]
+    paths: &pcb_paths
+      - "pcb/**"
+      - "tests/pcb/**"
+      - "Makefile"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".python-version"
+      - ".github/workflows/pcb.yml"
+  pull_request:
+    paths: *pcb_paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pcb-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  versions:
+    name: Select KiCad releases
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      linux: ${{ steps.releases.outputs.linux }}
+      desktop: ${{ steps.releases.outputs.desktop }}
+    steps:
+      - id: releases
+        env:
+          KICAD_BASELINE: "10.0.8"
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=KiCad/kicad-source-mirror
+          releases=$(gh api "repos/$repo/releases/latest")
+          latest=$(jq -er '.tag_name' <<< "$releases")
+          [[ "$latest" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+
+          linux_versions=("$KICAD_BASELINE")
+          if [[ "$latest" != "$KICAD_BASELINE" ]]; then
+            baseline=$(gh api "repos/$repo/releases/tags/$KICAD_BASELINE")
+            releases="$baseline"$'\n'"$releases"
+
+            # Linux images can be published after the desktop installers.
+            image="ghcr.io/kicad/kicad:${latest}-full"
+            if error=$(docker manifest inspect "$image" 2>&1 >/dev/null); then
+              linux_versions+=("$latest")
+            elif [[ "$error" == *"manifest unknown"* || "$error" == *"no such manifest"* ]]; then
+              echo "::notice::The KiCad $latest Linux image is unavailable."
+            else
+              echo "$error" >&2
+              exit 1
+            fi
+          fi
+          linux=$(jq -cn --args '$ARGS.positional' "${linux_versions[@]}")
+
+          desktop=$(jq -cs '
+            map(.tag_name as $version | .assets[]
+              | select((.digest // "") | test("^sha256:[a-f0-9]{64}$"))
+              | (if .name == "kicad-\($version)-x86_64.exe" then "windows-latest"
+                elif .name == "kicad-unified-universal-\($version).dmg" then "macos-latest"
+                else empty end) as $os
+              | {os: $os, kicad: $version, url: .browser_download_url,
+                 sha256: (.digest | ltrimstr("sha256:"))})
+          ' <<< "$releases")
+          jq -e --arg baseline "$KICAD_BASELINE" '
+            [.[] | select(.kicad == $baseline) | .os] | sort == ["macos-latest", "windows-latest"]
+          ' <<< "$desktop" >/dev/null
+          printf 'linux=%s\ndesktop=%s\n' "$linux" "$desktop" >> "$GITHUB_OUTPUT"
+
+  linux:
+    name: Linux / KiCad ${{ matrix.kicad }}
+    needs: versions
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/kicad/kicad:${{ matrix.kicad }}-full
+      options: --user 0
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        kicad: ${{ fromJSON(needs.versions.outputs.linux) }}
+    steps:
+      - &checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - &setup_uv
+        name: Install uv
+        uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990 # v8.3.2
+        with:
+          version: "0.13.7"
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Install build tools
+        run: |
+          apt-get update
+          apt-get install --yes --no-install-recommends make xvfb xauth libgl1-mesa-dri
+
+      - &pcb_tests
+        name: Run PCB unit tests
+        run: make pcb-check
+
+      - name: Build manufacturing files and review views
+        run: xvfb-run -a make pcb-build ARGS=--3d
+
+      - &verify_kicad
+        name: Verify KiCad build version
+        shell: uv run --no-project python {0}
+        env:
+          EXPECTED_KICAD: ${{ matrix.kicad }}
+        run: |
+          import json
+          import os
+          from pathlib import Path
+
+          actual = json.loads(Path("pcb/output/review/manifest.json").read_text(encoding="utf-8"))["kicad"]
+          expected = os.environ["EXPECTED_KICAD"]
+          if actual != expected:
+              raise SystemExit(f"Built with KiCad {actual}, expected {expected}")
+
+  desktop:
+    name: ${{ matrix.os }} / KiCad ${{ matrix.kicad }}
+    needs: versions
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.versions.outputs.desktop) }}
+    env:
+      PYTHONUTF8: "1"
+      KICAD_VERSION: ${{ matrix.kicad }}
+      KICAD_URL: ${{ matrix.url }}
+      KICAD_SHA256: ${{ matrix.sha256 }}
+    steps:
+      - *checkout
+      - *setup_uv
+
+      - name: Download and verify KiCad
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP ([IO.Path]::GetFileName($env:KICAD_URL))
+          Invoke-WebRequest -Uri $env:KICAD_URL -OutFile $installer -MaximumRetryCount 3 -RetryIntervalSec 2
+          if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne $env:KICAD_SHA256) {
+            throw 'KiCad installer checksum mismatch'
+          }
+          "KICAD_INSTALLER=$installer" >> $env:GITHUB_ENV
+
+      - name: Install GNU Make and KiCad on Windows
+        if: runner.os == 'Windows'
+        run: |
+          if (-not (Get-Command make -ErrorAction SilentlyContinue)) {
+            choco install make --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+          $install = Start-Process -FilePath $env:KICAD_INSTALLER -ArgumentList '/S', '/allusers' -Wait -PassThru
+          if ($install.ExitCode -notin 0, 1641, 3010) { exit $install.ExitCode }
+          $series = $env:KICAD_VERSION -replace '\.\d+$', ''
+          $cli = Join-Path $env:ProgramFiles "KiCad/$series/bin/kicad-cli.exe"
+          if (-not (Test-Path -LiteralPath $cli -PathType Leaf)) { throw "KiCad CLI not found at $cli" }
+          "KICAD_CLI=$cli" >> $env:GITHUB_ENV
+
+      - name: Install KiCad on macOS
+        if: runner.os == 'macOS'
+        run: |
+          mount="$RUNNER_TEMP/kicad"
+          mkdir "$mount"
+          hdiutil attach "$KICAD_INSTALLER" -readonly -nobrowse -mountpoint "$mount"
+          printf 'KICAD_CLI=%s\n' "$mount/KiCad/KiCad.app/Contents/MacOS/kicad-cli" >> "$GITHUB_ENV"
+
+      - *pcb_tests
+
+      - name: Build manufacturing files and review views
+        run: make pcb-build ARGS=--3d
+
+      - *verify_kicad

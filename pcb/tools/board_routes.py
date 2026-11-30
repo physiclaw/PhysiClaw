@@ -5,15 +5,15 @@ from collections import defaultdict
 from dataclasses import dataclass
 from itertools import pairwise
 
-from tools.kicad_board import children, values
+from pcb.tools.kicad_board import Point, children, values
 
 
 @dataclass
 class Route:
     layer: str
     net: str
-    segments: list
-    ends: list
+    segments: list[tuple[Point, Point, float]]
+    ends: list[str]
 
 
 def pad_id(ref, index):
@@ -26,7 +26,7 @@ def board_routes(board):
     pads = defaultdict(list)
     vias = defaultdict(list)
     tracks = defaultdict(list)
-    markers = {}
+    markers: dict[str, tuple[Point, str]] = {}
     for fp in board.footprints:
         for i, pad in enumerate(fp.pads):
             for layer in layers:
@@ -51,7 +51,7 @@ def board_routes(board):
 
     routes = []
     for key, tracks_on_net in sorted(tracks.items()):
-        segments = []
+        segments: list[tuple[Point, Point, float]] = []
         incident = defaultdict(list)
         for start, end, width in tracks_on_net:
             # KiCad can place a pad or a branch in the middle of a straight segment.

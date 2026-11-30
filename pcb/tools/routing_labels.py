@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 
-from tools.inspection_views import boxes_overlap
+from pcb.tools.inspection_views import Box, boxes_overlap
 
 BOARD_NAMES = {
     "U2": ("ESP 32", 0, -4.7),
@@ -78,7 +78,7 @@ def place_label(anchor, size, frame, *obstacle_sets):
 
 def routing_labels(anchors, bodies, hits, artwork, lands, frame, branches):
     result = {}
-    fixed = []
+    fixed: list[Box] = []
     # Only the six landmark names occupy space while the board is at rest.
     for ref, (name, dx, dy) in BOARD_NAMES.items():
         if ref not in anchors:
@@ -110,7 +110,7 @@ def routing_labels(anchors, bodies, hits, artwork, lands, frame, branches):
         for ref in branch:
             branch_mates[ref].update(branch)
 
-    ref_clearance = {}
+    ref_clearance: dict[str, Box] = {}
     for ref, anchor in anchors.items():
         if ref in result:
             continue

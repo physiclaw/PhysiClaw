@@ -7,8 +7,11 @@ from itertools import pairwise
 from xml.etree import ElementTree as ET
 
 from PIL import Image, ImageDraw, ImageFont
-from tools.board_data import read_drill, require
-from tools.kicad_board import children, rotate, values
+
+from pcb.tools.board_data import drill_hit, read_drill, require
+from pcb.tools.kicad_board import Point, children, rotate, values
+
+type Box = tuple[float, float, float, float]
 
 SVG = "{http://www.w3.org/2000/svg}"
 PAPER = "#f8fafc"
@@ -75,8 +78,8 @@ def place_labels(
     left, top, width, height = bounds
     right, bottom = left + width, top + height
     leader_obstacles = leader_obstacles or {}
-    placed = []
-    placed_lines = []
+    placed: list[Box] = []
+    placed_lines: list[tuple[Point, Point]] = []
     leaders = draw(panel, "g", stroke="#64748b", stroke_width=size * 0.1)
     labels = draw(panel, "g", font_weight="bold")
     occupied = [
@@ -215,25 +218,35 @@ def drill_map(out, cam, capped, edges, bounds, board):
             stroke_width=0.13,
         )
     counts = {}
-    slots = 0
+    capped_hits = {drill_hit((x, y), (x, y), d) for x, y, d in capped}
+    plated_slots = 0
     for kind, colour in (("PTH", "#315783"), ("NPTH", "#74479b")):
         holes = read_drill(next(cam.glob(f"*-{kind}.drl")))
         counts[kind] = len(holes)
-        for x, y, diameter, length, angle in holes:
-            ink = "#a65c13" if kind == "PTH" and (x, y, diameter) in capped else colour
-            slot = length != diameter
-            slots += slot
-            hole = draw(
-                panel,
-                "rect",
-                x=x - length / 2,
-                y=y - diameter / 2,
-                width=length,
-                height=diameter,
-                rx=diameter / 2,
-                fill=ink,
-                transform=f"rotate({angle} {x} {y})",
-            )
+        for start, end, diameter in holes:
+            if start == end:
+                ink = (
+                    "#a65c13"
+                    if kind == "PTH" and (start, end, diameter) in capped_hits
+                    else colour
+                )
+                hole = draw(
+                    panel, "circle", cx=start[0], cy=start[1], r=diameter / 2, fill=ink
+                )
+            else:
+                plated_slots += kind == "PTH"
+                hole = draw(
+                    panel,
+                    "line",
+                    x1=start[0],
+                    y1=start[1],
+                    x2=end[0],
+                    y2=end[1],
+                    stroke=colour,
+                    stroke_width=diameter,
+                    stroke_linecap="round",
+                )
+            length = diameter + math.dist(start, end)
             draw(hole, "title").text = f"{kind} · {diameter:g} × {length:g} mm"
     for footprint in board.footprints:
         if footprint.ref in {"J1", "J2"}:
@@ -249,7 +262,9 @@ def drill_map(out, cam, capped, edges, bounds, board):
                     text_anchor="end",
                     font_weight="bold",
                 )
-    text(svg, 4, h + 20, f"PTH {counts['PTH']} ({slots} slots)", colour="#315783")
+    text(
+        svg, 4, h + 20, f"PTH {counts['PTH']} ({plated_slots} slots)", colour="#315783"
+    )
     text(svg, 33, h + 20, f"NPTH ({counts['NPTH']})", colour="#74479b")
     text(svg, 48, h + 20, f"Fill and cap ({len(capped)})", colour="#a65c13")
     save(svg, out / "drill-and-slot-map.svg")
@@ -305,7 +320,7 @@ def artwork_boxes(panel):
                 points.append(points[0])
             elif shape.tag == SVG + "line":
                 points = [
-                    tuple(float(shape.get(axis + end)) for axis in ("x", "y"))
+                    (float(shape.attrib["x" + end]), float(shape.attrib["y" + end]))
                     for end in ("1", "2")
                 ]
             else:
@@ -626,7 +641,7 @@ def usb_review(out, board, bounds, fab):
     x0, y0, _, _ = bounds
     backdrop = draw(panel, "g", transform=f"translate({x0} {y0})", opacity=".22")
     append_artwork(backdrop, ET.parse(fab).getroot())
-    trace_boxes = []
+    trace_boxes: list[tuple[str, Box]] = []
     for node in segments:
         x1, y1 = values(node, "start")
         x2, y2 = values(node, "end")

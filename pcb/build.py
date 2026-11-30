@@ -20,15 +20,19 @@ from urllib.request import urlopen
 from xml.etree import ElementTree as ET
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from tools.board_data import (
+# Locate the pcb package when this file runs as a standalone script.
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from pcb.tools.board_data import (
     assembly,
     check_paste,
     geometry,
     read_capped_drills,
     require,
 )
-from tools.board_explorer import write_board_pages
-from tools.inspection_views import (
+from pcb.tools.board_explorer import write_board_pages
+from pcb.tools.inspection_views import (
     COPPER_COLOURS,
     PAPER,
     SVG,
@@ -46,7 +50,7 @@ from tools.inspection_views import (
     text,
     usb_review,
 )
-from tools.kicad_board import Board
+from pcb.tools.kicad_board import Board
 
 ROOT = Path(__file__).resolve().parent
 OUTPUT = ROOT / "output"
@@ -371,7 +375,10 @@ def style_copper_plot(
                 # KiCad's trace paths inherit their stroke from a group.
                 element.set("stroke", ink)
 
-    svg.find(SVG + "title").text = f"{BOARD} · {label}"
+    title = svg.find(SVG + "title")
+    if title is None:
+        title = ET.SubElement(svg, SVG + "title")
+    title.text = f"{BOARD} · {label}"
     svg.insert(
         0,
         ET.Element(
@@ -401,6 +408,7 @@ def style_copper_plot(
         size=1.55,
         colour="#475569",
     )
+    offsets: tuple[int, ...]
     if zone_colours is not None:
         offsets = (30, 22, 14, 6)
         legend = (*L3_REGIONS.values(), ("Other", colour))
@@ -592,8 +600,10 @@ def build(work, *, render_3d=False, verbose=False):
         default_cli = default_paths.get(platform.system())
         if default_cli and default_cli.is_file():
             cli = str(default_cli)
-    require(cli, "Put KiCad 10 or newer on PATH, or set KICAD_CLI to its executable.")
-    require(shutil.which("pdftocairo"), "Install Poppler and put pdftocairo on PATH.")
+    if not cli:
+        raise ValueError(
+            "Put KiCad 10 or newer on PATH, or set KICAD_CLI to its executable."
+        )
     env = kicad_environment(shutil.which(cli) or cli, work)
 
     def run(*args, capture=False):
@@ -716,7 +726,7 @@ def build(work, *, render_3d=False, verbose=False):
     for kind, dest in (("pdf", review / "schematic.pdf"), ("svg", plots)):
         run("sch", "export", kind, "--theme", "_builtin_default", "-o", dest, sch)
     step = review / f"{BOARD}-bare-board.step"
-    step_options = ()
+    step_options: tuple[str, ...] = ()
     if platform.system() == "Darwin":
         # KiCad's macOS STEP exporter reads attributes of the destination before writing.
         step.touch()

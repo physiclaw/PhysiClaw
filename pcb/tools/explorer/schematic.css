@@ -5,12 +5,10 @@
   .sheet + .sheet {margin-top:8mm}
 }
 .sheet svg {display:block;width:100%;height:auto}
-.print-sheet {display:none}
 
 @media print {
   .schematic {width:100%}
   .sheet {
-    position:relative;
     height:210mm;
     break-inside:avoid;
     break-after:page;
@@ -19,13 +17,4 @@
   }
   .sheet:last-child {break-after:auto}
   .sheet svg {height:100%}
-  .print-sheet {
-    display:block;
-    position:absolute;
-    inset:0;
-    width:100%;
-    height:100%;
-    background:white;
-    pointer-events:none;
-  }
 }

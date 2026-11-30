@@ -88,8 +88,9 @@ dev = [
     # Exercise the real package backend in offline packaging regression tests.
     {include-group = "build"},
     {include-group = "coverage"},
+    "sexpdata==1.0.2",  # KiCad board parser used by the PCB tests.
     "ruff>=0.15.9",
-    "pytest>=8",
+    "pytest>=9",  # Built-in subtests for board geometry checks.
     "pytest-cov>=7.1,<8",
     "pytest-mock>=3.14",
     "pytest-asyncio>=0.23",
@@ -171,6 +172,11 @@ warn_redundant_casts = true
 strict_equality = true
 extra_checks = true
 enable_error_code = ["ignore-without-code"]
+
+[[tool.mypy.overrides]]
+# The KiCad parser is a single untyped Python module.
+module = "sexpdata"
+follow_untyped_imports = true
 
 [[tool.mypy.overrides]]
 # Ship no py.typed marker or stubs.

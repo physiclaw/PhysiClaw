@@ -1,4 +1,4 @@
-"""Read manufacturing geometry and prepare review copies of a KiCad 10 PCB."""
+"""Read KiCad files, extract board geometry and prepare PCB review copies."""
 
 import math
 from copy import deepcopy
@@ -6,6 +6,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from sexpdata import Symbol, dumps, loads
+
+type Point = tuple[float, float]
+
+
+def read_kicad(path: Path):
+    """Read a KiCad S-expression, keeping bare atoms such as t and nil as symbols."""
+    return loads(path.read_text(encoding="utf-8"), nil=None, true=None, false=None)
 
 
 def children(node, name):
@@ -34,7 +41,7 @@ class Pad:
     number: str
     kind: str
     shape: str
-    xy: tuple[float, float]
+    xy: Point
     angle: float
     size: tuple[float, float]
     layers: list[str]
@@ -77,7 +84,7 @@ class Footprint:
     fields: dict[str, str]
     attributes: set[str]
     layer: str
-    xy: tuple[float, float]
+    xy: Point
     angle: float
     pads: list[Pad]
 
@@ -151,9 +158,7 @@ def hide_property(prop):
 
 class Board:
     def __init__(self, path: Path):
-        self.tree = loads(
-            path.read_text(encoding="utf-8"), nil=None, true=None, false=None
-        )
+        self.tree = read_kicad(path)
         if self.tree[0] != Symbol("kicad_pcb"):
             raise ValueError(f"Expected KiCad PCB in {path}")
         self.revision = values(children(self.tree, "title_block")[0], "rev")[0]

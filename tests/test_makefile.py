@@ -69,6 +69,12 @@ ROUTES = [
         ['ARGS=--tag test --out "bundle path.zip"'],
         [["firmware/firmware.py", "--tag", "test", "--out", "bundle path.zip"]],
     ),
+    (
+        "pcb-check",
+        [],
+        [["--locked", "--group", "dev", "pytest", "-m", "", "tests/pcb"]],
+    ),
+    ("pcb-build", ["ARGS=--3d --verbose"], [["pcb/build.py", "--3d", "--verbose"]]),
     ("manual", [], [[*CAD, "build"], [*DOC, "manual", "--pdf"], [*DOC, "sourcing"]]),
     ("hw-parts", [], [[*CAD, "parts"]]),
     ("hw-build", ["ARGS=--bom"], [[*CAD, "build", "--bom"]]),
