@@ -8,13 +8,13 @@ import argparse
 import hashlib
 import json
 import os
-import platform
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from platform import python_version
 from time import perf_counter
 from urllib.request import urlopen
 from xml.etree import ElementTree as ET
@@ -51,6 +51,7 @@ from pcb.tools.inspection_views import (
     usb_review,
 )
 from pcb.tools.kicad_board import Board
+from pcb.tools.kicad_cli import export_board_step, find_cli, kicad_environment
 
 ROOT = Path(__file__).resolve().parent
 OUTPUT = ROOT / "output"
@@ -85,29 +86,6 @@ def styled(label, colour):
 
 def stage(number, description):
     print(f"{styled(f'[{number}/5]', '36')} {description}", flush=True)
-
-
-def kicad_environment(cli, work):
-    env = os.environ.copy()
-    if platform.system() != "Darwin":
-        return env
-
-    # KiCad CLI instances otherwise share the same wxWidgets lock file.
-    scratch = work / "tmp"
-    scratch.mkdir()
-    env["TMPDIR"] = str(scratch)
-
-    # The macOS bundle's Fontconfig can choke on newer system Fontconfig rules.
-    in_bundle = Path(cli).resolve().parts[-3:-1] == ("Contents", "MacOS")
-    if in_bundle and not {"FONTCONFIG_FILE", "FONTCONFIG_PATH"}.intersection(env):
-        config = ET.Element("fontconfig")
-        for path in ("/System/Library/Fonts", "/Library/Fonts", "~/Library/Fonts"):
-            ET.SubElement(config, "dir").text = path
-        ET.SubElement(config, "cachedir").text = str(scratch / "font-cache")
-        fonts = scratch / "fonts.conf"
-        ET.ElementTree(config).write(fonts, encoding="utf-8", xml_declaration=True)
-        env["FONTCONFIG_FILE"] = str(fonts)
-    return env
 
 
 def check_design(run, editor, check, report, source, *options):
@@ -590,21 +568,8 @@ def render_assembly(pcb, out, run):
 
 
 def build(work, *, render_3d=False, verbose=False):
-    cli = os.environ.get("KICAD_CLI") or shutil.which("kicad-cli")
-    if not cli:
-        default_paths = {
-            "Darwin": Path("/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli"),
-            "Windows": Path(os.environ.get("PROGRAMFILES", "C:/Program Files"))
-            / "KiCad/10.0/bin/kicad-cli.exe",
-        }
-        default_cli = default_paths.get(platform.system())
-        if default_cli and default_cli.is_file():
-            cli = str(default_cli)
-    if not cli:
-        raise ValueError(
-            "Put KiCad 10 or newer on PATH, or set KICAD_CLI to its executable."
-        )
-    env = kicad_environment(shutil.which(cli) or cli, work)
+    cli = find_cli()
+    env = kicad_environment(cli, work)
 
     def run(*args, capture=False):
         result = subprocess.run(
@@ -726,12 +691,7 @@ def build(work, *, render_3d=False, verbose=False):
     for kind, dest in (("pdf", review / "schematic.pdf"), ("svg", plots)):
         run("sch", "export", kind, "--theme", "_builtin_default", "-o", dest, sch)
     step = review / f"{BOARD}-bare-board.step"
-    step_options: tuple[str, ...] = ()
-    if platform.system() == "Darwin":
-        # KiCad's macOS STEP exporter reads attributes of the destination before writing.
-        step.touch()
-        step_options = ("--force",)
-    run("pcb", "export", "step", "--board-only", *step_options, "-o", step, pcb)
+    export_board_step(pcb, step, run)
     require(step.stat().st_size > 0, "KiCad wrote an empty STEP model")
     assembly_drawing(board, work, assy / "top-assembly.pdf", run)
     capped_drills = read_capped_drills(fill_and_cap)
@@ -772,7 +732,7 @@ def build(work, *, render_3d=False, verbose=False):
     manifest = {
         "board": BOARD,
         "version": board.revision,
-        "python": platform.python_version(),
+        "python": python_version(),
         "status": "first article pending factory and bench approval",
         "kicad": version,
         "counts": counts,
@@ -786,31 +746,72 @@ def build(work, *, render_3d=False, verbose=False):
 
 
 def publish(work, outputs):
-    previous = work / "previous"
-    previous.mkdir()
+    # Replace files in place so open output directories need not be renamed.
     lock = OUTPUT / ".publish-lock"
     try:
         lock.mkdir()
     except FileExistsError as error:
         raise RuntimeError("Another build is publishing manufacturing files") from error
 
+    previous = None
+    changed = []
+    restore_errors = []
     try:
+        # Keep backups outside work so even a failed rollback survives its cleanup.
+        previous = Path(tempfile.mkdtemp(prefix=".previous-", dir=work.parent))
+        incoming = {}
+        existing = set()
         for output in outputs:
             destination = OUTPUT / output.name
-            if destination.exists():
-                destination.rename(previous / output.name)
-            output.rename(destination)
-    except BaseException:
-        for output in reversed(outputs):
-            destination = OUTPUT / output.name
-            backup = previous / output.name
-            if not output.exists():
-                destination.rename(output)
-            if backup.exists():
-                backup.rename(destination)
+            incoming.update(
+                (destination / path.relative_to(output), path)
+                for path in output.rglob("*")
+                if path.is_file()
+            )
+            existing.update(path for path in destination.rglob("*") if path.is_file())
+
+        # The manifest describes both trees; publish it only after their contents.
+        manifest = OUTPUT / "review/manifest.json"
+        for destination in sorted(
+            incoming.keys() | existing, key=lambda path: (path == manifest, path)
+        ):
+            if destination in existing:
+                backup = previous / destination.relative_to(OUTPUT)
+                backup.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(destination, backup)
+            if destination in incoming:
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                incoming[destination].replace(destination)
+            else:
+                destination.unlink()  # Remove stale outputs, including old 3D renders.
+            changed.append(destination)
+    except BaseException as error:
+        for destination in reversed(changed):
+            backup = previous / destination.relative_to(OUTPUT)
+            try:
+                if backup.exists():
+                    backup.replace(destination)
+                else:
+                    destination.unlink(missing_ok=True)
+            except OSError as restore_error:
+                restore_errors.append(str(restore_error))
+        if restore_errors:
+            raise RuntimeError(
+                f"Could not restore all previous output files: {'; '.join(restore_errors)}. "
+                f"Recovery copies are in {previous}."
+            ) from error
+        if isinstance(error, PermissionError):
+            raise RuntimeError(
+                f"Close any application using {error.filename2 or error.filename or 'the output files'} "
+                "and rerun make pcb-build. Previous output files were restored."
+            ) from error
         raise
     finally:
-        lock.rmdir()
+        try:
+            if previous is not None and not restore_errors:
+                shutil.rmtree(previous)
+        finally:
+            lock.rmdir()
 
 
 def main():
