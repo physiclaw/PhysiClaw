@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from physiclaw.contract.observation import OBSERVATION_META
 from physiclaw.studio import session as session_mod
 from physiclaw.studio.session import StudioSession, view_reply
 from tests.timing_helpers import WAIT_TIMEOUT, ObservedAsyncLock, wait_for
@@ -43,6 +44,22 @@ def test_view_reply_gesture_shape_text_before_image_is_action_text() -> None:
 
     assert out["text"] == "tap ok — screen changed"
     assert len(out["rows"]) == 2
+
+
+@pytest.mark.parametrize("detect", [False, True], ids=["image-only", "annotated"])
+def test_peek_shows_quality_notice_separately_from_listing(detect):
+    warning = "Camera view dark"
+    blocks = [{**IMAGE, "_meta": {OBSERVATION_META: {"quality_warning": warning}}}]
+    if detect:
+        blocks.extend(
+            [{"type": "text", "text": LISTING}, {"type": "text", "text": warning}]
+        )
+
+    out = view_reply(blocks)
+
+    assert out["text"] == warning
+    assert out["listing"] == (LISTING if detect else "")
+    assert len(out["rows"]) == (2 if detect else 0)
 
 
 def test_view_reply_text_only_fallback_has_no_view() -> None:

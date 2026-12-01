@@ -13,7 +13,14 @@ from uuid import uuid4
 
 from physiclaw.common.bbox import parse_box
 from physiclaw.common.image import image_dimensions
-from physiclaw.common.listing import Element, decode_elements
+from physiclaw.common.listing import (
+    KINDS,
+    DetectionKinds,
+    Element,
+    ElementKind,
+    decode_elements,
+    detection_kinds,
+)
 from physiclaw.contract.decision import DecisionFrame
 
 OBSERVATION_META = "physiclaw/observation"
@@ -23,9 +30,10 @@ IDENTITY_TRANSFORM = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0)
 
 def view_metadata(
     jpeg: bytes,
-    listing: str,
+    listing: str | None,
     *,
     source: str,
+    detect: DetectionKinds = KINDS,
     observed_after: float | None = None,
     quality_warning: str | None = None,
 ) -> dict:
@@ -35,11 +43,17 @@ def view_metadata(
     counter. Camera views carry the reader's host publication time;
     sensor capture time remains unknown.
     """
+    kinds = detection_kinds(detect)
+    if bool(kinds) != (listing is not None):
+        raise ValueError("detector selection and listing disagree")
     width, height = image_dimensions(jpeg)
     return {
         "id": uuid4().hex,
         "image_sha256": sha256(jpeg).hexdigest(),
-        "listing_sha256": sha256(listing.encode()).hexdigest(),
+        "listing_sha256": sha256(listing.encode()).hexdigest()
+        if listing is not None
+        else None,
+        "detect": list(kinds),
         "width": width,
         "height": height,
         "source": source,
@@ -55,7 +69,8 @@ def view_metadata(
 class Observation:
     """Detected elements, not a claim of complete OCR/icon coverage.
 
-    An empty detection channel does not prove that no target is visible.
+    ``detect`` records the requested element kinds. A selected detector can
+    return zero elements or be unavailable.
     Capture time stays unknown when the source does not expose it.
     ``observed_after`` is a conservative Unix-time lower bound on when
     the host camera reader published this frame, not its sensor exposure.
@@ -72,10 +87,12 @@ class Observation:
     coordinate_space: str
     image_to_screen: tuple[float, ...]
     quality_warning: str | None = None
+    detect: tuple[ElementKind, ...] = KINDS
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "elements", tuple(self.elements))
         object.__setattr__(self, "image_to_screen", tuple(self.image_to_screen))
+        object.__setattr__(self, "detect", detection_kinds(self.detect))
         if not isinstance(self.frame, DecisionFrame) or any(
             not isinstance(element, Element) for element in self.elements
         ):
@@ -102,6 +119,10 @@ class Observation:
         if len({e.id for e in self.elements}) != len(self.elements):
             raise ValueError("duplicate observation element ID")
         for element in self.elements:
+            if element.kind not in self.detect:
+                raise ValueError(
+                    "observation has an element outside the requested detector selection"
+                )
             parse_box(element.bbox)
             if element.conf > 1:
                 raise ValueError("invalid detection confidence")
@@ -125,8 +146,8 @@ class Observation:
 def read_observation(blocks: list[dict]) -> Observation | None:
     """Read exactly one bound view; absent metadata means unknown evidence.
 
-    The image must be followed by its original listing. Hashes prevent a
-    macro, interceptor or transport from silently pairing different views.
+    A view with detectors must be followed by its original listing. An
+    image-only view has an empty selection and a null listing hash.
     """
     images = [i for i, b in enumerate(blocks) if b.get("type") == "image"]
     if not images:
@@ -138,15 +159,24 @@ def read_observation(blocks: list[dict]) -> Observation | None:
     metadata = (block.get("_meta") or {}).get(OBSERVATION_META)
     if metadata is None:
         return None
-    if index + 1 >= len(blocks) or blocks[index + 1].get("type") != "text":
-        raise ValueError("observation listing is missing")
-    listing = blocks[index + 1]["text"]
     raw = base64.b64decode(block["data"], validate=True)
-    if (
-        sha256(raw).hexdigest() != metadata["image_sha256"]
-        or sha256(listing.encode()).hexdigest() != metadata["listing_sha256"]
-    ):
+    if sha256(raw).hexdigest() != metadata["image_sha256"]:
         raise ValueError("image/listing capture mismatch")
+    listing_hash = metadata["listing_sha256"]
+    elements: tuple[Element, ...] = ()
+    # Older observations always ran both detectors and carried a listing.
+    detect = detection_kinds(metadata.get("detect", KINDS))
+    if bool(detect) != (listing_hash is not None):
+        raise ValueError("detector selection and listing hash disagree")
+    if detect:
+        if index + 1 >= len(blocks) or blocks[index + 1].get("type") != "text":
+            raise ValueError("observation listing is missing")
+        listing = blocks[index + 1]["text"]
+        if sha256(listing.encode()).hexdigest() != listing_hash:
+            raise ValueError("image/listing capture mismatch")
+        elements = tuple(decode_elements(listing))
+    elif index + 1 != len(blocks):
+        raise ValueError("unexpected content after image-only observation")
     if image_dimensions(raw) != (metadata["width"], metadata["height"]):
         raise ValueError("observation dimensions do not match the image")
     return Observation(
@@ -157,11 +187,12 @@ def read_observation(blocks: list[dict]) -> Observation | None:
             width=metadata["width"],
             height=metadata["height"],
         ),
-        elements=tuple(decode_elements(listing)),
+        elements=elements,
         source=metadata["source"],
         captured_at=metadata["captured_at"],
         observed_after=metadata["observed_after"],
         coordinate_space=metadata["coordinate_space"],
         image_to_screen=metadata["image_to_screen"],
         quality_warning=metadata.get("quality_warning"),
+        detect=detect,
     )

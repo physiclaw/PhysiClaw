@@ -27,6 +27,22 @@ BRIDGE_SHUTDOWN_SECONDS = 3
 SERVER_JOIN_SECONDS = 5
 
 
+OCROption = Annotated[
+    bool,
+    typer.Option(
+        "--ocr/--no-ocr",
+        help="Read screen text and enable keypad OCR for unlock_phone.",
+    ),
+]
+IconsOption = Annotated[
+    bool,
+    typer.Option(
+        "--icons/--no-icons",
+        help="Detect screen icons and draw numbered boxes on returned images.",
+    ),
+]
+
+
 def server(
     port: Annotated[
         int,
@@ -134,6 +150,9 @@ def server(
             "`physiclaw clear`.",
         ),
     ] = CONFIG.server.save_raw_camera,
+    *,
+    ocr: OCROption = True,
+    icons: IconsOption = True,
 ) -> None:
     """Run the PhysiClaw MCP server.
 
@@ -194,7 +213,8 @@ def server(
             "console_message": f"PhysiClaw {__version__} — starting hardware",
         },
     )
-    _require_vision_model()
+    if icons and not no_runtime:
+        _require_vision_model()
     live = runtime_state.read_live()
     if live and live.get("service") == ASSISTIVE_TOUCH_SERVICE:
         stop_service(live)
@@ -234,7 +254,7 @@ def server(
                 host, port, model_ref=model_ref, model_source=model_source
             )
         _log_endpoints(host, port, no_runtime=no_runtime)
-        apps = build_apps(host)
+        apps = build_apps(host, ocr=ocr, icons=icons)
         runtime = None
         if not no_runtime:
             runtime = ManagedRuntime(_spawn_runtime(host, port, verbose, runtime_label))
@@ -482,12 +502,7 @@ def _announce_ready_when_up(
 
 
 def _require_vision_model() -> None:
-    """Exit at startup if the OmniParser icon-detection model isn't installed.
-
-    `screenshot()` — which every screen-reading wake relies on — raises without
-    it (see ``core.vision.icon_detect``). It's a hard requirement for the server
-    to be useful, so fail fast here with the one-line fix rather than letting the
-    runtime boot and die on its first screenshot mid-task."""
+    """Check the built-in agent's annotated-view dependency before launching it."""
     from physiclaw.cli._format import exit_error
     from physiclaw.common import paths
 

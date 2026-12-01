@@ -26,7 +26,7 @@ async def test_home_screen_route_dispatches(fake_mcp, async_request) -> None:
 
     resp = await fake_mcp.get("/api/phone/home", "POST")(async_request())
 
-    pl.home_screen.assert_called_once()
+    pl.return_home_for_setup.assert_called_once_with()
     assert json.loads(bytes(resp.body).decode()) == {"ok": True}
 
 
@@ -36,7 +36,7 @@ async def test_home_screen_route_returns_503_on_failure(
     async_request,
 ) -> None:
     pl = MagicMock()
-    pl.home_screen.side_effect = RuntimeError("arm jammed")
+    pl.return_home_for_setup.side_effect = RuntimeError("arm jammed")
     completion_routes.register(fake_mcp, pl)
 
     resp = await fake_mcp.get("/api/phone/home", "POST")(async_request())

@@ -21,8 +21,9 @@ other) into a string format.
 
 import math
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from typing import Literal, get_args
 
 from physiclaw.common.bbox import Bbox, format_bbox
 
@@ -38,11 +39,21 @@ def is_header(line: str) -> bool:
     return line.strip() == LISTING_HEADER
 
 
-# The closed element-kind vocabulary. `Element` rejects anything else,
-# so adding a kind forces this tuple (and its shape pin in
-# tests/common/test_listing.py) to grow in the same edit — the composer
-# can never emit a row shape the parsers silently miss.
-KINDS = ("icon", "text")
+# Server detector settings and observation metadata use the listing's element kinds.
+ElementKind = Literal["text", "icon"]
+DetectionKinds = Sequence[ElementKind]
+KINDS: tuple[ElementKind, ...] = get_args(ElementKind)
+
+
+def detection_kinds(detect: DetectionKinds) -> tuple[ElementKind, ...]:
+    """Snapshot a selection in canonical order. Each detector runs at most once."""
+    if (
+        isinstance(detect, (str, bytes, bytearray))
+        or not isinstance(detect, Sequence)
+        or any(kind not in KINDS for kind in detect)
+    ):
+        raise ValueError('detect must be an array of "text" or "icon"')
+    return tuple(kind for kind in KINDS if kind in detect)
 
 
 def format_row(id: int, kind: str, label: str, bbox, conf: float) -> str:

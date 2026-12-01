@@ -62,6 +62,9 @@ SWIPE_SPEEDS = ("slow", "medium", "fast")
 # registration pin instead of silently unclassifying it.
 UNLOCK_PHONE = "unlock_phone"
 
+# These MCP tools attach a camera view.
+CAMERA_VIEW_TOOLS = PRESS_TOOLS | NAV_TOOLS | {PEEK, SWIPE, SEQUENCE, UNLOCK_PHONE}
+
 # The one LOCAL engine tool the classifiers must name. NOT an MCP tool, so
 # it is deliberately outside the registration ⊇ vocabulary pin — the test
 # asserts that exclusion, so the distinction is stated rather than assumed.
@@ -71,6 +74,9 @@ UNLOCK_PHONE = "unlock_phone"
 # `physiclaw.macros` names it, and the engine has an unrelated local tool that
 # also answers to "wait" — see `macros.model.WAIT`.)
 RUN_MACRO = "run_macro"
+
+# A local macro can return its last camera view. A screenshot comes from the phone.
+SCREEN_VIEW_TOOLS = CAMERA_VIEW_TOOLS | {RUN_MACRO, SCREENSHOT}
 
 # `sequence` argument shape: {"actions": [{"tool_name": ..., "arg": ...}]}.
 STEP_ACTIONS = "actions"

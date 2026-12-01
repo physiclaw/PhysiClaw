@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
+import cv2
 import numpy as np
 import pytest
 
@@ -280,10 +281,10 @@ def _wire_peek(mocker, pc, wire_rig, *, listing: str = "ok", sharpness=200.0):
     single score, or a list consumed one grab at a time (blur-retry
     tests). Returns the patched `time.sleep` spy."""
     wire_rig(pc.rig)
-    pc.perception._ocr_reader = MagicMock()
-    pc.perception._icon_detector = MagicMock()
     pc.rig._cam.snapshot.return_value = np.zeros((10, 10, 3), dtype=np.uint8)
-    mocker.patch.object(perception, "crop_to_phone_screen", side_effect=lambda f, t: f)
+    mocker.patch.object(
+        perception, "rectify_phone_screen", side_effect=lambda frame, *_: frame
+    )
 
     def _report(score: float):
         # peek's retry decision reads a full QualityReport now; only
@@ -307,12 +308,9 @@ def _wire_peek(mocker, pc, wire_rig, *, listing: str = "ok", sharpness=200.0):
         )
     sleep_spy = mocker.patch.object(observation.time, "sleep")
     mocker.patch.object(
-        perception,
-        "detect_ui_elements",
-        return_value=([], np.zeros((4, 4, 3), dtype=np.uint8)),
+        pc.perception, "detect", side_effect=lambda frame, kinds: (listing, frame)
     )
-    mocker.patch.object(perception, "format_elements", return_value=listing)
-    mocker.patch.object(orchestrator, "encode_view_jpeg", return_value=b"JPG")
+    mocker.patch.object(observation, "encode_view_jpeg", return_value=b"JPG")
     return sleep_spy
 
 
@@ -334,6 +332,104 @@ def test_peek_does_not_retry_on_sharp_frame(mocker, pc: PhysiClaw, wire_rig) -> 
 
     sleep_spy.assert_not_called()
     assert pc.rig._cam.snapshot.call_count == 1
+
+
+def test_tilted_camera_raw_pixels_and_listed_box_reach_the_same_tap(
+    mocker, pc, wire_rig, monkeypatch
+):
+    from physiclaw.common.config import CONFIG
+    from physiclaw.common.listing import decode_elements
+    from physiclaw.core.calibration.transforms import ScreenTransforms
+    from physiclaw.core.vision.icon_detect import Element
+    from physiclaw.core.vision.ocr import TextResult
+    from physiclaw.core.vision.util import decode_image
+
+    # Camera mapping from the Books/Files report in PR #13.
+    mapping = np.array(
+        [[0.445945, 0.305164, 0.095740], [-0.080201, 0.546014, 0.268400]]
+    )
+    transforms = ScreenTransforms(
+        np.array([[60.0, 0.0, 0.0], [0.0, 150.0, 0.0]]), mapping, (1080, 1920)
+    )
+    wire_rig(pc.rig, transforms=transforms)
+    pc.rig.calibration.screenshot_size = (460, 1000)
+    monkeypatch.setattr(CONFIG.compact, "max_image_edge_px", 500)
+    pc._observer.PEEK_BLUR_THRESHOLD = 0
+    target = (0.385, 0.283)
+    camera = np.full((1920, 1080, 3), 90, dtype=np.uint8)
+    cv2.circle(camera, transforms.pct_to_cam_pixel(*target), 16, (250, 250, 250), -1)
+    pc.rig._cam.snapshot.return_value = camera
+
+    def locate_marker(frame, **kwargs):
+        x, y, w, h = cv2.boundingRect(
+            cv2.inRange(frame, (190, 190, 190), (255, 255, 255))
+        )
+        return [Element((x, y, x + w, y + h), 0.99)]
+
+    icon = mocker.patch.object(pc.perception, "icon_detector")
+    icon.return_value.detect.side_effect = locate_marker
+    ocr = mocker.patch.object(pc.perception, "ocr_reader")
+    ocr.return_value.read.side_effect = lambda frame: [
+        TextResult("Books", locate_marker(frame)[0].bbox, 0.9)
+    ]
+    pc.enabled_detectors = ()
+    raw = pc.peek()
+    image = decode_image(raw.jpeg)
+    assert raw.listing is None
+    assert image.shape[:2] == (500, 230)
+    x1, y1, x2, y2 = locate_marker(image)[0].bbox
+    h, w = image.shape[:2]
+    assert ((x1 + x2) / (2 * w), (y1 + y2) / (2 * h)) == pytest.approx(
+        target, abs=0.0045
+    )
+    icon.assert_not_called()
+    ocr.assert_not_called()
+    icon.return_value.detect.assert_not_called()
+    ocr.return_value.read.assert_not_called()
+
+    pc.enabled_detectors = ("text",)
+    text = pc.peek()
+    (label,) = decode_elements(text.listing)
+    assert (label.kind, label.label) == ("text", "Books")
+    assert text.jpeg == raw.jpeg
+    ocr.assert_called_once()
+    icon.assert_not_called()
+    ocr.return_value.read.assert_called_once()
+    icon.return_value.detect.assert_not_called()
+
+    pc.enabled_detectors = ("icon",)
+    icons = pc.peek()
+    (element,) = decode_elements(icons.listing)
+    assert element.kind == "icon" and icons.detect == ("icon",)
+    assert icons.jpeg != raw.jpeg
+    icon.assert_called_once()
+    ocr.assert_called_once()
+    icon.return_value.detect.assert_called_once()
+    ocr.return_value.read.assert_called_once()
+
+    box = element.bbox
+    assert box == label.bbox
+    assert transforms.bbox_center_pct(box) == pytest.approx(target, abs=0.0045)
+    # Record the arm position at contact. The post-gesture capture parks it again.
+    contacts = []
+    arm = pc.rig._arm
+    arm.tap.side_effect = lambda: contacts.append(arm.rapid_to.call_args.args)
+    pc.enabled_detectors = ()
+    result = pc.tap(list(box))
+    assert contacts == [pytest.approx(transforms.pct_to_grbl_mm(*target), abs=0.65)]
+    assert result.jpeg == raw.jpeg and result.listing is None
+    assert "screen: no visible change" in result.text
+    icon.assert_called_once()
+    ocr.assert_called_once()
+
+
+def test_unlock_without_ocr_fails_before_moving(pc, wire_rig):
+    wire_rig(pc.rig)
+    pc.enabled_detectors = ("icon",)
+    with pytest.raises(RuntimeError, match="unlock_phone requires OCR"):
+        pc.unlock_phone()
+    assert not pc.rig._arm.method_calls
+    pc.rig._cam.snapshot.assert_not_called()
 
 
 # ---------- screenshot ----------
@@ -369,6 +465,27 @@ def test_screenshot_timeout_carries_connectivity_hint(
         pc.screenshot()
 
 
+def test_image_only_screenshot_encodes_phone_pixels_without_detectors(
+    mocker, pc, wire_rig, bridge_double
+):
+    from physiclaw.core.vision.util import decode_image
+
+    wire_rig(pc.rig)
+    pc.rig.attach_bridge(bridge_double())
+    pc.enabled_detectors = ()
+    phone = np.full((20, 10, 3), 127, dtype=np.uint8)
+    ok, png = cv2.imencode(".png", phone)
+    assert ok
+    pc.rig._assistive_touch.take_screenshot.return_value = png.tobytes()
+    detect = mocker.spy(pc.perception, "detect")
+
+    jpeg, listing = pc.screenshot()
+
+    assert listing is None
+    np.testing.assert_array_equal(decode_image(jpeg), phone)
+    detect.assert_not_called()
+
+
 def test_screenshot_decodes_and_detects(
     mocker, pc: PhysiClaw, wire_rig, bridge_double
 ) -> None:
@@ -384,7 +501,7 @@ def test_screenshot_decodes_and_detects(
         return_value=([], np.zeros((4, 4, 3), dtype=np.uint8)),
     )
     mocker.patch.object(perception, "format_elements", return_value="L")
-    mocker.patch.object(orchestrator, "encode_view_jpeg", return_value=b"JPG")
+    mocker.patch.object(observation, "encode_view_jpeg", return_value=b"JPG")
 
     jpg, listing = pc.screenshot()
 
@@ -723,7 +840,7 @@ def _wire_verdict_frames(mocker, pc: PhysiClaw, frames: list[np.ndarray]) -> Non
     returns frames[0] (before), second frames[1] (after). Detection on
     the after-frame is stubbed so tests don't need the ONNX model."""
     pc.rig._cam.snapshot.return_value = np.zeros((4, 4, 3), dtype=np.uint8)
-    mocker.patch.object(perception, "crop_to_phone_screen", side_effect=frames)
+    mocker.patch.object(perception, "rectify_phone_screen", side_effect=frames)
     mocker.patch.object(pc.perception, "detect", return_value=("LISTING", MagicMock()))
     mocker.patch.object(observation, "encode_view_jpeg", return_value=b"VIEW_JPG")
 
@@ -797,14 +914,14 @@ def test_grab_screen_wiring_retries_through_orchestrator(
     rng = np.random.default_rng(7)
     sharp = rng.integers(0, 255, size=(200, 100, 3), dtype=np.uint8)
     blurry = np.full((200, 100, 3), 128, dtype=np.uint8)
-    mocker.patch.object(perception, "crop_to_phone_screen", side_effect=[blurry, sharp])
+    mocker.patch.object(perception, "rectify_phone_screen", side_effect=[blurry, sharp])
     mocker.patch.object(observation.time, "sleep")
 
     g = pc._observer.grab_screen()
 
     assert g.frame is sharp
     assert g.sharp is True
-    assert perception.crop_to_phone_screen.call_count == 2
+    assert perception.rectify_phone_screen.call_count == 2
 
 
 def test_blurry_after_frame_withholds_verdict_but_keeps_view(
@@ -851,7 +968,7 @@ def test_gesture_view_fails_open_when_detection_raises(
     before = np.full((200, 100, 3), 128, dtype=np.uint8)
     after = np.full((200, 100, 3), 30, dtype=np.uint8)
     pc.rig._cam.snapshot.return_value = np.zeros((4, 4, 3), dtype=np.uint8)
-    mocker.patch.object(perception, "crop_to_phone_screen", side_effect=[before, after])
+    mocker.patch.object(perception, "rectify_phone_screen", side_effect=[before, after])
     mocker.patch.object(
         pc.perception, "detect", side_effect=RuntimeError("model missing")
     )

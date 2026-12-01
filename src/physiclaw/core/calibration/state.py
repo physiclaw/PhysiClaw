@@ -24,6 +24,7 @@ from physiclaw.common.logger import write_json_atomic
 from physiclaw.common.text import read_text
 from physiclaw.core.calibration.transforms import ScreenTransforms, ViewportShift
 from physiclaw.core.geometry import apply_affine, validate_affine
+from physiclaw.core.geometry.screen import same_camera_aspect
 
 log = logging.getLogger(__name__)
 
@@ -119,6 +120,11 @@ class Calibration:
     cam_focus: float | None = None
 
     @property
+    def screenshot_size(self) -> tuple[int, int] | None:
+        shift = self.viewport_shift
+        return (shift.screenshot_width, shift.screenshot_height) if shift else None
+
+    @property
     def transforms_ready(self) -> bool:
         """Cheap existence check — true iff transforms() would return non-None."""
         return (
@@ -172,7 +178,7 @@ class Calibration:
             return True
         cal_w, cal_h = self.cam_size
         live_w, live_h = live_size
-        if abs(live_w * cal_h - cal_w * live_h) > 0.01 * cal_w * live_h:
+        if not same_camera_aspect(self.cam_size, live_size):
             log.error(
                 f"Camera aspect changed: calibrated {cal_w}x{cal_h}, "
                 f"live {live_w}x{live_h} — recalibration required"

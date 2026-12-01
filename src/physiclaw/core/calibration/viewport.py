@@ -98,8 +98,6 @@ def _decode_screenshot_square(
     sh, sw = img.shape[:2]
     log.info(f"  Screenshot decoded: {sw}×{sh}px")
 
-    # Detect orange square — ORANGE_HSV_RANGE is the same table
-    # _detect_orange_dot matches against, so the two can't drift.
     mask = hsv_mask(to_hsv(img), [ORANGE_HSV_RANGE])
     mask = cv2.morphologyEx(
         mask, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))

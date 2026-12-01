@@ -10,10 +10,14 @@ pytestmark = pytest.mark.slow
 
 ENTRYPOINT = """\
 from importlib.metadata import distribution
+from unittest.mock import patch
 import sys
 entry = next(e for e in distribution('physiclaw').entry_points if e.name == 'physiclaw')
 try:
-    entry.load()()
+    # Stop at the first network bind. The CLI and fresh configuration up
+    # to this point are real, and this smoke test needs no listening socket.
+    with patch("physiclaw.cli.server._open_listener", side_effect=SystemExit(42)):
+        entry.load()()
 finally:
     assert not {'build123d', 'OCP'} & sys.modules.keys()
 """
@@ -23,7 +27,7 @@ finally:
     "model", [None, "openai/gpt-5"], ids=["missing-model", "selected-model"]
 )
 @pytest.mark.parametrize("argv", [[], ["mcp"]], ids=["default", "explicit-mcp"])
-def test_fresh_cli_only_requires_vision_setup_without_traceback(
+def test_fresh_mcp_cli_reaches_listener_without_vision_setup(
     physiclaw_home, model, argv
 ):
     env = {
@@ -42,10 +46,10 @@ def test_fresh_cli_only_requires_vision_setup_without_traceback(
         timeout=60,
     )
 
-    assert result.returncode == 1, result.stdout + result.stderr
+    assert result.returncode == 42, result.stdout + result.stderr
     assert ("No provider API key configured" in result.stderr) is (not argv)
     assert ("Starting MCP-only" in result.stderr) is (not argv)
-    assert "physiclaw setup local-vision-model" in result.stderr
+    assert "physiclaw setup local-vision-model" not in result.stderr
     assert "Cannot start PhysiClaw: no model configured" not in result.stderr
     assert "Traceback" not in result.stdout + result.stderr
     assert not (physiclaw_home / "run" / "server.json").exists()

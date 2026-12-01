@@ -500,7 +500,7 @@ def test_with_view_returns_fused_view(mocker) -> None:
 
     assert out.jpeg == b"VIEW_JPG"
     assert out.listing == "LISTING"
-    detect.assert_called_once_with(after)
+    detect.assert_called_once_with(after, ("text", "icon"))
 
 
 def test_with_view_fails_open_when_detection_raises(mocker) -> None:
@@ -764,7 +764,7 @@ def test_regression_bad_exposure_withholds_verdict_even_when_sharp(
     observer = GestureObserver(
         park=lambda: None,
         grab=lambda: PublishedFrame(current["frame"], 100.0),
-        detect=lambda frame: ("elements", frame),
+        detect=lambda frame, kinds: ("elements", frame),
     )
     mocker.patch.object(observation.time, "sleep")
 

@@ -10,17 +10,24 @@ Two element kinds — icon (label="") and text (label=content):
 
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
+import cv2
 import numpy as np
 
 from physiclaw.common import paths
 from physiclaw.common.bbox import validate_bbox
 from physiclaw.common.image import read_image, write_image
-from physiclaw.common.listing import Element
+from physiclaw.common.listing import KINDS, DetectionKinds, Element
 from physiclaw.common.log_style import FailureState
 from physiclaw.common.text import write_text
 from physiclaw.core.vision.render import annotate_elements
+from physiclaw.core.vision.util import normalized_bbox
+
+if TYPE_CHECKING:
+    from physiclaw.core.vision.icon_detect import IconDetector
 
 log = logging.getLogger(__name__)
 _icon_failure = FailureState()
@@ -64,11 +71,15 @@ def detect_ui_elements(
     icon_confidence: float = 0.2,
     min_icon_conf: float = 0.3,
     min_text_conf: float = 0.7,
+    *,
+    detect: DetectionKinds = KINDS,
+    load_icon_detector: Callable[[], "IconDetector"] | None = None,
 ) -> tuple[list[UIElement], np.ndarray]:
     """Run icon detection + OCR → structured elements + annotated image.
 
     Args:
         frame: BGR numpy array. Use `read_image(path)` for a file.
+        load_icon_detector: Get a cached model when no icon_detector was supplied.
     """
     h, w = frame.shape[:2]
 
@@ -79,9 +90,13 @@ def detect_ui_elements(
     # cores could help). The icon pass (≈920ms) dominates the ≈1485ms total;
     # both models warmed hold ≈1.5GB resident.
     t0 = time.perf_counter()
-    icons = _detect_icons(frame, w, h, icon_detector, icon_confidence)
+    icons = (
+        _detect_icons(frame, w, h, icon_detector, icon_confidence, load_icon_detector)
+        if "icon" in detect
+        else []
+    )
     t1 = time.perf_counter()
-    texts = _detect_texts(frame, w, h, ocr_reader)
+    texts = _detect_texts(frame, w, h, ocr_reader) if "text" in detect else []
     t2 = time.perf_counter()
     elements = _clean(icons + texts, min_icon_conf, min_text_conf)
 
@@ -89,14 +104,14 @@ def detect_ui_elements(
     for i, e in enumerate(elements):
         e.id = i
 
-    annotated = annotate_elements(frame, elements_to_json(elements), w, h)
-    n_ico = sum(1 for e in elements if e.kind == "icon")
+    icon_rows = [e.to_dict() for e in elements if e.kind == "icon"]
+    annotated = annotate_elements(frame, icon_rows, w, h) if icon_rows else frame
     log.info(
         "detected %d UI elements (%d icons, %d text) — input %dx%d, "
         "icon %.2fs, ocr %.2fs",
         len(elements),
-        n_ico,
-        len(elements) - n_ico,
+        len(icon_rows),
+        len(elements) - len(icon_rows),
         w,
         h,
         t1 - t0,
@@ -105,30 +120,31 @@ def detect_ui_elements(
     return elements, annotated
 
 
-def _detect_icons(frame, w, h, detector, confidence) -> list[UIElement]:
+def _detect_icons(
+    frame, w, h, detector, confidence, load_detector=None
+) -> list[UIElement]:
     try:
         from physiclaw.core.vision.icon_detect import IconDetector
 
-        det = detector or IconDetector()
+        if detector is None:
+            detector = (load_detector or IconDetector)()
         elements = [
             UIElement(
                 0,
                 "icon",
                 "",
-                [e.bbox[0] / w, e.bbox[1] / h, e.bbox[2] / w, e.bbox[3] / h],
+                normalized_bbox(e.bbox, w, h),
                 e.confidence,
             )
-            for e in det.detect(frame, confidence=confidence)
+            for e in detector.detect(frame, confidence=confidence)
         ]
-    except (ImportError, FileNotFoundError) as ex:
+    except (ImportError, OSError, cv2.error) as ex:
         log.log(
             _icon_failure.level(ex),
             "icon detection unavailable: %s",
             ex,
             exc_info=True,
-            extra={
-                "console_message": "Icon detection unavailable — continuing with screen text"
-            },
+            extra={"console_message": "Icon detection unavailable"},
         )
         return []
     if _icon_failure.recovered():
@@ -158,7 +174,7 @@ def _detect_texts(frame, w, h, reader) -> list[UIElement]:
                 0,
                 "text",
                 _single_line(t.text),
-                [t.bbox[0] / w, t.bbox[1] / h, t.bbox[2] / w, t.bbox[3] / h],
+                normalized_bbox(t.bbox, w, h),
                 t.confidence,
             )
             for t in rdr.read(frame)
@@ -173,9 +189,7 @@ def _detect_texts(frame, w, h, reader) -> list[UIElement]:
             "OCR unavailable: %s",
             ex,
             exc_info=True,
-            extra={
-                "console_message": "Screen text unavailable — continuing with icons"
-            },
+            extra={"console_message": "Screen text unavailable"},
         )
         return []
     if _ocr_failure.recovered():

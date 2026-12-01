@@ -191,6 +191,30 @@ def test_empty_session_refuses() -> None:
         mock.MockSession([], "abc123")
 
 
+@pytest.mark.asyncio
+async def test_replay_keeps_consecutive_raw_views_and_empty_detections(tmp_path):
+    images = ["first.jpg", "second.jpg", "macro.jpg", "empty.jpg"]
+    d = _session_dir(tmp_path, [], images)
+    _events(
+        d,
+        [
+            _event("images/first.jpg", "", name="peek"),
+            _event("images/second.jpg", "Tapped", name="tap"),
+            _event("images/macro.jpg", "Macro complete", name="run_macro"),
+            _event("images/empty.jpg", LISTING_HEADER, name="peek"),
+        ],
+    )
+    frames = mock.session_frames(d)
+    assert [frame.image.name for frame in frames] == images
+    assert [frame.listing for frame in frames] == [None, None, None, LISTING_HEADER]
+    session = mock.MockSession(frames, "replay")
+    assert [b["type"] for b in await session.call_tool("peek")] == ["image"]
+    assert session.idx == 0
+    assert [b["type"] for b in await session.call_tool("tap")] == ["text", "image"]
+    assert [b["type"] for b in await session.call_tool("tap")] == ["text", "image"]
+    assert (await session.call_tool("tap"))[-1]["text"] == LISTING_HEADER
+
+
 def test_session_frames_prefer_the_tool_results_own_record(tmp_path) -> None:
     # The trace keeps every view whole on its tool_result — a walk's
     # turns included, which the wire log never carries.
@@ -240,8 +264,8 @@ def _events(directory, records):
     )
 
 
-def _event(ref, listing):
-    return {"event": "tool_result", "text": listing, "images": [ref]}
+def _event(ref, listing, **fields):
+    return {"event": "tool_result", "text": listing, "images": [ref], **fields}
 
 
 @pytest.mark.parametrize(

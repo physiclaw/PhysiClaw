@@ -199,7 +199,7 @@ def test_detect_orange_dot_returns_center(mocker) -> None:
     assert out == (123.4, 56.7)
     spy.assert_called_once_with(
         frame,
-        [5, 100, 100],
+        [5, 100, 80],
         [25, 255, 255],
         min_area=50,
     )
@@ -215,6 +215,14 @@ def test_detect_orange_dot_returns_none_when_no_blob(mocker) -> None:
 
 
 _ORANGE_BGR = (22, 115, 249)  # #f97316
+
+
+def test_validation_finds_dim_orange_and_rejects_darker_noise() -> None:
+    frame = _frame()
+    _draw_dot(frame, 55, 60, (0, 12, 70))
+    _draw_dot(frame, 65, 60, (0, 17, 97))
+    dot = detect_orange_dot(frame, near=(55, 60), max_dist=25)
+    assert dot == pytest.approx((65, 60), abs=1)
 
 
 def test_detect_orange_dot_with_expected_picks_nearest_not_largest() -> None:

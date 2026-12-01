@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 from starlette.applications import Starlette
 
+from physiclaw.common.listing import KINDS
 from physiclaw.core import PhysiClaw
 from physiclaw.core.bridge import BridgeState, CalibrationState, PageState
 from physiclaw.core.server.assets import register as _register_assets
@@ -140,8 +141,12 @@ def shutdown(bundle: ServerBundle = default_bundle) -> None:
             pl.rig.setup_recording.close()
 
 
-def build_apps(host: str = "127.0.0.1") -> tuple[ControlGate, Starlette]:
+def build_apps(
+    host: str = "127.0.0.1", *, ocr: bool = True, icons: bool = True
+) -> tuple[ControlGate, Starlette]:
     """(control_asgi, bridge_asgi) — built on demand by `cli/server.py`.
     `streamable_http_app()` is lazy-init inside MCPServer, so this is safe
     to call once serving is about to start. `host` is the control bind."""
+    enabled = {"text": ocr, "icon": icons}
+    physiclaw.enabled_detectors = tuple(kind for kind in KINDS if enabled[kind])
     return build_control_app(mcp, host), build_bridge_app(_phone_app)

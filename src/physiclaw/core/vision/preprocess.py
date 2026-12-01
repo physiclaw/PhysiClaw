@@ -5,9 +5,8 @@ is the one home, so a camera- or codec-level change is a one-place
 edit. Parameters deliberately stay per-caller — detection thresholds
 elsewhere (change-diff noise floors, blur gates) are tuned against the
 exact kernel and size their caller passes, so this module deduplicates
-the code, never the tuning. The one exception is `crop_to_phone_screen`'s
-view cap, which defaults to ``CONFIG.compact.max_image_edge_px``: that
-number is a global LLM-payload budget, not per-caller algorithm tuning.
+the code, never the tuning. Phone-screen views share the image-size budget
+in ``CONFIG.compact.max_image_edge_px``.
 
 Two resize flavors exist because their callers normalize different
 dimensions: `resize_to_max_edge` caps the long edge (vision-token cap on
@@ -19,6 +18,8 @@ import cv2
 import numpy as np
 
 from physiclaw.common.config import CONFIG
+from physiclaw.core.geometry import validate_affine
+from physiclaw.core.geometry.screen import same_camera_aspect
 
 
 def grayscale(frame: np.ndarray) -> np.ndarray:
@@ -109,3 +110,49 @@ def crop_to_phone_screen(
         raise ValueError("Calibrated phone screen does not overlap the camera frame")
     left, top, right, bottom = box
     return resize_to_max_edge(frame[top:bottom, left:right], max_long_edge)
+
+
+def rectify_phone_screen(
+    frame: np.ndarray,
+    pct_to_cam: np.ndarray,
+    camera_size: tuple[int, int],
+    screen_size: tuple[int, int] | None,
+) -> np.ndarray:
+    """Warp the calibrated screen to an upright image with normalized tap coordinates.
+
+    The camera mapping is normalized, so a same-aspect capture can use a
+    different resolution. Older calibrations without a screenshot size use
+    the lengths of the projected screen axes to estimate the aspect ratio.
+    """
+    h, w = frame.shape[:2]
+    if min(w, h, *camera_size) <= 0 or (
+        screen_size is not None and min(screen_size) <= 0
+    ):
+        raise ValueError("Camera and screen dimensions must be positive")
+    if not same_camera_aspect(camera_size, (w, h)):
+        raise ValueError("Camera aspect changed — recalibrate the phone screen")
+    validate_affine(pct_to_cam)
+    corners = pct_to_cam @ np.array([[0, 1, 1, 0], [0, 0, 1, 1], [1, 1, 1, 1]])
+    if (corners < -1e-9).any() or (corners > 1 + 1e-9).any():
+        raise ValueError("Calibrated phone screen extends outside the camera frame")
+
+    # Columns are the two screen axes in camera pixels. Use their lengths
+    # for the available resolution, and the phone's screenshot for the aspect.
+    matrix = pct_to_cam * np.array([[w], [h]], dtype=np.float64)
+    native_w, native_h = np.linalg.norm(matrix[:, :2], axis=0)
+    screen_w, screen_h = screen_size or (native_w, native_h)
+    scale = min(native_w / screen_w, native_h / screen_h)
+    out_w = max(1, round(screen_w * scale))
+    out_h = max(1, round(screen_h * scale))
+    # WARP_INVERSE_MAP takes destination pixels to source pixels. Dividing
+    # by the output size matches the x / width, y / height bbox convention.
+    matrix[:, 0] /= out_w
+    matrix[:, 1] /= out_h
+    screen = cv2.warpAffine(
+        frame,
+        matrix,
+        (out_w, out_h),
+        flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+        borderMode=cv2.BORDER_REPLICATE,
+    )
+    return resize_to_max_edge(screen, CONFIG.compact.max_image_edge_px)

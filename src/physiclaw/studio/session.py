@@ -3,7 +3,7 @@
 Owns the persistent `McpClient`, the one-rig serialization lock, and
 the published-tool allowlist. Every phone interaction goes through
 `act`, which returns the normalized view the two browser panes render:
-action text, the annotated JPEG, and the listing parsed into element
+action text or a camera notice, the JPEG, and any detected element
 rows. HTTP marshalling lives in `server.py`; this module never sees a
 Request. `Session` is the contract the server and CLI see — the mock
 (`mock.py`) is its other implementation.
@@ -17,6 +17,7 @@ from physiclaw.agent.engine.mcp_tool import McpClient
 from physiclaw.common import verdict
 from physiclaw.common.config import server_url
 from physiclaw.common.listing import Screen
+from physiclaw.contract.observation import OBSERVATION_META
 
 log = logging.getLogger(__name__)
 
@@ -50,14 +51,21 @@ def view_reply(blocks: list[dict]) -> dict:
     """Tool-reply blocks → the studio wire shape {text, image, rows,
     listing}.
 
-    The action/listing split is `common.verdict`'s block-shape rule
-    (block 0 is action text iff it is a text block) — not re-derived
-    here. `listing` is the verbatim text; the panes render from `rows`.
+    `common.verdict` extracts action text and the optional listing. A peek
+    can carry a camera notice in image metadata, including in image-only
+    mode. Studio displays it in the log. The panes render from `rows`.
     """
     image = next((b for b in blocks if b["type"] == "image"), None)
     listing = verdict.screen_text(blocks)
+    text = verdict.action_text(blocks)
+    if image is not None and not text:
+        observation = (image.get("_meta") or {}).get(OBSERVATION_META)
+        if isinstance(observation, dict) and isinstance(
+            warning := observation.get("quality_warning"), str
+        ):
+            text = warning
     return {
-        "text": verdict.action_text(blocks),
+        "text": text,
         "image": (
             {"mime_type": image["mime_type"], "data": image["data"]}
             if image is not None

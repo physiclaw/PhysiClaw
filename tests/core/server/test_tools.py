@@ -21,8 +21,10 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.types import ImageContent, TextContent
 
+from physiclaw.common.gesture_vocab import CAMERA_VIEW_TOOLS
+from physiclaw.common.listing import KINDS
 from physiclaw.contract.observation import OBSERVATION_META, read_observation
-from physiclaw.core.orchestration import ViewResult
+from physiclaw.core.orchestration import GestureResult, ViewResult
 from physiclaw.core.server import tools as tools_mod
 
 # ---------- Fake MCP ----------
@@ -56,6 +58,7 @@ def registered(mocker):
     to add new tools."""
     mcp = FakeMcp()
     pl = MagicMock()
+    pl.enabled_detectors = KINDS
     mocker.patch.object(tools_mod, "save_tool_call")
     tools_mod.register(mcp, pl)
     return mcp, pl
@@ -63,11 +66,18 @@ def registered(mocker):
 
 def _gr(text: str, *, with_view: bool = True):
     """Fake GestureResult for orchestrator mocks."""
-    from physiclaw.core.orchestration import GestureResult
-
     if with_view:
         return GestureResult(text=text, jpeg=b"VIEW", listing="LISTING")
     return GestureResult(text=text)
+
+
+def _image_block(image: ImageContent) -> dict:
+    return {
+        "type": "image",
+        "data": image.data,
+        "mime_type": image.mime_type,
+        "_meta": image.meta,
+    }
 
 
 def _assert_view_reply(out, prefix: str, hint: str) -> None:
@@ -187,8 +197,6 @@ async def test_observation_age_is_bound_to_selected_frame(
     registered, observation_blocks, name
 ) -> None:
     """Core time before capture does not age the returned frame; detection still does."""
-    from physiclaw.core.orchestration import GestureResult
-
     mcp, pl = registered
     blocks = observation_blocks()
     jpeg = base64.b64decode(blocks[0]["data"])
@@ -211,12 +219,7 @@ async def test_observation_age_is_bound_to_selected_frame(
     assert result[-1] == listing
     observation = read_observation(
         [
-            {
-                "type": "image",
-                "data": image.data,
-                "mime_type": image.mime_type,
-                "_meta": image.meta,
-            },
+            _image_block(image),
             {"type": "text", "text": listing},
         ]
     )
@@ -247,36 +250,23 @@ async def test_boundary_does_not_invent_missing_camera_timing(observation_blocks
 
 
 @pytest.mark.asyncio
-async def test_tap_dispatches_and_appends_hint(registered) -> None:
+@pytest.mark.parametrize(
+    ("name", "bbox", "hint"),
+    [
+        ("tap", [0.1, 0.1, 0.2, 0.2], tools_mod.HINT_VIEW_AFTER_TAP),
+        ("double_tap", [0, 0, 1, 1], tools_mod.HINT_VIEW_AFTER_DOUBLE_TAP),
+        ("long_press", [0, 0, 1, 1], tools_mod.HINT_VIEW_AFTER_LONG_PRESS),
+    ],
+)
+async def test_press_dispatches_and_appends_hint(registered, name, bbox, hint) -> None:
     mcp, pl = registered
-    pl.tap.return_value = _gr("tap result")
+    method = getattr(pl, name)
+    method.return_value = _gr("pressed")
 
-    out = await mcp.tools["tap"]([0.1, 0.1, 0.2, 0.2])
+    out = await mcp.tools[name](bbox)
 
-    pl.tap.assert_called_once_with([0.1, 0.1, 0.2, 0.2])
-    _assert_view_reply(out, "tap result ", tools_mod.HINT_VIEW_AFTER_TAP)
-
-
-@pytest.mark.asyncio
-async def test_double_tap_dispatches_and_appends_hint(registered) -> None:
-    mcp, pl = registered
-    pl.double_tap.return_value = _gr("dt result")
-
-    out = await mcp.tools["double_tap"]([0, 0, 1, 1])
-
-    pl.double_tap.assert_called_once_with([0, 0, 1, 1])
-    _assert_view_reply(out, "dt result ", tools_mod.HINT_VIEW_AFTER_DOUBLE_TAP)
-
-
-@pytest.mark.asyncio
-async def test_long_press_dispatches_and_appends_hint(registered) -> None:
-    mcp, pl = registered
-    pl.long_press.return_value = _gr("lp result")
-
-    out = await mcp.tools["long_press"]([0, 0, 1, 1])
-
-    pl.long_press.assert_called_once_with([0, 0, 1, 1])
-    _assert_view_reply(out, "lp result ", tools_mod.HINT_VIEW_AFTER_LONG_PRESS)
+    method.assert_called_once_with(bbox)
+    _assert_view_reply(out, "pressed ", hint)
 
 
 # ---------- swipe ----------
@@ -294,82 +284,46 @@ async def test_swipe_dispatches_with_all_args(registered) -> None:
 
 
 @pytest.mark.asyncio
-async def test_swipe_default_size_when_only_speed_given(registered) -> None:
-    """size defaults to 'm'."""
+@pytest.mark.parametrize(
+    ("options", "size", "speed"),
+    [
+        ({"speed": "fast"}, "m", "fast"),
+        ({"size": "l"}, "l", "medium"),
+        ({}, "m", "medium"),
+    ],
+)
+async def test_swipe_defaults(registered, options, size, speed) -> None:
     mcp, pl = registered
     pl.swipe.return_value = _gr("ok")
+    bbox = [0, 0, 1, 1]
 
-    await mcp.tools["swipe"]([0, 0, 1, 1], "down", speed="fast")
+    await mcp.tools["swipe"](bbox, "down", **options)
 
-    pl.swipe.assert_called_once_with([0, 0, 1, 1], "down", "m", "fast")
-
-
-@pytest.mark.asyncio
-async def test_swipe_default_speed_when_only_size_given(registered) -> None:
-    """speed defaults to 'medium'."""
-    mcp, pl = registered
-    pl.swipe.return_value = _gr("ok")
-
-    await mcp.tools["swipe"]([0, 0, 1, 1], "down", size="l")
-
-    pl.swipe.assert_called_once_with([0, 0, 1, 1], "down", "l", "medium")
-
-
-@pytest.mark.asyncio
-async def test_swipe_both_defaults(registered) -> None:
-    mcp, pl = registered
-    pl.swipe.return_value = _gr("ok")
-
-    await mcp.tools["swipe"]([0, 0, 1, 1], "down")
-
-    pl.swipe.assert_called_once_with([0, 0, 1, 1], "down", "m", "medium")
+    pl.swipe.assert_called_once_with(bbox, "down", size, speed)
 
 
 # ---------- Navigation ----------
 
 
 @pytest.mark.asyncio
-async def test_home_screen_dispatches_and_appends_hint(registered) -> None:
+@pytest.mark.parametrize(
+    ("name", "hint"),
+    [
+        ("home_screen", tools_mod.HINT_VIEW_AFTER_HOME),
+        ("go_back", tools_mod.HINT_VIEW_AFTER_BACK),
+        ("force_quit", tools_mod.HINT_VIEW_AFTER_FORCE_QUIT),
+        ("unlock_phone", tools_mod.HINT_VIEW_AFTER_UNLOCK),
+    ],
+)
+async def test_navigation_dispatches_and_appends_hint(registered, name, hint) -> None:
     mcp, pl = registered
-    pl.home_screen.return_value = _gr("home result")
+    method = getattr(pl, name)
+    method.return_value = _gr("navigated")
 
-    out = await mcp.tools["home_screen"]()
+    out = await mcp.tools[name]()
 
-    assert pl.home_screen.called
-    _assert_view_reply(out, "home result ", tools_mod.HINT_VIEW_AFTER_HOME)
-
-
-@pytest.mark.asyncio
-async def test_go_back_dispatches_and_appends_hint(registered) -> None:
-    mcp, pl = registered
-    pl.go_back.return_value = _gr("back result")
-
-    out = await mcp.tools["go_back"]()
-
-    assert pl.go_back.called
-    _assert_view_reply(out, "back result ", tools_mod.HINT_VIEW_AFTER_BACK)
-
-
-@pytest.mark.asyncio
-async def test_force_quit_dispatches_and_appends_hint(registered) -> None:
-    mcp, pl = registered
-    pl.force_quit.return_value = _gr("fq result")
-
-    out = await mcp.tools["force_quit"]()
-
-    assert pl.force_quit.called
-    _assert_view_reply(out, "fq result ", tools_mod.HINT_VIEW_AFTER_FORCE_QUIT)
-
-
-@pytest.mark.asyncio
-async def test_unlock_phone_dispatches_and_appends_hint(registered) -> None:
-    mcp, pl = registered
-    pl.unlock_phone.return_value = _gr("unlock result")
-
-    out = await mcp.tools["unlock_phone"]()
-
-    assert pl.unlock_phone.called
-    _assert_view_reply(out, "unlock result ", tools_mod.HINT_VIEW_AFTER_UNLOCK)
+    method.assert_called_once_with()
+    _assert_view_reply(out, "navigated ", hint)
 
 
 def test_unlock_docstring_quotes_the_current_passcode(registered) -> None:
@@ -452,6 +406,7 @@ async def test_gesture_without_view_falls_back_to_text(registered) -> None:
     assert isinstance(out, str)
     assert out.startswith("tap result ")
     assert out.endswith(tools_mod.NO_VIEW_FALLBACK)
+    assert tools_mod.HINT_VIEW_AFTER_TAP not in out
 
 
 # ---------- Error propagation ----------
@@ -522,8 +477,17 @@ def real():
     """A real `MCPServer` with every tool registered over a mock rig."""
     mcp = MCPServer("t")
     pl = MagicMock()
+    pl.enabled_detectors = KINDS
     tools_mod.register(mcp, pl)
     return mcp, pl
+
+
+async def test_detector_selection_is_absent_from_all_tool_schemas(real):
+    mcp, _ = real
+    schemas = {tool.name: tool.input_schema for tool in await mcp.list_tools()}
+    assert schemas.keys() >= CAMERA_VIEW_TOOLS
+    assert all("detect" not in schema["properties"] for schema in schemas.values())
+    assert schemas["peek"]["properties"] == {}
 
 
 @pytest.mark.asyncio
@@ -537,6 +501,44 @@ async def test_real_mcpserver_serializes_gesture_reply(real) -> None:
     assert blocks[0].text.startswith("Tapped at bbox")
     assert isinstance(blocks[1], ImageContent)
     assert isinstance(blocks[2], TextContent)
+
+
+@pytest.mark.parametrize(
+    "tool,args",
+    [
+        ("peek", {}),
+        ("tap", {"bbox": [0, 0, 1, 1]}),
+        ("screenshot", {}),
+    ],
+)
+async def test_real_mcp_image_only_mode_skips_listing_and_preserves_metadata(
+    real, observation_blocks, tool, args
+):
+    mcp, pl = real
+    jpeg = base64.b64decode(observation_blocks()[0]["data"])
+    method = getattr(pl, tool)
+    pl.enabled_detectors = ()
+    if tool == "screenshot":
+        method.return_value = (jpeg, None)
+    elif tool == "peek":
+        method.return_value = ViewResult(jpeg, None, 123.0, "soft frame", detect=())
+    else:
+        method.return_value = GestureResult(
+            "Done | screen: changed", jpeg, None, 123.0, "soft frame", detect=()
+        )
+    blocks = (await mcp.call_tool(tool, args)).content
+    assert method.call_args.kwargs == {}
+    if tool == "tap":
+        assert [b.type for b in blocks] == ["text", "image"]
+        assert blocks[0].text == "Done | screen: changed"
+    else:
+        assert [b.type for b in blocks] == ["image"]
+    image = blocks[-1]
+    view = read_observation([_image_block(image)])
+    assert view.detect == () and view.elements == ()
+    assert view.frame.data == jpeg
+    assert view.quality_warning == (None if tool == "screenshot" else "soft frame")
+    assert view.observed_after == (None if tool == "screenshot" else 123.0)
 
 
 @pytest.mark.asyncio

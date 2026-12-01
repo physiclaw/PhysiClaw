@@ -21,7 +21,11 @@ from physiclaw.core.vision.blobs import (
     find_largest_hsv_blob,
     hsv_blob_centroids,
 )
-from physiclaw.core.vision.colors import CORNER_HSV_RANGES, ORANGE_HSV_RANGE, redness
+from physiclaw.core.vision.colors import (
+    CAMERA_ORANGE_HSV_RANGE,
+    CORNER_HSV_RANGES,
+    redness,
+)
 from physiclaw.core.vision.preprocess import to_hsv
 
 log = logging.getLogger(__name__)
@@ -357,9 +361,11 @@ def detect_orange_dot(
     """
     if near is None:
         return find_largest_hsv_blob(
-            frame, *ORANGE_HSV_RANGE, min_area=_ORANGE_MIN_AREA
+            frame, *CAMERA_ORANGE_HSV_RANGE, min_area=_ORANGE_MIN_AREA
         )
-    blobs = find_all_hsv_blobs(frame, *ORANGE_HSV_RANGE, min_area=_ORANGE_MIN_AREA)
+    blobs = find_all_hsv_blobs(
+        frame, *CAMERA_ORANGE_HSV_RANGE, min_area=_ORANGE_MIN_AREA
+    )
     if not blobs:
         return None
     ex, ey = near

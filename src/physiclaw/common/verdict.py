@@ -79,7 +79,7 @@ def all_text(blocks: list[dict]) -> str:
 
 
 def screen_text(blocks: list[dict]) -> str:
-    """The screen half of a raw MCP tool result — the OCR listing, joined.
+    """The element listing from a raw MCP tool result, or an empty string.
     What guards and macro `when`/`skip_when` clauses match against: they WANT
     whatever the phone displays. Never pass this to `parse`.
 
@@ -90,14 +90,14 @@ def screen_text(blocks: list[dict]) -> str:
     so a macro guard requiring the string a previous step just staged
     would otherwise match its own echo and gate nothing.
 
-    The shape rule both apply: a gesture replies `[action text, image,
-    listing]`, a view replies `[image, listing]` with no action text at
-    all — so block 0 is action text iff it is a text block. Must run on
-    the RAW blocks — provider-side fusing merges text blocks and erases
-    the boundary."""
-    if blocks and blocks[0].get("type") == "text":
-        blocks = blocks[1:]  # drop the action text — it is not screen content
-    return all_text(blocks)
+    The optional listing immediately follows the image. A macro may
+    prepend a step log, and a peek may append a camera notice. Neither
+    belongs to the listing. Read raw blocks before provider-side fusing."""
+    for i, block in enumerate(blocks):
+        if block.get("type") == "image":
+            return all_text(blocks[i + 1 : i + 2])
+    # Older text-only replies can still carry screen text after the action.
+    return all_text(blocks[1:])
 
 
 def has_image(blocks: list[dict]) -> bool:

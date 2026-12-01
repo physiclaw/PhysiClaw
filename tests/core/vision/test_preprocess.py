@@ -16,6 +16,7 @@ from physiclaw.core.vision.preprocess import (
     gaussian_blur,
     grayscale,
     phone_screen_crop_box,
+    rectify_phone_screen,
     resize_to_max_edge,
     resize_to_width,
     to_hsv,
@@ -244,6 +245,53 @@ def test_crop_to_phone_screen_off_frame_calibration_rejects_desk_pixels():
 
     with pytest.raises(ValueError, match="screen.*outside|screen.*overlap"):
         crop_to_phone_screen(frame, transforms)
+
+
+@pytest.mark.parametrize(
+    ("mapping", "camera_size", "message"),
+    [
+        ([[1, 0, 0.1], [0, 1, 0]], (80, 160), "outside"),
+        ([[0, 0, 0], [0, 1, 0]], (80, 160), "invertible"),
+        ([[1, 0, 0], [0, 1, 0]], (160, 80), "aspect"),
+    ],
+)
+def test_rectified_view_rejects_unusable_calibration(mapping, camera_size, message):
+    frame = np.zeros((160, 80, 3), dtype=np.uint8)
+    with pytest.raises(ValueError, match=message):
+        rectify_phone_screen(frame, np.array(mapping), camera_size, (80, 160))
+
+
+def test_rectified_view_preserves_upright_pixels_after_same_aspect_mode_change():
+    camera = np.arange(160 * 80, dtype=np.uint8).reshape((160, 80))
+    mapping = np.array([[0.5, 0, 0.25], [0, 0.5, 0.25]])
+    view = rectify_phone_screen(camera, mapping, (40, 80), screen_size=None)
+    np.testing.assert_array_equal(view, camera[40:120, 20:60])
+
+
+@given(degrees=st.integers(-180, 180))
+def test_rectified_pixels_sample_the_calibrated_camera_point_at_any_rotation(degrees):
+    # A pixel carries its own camera (x, y), so its value identifies the
+    # source of the sample without using another image warp as the oracle.
+    w, h = 128, 144
+    camera = np.dstack(np.meshgrid(np.arange(w), np.arange(h))).astype(np.float32)
+    angle = np.deg2rad(degrees)
+    cos, sin = np.cos(angle), np.sin(angle)
+    axes = np.array([[cos, -sin], [sin, cos]]) @ np.diag([36, 80])
+    origin = np.array([w, h]) / 2 - axes @ [0.5, 0.5]
+    mapping = np.column_stack([axes, origin]) / np.array([[w], [h]])
+
+    view = rectify_phone_screen(camera, mapping, (w, h), (36, 80))
+
+    y, x = np.indices(view.shape[:2])
+    expected = origin + np.stack([x / 36, y / 80], axis=-1) @ axes.T
+    np.testing.assert_allclose(view, expected, atol=0.04)
+
+
+@pytest.mark.parametrize("camera,screen", [((0, 0), None), ((80, 160), (0, 160))])
+def test_rectified_view_rejects_zero_calibration_dimensions(camera, screen):
+    frame = np.zeros((160, 80), dtype=np.uint8)
+    with pytest.raises(ValueError, match="dimensions must be positive"):
+        rectify_phone_screen(frame, np.eye(2, 3), camera, screen)
 
 
 @pytest.mark.parametrize("limit", [0, -1])

@@ -9,7 +9,7 @@ import pytest
 from jump_fakes import JUMP, pages
 
 from physiclaw.common import verdict
-from physiclaw.common.listing import format_row
+from physiclaw.common.listing import LISTING_HEADER, format_row
 from physiclaw.macros import runner as runner_mod
 from physiclaw.macros import stats as macro_stats
 from physiclaw.macros.model import (
@@ -1026,6 +1026,41 @@ steps:
     at: [0.3, 0.3, 0.4, 0.4]
     require: "Payment confirmed"
 """
+
+
+@pytest.mark.parametrize(
+    "listing",
+    [
+        None,
+        LISTING_HEADER,
+        LISTING_HEADER + "\n" + format_row(0, "icon", "", [0, 0, 1, 1], 0.9),
+    ],
+    ids=["image-only", "empty-detections", "icons-only"],
+)
+async def test_absence_check_requires_screen_text(listing):
+    view = [IMAGE]
+    if listing is not None:
+        view.append({"type": "text", "text": listing})
+    mcp = FakeCaller([view] * 4)
+
+    result = await run(_spec(FORBID_ONLY), {}, mcp)
+
+    assert result.reason == REASON_GUARD_FAILED
+    assert all(name == "peek" for name, _ in mcp.calls)
+    assert IMAGE in result.blocks
+
+
+@pytest.mark.parametrize("flattened", [False, True], ids=["live", "studio-replay"])
+async def test_camera_notice_cannot_satisfy_text_check(flattened):
+    listing = LISTING_HEADER + "\n" + format_row(0, "text", "Home", [0, 0, 1, 1], 0.9)
+    notice = "Camera quality: open Settings to adjust exposure"
+    texts = [f"Tapped\n{listing}\n{notice}"] if flattened else [listing, notice]
+    mcp = FakeCaller([[IMAGE, *({"type": "text", "text": t} for t in texts)]] * 3)
+
+    result = await run(_spec(GUARDED_FIRST_STEP), {}, mcp)
+
+    assert result.reason == REASON_GUARD_FAILED
+    assert all(name == "peek" for name, _ in mcp.calls)
 
 
 @pytest.mark.asyncio

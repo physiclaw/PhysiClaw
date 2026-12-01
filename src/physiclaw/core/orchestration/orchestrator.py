@@ -18,12 +18,10 @@ orchestrator never touches pixels.
 """
 
 import logging
-from typing import TYPE_CHECKING, assert_never, cast
-
-if TYPE_CHECKING:
-    import numpy as np
+from typing import assert_never
 
 from physiclaw.common.gesture_vocab import STEP_ARG, STEP_TOOL
+from physiclaw.common.listing import KINDS, ElementKind
 from physiclaw.core.orchestration import gestures, unlock
 from physiclaw.core.orchestration.clipboard import (
     ClipboardSyncError,
@@ -36,11 +34,7 @@ from physiclaw.core.orchestration.observation import (
 )
 from physiclaw.core.orchestration.perception import Perception
 from physiclaw.core.orchestration.rig import TOOL_LOCK_WAIT_SECONDS, HardwareRig
-from physiclaw.core.vision.util import (
-    decode_image,
-    encode_view_jpeg,
-    validate_bbox,
-)
+from physiclaw.core.vision.util import decode_image, validate_bbox
 
 log = logging.getLogger(__name__)
 
@@ -51,6 +45,7 @@ class PhysiClaw:
     def __init__(self, *, rig: HardwareRig | None = None):
         self.rig = HardwareRig() if rig is None else rig
         self.perception = Perception(self.rig)
+        self.enabled_detectors: tuple[ElementKind, ...] = KINDS
         # Accessor lambdas, not the objects: both are replaced after
         # construction (calibration, tests), and the validator must see
         # the current ones.
@@ -67,7 +62,7 @@ class PhysiClaw:
         self._observer = GestureObserver(
             park=self.rig.park,
             grab=lambda: self.perception.cropped_snapshot(),
-            detect=lambda frame: self.perception.detect(frame),
+            detect=lambda frame, kinds: self.perception.detect(frame, kinds),
             on_quality=lambda report, streak: self.perception.on_quality_report(
                 report, streak
             ),
@@ -124,7 +119,7 @@ class PhysiClaw:
     # ─── Screen views ─────────────────────────────────────────
 
     def peek(self) -> ViewResult:
-        """Overhead camera snapshot + icon detection + OCR.
+        """Rectified overhead camera snapshot, optionally with local detection.
 
         A blurry or blown first frame waits 2s and re-grabs once; a
         persistently blown one — or the first bright reference after a
@@ -132,32 +127,28 @@ class PhysiClaw:
         before the view ships (``GestureObserver.peek_frame`` owns that
         acquisition policy).
 
-        Returns an annotated JPEG, the matching element listing, the frame's
+        Returns a JPEG, its listing (omitted for an empty selection), the frame's
         host publication time and a separate camera notice. MCP keeps the
         image/listing adjacent and carries the time as metadata.
         """
         with self.rig.engaged(wait_seconds=TOOL_LOCK_WAIT_SECONDS):
             grab = self._observer.peek_frame()
-            listing, annotated = self.perception.detect(grab.frame)
+            jpeg, listing = self._observer.render_view(
+                grab.frame, detect=self.enabled_detectors
+            )
             warning = self._observer.observe_quality(
                 "peek", grab.report, retuned=grab.retuned
             )
-            # detect() types the annotated frame as `object`; it is always
-            # the bbox-drawn ndarray from detect_ui_elements.
             return ViewResult(
-                jpeg=encode_view_jpeg(cast("np.ndarray", annotated)),
+                jpeg=jpeg,
                 listing=listing,
                 observed_after=grab.observed_after,
                 warning=warning,
+                detect=self.enabled_detectors,
             )
 
-    def screenshot(self) -> tuple[bytes, str]:
-        """Pixel-perfect phone screenshot + icon detection + OCR.
-
-        Returns an annotated JPEG (icon bboxes drawn) and the matching
-        element listing — same shape as peek(), but sourced from the
-        phone's own screenshot instead of the camera.
-        """
+    def screenshot(self) -> tuple[bytes, str | None]:
+        """Phone-native screenshot processed with the server's enabled detectors."""
         with self.rig.engaged(wait_seconds=TOOL_LOCK_WAIT_SECONDS):
             data = self.rig.take_screenshot()
             if data is None:
@@ -169,10 +160,7 @@ class PhysiClaw:
             frame = decode_image(data)
             # Detection runs on the native-resolution screenshot;
             # encode_view_jpeg caps the image the agent sees.
-            listing, annotated = self.perception.detect(frame)
-            # detect() types the annotated frame as `object`; it is always
-            # the bbox-drawn ndarray from detect_ui_elements.
-            return encode_view_jpeg(cast("np.ndarray", annotated)), listing
+            return self._observer.render_view(frame, detect=self.enabled_detectors)
 
     # ─── Gesture primitives ────────────────────────────────────
 
@@ -213,12 +201,14 @@ class PhysiClaw:
 
     # ─── Screen-change verdict ────────────────────────────────
 
-    def _observed(self, act) -> "GestureResult":
+    def _observed(self, act, *, include_detections: bool = True) -> "GestureResult":
         """Lock, run `act` (which returns its action text) bracketed by
         the observer's verdict/view frames — the single lock +
         observation bracket every mutating tool goes through."""
         with self.rig.engaged(wait_seconds=TOOL_LOCK_WAIT_SECONDS):
-            return self._observer.with_view(act)
+            return self._observer.with_view(
+                act, detect=self.enabled_detectors if include_detections else ()
+            )
 
     def _execute(self, step: gestures.Gesture) -> str:
         """Run one typed, already-validated gesture and compose its
@@ -249,7 +239,11 @@ class PhysiClaw:
         return self._observed(lambda: self._execute(step))
 
     def _run_macro(
-        self, steps: tuple[gestures.Gesture, ...], result: str
+        self,
+        steps: tuple[gestures.Gesture, ...],
+        result: str,
+        *,
+        include_detections: bool = True,
     ) -> "GestureResult":
         """Lock, replay a recipe's steps through the shared dispatch
         bracketed by verdict/view frames, and return the fixed `result`
@@ -261,7 +255,7 @@ class PhysiClaw:
                 self._execute(step)
             return result
 
-        return self._observed(act)
+        return self._observed(act, include_detections=include_detections)
 
     # ─── Public gestures (with lock) ─────────────────────────
 
@@ -373,6 +367,12 @@ class PhysiClaw:
         """Go to the home screen via bottom-edge swipe up."""
         return self._run_macro(gestures.HOME_SCREEN, "Went to home screen")
 
+    def return_home_for_setup(self) -> None:
+        """Setup discards the home view and can complete without loading models."""
+        self._run_macro(
+            gestures.HOME_SCREEN, "Went to home screen", include_detections=False
+        )
+
     def go_back(self) -> "GestureResult":
         """Go back one screen via left-edge swipe right.
 
@@ -399,8 +399,12 @@ class PhysiClaw:
         on purpose: no pixel verify — the attached view shows whether the
         phone unlocked, and the AGENT retries if not.
         """
+        if "text" not in self.enabled_detectors:
+            raise RuntimeError(
+                "unlock_phone requires OCR. Restart the server with --ocr."
+            )
         return self._observed(
             lambda: self._unlock.unlock_phone(
                 self._execute, self.perception, self.rig.park
-            )
+            ),
         )

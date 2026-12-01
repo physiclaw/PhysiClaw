@@ -33,7 +33,7 @@ from physiclaw.core.calibration.transforms import PARK_PCT, ScreenTransforms
 from physiclaw.core.geometry import apply_affine, invert_affine, validate_affine
 from physiclaw.core.hardware.arm import StylusArm
 from physiclaw.core.hardware.camera import Camera
-from physiclaw.core.vision.colors import ORANGE_HSV_RANGE
+from physiclaw.core.vision.colors import CAMERA_ORANGE_HSV_RANGE
 from physiclaw.core.vision.grid_detect import (
     detect_orange_dot as _detect_orange_dot,
 )
@@ -131,7 +131,7 @@ def _run_validation_test(
         expected_camera_pixels=expected_px,
         detected_camera_pixels=detected,
         maximum_match_distance_px=max_dist,
-        orange_hsv_range=ORANGE_HSV_RANGE,
+        orange_hsv_range=CAMERA_ORANGE_HSV_RANGE,
         rotation=rotation,
         camera_size=cam_size,
         fallback=detected is None,

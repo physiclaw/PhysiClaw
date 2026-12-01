@@ -17,35 +17,28 @@ only coordinates it.
 import logging
 import threading
 import time
+from functools import cached_property
+
+import numpy as np
 
 from physiclaw.common.config import CONFIG
-from physiclaw.common.listing import format_elements
+from physiclaw.common.listing import KINDS, DetectionKinds, format_elements
 from physiclaw.core.hardware import exposure
 from physiclaw.core.hardware.frame_reader import PublishedFrame
 from physiclaw.core.orchestration.rig import HardwareRig
 from physiclaw.core.vision import quality
 from physiclaw.core.vision.icon_detect import IconDetector
-from physiclaw.core.vision.ocr import OCRReader, results_to_elements
-from physiclaw.core.vision.preprocess import (
-    crop_to_phone_screen,
-    phone_screen_crop_box,
-)
+from physiclaw.core.vision.ocr import OCRReader
+from physiclaw.core.vision.preprocess import rectify_phone_screen
 from physiclaw.core.vision.ui_elements import detect_ui_elements
-from physiclaw.core.vision.util import bbox_on_screen, find_numpad_digit
+from physiclaw.core.vision.util import (
+    bbox_on_screen,
+    find_numpad_digit,
+    normalized_bbox,
+)
 from physiclaw.core.vision.watchdog import Watchdog
 
 log = logging.getLogger(__name__)
-
-
-class _NullOCR:
-    """Stand-in reader after OCR construction failed — `detect` keeps its
-    icons channel without re-attempting the heavy model load (and
-    re-warning) on every frame. Deliberately NOT installed in the
-    `_ocr_reader` cache slot: the keypad poll (`_ocr_elements`) must
-    keep raising loudly."""
-
-    def read(self, frame, crop_box=None) -> list:
-        return []
 
 
 class Perception:
@@ -80,9 +73,6 @@ class Perception:
         self._icon_init_lock = threading.Lock()
         self._ocr_reader: OCRReader | None = None
         self._icon_detector: IconDetector | None = None
-        # Set once when OCR construction fails — `detect` degrades to
-        # icons-only from then on instead of re-loading models per frame.
-        self._ocr_error: str | None = None
         self._watchdog = Watchdog()
         self._last_tune: exposure.TuneResult | None = None
         # Single-flight guard for the background re-tune.
@@ -123,64 +113,65 @@ class Perception:
         return frame
 
     def cropped_snapshot(self) -> PublishedFrame:
-        """A phone-screen crop with the publication time of those exact pixels."""
+        """An upright phone-screen image with the source frame's publication time."""
         sample = self._rig.require_cam().snapshot_with_time()
         if sample is None:
             raise RuntimeError("Camera capture failed")
-        return sample._replace(
-            frame=crop_to_phone_screen(sample.frame, self._rig.transforms)
+        return sample._replace(frame=self._screen_view(sample.frame))
+
+    def _screen_view(self, frame):
+        """The same screen pixels for detection, gesture verdicts and exposure."""
+        transforms = self._rig.require_transforms()
+        return rectify_phone_screen(
+            frame,
+            transforms.pct_to_cam,
+            transforms.cam_size,
+            self._rig.calibration.screenshot_size,
         )
 
     # ─── Detection ────────────────────────────────────────────
 
-    def detect(self, frame) -> tuple[str, object]:
-        """Icon detection + OCR on a frame. Caller holds the lock.
+    @cached_property
+    def _view_ocr_reader(self) -> OCRReader | None:
+        """Views can skip a broken OCR installation. Keypad reads require it."""
+        try:
+            return self.ocr_reader()
+        except Exception as ex:
+            log.warning(
+                "OCR reader unavailable: %s",
+                ex,
+                exc_info=True,
+                extra={
+                    "console_message": "Screen text unavailable — check the vision installation"
+                },
+            )
+            return None
 
-        ``frame`` must already span the phone screen (0-1) — camera
-        views need the phone-screen crop from ``cropped_snapshot`` first.
-        Returns (formatted element listing, annotated frame).
-        """
-        # The lazy cache constructs RapidOCR here, BEFORE _detect_texts'
-        # degrade guard can catch a broken install (missing/corrupt models
-        # raise in __init__, not read()). Same contract applies: the text
-        # channel degrades, icons must survive. The failure is memoized —
-        # warned once, then a null reader per frame instead of re-loading
-        # models on every peek. The keypad poll deliberately keeps
-        # raising — its caller needs text or nothing.
-        if self._ocr_error is not None:
-            ocr: OCRReader | _NullOCR = _NullOCR()
-        else:
-            try:
-                ocr = self.ocr_reader()
-            except Exception as ex:
-                self._ocr_error = str(ex)
-                log.warning(
-                    "OCR reader unavailable — detecting icons only: %s",
-                    ex,
-                    exc_info=True,
-                    extra={
-                        "console_message": "Screen text unavailable — continuing with icons; check the vision installation"
-                    },
-                )
-                ocr = _NullOCR()
+    def detect(
+        self, frame: np.ndarray, kinds: DetectionKinds = KINDS
+    ) -> tuple[str, np.ndarray]:
+        """Run selected detectors on an image already in normalized screen space."""
+        reader = self._view_ocr_reader if "text" in kinds else None
+        if reader is None:
+            kinds = tuple(kind for kind in kinds if kind != "text")
         elements, annotated = detect_ui_elements(
             frame,
-            icon_detector=self.icon_detector(),
-            ocr_reader=ocr,
+            detect=kinds,
+            load_icon_detector=self.icon_detector,
+            ocr_reader=reader,
         )
         return format_elements(e.to_element() for e in elements), annotated
 
     def _ocr_elements(self, frame, max_edge: int | None = None) -> list[dict]:
-        """OCR one already-grabbed frame into on-screen text elements —
-        used by the keypad poll, which must OCR the exact frame it
-        metered, not a fresh grab. Derives the crop box from the frame
-        itself, so callers can't pair a box with a different frame.
-        ``max_edge`` (px), when set, downscales the OCR input to that long
-        edge for speed (see OCRReader.read)."""
-        crop_box = phone_screen_crop_box(frame, self._rig.transforms)
-        results = self.ocr_reader().read(frame, crop_box=crop_box, max_edge=max_edge)
-        elements = results_to_elements(results, self._rig.transforms)
-        return [e for e in elements if bbox_on_screen(e["bbox"])]
+        """Read keypad labels in the same upright screen coordinates used by tap."""
+        screen = self._screen_view(frame)
+        h, w = screen.shape[:2]
+        elements = []
+        for result in self.ocr_reader().read(screen, max_edge=max_edge):
+            box = normalized_bbox(result.bbox, w, h)
+            if bbox_on_screen(box):
+                elements.append({"label": result.text, "bbox": box})
+        return elements
 
     def wait_for_numpad_digit(
         self, digit: str, timeout: float = 10.0
@@ -261,15 +252,15 @@ class Perception:
         take the latest frame, crop to the phone screen — never meter
         the whole frame, the dark desk around the phone would dominate
         the statistics."""
-        cam, t = self._rig.cam, self._rig.transforms
-        if cam is None or t is None:
+        cam = self._rig.cam
+        if cam is None or not self._rig.calibration.transforms_ready:
             return None
         if not cam.wait_frames(exposure.SETTLE_FRAMES, timeout=5.0):
             return None
         frame = cam.peek()
         if frame is None:
             return None
-        return crop_to_phone_screen(frame, t)
+        return self._screen_view(frame)
 
     def _with_rig_parked(self, name: str, body) -> bool:
         """Acquire the rig, park the arm (a stylus in frame would

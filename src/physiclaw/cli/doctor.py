@@ -240,7 +240,7 @@ def _probe_camera_frame(index: int) -> Check:
 
 
 def _frame_quality_verdict(frame) -> tuple[bool, str]:
-    """One quality clause for the camera line, cropped to the phone screen
+    """One quality clause for the camera line, measured on the rectified screen
     when the calibration bundle allows it (rotated-frame size must match
     the bundle's cam_size aspect — a same-aspect size difference is a
     renegotiated capture mode and rescales cleanly, mirroring the
@@ -249,19 +249,21 @@ def _frame_quality_verdict(frame) -> tuple[bool, str]:
 
     from physiclaw.core.calibration.state import Calibration
     from physiclaw.core.vision import quality
-    from physiclaw.core.vision.preprocess import crop_to_phone_screen
+    from physiclaw.core.vision.preprocess import rectify_phone_screen
 
     scope = "whole frame; no calibration crop"
     cal = Calibration.load()  # None on missing/unreadable bundle, logged
-    # The cam_size check restates what transforms_ready already implies;
-    # it narrows the Optional for the unpack below.
-    if cal is not None and cal.transforms_ready and cal.cam_size is not None:
-        if cal.effective_rotation() != -1:
-            frame = cv2.rotate(frame, cal.effective_rotation())
+    transforms = cal.transforms() if cal is not None else None
+    if cal is not None and transforms is not None:
+        rotation = cal.effective_rotation()
+        if rotation != -1:
+            frame = cv2.rotate(frame, rotation)
         h, w = frame.shape[:2]
-        cal_w, cal_h = cal.cam_size
+        cal_w, cal_h = transforms.cam_size
         if cal.reconcile_cam_size((w, h)):
-            frame = crop_to_phone_screen(frame, cal.transforms())
+            frame = rectify_phone_screen(
+                frame, transforms.pct_to_cam, transforms.cam_size, cal.screenshot_size
+            )
             scope = "phone screen"
             if (w, h) != (cal_w, cal_h):
                 scope += f" (calibrated {cal_w}x{cal_h}, rescaled to {w}x{h})"

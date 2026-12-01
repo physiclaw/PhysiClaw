@@ -57,10 +57,14 @@ def red_ranges(s_min: int = 100, v_min: int = 100):
     ]
 
 
-# Orange validation dot #f97316 ≈ HSV H=20°, S=90%, V=97% → OpenCV H≈10.
-# One range, shared by grid_detect's dot paths AND the calibration
-# viewport.py screenshot-square detection so the two can't drift.
-ORANGE_HSV_RANGE = ([5, 100, 100], [25, 255, 255])
+def _orange_range(v_min: int):
+    """HSV bounds for the bridge's orange dot and viewport square (#f97316)."""
+    return ([5, 100, v_min], [25, 255, 255])
+
+
+ORANGE_HSV_RANGE = _orange_range(100)  # Phone-native screenshot.
+# The overhead camera measured V=97–99 at the center of the same color.
+CAMERA_ORANGE_HSV_RANGE = _orange_range(80)
 
 # S/V floor for the corner blocks. On a dim rig the captured blocks sit at
 # ~S/V 100-120, so the old floor of 100 was right at the edge — a slightly

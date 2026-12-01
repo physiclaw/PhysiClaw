@@ -15,7 +15,7 @@ from typing import Annotated
 
 import typer
 
-from physiclaw.cli.server import server
+from physiclaw.cli.server import IconsOption, OCROption, server
 from physiclaw.common.config import CONFIG
 
 
@@ -63,6 +63,9 @@ def mcp(
             help="Don't auto-open the browser hardware-setup wizard on start.",
         ),
     ] = False,
+    *,
+    ocr: OCROption = True,
+    icons: IconsOption = True,
 ) -> None:
     """Run the MCP server only — your own agent drives, no built-in runtime.
 
@@ -75,6 +78,8 @@ def mcp(
         host=host,
         verbose=verbose,
         no_runtime=True,
+        ocr=ocr,
+        icons=icons,
         warm_start=warm_start,
         hot_start=hot_start,
         cam_index=cam_index,

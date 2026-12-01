@@ -189,7 +189,7 @@ def test_try_resume_succeeds_on_clean_path(mocker) -> None:
     app.rig.connect_camera.assert_called_once_with(1)
     # Origin re-pinned from the park spot so the bundle's affine stays valid.
     app.rig.restore_park_origin.assert_called_once()
-    app.home_screen.assert_called_once()
+    app.return_home_for_setup.assert_called_once_with()
     # become_ready owns the settle-then-mark order (camera settle between
     # home — dark scene showing — and the ready flip).
     app.become_ready.assert_called_once()
@@ -280,7 +280,7 @@ def test_try_resume_no_verify_skips_everything_that_touches_the_phone(
     assert result is True
     sanity.assert_not_called()
     app.rig.bridge.wait_for_connection.assert_not_called()
-    app.home_screen.assert_not_called()
+    app.return_home_for_setup.assert_not_called()
     app.rig.restore_park_origin.assert_called_once()
     app.become_ready.assert_called_once()
 
@@ -496,6 +496,18 @@ def test_sanity_fails_when_taps_received_but_off(
 
     assert out is False
     assert any("looks stale" in r.getMessage() for r in caplog.records)
+
+
+def test_sanity_reports_a_camera_miss_when_the_touch_landed(mocker, caplog):
+    mocker.patch(
+        "physiclaw.core.calibration.calibrate.validate_calibration",
+        return_value=[{"passed": False, "error": 0.003, "camera_observed": False}],
+    )
+    pl = MagicMock()
+    pl.rig.calibration = _ready_bundle()
+    assert not warm_start._sanity(pl, MagicMock(), MagicMock())
+    assert "camera could not locate" in caplog.text
+    assert "looks stale" not in caplog.text
 
 
 def test_sanity_restores_bridge_mode_on_validate_exception(mocker) -> None:

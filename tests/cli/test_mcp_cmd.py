@@ -19,6 +19,8 @@ def test_mcp_invokes_server_with_no_runtime(mocker) -> None:
         port=9000,
         host="127.0.0.1",
         verbose=True,
+        ocr=False,
+        icons=False,
         warm_start=False,
         hot_start=True,
         cam_index=2,
@@ -29,6 +31,8 @@ def test_mcp_invokes_server_with_no_runtime(mocker) -> None:
         port=9000,
         host="127.0.0.1",
         verbose=True,
+        ocr=False,
+        icons=False,
         no_runtime=True,
         warm_start=False,
         hot_start=True,
@@ -45,6 +49,7 @@ def test_mcp_defaults_pin_no_runtime_only(mocker) -> None:
     mcp_mod.mcp()
 
     kwargs = server_spy.call_args.kwargs
+    assert kwargs["icons"] is True and kwargs["ocr"] is True
     assert kwargs["no_runtime"] is True
     assert kwargs["warm_start"] is False
     assert kwargs["hot_start"] is False

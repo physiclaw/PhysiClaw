@@ -72,6 +72,7 @@ async def test_real_server_client_and_dispatch_preserve_a_single_view(
     if warning is not None:
         action_text += "\n" + warning
     rig = SimpleNamespace(
+        enabled_detectors=("text", "icon"),
         peek=mocker.Mock(
             return_value=ViewResult(jpeg, blocks[1]["text"], 123.0, warning)
         ),

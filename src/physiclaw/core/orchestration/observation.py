@@ -29,6 +29,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from physiclaw.common import verdict
+from physiclaw.common.listing import KINDS, DetectionKinds, ElementKind
 from physiclaw.core.hardware.frame_reader import PublishedFrame
 from physiclaw.core.vision import quality
 from physiclaw.core.vision.change import frames_changed
@@ -39,28 +40,29 @@ log = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class ViewResult:
-    """One image/listing pair; camera notices are outside the element codec."""
+    """A camera image and its optional listing. Raw views skip detection."""
 
     jpeg: bytes
-    listing: str
+    listing: str | None
     observed_after: float | None = None
     warning: str | None = None
+    detect: tuple[ElementKind, ...] = KINDS
 
 
 @dataclass(frozen=True)
 class GestureResult:
     """What a screen-mutating gesture hands to the MCP tool layer: the
-    action text (screen-change verdict attached) plus the fused
-    post-gesture view — annotated JPEG + element listing detected on the
-    same parked after-frame the verdict used. `jpeg`/`listing` are None
-    when the camera or detector hiccupped; the tool layer then falls
-    back to a text-only result telling the agent to `peek`."""
+    action text (screen-change verdict attached) plus a JPEG of the
+    same parked after-frame the verdict used. Selecting detectors adds
+    their element listing and draws boxes for any detected icons.
+    A missing JPEG means the camera or rendering failed."""
 
     text: str
     jpeg: bytes | None = None
     listing: str | None = None
     observed_after: float | None = None
     warning: str | None = None
+    detect: tuple[ElementKind, ...] = KINDS
 
 
 @dataclass(frozen=True)
@@ -143,7 +145,7 @@ class GestureObserver:
         self,
         park: Callable[[], None],
         grab: Callable[[], PublishedFrame],
-        detect: Callable[[Any], tuple[str, Any]],
+        detect: Callable[[Any, DetectionKinds], tuple[str, Any]],
         monitor: quality.QualityMonitor | None = None,
         on_quality: Callable[[quality.QualityReport, int], None] | None = None,
         fix_exposure: Callable[[], None] | None = None,
@@ -356,10 +358,17 @@ class GestureObserver:
             log.warning("screen frame grab failed", exc_info=True)
             return Grab(frame=None, report=None, sharp=False, retuned=False)
 
-    def with_view(self, action) -> GestureResult:
+    def render_view(self, frame, *, detect: DetectionKinds) -> tuple[bytes, str | None]:
+        """Encode these exact pixels, optionally detecting and drawing elements first."""
+        listing = None
+        if detect:
+            listing, frame = self._detect(frame, detect)
+        return encode_view_jpeg(frame), listing
+
+    def with_view(self, action, *, detect: DetectionKinds = KINDS) -> GestureResult:
         """Run a gesture body bracketed by before/after frames; return
         the action text with the screen-change verdict attached PLUS the
-        fused post-gesture view (annotated JPEG + listing) detected on
+        post-gesture JPEG and any requested detections from
         the same after-frame. One capture serves both:
 
           - the verdict is the agent's only evidence for SILENT REFUSALS
@@ -426,8 +435,7 @@ class GestureObserver:
                 except Exception:
                     log.debug("screen-verdict diff failed", exc_info=True)
             try:
-                listing, annotated = self._detect(after.frame)
-                jpeg = encode_view_jpeg(annotated)
+                jpeg, listing = self.render_view(after.frame, detect=detect)
             except Exception:
                 log.warning("post-gesture view failed", exc_info=True)
             warning = self.observe_quality(
@@ -446,4 +454,5 @@ class GestureObserver:
             listing=listing,
             observed_after=after.observed_after,
             warning=warning,
+            detect=tuple(detect),
         )

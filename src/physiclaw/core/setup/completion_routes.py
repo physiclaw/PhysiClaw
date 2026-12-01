@@ -24,7 +24,10 @@ def register(mcp: "MCPServer", physiclaw: "PhysiClaw") -> None:
     async def _home(request: Request) -> JSONResponse:
         try:
             await asyncio.to_thread(
-                run_setup_step, physiclaw.rig, "finish.home", physiclaw.home_screen
+                run_setup_step,
+                physiclaw.rig,
+                "finish.home",
+                physiclaw.return_home_for_setup,
             )
             return JSONResponse({"ok": True})
         except Exception as e:

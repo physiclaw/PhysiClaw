@@ -2,7 +2,7 @@
 --session <id>`.
 
 The page is checked against real frames without a rig or an MCP server:
-every screen view a session logged (the annotated JPEG beside its full
+every screen view a session logged (the JPEG and its optional element
 listing — off the tool results the trace kept, a walk's turns included;
 off the wire log for a session recorded before it kept them) becomes
 one frame, and `MockSession`
@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from physiclaw.common import gesture_vocab
-from physiclaw.common.listing import is_screen
+from physiclaw.common.listing import is_header, is_screen
 from physiclaw.common.logger.session_artifacts import mime_for, resolve_image
 from physiclaw.common.text import iter_jsonl
 from physiclaw.contract.wire import image_ref, iter_request_messages
@@ -27,22 +27,24 @@ from physiclaw.studio.session import unpublished, view_reply
 # What the mock publishes: the gesture vocabulary, the camera view, and
 # the clipboard. Not `screenshot` — a recording holds no phone capture,
 # and the page greys out what a session does not publish.
-MOCK_TOOLS = frozenset(
-    gesture_vocab.PRESS_TOOLS
-    | gesture_vocab.NAV_TOOLS
-    | {
-        gesture_vocab.PEEK,
-        gesture_vocab.SWIPE,
-        gesture_vocab.UNLOCK_PHONE,
-        gesture_vocab.SEND_TO_CLIPBOARD,
-    }
-)
+MOCK_TOOLS = (gesture_vocab.CAMERA_VIEW_TOOLS - {gesture_vocab.SEQUENCE}) | {
+    gesture_vocab.SEND_TO_CLIPBOARD
+}
 
 
 @dataclass(frozen=True)
 class Frame:
     image: Path
-    listing: str
+    listing: str | None
+
+    def blocks(self) -> list[dict]:
+        data = base64.b64encode(self.image.read_bytes()).decode()
+        reply = [
+            {"type": "image", "mime_type": mime_for(self.image.name), "data": data}
+        ]
+        if self.listing is not None:
+            reply.append({"type": "text", "text": self.listing})
+        return reply
 
 
 def session_frames(session_dir: Path) -> list[Frame]:
@@ -85,20 +87,34 @@ def _event_frames(session_dir: Path) -> list[Frame]:
         text, refs = rec.get("text"), rec.get("images")
         if rec.get("event") != "tool_result" or not isinstance(refs, list) or not refs:
             continue
-        if not isinstance(text, str) or not is_screen(text):
+        if not isinstance(text, str):
             continue
-        _append_frame(frames, session_dir, refs[0], text)
+        name = rec.get("name")
+        listing: str | None = text
+        if isinstance(name, str) and name in gesture_vocab.SCREEN_VIEW_TOOLS:
+            if not any(is_header(line) for line in text.splitlines()):
+                listing = None
+        elif not is_screen(text):
+            continue
+        _append_frame(frames, session_dir, refs[0], listing)
     return frames
 
 
 def _append_frame(
-    frames: list[Frame], session_dir: Path, ref: object, listing: str
+    frames: list[Frame],
+    session_dir: Path,
+    ref: object,
+    listing: str | None,
 ) -> None:
-    if frames and frames[-1].listing == listing:
-        return
+    if frames:
+        previous = frames[-1]
+        if previous.listing == listing and is_screen(listing or ""):
+            return
     image = resolve_image(session_dir, ref)
     if image is not None:
-        frames.append(Frame(image=image, listing=listing))
+        frame = Frame(image, listing)
+        if not frames or frames[-1] != frame:
+            frames.append(frame)
 
 
 class MockSession:
@@ -143,21 +159,15 @@ class MockSession:
         if tool == gesture_vocab.SEND_TO_CLIPBOARD:
             return [{"type": "text", "text": f"(mock) copied {args.get('text', '')!r}"}]
         if tool == gesture_vocab.PEEK:
-            return self._view()
-        self.idx = (self.idx + 1) % len(self.frames)
+            return self.frames[self.idx].blocks()
+        index = (self.idx + 1) % len(self.frames)
+        view = self.frames[index].blocks()
+        self.idx = index
         text = (
             f"(mock) {tool} {json.dumps(args, ensure_ascii=False)} | "
             f"frame {self.idx + 1}/{len(self.frames)}"
         )
-        return [{"type": "text", "text": text}, *self._view()]
-
-    def _view(self) -> list[dict]:
-        frame = self.frames[self.idx]
-        data = base64.b64encode(frame.image.read_bytes()).decode()
-        return [
-            {"type": "image", "mime_type": mime_for(frame.image.name), "data": data},
-            {"type": "text", "text": frame.listing},
-        ]
+        return [{"type": "text", "text": text}, *view]
 
     async def close(self) -> None:
         return None

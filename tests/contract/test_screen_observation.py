@@ -80,6 +80,31 @@ def test_older_view_metadata_without_quality_warning_is_supported(observation_bl
     assert read_observation(blocks).quality_warning is None
 
 
+def test_older_view_without_detector_selection_defaults_to_both(observation_blocks):
+    blocks = observation_blocks()
+    del blocks[0]["_meta"][OBSERVATION_META]["detect"]
+    assert read_observation(blocks).detect == ("text", "icon")
+
+
+@pytest.mark.parametrize(
+    "detect,error",
+    [([], "listing hash"), (["text"], "element outside"), (None, "detect")],
+)
+def test_selection_agrees_with_bound_listing(observation_blocks, detect, error):
+    blocks = observation_blocks()
+    blocks[0]["_meta"][OBSERVATION_META]["detect"] = detect
+    with pytest.raises(ValueError, match=error):
+        read_observation(blocks)
+
+
+def test_image_only_metadata_rejects_an_attached_listing(observation_blocks):
+    blocks = observation_blocks()
+    metadata = blocks[0]["_meta"][OBSERVATION_META]
+    metadata.update(detect=[], listing_sha256=None)
+    with pytest.raises(ValueError, match="after image-only observation"):
+        read_observation(blocks)
+
+
 @pytest.mark.parametrize(
     "rows,message",
     [

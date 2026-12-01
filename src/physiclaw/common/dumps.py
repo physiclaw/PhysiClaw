@@ -44,13 +44,16 @@ def _mkdir(d: Path) -> Path:
 ToolKind = str
 
 
-def save_tool_call(kind: ToolKind, listing: str, jpeg: bytes | None = None) -> None:
+def save_tool_call(
+    kind: ToolKind, listing: str | None, jpeg: bytes | None = None
+) -> None:
     if not os.environ.get("PHYSICLAW_SAVE_TOOL_CALLS"):
         return
     try:
         d = _mkdir(paths.tool_calls_dir())
         stamp = _stamp()
-        write_text(d / f"{stamp}_{kind}.txt", listing)
+        if listing is not None:
+            write_text(d / f"{stamp}_{kind}.txt", listing)
         if jpeg is not None:
             (d / f"{stamp}_{kind}.jpg").write_bytes(jpeg)
     except (OSError, UnicodeError):

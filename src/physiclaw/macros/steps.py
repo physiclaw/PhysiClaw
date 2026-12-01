@@ -36,6 +36,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
 from physiclaw.common import gesture_vocab, verdict
+from physiclaw.common.listing import is_header
 from physiclaw.macros.inputs import substitute
 from physiclaw.macros.model import (
     BLANK_SCREEN,
@@ -56,6 +57,10 @@ from physiclaw.macros.model import (
     sub,
 )
 from physiclaw.macros.template import fill
+
+SCREEN_TEXT_UNAVAILABLE = (
+    "could not read the screen text (check the camera view and --ocr setting)"
+)
 
 log = logging.getLogger(__name__)
 
@@ -100,7 +105,12 @@ class RunContext:
         self.last_view = blocks
         self.view_stale = False
         if verdict.has_image(blocks):
-            self.screen = Screen.read(verdict.screen_text(blocks))
+            screen = Screen.read(verdict.screen_text(blocks))
+            if any(is_header(line) for line in screen.text.splitlines()):
+                # Recorded listings may include action text and camera notices.
+                # Only detected labels can satisfy a macro's text condition.
+                screen = replace(screen, content=screen.labels_text)
+            self.screen = screen if screen.content.strip() else BLANK_SCREEN
         elif touched_screen:
             # A gesture that came back without a view still actuated, so the
             # retained listing is now stale — drop it and let the next check
@@ -405,7 +415,7 @@ class WaitStep(Step):
             # An unreadable screen is never a satisfied assertion: `not` is
             # satisfied by an empty haystack, so a camera hiccup would
             # otherwise "confirm" an absence nobody saw.
-            detail = "could not read the screen (`peek` failed)"
+            detail = SCREEN_TEXT_UNAVAILABLE
         elif self.expect.holds(screen):
             return StepOutcome(
                 log_line=f"{waited}, expect ok", outcome="ok", view=ctx.last_view

@@ -3,16 +3,8 @@
 import logging
 from dataclasses import dataclass, field, replace
 
-from physiclaw.common.gesture_vocab import (
-    NAV_TOOLS,
-    PEEK,
-    PRESS_TOOLS,
-    RUN_MACRO,
-    SCREENSHOT,
-    SEQUENCE,
-    SWIPE,
-    UNLOCK_PHONE,
-)
+from physiclaw.common.gesture_vocab import RUN_MACRO
+from physiclaw.common.gesture_vocab import SCREEN_VIEW_TOOLS as SCREEN_CALLS
 from physiclaw.common.verdict import MACRO_OK_META
 from physiclaw.contract.dto import ToolCall
 from physiclaw.contract.observation import Observation, read_observation
@@ -20,11 +12,6 @@ from physiclaw.contract.turn import ActionEvent, ProgressSnapshot, TurnInput
 
 log = logging.getLogger(__name__)
 
-SCREEN_CALLS = (
-    PRESS_TOOLS
-    | NAV_TOOLS
-    | {SWIPE, SEQUENCE, UNLOCK_PHONE, RUN_MACRO, PEEK, SCREENSHOT}
-)
 # Keep private notes/interpretation out of receipts. Declared progress is
 # copied from the existing plan separately when constructing TurnInput.
 CONTEXT_CALLS = frozenset({"note", "update_progress"})

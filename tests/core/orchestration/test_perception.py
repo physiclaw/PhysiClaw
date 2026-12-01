@@ -10,12 +10,16 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
+import cv2
 import numpy as np
 import pytest
 
+from physiclaw.common.listing import decode_elements
+from physiclaw.core.calibration import Calibration
 from physiclaw.core.orchestration import perception as perception_mod
 from physiclaw.core.orchestration.perception import Perception
 from physiclaw.core.orchestration.rig import HardwareRig
+from physiclaw.core.vision.icon_detect import Element
 from tests.timing_helpers import WAIT_TIMEOUT
 
 # ---------- Fixtures ----------
@@ -131,14 +135,17 @@ def test_cropped_snapshot_preserves_the_selected_pixels_publication_time(
     rig._cam.snapshot_with_time.side_effect = None
     rig._cam.snapshot_with_time.return_value = PublishedFrame(frame, 123.0)
     crop = mocker.patch.object(
-        perception_mod, "crop_to_phone_screen", return_value=cropped
+        perception_mod, "rectify_phone_screen", return_value=cropped
     )
 
+    rig.calibration.screenshot_size = (20, 40)
     sample = per.cropped_snapshot()
 
     assert sample.frame is cropped
     assert sample.published_at == 123.0
-    crop.assert_called_once_with(frame, rig.transforms)
+    crop.assert_called_once_with(
+        frame, rig.transforms.pct_to_cam, rig.transforms.cam_size, (20, 40)
+    )
 
 
 # ---------- detect / _ocr_elements ----------
@@ -147,29 +154,49 @@ def test_cropped_snapshot_preserves_the_selected_pixels_publication_time(
 def test_detect_degrades_to_icons_when_ocr_construction_fails(
     mocker, per: Perception
 ) -> None:
-    """A broken OCR install (models raise in __init__, before
-    _detect_texts' guard can run) costs the text channel — icons
-    survive — and the failure is memoized: later frames neither
-    re-attempt the heavy model load nor re-warn."""
+    """Views keep returning icons after one failed OCR load. The keypad requires OCR."""
     per._icon_detector = MagicMock()
+    per._icon_detector.detect.return_value = [Element((10, 10, 35, 35), 0.95)]
     ctor = mocker.patch.object(
         perception_mod, "OCRReader", side_effect=RuntimeError("corrupt model")
     )
-    pipeline = mocker.patch.object(
-        perception_mod,
-        "detect_ui_elements",
-        return_value=([], np.zeros((4, 4, 3), dtype=np.uint8)),
+    mocker.patch("physiclaw.core.vision.ocr.OCRReader", ctor)
+    frame = np.zeros((100, 100, 3), dtype=np.uint8)
+    for _ in range(2):
+        listing, _ = per.detect(frame)
+        assert [e.kind for e in decode_elements(listing)] == ["icon"]
+    ctor.assert_called_once()
+    with pytest.raises(RuntimeError, match="corrupt model"):
+        per.ocr_reader()
+
+
+@pytest.mark.parametrize(
+    "error", [FileNotFoundError("no icon model"), cv2.error("invalid ONNX")]
+)
+def test_icon_model_load_failure_preserves_pixels_and_ocr_and_recovers(
+    mocker, per, error
+):
+    from physiclaw.core.vision.ocr import TextResult
+
+    frame = np.full((100, 100, 3), 90, dtype=np.uint8)
+    per._ocr_reader = MagicMock()
+    per._ocr_reader.read.return_value = [TextResult("Clock", (10, 60, 35, 78), 0.95)]
+    model = MagicMock()
+    model.detect.return_value = [Element((10, 10, 35, 35), 0.95)]
+    load = mocker.patch.object(
+        perception_mod, "IconDetector", side_effect=[error, model]
     )
-    mocker.patch.object(perception_mod, "format_elements", return_value="")
 
-    frame = np.zeros((4, 4, 3), dtype=np.uint8)
-    per.detect(frame)
-    per.detect(frame)
+    listing, image = per.detect(frame)
+    assert [(e.kind, e.label) for e in decode_elements(listing)] == [("text", "Clock")]
+    assert image is frame
 
-    assert ctor.call_count == 1  # memoized — no per-frame model reload
-    assert pipeline.call_count == 2  # both passes still detected icons
-    ocr_arg = pipeline.call_args.kwargs["ocr_reader"]
-    assert ocr_arg.read(frame) == []  # the null reader, not None
+    for _ in range(2):
+        listing, _ = per.detect(frame)
+        assert [e.kind for e in decode_elements(listing)] == ["icon", "text"]
+    assert (
+        load.call_count == 2
+    )  # Once repaired, the same loaded model serves both frames.
 
 
 def test_detect_calls_ui_pipeline(mocker, per: Perception) -> None:
@@ -190,28 +217,30 @@ def test_detect_calls_ui_pipeline(mocker, per: Perception) -> None:
     assert ann is annotated
 
 
-def test_ocr_elements_filters_offscreen(mocker, rig, per: Perception) -> None:
-    per._ocr_reader = MagicMock()
-    frame = np.zeros((4, 4, 3), dtype=np.uint8)
-    mocker.patch.object(perception_mod, "phone_screen_crop_box", return_value=None)
-    mocker.patch.object(
-        perception_mod,
-        "results_to_elements",
-        return_value=[
-            {"bbox": [0.1, 0.1, 0.2, 0.2]},
-            {"bbox": [-1.0, -1.0, -0.5, -0.5]},
-        ],
-    )
-    mocker.patch.object(
-        perception_mod,
-        "bbox_on_screen",
-        side_effect=lambda b: b[0] >= 0,
-    )
+def test_keypad_ocr_normalizes_boxes_on_the_rectified_image(rig, per: Perception):
+    from physiclaw.core.vision.ocr import TextResult
 
-    out = per._ocr_elements(frame)
+    # Screen (0.4, 0.3) appears at camera pixel (28, 8) before rectification.
+    transforms = rig.require_transforms()
+    transforms.cam_size = (40, 20)
+    transforms.pct_to_cam = np.array([[0, -1, 1], [1, 0, 0]], dtype=float)
+    rig.calibration.screenshot_size = (20, 40)
+    frame = np.zeros((20, 40, 3), dtype=np.uint8)
+    frame[8, 28] = 255
+    reader = MagicMock()
+    reader.read.return_value = [
+        TextResult("1", (6, 10, 10, 14), 0.98),
+        TextResult("2", (-5, 12, -1, 15), 0.98),
+    ]
+    per._ocr_reader = reader
 
-    assert len(out) == 1
-    assert out[0]["bbox"][0] == 0.1
+    assert per._ocr_elements(frame, max_edge=900) == [
+        {"label": "1", "bbox": [0.3, 0.25, 0.5, 0.35]}
+    ]
+    screen = reader.read.call_args.args[0]
+    assert screen.shape == (40, 20, 3)
+    assert np.all(screen[12, 8] == 255)
+    assert reader.read.call_args.kwargs == {"max_edge": 900}
 
 
 def _wire_numpad_poll(mocker, rig):
@@ -362,14 +391,21 @@ def test_tune_exposure_runs_converge_and_releases_lock(
     rig.release()
 
 
-def test_tune_exposure_meter_crops_and_assesses(mocker, rig, per: Perception) -> None:
+def test_tune_exposure_meter_measures_the_same_tilted_screen_as_peek(
+    mocker, rig, per: Perception
+) -> None:
+    # The lit screen occupies less than half its axis-aligned bounding box.
+    corners = np.array([[142, 46], [174, 78], [78, 174], [46, 142]], dtype=np.int32)
+    mapping = np.array([[32, -96, 142], [32, 96, 46]]) / 220
+    rig.calibration = Calibration(
+        pct_to_grbl=np.eye(2, 3), pct_to_cam=mapping, cam_size=(220, 220)
+    )
+    frame = np.full((220, 220, 3), 3, dtype=np.uint8)
+    cv2.fillConvexPoly(frame, corners, (135, 135, 135))
     rig._cam.exposure_tunable = True
-    frame = np.full((200, 100, 3), 128, dtype=np.uint8)
     rig._cam.wait_frames.return_value = True
     rig._cam.peek.return_value = frame
-    cropped = np.full((100, 50, 3), 128, dtype=np.uint8)
-    mocker.patch.object(perception_mod, "crop_to_phone_screen", return_value=cropped)
-    assess = mocker.patch.object(perception_mod.quality, "assess")
+    rig._cam.snapshot.return_value = frame
     conv = mocker.patch.object(
         perception_mod.exposure,
         "converge",
@@ -380,8 +416,8 @@ def test_tune_exposure_meter_crops_and_assesses(mocker, rig, per: Perception) ->
 
     meter = conv.call_args.args[0]
     report = meter()
-    assess.assert_called_once_with(cropped)
-    assert report is assess.return_value
+    assert report.median_luma == 135
+    assert report == perception_mod.quality.assess(per.cropped_snapshot().frame)
 
 
 def test_tune_exposure_meter_fails_open_on_stalled_reader(
@@ -589,7 +625,11 @@ def test_regression_tune_now_waits_for_buffered_exposure_before_judging_ceiling(
 ):
     cam = _DelayedExposureCamera(lag_frames)
     rig._cam = cam
-    rig.transforms.bbox_to_pixel_rect.return_value = ((20, 20), (60, 60))
+    rig.calibration = Calibration(
+        pct_to_grbl=np.eye(2, 3),
+        pct_to_cam=np.array([[0.5, 0, 0.25], [0, 0.5, 0.25]]),
+        cam_size=(80, 80),
+    )
     monkeypatch.setattr(perception_mod.CONFIG.camera, "auto_exposure", False)
     monkeypatch.setattr(perception_mod.CONFIG.camera, "exposure", -6)
 
@@ -695,8 +735,6 @@ def test_regression_retune_thread_failure_does_not_disable_future_retunes(
 
 
 def _keypad_ocr(mocker, rig, results):
-    from physiclaw.core.calibration import Calibration
-
     identity = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
     rig.calibration = Calibration(
         pct_to_cam=identity, pct_to_grbl=identity, cam_size=(100, 100), cam_rotation=-1

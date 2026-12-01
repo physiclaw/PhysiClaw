@@ -19,6 +19,13 @@ The affine point-math primitives live in the sibling ``affine`` module.
 import dataclasses
 
 
+def same_camera_aspect(calibrated: tuple[int, int], live: tuple[int, int]) -> bool:
+    """Whether a capture mode is within 1% of the calibrated aspect ratio."""
+    cw, ch = calibrated
+    w, h = live
+    return abs(w * ch - cw * h) <= 0.01 * cw * h
+
+
 @dataclasses.dataclass(frozen=True)
 class ViewportShift:
     """Viewport CSS pixels → screenshot 0-1 coordinates.

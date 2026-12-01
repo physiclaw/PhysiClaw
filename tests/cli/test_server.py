@@ -456,7 +456,9 @@ def test_server_default_invocation_serves_both_planes(mocker) -> None:
     )
 
     # Both ASGI apps built for the control bind and handed to _serve.
-    deps["core_server"].build_apps.assert_called_once_with("127.0.0.1")
+    deps["core_server"].build_apps.assert_called_once_with(
+        "127.0.0.1", ocr=True, icons=True
+    )
     deps["serve"].assert_called_once_with(
         "127.0.0.1",
         8048,
@@ -542,7 +544,7 @@ def test_server_without_provider_key_starts_mcp_and_hardware_setup(
     assert "built-in agent is off" in caplog.text
     assert "Traceback" not in result.output
     maintenance.assert_called_once_with(sync_skills=False)
-    server_mod._require_vision_model.assert_called_once()
+    server_mod._require_vision_model.assert_not_called()
     server_mod._spawn_runtime.assert_not_called()
     wizard.assert_called_once_with("127.0.0.1", 8048)
     deps["core_server"].build_apps.assert_called_once()
@@ -661,6 +663,31 @@ def test_server_spawns_runtime_subprocess_by_default(mocker) -> None:
     )
 
     spawn_spy.assert_called_once_with("127.0.0.1", 8048, True, "engine=openai")
+
+
+@pytest.mark.parametrize(
+    ("flags", "ocr", "icons"),
+    [
+        ([], True, True),
+        (["--no-ocr"], False, True),
+        (["--no-icons"], True, False),
+        (["--no-ocr", "--no-icons"], False, False),
+        (["--no-runtime"], True, True),
+    ],
+)
+def test_detector_flags_configure_apps_and_model_check(mocker, flags, ocr, icons):
+    from physiclaw.cli import app
+
+    deps = _patch_server_runtime_deps(mocker)
+    result = runner.invoke(app, ["server", *flags])
+
+    assert result.exit_code == 0, result.exception
+    deps["core_server"].build_apps.assert_called_once_with(
+        "127.0.0.1", ocr=ocr, icons=icons
+    )
+    assert server_mod._require_vision_model.call_count == int(
+        icons and "--no-runtime" not in flags
+    )
 
 
 def test_server_no_runtime_skips_subprocess(mocker) -> None:
@@ -1078,26 +1105,6 @@ def test_require_vision_model_passes_when_model_installed() -> None:
     model.write_bytes(b"onnx")
 
     server_mod._require_vision_model()  # no exit
-
-
-def test_server_preflights_vision_model_regardless_of_runtime(mocker) -> None:
-    # The preflight is unconditional — it runs even under --no-runtime.
-    _patch_server_runtime_deps(mocker)  # mocks _require_vision_model
-
-    for no_runtime in (True, False):
-        server_mod._require_vision_model.reset_mock()
-        server_mod.server(
-            port=8048,
-            host="127.0.0.1",
-            verbose=False,
-            no_runtime=no_runtime,
-            warm_start=False,
-            cam_index=None,
-            save_tool_calls=False,
-            save_snapshots=False,
-            save_screenshots=False,
-        )
-        server_mod._require_vision_model.assert_called_once()
 
 
 def test_regression_terminate_child_reaps_after_forced_kill(mocker) -> None:

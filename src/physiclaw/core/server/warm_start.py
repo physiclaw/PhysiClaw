@@ -59,11 +59,7 @@ def _sanity(
     physiclaw: "PhysiClaw", calib: "CalibrationState", phone: "PageState"
 ) -> bool:
     """Run a compact end-to-end tap verification. Returns True iff every
-    tap landed within tolerance. No-touches counts as failure — warm-start
-    only succeeds when we've proven the calibration still holds.
-
-    On failure, logs the specific diagnosis (no touches = /bridge not open;
-    touches but off = arm/phone/camera moved) so the caller can stay terse.
+    target was observed by the camera and its tap landed within tolerance.
     """
     from physiclaw.core.calibration.calibrate import validate_calibration
 
@@ -92,7 +88,7 @@ def _sanity(
     total = len(results)
     received = sum(1 for r in results if r.get("error", 999) < 999)
     passed = sum(1 for r in results if r["passed"])
-    if passed == total:
+    if total and passed == total:
         log.info(f"--warm-start: sanity passed ({passed}/{total} taps)")
         return True
     if received == 0:
@@ -100,9 +96,16 @@ def _sanity(
             "--warm-start: sanity — no taps registered. "
             "Is the phone's /bridge page open and foregrounded?"
         )
+    elif any(r.get("camera_observed") is False for r in results):
+        log.error(
+            f"--warm-start: camera could not locate all calibration dots "
+            f"({passed}/{total} checks passed, {received}/{total} touches received). "
+            "Check the bridge page, camera exposure and framing.",
+            extra={"console": True},
+        )
     else:
         log.error(
-            f"--warm-start: sanity — {passed}/{total} taps within tolerance "
+            f"--warm-start: sanity — {passed}/{total} checks passed "
             f"({received}/{total} touches received). Calibration looks stale "
             f"(arm, phone, or camera likely moved since last setup).",
             extra={
@@ -292,7 +295,7 @@ def try_resume(
             # every path. park() itself refuses a frame that was never
             # re-pinned (the exact hazard the lock span prevents), so no
             # gate is needed here. locked() releases the lock after this;
-            # home_screen() below runs unlocked and takes engaged() itself.
+            # The return-home step below takes engaged() itself.
             try:
                 rig.park()
             except Exception:
@@ -302,7 +305,7 @@ def try_resume(
         # bottom), then flip ready. home_screen's engaged() context auto-parks
         # the arm off-screen on exit, so nothing is hovering over the glass
         # afterward.
-        physiclaw.home_screen()
+        physiclaw.return_home_for_setup()
     # Settle the camera, then flip ready — become_ready owns that order
     # (under --warm-start the home screen is showing — the dark scene that
     # exposes AE failure; under --hot-start whatever's on screen still

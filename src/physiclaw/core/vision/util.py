@@ -158,6 +158,14 @@ def check_phone_in_frame(frame: np.ndarray) -> dict:
     }
 
 
+def normalized_bbox(
+    bbox: tuple[int, int, int, int], width: int, height: int
+) -> list[float]:
+    """Express a pixel box as fractions of the image it was detected in."""
+    left, top, right, bottom = bbox
+    return [left / width, top / height, right / width, bottom / height]
+
+
 def bbox_on_screen(bbox: list[float]) -> bool:
     """True if bbox is a valid box fully within the phone screen."""
     try:

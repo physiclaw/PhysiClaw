@@ -58,6 +58,7 @@ from physiclaw.macros.model import (
     MacroError,
 )
 from physiclaw.macros.steps import (
+    SCREEN_TEXT_UNAVAILABLE,
     McpCaller,
     RunContext,
     RunStep,
@@ -451,7 +452,7 @@ async def _gate(step: Step, ctx: RunContext) -> StepOutcome | None:
             # already fails closed (nothing matches ""), but a forbid-only
             # tripwire would PASS — the popup it exists to catch is merely
             # invisible, not absent — and the step would fire blind.
-            return guard_outcome(step, "could not read the screen (`peek` failed)", "")
+            return guard_outcome(step, SCREEN_TEXT_UNAVAILABLE, "")
         detail = step.guard.check(screen)
         if detail:
             return guard_outcome(step, detail, screen.text)
