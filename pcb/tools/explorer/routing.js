@@ -33,6 +33,7 @@ const segments = [...board.querySelectorAll('.trace line')].map(line => {
 let selected;
 let hoveredWire;
 let lastPick;
+let tappedVia;
 
 function endpointName(el) {
   if (el.matches('.land')) {
@@ -74,6 +75,7 @@ function setSelection(target) {
   if (!target) return;
   if (target.matches('.part-hit')) {
     target.parentElement.classList.add('selected');
+    document.getElementById('fill-' + target.id).classList.add('selected');
     captionOf(target.id).classList.add('selected');
     target.setAttribute('aria-current', 'location');
     const reference = document.getElementById('bom-' + target.id);
@@ -163,11 +165,13 @@ function nearbyTraces(event, part, allowed) {
   return [...hits.values()].sort((a, b) => a.edge - b.edge).map(hit => hit.trace);
 }
 
+function copperAt(x, y) {
+  return document.elementsFromPoint(x, y).find(el => el.matches('.land, .via, .trace line'));
+}
+
 function wireChoices(event, part, includeAlternates = true) {
   // A footprint's transparent click area can cover both copper and the gap beside it.
-  const painted = part
-    ? document.elementsFromPoint(event.clientX, event.clientY).find(el => el.matches('.land, .via, .trace line'))
-    : event.target;
+  const painted = part ? copperAt(event.clientX, event.clientY) : event.target;
   const direct = painted?.closest('.trace, .via');
   if (direct) {
     if (direct.matches('.via') || !includeAlternates) return [direct];
@@ -195,7 +199,8 @@ function pickAt(choices, repeat) {
   return choices[(index + 1) % choices.length];
 }
 
-function previewWire(wire) {
+function previewWire(target) {
+  const wire = target?.matches('.trace, .via') ? target : null;
   if (wire === hoveredWire) return;
   hoveredWire?.classList.remove('wire-hover');
   hoveredWire = wire;
@@ -210,22 +215,34 @@ board.addEventListener('pointermove', event => {
   }
   const repeat = isRepeatPick(event);
   const choices = wireChoices(event, event.target.closest('.part-hit'), repeat);
-  const wire = pickAt(choices, repeat);
-  previewWire(wire?.matches('.trace') ? wire : null);
+  previewWire(pickAt(choices, repeat));
 });
 for (const type of ['pointerdown', 'pointercancel', 'pointerleave', 'focusout']) {
   board.addEventListener(type, () => previewWire(null));
 }
 board.addEventListener('focusin', event => {
-  previewWire(event.target.matches('.trace:focus-visible') ? event.target : null);
+  previewWire(event.target.matches(':focus-visible') ? event.target : null);
 });
 
 // Pointer selection is painted on the copper. Keep keyboard focus on the tab path.
 board.addEventListener('mousedown', event => {
   if (event.button === 0 && !modifiedClick(event)) event.preventDefault();
 });
+// A mobile browser may move the synthesized click from a small via onto a nearby link.
+board.addEventListener('pointerdown', () => { tappedVia = null; });
+board.addEventListener('pointerup', event => {
+  if (event.pointerType !== 'touch' || !event.isPrimary) return;
+  tappedVia = copperAt(event.clientX, event.clientY)?.closest('.via');
+});
 document.querySelector('.drawing').addEventListener('click', event => {
+  const via = event.detail && tappedVia;
+  tappedVia = null;
   if (modifiedClick(event)) return;
+  if (via) {
+    event.preventDefault();
+    selectInPlace(via);
+    return;
+  }
   if (!board.contains(event.target)) {
     selectInPlace(null);
     return;
@@ -247,7 +264,7 @@ document.querySelector('.drawing').addEventListener('click', event => {
   }
 });
 board.addEventListener('keydown', event => {
-  if (event.target.matches('.trace') && (event.key === 'Enter' || event.key === ' ')) {
+  if (event.target.matches('.trace, .via') && (event.key === 'Enter' || event.key === ' ')) {
     event.preventDefault();
     selectInPlace(event.target);
   }

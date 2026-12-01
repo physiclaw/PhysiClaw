@@ -20,6 +20,8 @@ from pcb.tools.kicad_board import children, read_kicad, rotate, values
 from pcb.tools.routing_labels import area, bounds, routing_labels
 
 UI = Path(__file__).resolve().parent / "explorer"
+COMPONENT_KINDS = ("Resistor", "Capacitor", "LED")
+VIA_RAILS = {"V3V3": "3.3 V", "V12": "12 V"}
 
 
 def fmt(v):
@@ -80,7 +82,24 @@ def contour_area(points):
     return abs(sum(x * v - y * u for (x, y), (u, v) in edges)) / 2
 
 
-def package_art(node, fp, group):
+def draw_component_center(group, fp):
+    family = fp.land.rsplit(":", 1)[-1].partition("_")[0]
+    if family not in COMPONENT_KINDS or len(fp.pads) != 2:
+        return
+    first, second = fp.pads
+    # These packages place their leads along local X. Inset the colour from
+    # the side edges and let the copper lands drawn above it define both ends.
+    draw(
+        group,
+        "path",
+        d=f"M{coords(first.xy)}L{coords(second.xy)}",
+        stroke_width=fmt(0.8 * min(first.size[1], second.size[1])),
+        data_kind=family.lower(),
+        **{"class": "component-center"},
+    )
+
+
+def package_art(node, fp, group, fill):
     """Use actual fabrication outlines, including rotated, off-centre connectors."""
     side = fp.layer[0]
     art = draw(
@@ -138,24 +157,26 @@ def package_art(node, fp, group):
         corners = [rotate(x, y, fp.angle) for x, y in points]
         board_points = [(fp.xy[0] + u, fp.xy[1] + v) for u, v in corners]
         strokes.extend(stroke_boxes(board_points, 0.14))
+    if fill is None:
+        return strokes
+
+    draw_component_center(fill, fp)
     # Internal markings, screw heads and polarity symbols are smaller than the housing.
     contours.extend(fab_line_contours(lines))
     body = max(contours, key=contour_area, default=None)
-    overlay = None
     if body and contour_area(body) > 1e-6:
-        overlay = ET.Element(
-            SVG + "polygon",
-            {
-                "class": "package-body",
-                "transform": art.get("transform"),
-                "points": " ".join(coords(p) for p in body),
-            },
+        draw(
+            fill,
+            "polygon",
+            **{"class": "package-body"},
+            transform=art.get("transform"),
+            points=" ".join(coords(p) for p in body),
         )
-    return strokes, overlay
+    return strokes
 
 
-def footprint_pads(group, pads, capped_drills, package_body=None):
-    """Stack lands, the optional translucent body, and the visible drill features."""
+def footprint_pads(group, pads, capped_drills):
+    """Draw copper lands with their drill features on top."""
     boxes = []
     copper = [
         (i, p) for i, p in enumerate(pads) if p.on_layer("F.Cu") or p.on_layer("B.Cu")
@@ -175,8 +196,6 @@ def footprint_pads(group, pads, capped_drills, package_body=None):
             **{"class": "land"},
         )
         boxes.append(pad.bounds(pad.size, margin=0.10))
-    if package_body is not None:
-        group.append(package_body)
     for pad in pads:
         diameter, height = pad.drill
         if not diameter:
@@ -205,10 +224,12 @@ def routing_art(board, parts, capped_drills):
         {
             "class": "board",
             "role": "group",
-            "aria-label": "Component-side view of top and bottom copper. Select a trace to see the component pins it connects and where it reaches a plane.",
+            "aria-label": "Component-side view of top and bottom copper. Select a via or a trace to highlight its connections.",
         },
     )
     rect(art, x, y, w, h, **{"class": "substrate"})
+    # Both the component colours and the selected package fill sit under the copper.
+    fills = draw(art, "g", aria_hidden="true", **{"class": "component-fills"})
     artwork = [box for edge in edges for box in stroke_boxes(edge, 0.10)]
     if children(board.tree, "arc"):
         raise ValueError("Routed arcs need a matching SVG arc.")
@@ -257,6 +278,7 @@ def routing_art(board, parts, capped_drills):
     physical_contacts = []
     for i, via in enumerate(children(board.tree, "via")):
         cx, cy = values(via, "at")
+        net = values(via, "net")[0]
         radius = values(via, "size")[0] / 2
         clearance = radius + 0.10
         via_box = cx - clearance, cy - clearance, cx + clearance, cy + clearance
@@ -268,7 +290,10 @@ def routing_art(board, parts, capped_drills):
             cx=cx,
             cy=cy,
             r=fmt(radius),
-            data_net=values(via, "net")[0],
+            data_net=net,
+            aria_label=f"{VIA_RAILS.get(net, net)} via",
+            role="button",
+            tabindex="0",
             id=f"via-{i}",
             **{"class": "via"},
         )
@@ -285,16 +310,15 @@ def routing_art(board, parts, capped_drills):
         children(board.tree, "footprint"), board.footprints, strict=True
     ):
         g = ET.Element(SVG + "g", {"data-ref": fp.ref, "class": "footprint"})
-        strokes, package_body = package_art(node, fp, g)
+        fill = draw(fills, "g", id=f"fill-{fp.ref}") if fp.ref in parts else None
+        strokes = package_art(node, fp, g, fill)
         artwork.extend(strokes)
-        lands = footprint_pads(
-            g, fp.pads, capped_drills, package_body if fp.ref in parts else None
-        )
+        lands = footprint_pads(g, fp.pads, capped_drills)
         artwork.extend(lands)
         physical_contacts.extend(lands)
         if strokes or lands:
             bodies[fp.ref] = bounds(strokes or lands)
-        if fp.ref not in parts:
+        if fill is None:
             art.append(g)
             continue
         footprints[fp.ref] = g
@@ -520,6 +544,14 @@ def write_board_pages(output, board, schematic, plots, capped_drills):
     x, y, width, height = board_bounds(board_edges(board))
     art = routing_art(board, parts, capped_drills)
     vx, vy, vw, vh = map(float, art.get("viewBox").split())
+    component_keys = "".join(
+        f'<span><i class="chip-key" data-kind="{kind.lower()}"></i>{kind}</span>'
+        for kind in COMPONENT_KINDS
+    )
+    rail_keys = "".join(
+        f'<span><i class="via-key" data-net="{net}"></i>{voltage}</span>'
+        for net, voltage in VIA_RAILS.items()
+    )
     write_page(
         "pcb-routing",
         "PCB routing",
@@ -527,9 +559,15 @@ def write_board_pages(output, board, schematic, plots, capped_drills):
 <p class="board-meta"><span>{board_label}</span><span>{width:g} × {height:g} mm</span><a href="#parts">Bill of materials <span aria-hidden="true">↓</span></a></p></div>
 <figure class="routing-figure" aria-labelledby="board-view">
 <figcaption><strong id="board-view">Component-side view</strong><span class="legend">
-  <span><i class="top-key"></i>Top copper</span>
-  <span><i class="bottom-key"></i>Bottom copper</span>
-  <span><i class="via-key"></i>Via</span>
+  <span class="legend-group">{component_keys}</span>
+  <span class="legend-group">
+    <span><i class="top-key"></i>Top copper</span>
+    <span><i class="bottom-key"></i>Bottom copper</span>
+  </span>
+  <span class="legend-group">
+    <b>Vias</b>{rail_keys}
+    <span><i class="via-key"></i>GND / Signal</span>
+  </span>
 </span></figcaption>
 <div class="drawing"><span class="ruler-unit" aria-hidden="true">mm</span>
 {routing_ruler("x", x, width, vx, vw)}

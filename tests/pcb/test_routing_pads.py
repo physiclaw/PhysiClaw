@@ -91,21 +91,34 @@ class TestRoutingPad:
             contacts(t) for t in self.runs("USB_DP_CONN")
         ]
 
+    def test_vias_identify_their_net_and_share_a_round_marker(self):
+        voltages = {"V3V3": "3.3 V", "V12": "12 V"}
+        nets = set()
+        for i, via in enumerate(self.art):
+            if via.get("class") != "via":
+                continue
+            net = via.attrib["data-net"]
+            nets.add(net)
+            assert via.get("aria-label") == f"{voltages.get(net, net)} via"
+            assert via.get("role") == "button" and via.get("tabindex") == "0"
+            drill = self.art[i + 1]
+            assert via.tag == drill.tag == SVG + "circle"
+            assert drill.get("class") == "hole"
+            assert (drill.get("cx"), drill.get("cy")) == (via.get("cx"), via.get("cy"))
+        assert {"V3V3", "V12", "GND", "X_A1"} <= nets
+
     def test_package_bodies_follow_the_fabrication_outline(self, subtests):
+        polygon = SVG + 'polygon[@class="package-body"]'
         for group in self.art.findall(SVG + 'g[@class="footprint"]'):
             if group.find(SVG + 'a[@class="part-hit"]') is None:
                 continue
             ref = group.get("data-ref")
             with subtests.test(ref=ref):
                 fab = group.find(SVG + 'g[@class="body-art"]')
-                face = group.find(SVG + 'polygon[@class="package-body"]')
+                face = self.by_id[f"fill-{ref}"].find(polygon)
                 assert fab is not None
                 assert face is not None
                 assert face.get("transform") == fab.get("transform")
-                layers = [el.get("class") for el in group]
-                cut = layers.index("package-body")
-                assert "land" not in layers[cut:]
-                assert not {"thermal-cap", "hole"}.intersection(layers[:cut])
 
         # Both the small resistor and the off-centre, chamfered DC jack must follow
         # their bodies rather than the pad extent, mounting tabs or hit margin.
@@ -114,13 +127,47 @@ class TestRoutingPad:
             ("J1", (-4.5, -0.7, 4.5, 13.7)),
         ):
             with subtests.test(ref=ref):
-                points = self.art.find(
-                    f".//{SVG}g[@data-ref='{ref}']//{SVG}polygon[@class='package-body']"
-                )
+                points = self.by_id[f"fill-{ref}"].find(polygon)
                 assert points is not None
                 coords = list(map(float, points.attrib["points"].split()))
                 xs, ys = coords[::2], coords[1::2]
                 assert (min(xs), min(ys), max(xs), max(ys)) == expected
+
+    def test_component_fills_are_below_all_copper_and_drills(self):
+        order = [el.get("class") for el in self.art.iter()]
+        fills = [
+            i
+            for i, name in enumerate(order)
+            if name in {"component-center", "package-body"}
+        ]
+        copper = {"trace top", "trace bottom", "via", "land", "hole", "thermal-cap"}
+        assert order.index("substrate") < min(fills)
+        assert max(fills) < min(i for i, name in enumerate(order) if name in copper)
+
+    def test_component_colour_sits_between_the_two_metal_lands(self):
+        def center_of(ref):
+            return self.by_id[f"fill-{ref}"].find(
+                SVG + 'path[@class="component-center"]'
+            )
+
+        for ref, kind in (
+            ("R47", "resistor"),
+            ("C2", "capacitor"),
+            ("C1", "capacitor"),
+            ("D3", "led"),
+        ):
+            center = center_of(ref)
+            assert center is not None and center.get("data-kind") == kind
+            pads = self.footprints[ref].pads
+            ends = center.attrib["d"].removeprefix("M").split("L")
+            for end, pad in zip(ends, pads, strict=True):
+                assert tuple(map(float, end.split())) == pytest.approx(pad.xy)
+            assert (
+                0 < float(center.attrib["stroke-width"]) < min(p.size[1] for p in pads)
+            )
+        for ref in ("D1", "D2", "D4", "F1"):
+            assert center_of(ref) is None
+        assert "fill-TP1" not in self.by_id
 
     def test_routing_labels_stay_close_to_their_footprints(self, subtests):
         for ref in ("R43", "C35"):

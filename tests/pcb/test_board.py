@@ -153,6 +153,15 @@ def in_fill(point, regions):
     return any(point in region for region in regions)
 
 
+def rim_samples(center, size):
+    """Sample the whole pad or via perimeter in one-degree increments."""
+    x, y = center
+    width, height = size
+    for degree in range(360):
+        angle = math.radians(degree)
+        yield x + width / 2 * math.cos(angle), y + height / 2 * math.sin(angle)
+
+
 def copper_strip_samples(start, end, width):
     """Sample the centerline and both copper edges every 0.02 mm or less."""
     ax, ay = start
@@ -168,10 +177,9 @@ def copper_strip_samples(start, end, width):
             yield x - offset * dy / length, y + offset * dx / length
 
 
-def track_samples(segment):
-    return copper_strip_samples(
-        values(segment, "start"), values(segment, "end"), values(segment, "width")[0]
-    )
+def track_samples(segment, *, margin=0):
+    width = values(segment, "width")[0] + 2 * margin
+    return copper_strip_samples(*segment_ends(segment), width)
 
 
 def samples_outside_antipads(tracks, antipads):
@@ -265,6 +273,14 @@ class TestPlacementGeometry:
         if segments is None:
             segments = self.segments["F.Cu", net]
         return planar_trace_length(segments, ("F.Cu", start), ("F.Cu", end))
+
+    def assert_straight_top_trace(self, net, start, end):
+        length = self.top_trace_length(net, start, end)
+        assert length == pytest.approx(math.dist(start, end), abs=5e-08), (
+            net,
+            start,
+            end,
+        )
 
     def multilayer_trace_length(self, net, start, end):
         segments = (
@@ -403,14 +419,8 @@ class TestPlacementGeometry:
             ]
             assert any(math.dist(probe.xy, pos) < 3 for pos in legends), label
         # Probe the centre and perimeter of the exposed circular IO0 land.
-        x, y = io.xy
         assert in_fill(io.xy, self.ground_fills["In2.Cu"])
-        for degree in range(360):
-            angle = math.radians(degree)
-            edge = (
-                x + io.size[0] * math.cos(angle) / 2,
-                y + io.size[1] * math.sin(angle) / 2,
-            )
+        for edge in rim_samples(io.xy, io.size):
             assert in_fill(edge, self.ground_fills["In2.Cu"]), edge
 
     def test_boot_crossover_runs_straight_between_its_two_vias(self):
@@ -425,10 +435,41 @@ class TestPlacementGeometry:
         upper, lower = sorted(crossovers[0], key=lambda point: point[1])
         assert upper[0] == lower[0]
         for landing, ref, pin in ((upper, "Q4", "3"), (lower, "U2", "25")):
-            pad = self.pad_xy(ref, pin)
-            assert self.top_trace_length(net, landing, pad) == pytest.approx(
-                math.dist(landing, pad), abs=5e-08
-            )
+            self.assert_straight_top_trace(net, landing, self.pad_xy(ref, pin))
+
+    def test_boot_pullup_runs_straight_from_u2_through_the_recovery_via(self):
+        gpio = self.pad_xy("U2", "25")
+        pullup = self.pad_xy("R4", "2")
+        probe = self.footprints["TP1"].pads[0]
+        through_vias = self.through_via_positions("BOOT_N")
+        (via,) = (
+            at
+            for ends in map(segment_ends, self.segments["B.Cu", "BOOT_N"])
+            if any(probe.edge_distance(end) <= 0 for end in ends)
+            for at in ends
+            if at in through_vias
+        )
+        assert gpio[0] == via[0] == pullup[0]
+        assert gpio[1] < via[1] < pullup[1]
+        for pad in (gpio, pullup):
+            self.assert_straight_top_trace("BOOT_N", pad, via)
+
+    def test_boot_pullup_supply_via_lands_fully_in_l3_power(self):
+        net = "V3V3"
+        pad = self.pad_xy("R4", "1")
+        feeds = self.through_via_positions(net)
+        (via,) = (
+            end
+            for ends in map(segment_ends, self.segments["F.Cu", net])
+            if pad in ends
+            for end in ends
+            if end in feeds
+        )
+        (supply,) = plane_fills(self.board, net)["In2.Cu"]
+        diameter = values(self.vias[via], "size")[0]
+        # A via straddling the plane edge can pass a centre-only check.
+        for rim in rim_samples(via, (diameter, diameter)):
+            assert rim in supply, rim
 
     def test_input_fuse_has_direct_top_layer_power_paths(self, subtests):
         for net, start, end, limit in (
@@ -1005,19 +1046,35 @@ class TestPlacementGeometry:
                 assert actual == pin_nets
 
     def test_solenoid_base_and_collector_have_short_direct_top_traces(self, subtests):
-        for net, start_ref, start_pin, end_ref, end_pin, limit in (
-            ("SOL_ENABLE", "R21", "2", "Q7", "1", 4.5),
-            ("SOL_ENABLE", "R21", "2", "R22", "1", 3.5),
-            ("SOL_ENABLE", "R22", "1", "TP14", "1", 2.0),
-            ("SOL_GATE_SINK", "Q7", "3", "R45", "1", 2.0),
+        for net, source, dest in (
+            ("SOL_ENABLE", ("R21", "2"), ("R22", "1")),
+            ("SOL_ENABLE", ("R22", "1"), ("Q7", "1")),
+            ("SOL_ENABLE", ("R22", "1"), ("TP14", "1")),
+            ("SOL_GATE_SINK", ("Q7", "3"), ("R45", "1")),
         ):
-            with subtests.test(net=net, start=start_ref, end=end_ref):
-                start = self.top_trace_contact(start_ref, start_pin)
-                end = self.top_trace_contact(end_ref, end_pin)
+            with subtests.test(net=net, source=source, dest=dest):
+                start = self.top_trace_contact(*source)
+                end = self.top_trace_contact(*dest)
                 length = self.top_trace_length(net, start, end)
-                assert length < limit
+                assert length < 2.0
                 assert length == pytest.approx(math.dist(start, end), abs=5e-08)
                 assert not self.through_via_positions(net)
+
+    def test_solenoid_pull_down_bridges_q7_and_its_probe_pair(self):
+        base = self.top_trace_contact("R22", "1")
+        ground = self.top_trace_contact("R22", "2")
+        emitter = self.top_trace_contact("Q7", "2")
+        assert ground[1] == emitter[1]
+
+        base_probe = self.pad_xy("TP14", "1")
+        ground_probe = self.pad_xy("TP15", "1")
+        assert base_probe[0] == base[0] == ground[0] == ground_probe[0]
+        assert ground_probe[1] < ground[1] < base[1] < base_probe[1]
+        assert base_probe[1] - ground_probe[1] == pytest.approx(5.08)
+        for start, end in pairwise((emitter, ground, ground_probe)):
+            assert self.top_trace_length("GND", start, end) == pytest.approx(
+                math.dist(start, end)
+            )
 
     def test_solenoid_gate_trace_passes_between_q6_pins_3_and_4(self):
         gate = self.top_trace_contact("Q6", "4")
@@ -1115,34 +1172,52 @@ class TestPlacementGeometry:
                     < 2.0
                 )
 
-    def test_u10_and_u12_have_paired_vias_between_vcc_and_the_bypass(self, subtests):
+    def test_u10_and_u12_bypasses_have_short_direct_plane_connections(self, subtests):
+        power_plane = plane_fills(self.board, "V3V3")["In2.Cu"]
+
+        def via_row(net, pad, plane):
+            candidates = [
+                at
+                for at in self.through_via_positions(net)
+                if 0 < math.dist(at, pad) < 1.6
+                and self.top_trace_length(net, pad, at)
+                == pytest.approx(math.dist(pad, at), abs=5e-08)
+            ]
+            assert len(candidates) == 1, (net, pad, candidates)
+            via = candidates[0]
+            assert in_fill(via, plane)
+            assert via[0] == pad[0]
+            return via[1]
+
         for chip, cap in (("U10", "C32"), ("U12", "C31")):
             with subtests.test(chip=chip, cap=cap):
                 vcc = self.top_trace_contact(chip, "5")
                 supply = self.top_trace_contact(cap, "1")
+                ground = self.top_trace_contact(cap, "2")
                 assert supply[0] == vcc[0]
-                assert self.top_trace_length("V3V3", vcc, supply) == pytest.approx(
-                    math.dist(vcc, supply), abs=5e-08
-                )
-                rows = []
-                for pin, net, layer in (
-                    ("1", "V3V3", "In2.Cu"),
-                    ("2", "GND", "In1.Cu"),
-                ):
-                    pad = self.top_trace_contact(cap, pin)
-                    candidates = [
-                        at
-                        for at in self.through_via_positions(net)
-                        if at[0] == pad[0] and vcc[1] < at[1] < pad[1]
-                    ]
-                    assert len(candidates) == 1, net
-                    (via,) = candidates
-                    assert in_fill(via, plane_fills(self.board, net)[layer])
-                    assert self.top_trace_length(net, pad, via) == pytest.approx(
-                        math.dist(pad, via), abs=5e-08
-                    )
-                    rows.append(via[1])
-                assert rows[0] == rows[1]
+                self.assert_straight_top_trace("V3V3", vcc, supply)
+                row = via_row("V3V3", supply, power_plane)
+                assert row == via_row("GND", ground, self.ground_fills["In1.Cu"])
+                assert supply[1] == ground[1]
+                if chip == "U10":
+                    assert vcc[1] < row < supply[1]
+                else:
+                    # C31's right-hand supply pad sits directly below U12 pin 5.
+                    assert ground[0] < supply[0] == self.pad_xy(chip, "5")[0]
+                    assert vcc[1] < supply[1] < row
+
+    def test_r38_and_u12_share_a_straight_ground_return(self):
+        resistor = self.top_trace_contact("R38", "2")
+        buffer = self.top_trace_contact("U12", "3")
+        assert resistor[0] == buffer[0]
+        (via,) = (
+            at
+            for at in self.through_via_positions("GND")
+            if at[0] == resistor[0] and resistor[1] < at[1] < buffer[1]
+        )
+        assert in_fill(via, self.ground_fills["In1.Cu"])
+        for pad in (resistor, buffer):
+            self.assert_straight_top_trace("GND", pad, via)
 
     def test_u9_ground_trace_reaches_its_via(self):
         pad = self.pad_xy("U9", "3")
@@ -1201,35 +1276,33 @@ class TestPlacementGeometry:
                     abs=5e-08,
                 )
                 bias, input_pin = points[-2:]
-                assert self.top_trace_length(net, bias, input_pin) == pytest.approx(
-                    math.dist(bias, input_pin), abs=5e-08
-                )
-                if buffer == "U9":
-                    assert bias[0] == input_pin[0]
+                self.assert_straight_top_trace(net, bias, input_pin)
+                assert bias[0] == input_pin[0]
 
     def test_solenoid_buffer_routes_to_r21_and_takes_enable_through_tp12(self):
         led_tap = self.pad_xy("R23", "1")
-        bias = self.top_trace_contact("R38", "1")
-        assert led_tap[0] == bias[0]
-        assert self.top_trace_length("SOL_CMD", led_tap, bias) == pytest.approx(
-            math.dist(led_tap, bias), abs=5e-08
+        command = self.top_trace_contact("U12", "2")
+        assert self.top_trace_length("SOL_CMD", led_tap, command) == pytest.approx(
+            shortest_45_length(led_tap, command), abs=5e-08
         )
         source = self.pad_xy("U12", "4")
         load = self.pad_xy("R21", "1")
         output_length = self.top_trace_length("SOL_SAFE", source, load)
         assert output_length < 2.0
-        assert source[1] == load[1]
+        drive = self.pad_xy("R21", "2")
+        base = self.pad_xy("Q7", "1")
+        pull_down = self.top_trace_contact("R22", "1")
+        assert source[1] == load[1] == drive[1] == pull_down[1] == base[1]
+        assert source[0] > load[0] > drive[0] > pull_down[0] > base[0]
         assert output_length == pytest.approx(math.dist(source, load), abs=5e-08)
         gate, probe, enable = (
             self.top_trace_contact(ref, pin)
             for ref, pin in (("U10", "4"), ("TP12", "1"), ("U12", "1"))
         )
-        assert gate[1] == enable[1]
-        direct = math.dist(gate, enable)
-        assert direct == pytest.approx(
+        assert shortest_45_length(gate, enable) == pytest.approx(
             sum(
                 self.top_trace_length("ACT_OE_N", a, b)
-                for (a, b) in ((gate, probe), (probe, enable))
+                for a, b in pairwise((gate, probe, enable))
             ),
             abs=5e-08,
         )
@@ -1238,10 +1311,34 @@ class TestPlacementGeometry:
         assert self.top_trace_length("ACT_OE_N", gate, motor) == pytest.approx(
             sum(
                 self.top_trace_length("ACT_OE_N", a, b)
-                for (a, b) in ((gate, pullup), (pullup, motor))
+                for a, b in pairwise((gate, pullup, motor))
             ),
             abs=5e-08,
         )
+
+    def test_x_motor_routes_are_visible_beside_the_solenoid_buffer(self):
+        pad_right = max(
+            pad.bounds(pad.size)[2]
+            for ref in ("R38", "U12", "C31")
+            for pad in self.footprints[ref].pads
+        )
+        pad_left = min(pad.bounds(pad.size)[0] for pad in self.footprints["R35"].pads)
+        enable = self.top_trace_contact("U12", "1")
+        (escape,) = (
+            s for s in self.segments["F.Cu", "ACT_OE_N"] if enable in segment_ends(s)
+        )
+        (ax, ay), (bx, by) = sorted(segment_ends(escape))
+        assert ay == by
+        for net in ("X_DIR", "X_STEP"):
+            (run,) = (
+                s
+                for s in self.segments["B.Cu", net]
+                if values(s, "start")[0] == values(s, "end")[0]
+            )
+            (x, top), (_, bottom) = sorted(segment_ends(run))
+            half_width = values(run, "width")[0] / 2
+            assert ax < x < bx and top < ay < bottom
+            assert pad_right < x - half_width and x + half_width < pad_left
 
     def plated_ground_returns_to_l2(self):
         returns = self.through_via_positions("GND")
@@ -1320,6 +1417,18 @@ class TestPlacementGeometry:
         for at in power_vias:
             with subtests.test(at=at):
                 assert in_fill(at, regions)
+
+    def test_y_dir_has_ground_beyond_both_trace_edges_beside_r4(self):
+        supply_pad = self.pad_xy("R4", "1")
+        points = [
+            point
+            for track in self.segments["B.Cu", "Y_DIR"]
+            for point in track_samples(track, margin=0.50)
+            if math.dist(point, supply_pad) <= 1.5
+        ]
+        assert points
+        for point in points:
+            assert in_fill(point, self.ground_fills["In2.Cu"]), point
 
     def test_l3_supply_passages_into_u6(self):
         # Check the 12 V approach to C21 and the 3.3 V passage beside Y_DIR.
