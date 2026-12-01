@@ -5,9 +5,9 @@ description: First-run capture of Spotlight, chat input, Paste, and keyboard box
 
 # Learn the screen layout
 
-Use the system keyboard. Capture each page below with `screenshot`; copy element bboxes verbatim into `report_screen_layout`, one field per call. Use gesture views / `peek` to verify navigation and screenshot side effects. Re-read a rejected box rather than adjusting its coordinates.
+Use the system keyboard. Capture each page below with `screenshot` and pass one field per call to `report_screen_layout`. Copy a listed box verbatim. If the listing has no rows, measure the visible field's normalized box on the screenshot. Use gesture views or `peek` to verify navigation and screenshot side effects.
 
-If an input has no detected box, report other detected fields or recapture; never infer its edges from neighboring elements.
+Re-read a rejected box. If you cannot ground a field, report the other fields and recapture it. Never infer its edges from neighboring elements.
 
 | Page | Fields | How to expose them |
 | --- | --- | --- |

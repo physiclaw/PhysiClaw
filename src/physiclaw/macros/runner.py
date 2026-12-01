@@ -46,6 +46,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from physiclaw.common import gesture_vocab, verdict
+from physiclaw.common.listing import is_header
 from physiclaw.macros import runlog, stats, store
 from physiclaw.macros.inputs import resolve_inputs
 from physiclaw.macros.model import (
@@ -644,15 +645,22 @@ def _compose(
     last_view: list[dict],
     last_verdict: bool | None,
 ) -> list[dict]:
-    """[step-log text, *last view]. Exactly one verdict marker in the whole
-    result: `verdict.attach` stamps the log (first block) with the last
-    gesture's verdict, and the retained view's own texts are
-    `verdict.defang`ed so the marker dispatch parses is always ours."""
+    """Stamp the last gesture's verdict on the step log in the first block.
+
+    Keep the exact listing paired with its image so its hash stays valid.
+    Normalize verdict markers in the other retained text blocks.
+    """
     text = "\n".join([header, *log_lines])
     out: list[dict] = [{"type": "text", "text": verdict.attach(text, last_verdict)}]
-    for b in last_view:
-        if b.get("type") == "text":
-            out.append({"type": "text", "text": verdict.defang(b.get("text") or "")})
-        else:
-            out.append(b)
+    for index, block in enumerate(last_view):
+        if block.get("type") == "text":
+            block_text = block.get("text") or ""
+            is_listing = (
+                index > 0
+                and last_view[index - 1].get("type") == "image"
+                and is_header(next(iter(block_text.splitlines()), ""))
+            )
+            if not is_listing:
+                block = {**block, "text": verdict.defang(block_text)}
+        out.append(block)
     return out

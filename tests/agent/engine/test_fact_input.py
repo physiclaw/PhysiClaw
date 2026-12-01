@@ -30,6 +30,7 @@ from physiclaw.agent.engine.provenance import PluginBinding
 from physiclaw.agent.engine.session import Session
 from physiclaw.agent.runtime.hook import Trigger
 from physiclaw.agent.runtime.sentinel import DONE
+from physiclaw.common.listing import KINDS, LISTING_HEADER
 from physiclaw.common.verdict import MACRO_OK_META
 from physiclaw.contract.decision import ActionCandidate
 from physiclaw.contract.dto import (
@@ -132,6 +133,84 @@ async def test_real_server_client_and_dispatch_preserve_a_single_view(
     screenshot = read_observation(await client.call_tool("screenshot", {}))
     assert screenshot.source == "screenshot"
     assert screenshot.id not in {before.id, after.id}
+
+
+@pytest.mark.parametrize(
+    "kinds", [(), ("text",), ("icon",), KINDS], ids=["disabled", "ocr", "icons", "both"]
+)
+async def test_runtime_uses_header_only_mcp_views_across_turns(mocker, kinds):
+    import numpy as np
+    from mcp import Client
+
+    from physiclaw.agent.engine.builtin_tool import build_registry
+    from physiclaw.core.orchestration import perception
+    from physiclaw.core.orchestration.observation import Grab
+    from physiclaw.core.orchestration.rig import HardwareRig
+    from physiclaw.core.server import app
+    from physiclaw.core.vision.quality import QualityReport
+    from physiclaw.core.vision.util import encode_view_jpeg
+
+    bundle = app.build_server(rig=mocker.MagicMock(spec=HardwareRig))
+    phone, server = bundle.physiclaw, bundle.mcp
+    app.build_apps(ocr="text" in kinds, icons="icon" in kinds, bundle=bundle)
+
+    load_icons = mocker.patch.object(perception, "IconDetector")
+    load_icons.return_value.detect.return_value = []
+    load_ocr = mocker.patch.object(perception, "OCRReader")
+    load_ocr.return_value.read.return_value = []
+    # A visible button occupies x=20..60, y=40..70 on a 100x200 screen.
+    frame = np.full((200, 100, 3), 80, dtype=np.uint8)
+    frame[40:70, 20:60] = 220
+    report = QualityReport(sharpness=300, clip_pct=0, median_luma=80, p99_luma=220)
+    before = Grab(frame, report, sharp=True, retuned=False)
+    after = replace(before, frame=255 - frame)
+    mocker.patch.object(phone._observer, "peek_frame", return_value=before)
+    mocker.patch.object(phone._observer, "grab_screen", side_effect=[before, after])
+    press = mocker.patch.object(phone, "_press")
+
+    bbox = [0.2, 0.2, 0.6, 0.35]
+    provider = FakeProvider(
+        [
+            _reply(None, {"peek": {}}, call_id="see"),
+            _reply(None, {"tap": {"bbox": bbox}}, call_id="press"),
+            _reply(None, {"end_session": {"status": DONE, "recap": "done"}}),
+        ]
+    )
+    local = build_registry({})
+    session = Session()
+    async with Client(server) as connection:
+        client = mcp_tool.McpClient()
+        client._session = connection.session
+        run = _mk_run(
+            provider,
+            session=session,
+            messages=engine.assemble.build_initial_messages([], server.instructions),
+            mcp=client,
+            local_registry=local,
+            tool_schemas=[*await client.list_tools(), *_schemas(local)],
+        )
+        await drive(run, session)
+
+    assert session.sentinel_status == DONE
+    press.assert_called_once_with(bbox, "tap")
+    assert load_icons.call_count == (1 if "icon" in kinds else 0)
+    assert load_icons.return_value.detect.call_count == (2 if "icon" in kinds else 0)
+    assert load_ocr.call_count == (1 if "text" in kinds else 0)
+    assert load_ocr.return_value.read.call_count == (2 if "text" in kinds else 0)
+    assert session.facts.observation.detect == kinds
+    assert session.facts.observation.elements == ()
+    # Inspect the request after each action, including the post-tap frame.
+    requests = run.rlog.write_native_request.call_args_list
+    assert len(requests) == 3
+    for call, call_id, grab in zip(
+        requests[1:], ("see", "press"), (before, after), strict=True
+    ):
+        messages = call.args[1]["messages"]
+        parts = next(m["content"] for m in messages if m.get("tool_call_id") == call_id)
+        urls = [p["image_url"]["url"] for p in parts if p["type"] == "image_url"]
+        expected = base64.b64encode(encode_view_jpeg(grab.frame)).decode()
+        assert urls == [f"data:image/jpeg;base64,{expected}"]
+        assert any(LISTING_HEADER in p.get("text", "").splitlines() for p in parts)
 
 
 def test_camera_quality_warning_cannot_become_eligible_decision_evidence(

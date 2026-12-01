@@ -708,8 +708,8 @@ _REPORT_SCREEN_LAYOUT = LocalTool(
                 "items": {"type": "number"},
                 "minItems": 4,
                 "maxItems": 4,
-                "description": "[left, top, right, bottom] in 0–1 coords, copied "
-                "verbatim from the screenshot element.",
+                "description": "Normalized [left, top, right, bottom] from the "
+                "screenshot row, or measured on the screenshot when there are no rows.",
             },
             "app": {
                 "type": "string",

@@ -197,7 +197,7 @@ def parent(port: int, mode: str, listeners: list[socket.socket]) -> None:
 
         failing_app = control if mode == "startup-failure" else bridge_app
         failing_app.router.lifespan_context = fail
-    core_server.build_apps = lambda host: (control, bridge_app)
+    core_server.build_apps = lambda host, *, ocr=True, icons=True: (control, bridge_app)
     core_server.shutdown = lambda: print("HARDWARE_SHUTDOWN", flush=True)
     logger.setup_logging = lambda *args, **kwargs: None
     server_mod._require_vision_model = lambda: None

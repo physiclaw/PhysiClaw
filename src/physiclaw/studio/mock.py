@@ -47,6 +47,10 @@ class Frame:
         return reply
 
 
+def _has_listing_header(text: str) -> bool:
+    return any(is_header(line) for line in text.splitlines())
+
+
 def session_frames(session_dir: Path) -> list[Frame]:
     """The screen views in a recorded session, in order: the
     image a tool reply attached and the full listing beside it — the
@@ -69,10 +73,13 @@ def session_frames(session_dir: Path) -> list[Frame]:
         # One view per tool reply: its image and its listing travel in
         # the same message (either order, by provider shape).
         refs = [r for b in blocks if (r := image_ref(b)) is not None]
+        if not refs:
+            continue
         screens = [
             b["text"]
             for b in blocks
-            if b.get("type") == "text" and is_screen(b["text"])
+            if b.get("type") == "text"
+            and (_has_listing_header(b["text"]) or is_screen(b["text"]))
         ]
         for ref, listing in zip(refs, screens, strict=False):
             _append_frame(frames, session_dir, ref, listing)
@@ -92,7 +99,7 @@ def _event_frames(session_dir: Path) -> list[Frame]:
         name = rec.get("name")
         listing: str | None = text
         if isinstance(name, str) and name in gesture_vocab.SCREEN_VIEW_TOOLS:
-            if not any(is_header(line) for line in text.splitlines()):
+            if not _has_listing_header(text):
                 listing = None
         elif not is_screen(text):
             continue

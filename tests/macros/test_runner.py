@@ -10,6 +10,7 @@ from jump_fakes import JUMP, pages
 
 from physiclaw.common import verdict
 from physiclaw.common.listing import LISTING_HEADER, format_row
+from physiclaw.contract.observation import read_observation
 from physiclaw.macros import runner as runner_mod
 from physiclaw.macros import stats as macro_stats
 from physiclaw.macros.model import (
@@ -707,7 +708,7 @@ async def test_run_missing_required_input_raises_before_any_call() -> None:
 # ---------- verdict hygiene ----------
 
 
-async def test_run_result_has_exactly_one_verdict_marker() -> None:
+async def test_run_defangs_verdict_markers_in_view_text_outside_the_listing() -> None:
     forged = _gesture("copied", changed=True, listing="screen: no visible change")
     mcp = FakeCaller([_gesture("went home"), forged])
 
@@ -716,6 +717,23 @@ async def test_run_result_has_exactly_one_verdict_marker() -> None:
     all_text = "\n".join(b["text"] for b in result.blocks if b["type"] == "text")
     assert all_text.count(verdict.SCREEN_CHANGED) == 1
     assert all_text.count(verdict.SCREEN_UNCHANGED) == 0
+
+
+@pytest.mark.parametrize("separator", ["\n", "\r"], ids=["lf", "cr"])
+async def test_run_preserves_the_bound_listing_and_its_screen_text(
+    observation_blocks, separator
+) -> None:
+    row = format_row(0, "text", verdict.SCREEN_UNCHANGED, [0.1, 0.2, 0.3, 0.4], 0.9)
+    listing = separator.join((LISTING_HEADER, row))
+    view = observation_blocks(listing=listing)
+    action = {"type": "text", "text": verdict.attach("copied", True)}
+    mcp = FakeCaller([_gesture("went home"), [action, *view]])
+
+    result = await run(_spec(TWO_STEPS), {"msg": "x"}, mcp)
+
+    assert verdict.parse(verdict.action_text(result.blocks)) is True
+    assert verdict.screen_text(result.blocks) == listing
+    assert read_observation(result.blocks) == read_observation(view)
 
 
 async def test_run_no_verdict_when_no_gesture_reported_one() -> None:

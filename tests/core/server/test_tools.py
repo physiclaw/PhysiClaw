@@ -22,7 +22,7 @@ from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.types import ImageContent, TextContent
 
 from physiclaw.common.gesture_vocab import CAMERA_VIEW_TOOLS
-from physiclaw.common.listing import KINDS
+from physiclaw.common.listing import KINDS, LISTING_HEADER
 from physiclaw.contract.observation import OBSERVATION_META, read_observation
 from physiclaw.core.orchestration import GestureResult, ViewResult
 from physiclaw.core.server import tools as tools_mod
@@ -189,41 +189,6 @@ async def test_screenshot_returns_image_and_listing(registered) -> None:
         "ss-listing",
         b"SS_JPG",
     )
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("name", ["peek", "tap", "screenshot"])
-async def test_observation_age_is_bound_to_selected_frame(
-    registered, observation_blocks, name
-) -> None:
-    """Core time before capture does not age the returned frame; detection still does."""
-    mcp, pl = registered
-    blocks = observation_blocks()
-    jpeg = base64.b64decode(blocks[0]["data"])
-    listing = blocks[1]["text"]
-    if name == "tap":
-        pl.tap.return_value = GestureResult("Tapped", jpeg, listing, 105.0)
-    elif name == "peek":
-        pl.peek.return_value = ViewResult(jpeg, listing, 105.0)
-    else:
-        pl.screenshot.return_value = (jpeg, listing)
-    args = ([0.1, 0.2, 0.3, 0.4],) if name == "tap" else ()
-    result = await mcp.tools[name](*args)
-    image = next(block for block in result if isinstance(block, ImageContent))
-    metadata = image.meta[OBSERVATION_META]
-
-    assert metadata["captured_at"] is None
-    expected = None if name == "screenshot" else 105.0
-    assert metadata["observed_after"] == expected
-    assert base64.b64decode(image.data) == jpeg
-    assert result[-1] == listing
-    observation = read_observation(
-        [
-            _image_block(image),
-            {"type": "text", "text": listing},
-        ]
-    )
-    assert observation.observed_after == expected
 
 
 @pytest.mark.asyncio
@@ -503,40 +468,46 @@ async def test_real_mcpserver_serializes_gesture_reply(real) -> None:
     assert isinstance(blocks[2], TextContent)
 
 
-@pytest.mark.parametrize(
-    "tool,args",
-    [
-        ("peek", {}),
-        ("tap", {"bbox": [0, 0, 1, 1]}),
-        ("screenshot", {}),
-    ],
-)
-async def test_real_mcp_image_only_mode_skips_listing_and_preserves_metadata(
-    real, observation_blocks, tool, args
+@pytest.mark.parametrize("tool", ["peek", "tap", "screenshot"])
+@pytest.mark.parametrize("detect", [(), KINDS], ids=["disabled", "enabled"])
+async def test_mcp_views_bind_listing_and_capture_time(
+    real, observation_blocks, tool, detect
 ):
     mcp, pl = real
-    jpeg = base64.b64decode(observation_blocks()[0]["data"])
+    sample_image, sample_listing = observation_blocks()
+    jpeg = base64.b64decode(sample_image["data"])
+    listing = sample_listing["text"] if detect else LISTING_HEADER
     method = getattr(pl, tool)
-    pl.enabled_detectors = ()
+    pl.enabled_detectors = detect
     if tool == "screenshot":
-        method.return_value = (jpeg, None)
+        method.return_value = (jpeg, listing)
     elif tool == "peek":
-        method.return_value = ViewResult(jpeg, None, 123.0, "soft frame", detect=())
+        method.return_value = ViewResult(
+            jpeg, listing, 123.0, "soft frame", detect=detect
+        )
     else:
         method.return_value = GestureResult(
-            "Done | screen: changed", jpeg, None, 123.0, "soft frame", detect=()
+            "Done | screen: changed", jpeg, listing, 123.0, "soft frame", detect=detect
         )
+    args = {"bbox": [0, 0, 1, 1]} if tool == "tap" else {}
     blocks = (await mcp.call_tool(tool, args)).content
     assert method.call_args.kwargs == {}
     if tool == "tap":
-        assert [b.type for b in blocks] == ["text", "image"]
-        assert blocks[0].text == "Done | screen: changed"
-    else:
-        assert [b.type for b in blocks] == ["image"]
-    image = blocks[-1]
-    view = read_observation([_image_block(image)])
-    assert view.detect == () and view.elements == ()
+        assert (
+            blocks[0].text == f"Done | screen: changed {tools_mod.HINT_VIEW_AFTER_TAP}"
+        )
+        blocks = blocks[1:]
+    if tool == "peek":
+        assert blocks[-1].text == "soft frame"
+        blocks = blocks[:-1]
+    assert [b.type for b in blocks] == ["image", "text"]
+    image, text = blocks
+    assert text.text == listing
+    view = read_observation([_image_block(image), {"type": "text", "text": text.text}])
+    assert view.detect == detect
+    assert len(view.elements) == (2 if detect else 0)
     assert view.frame.data == jpeg
+    assert view.captured_at is None
     assert view.quality_warning == (None if tool == "screenshot" else "soft frame")
     assert view.observed_after == (None if tool == "screenshot" else 123.0)
 

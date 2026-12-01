@@ -128,7 +128,6 @@ physiclaw = default_bundle.physiclaw
 _bridge = default_bundle.bridge
 _calib = default_bundle.calib
 _phone = default_bundle.phone
-_phone_app = default_bundle.phone_app
 
 
 def shutdown(bundle: ServerBundle = default_bundle) -> None:
@@ -142,11 +141,13 @@ def shutdown(bundle: ServerBundle = default_bundle) -> None:
 
 
 def build_apps(
-    host: str = "127.0.0.1", *, ocr: bool = True, icons: bool = True
+    host: str = "127.0.0.1",
+    *,
+    ocr: bool = True,
+    icons: bool = True,
+    bundle: ServerBundle = default_bundle,
 ) -> tuple[ControlGate, Starlette]:
-    """(control_asgi, bridge_asgi) — built on demand by `cli/server.py`.
-    `streamable_http_app()` is lazy-init inside MCPServer, so this is safe
-    to call once serving is about to start. `host` is the control bind."""
+    """Configure detectors and build the control and phone ASGI apps."""
     enabled = {"text": ocr, "icon": icons}
-    physiclaw.enabled_detectors = tuple(kind for kind in KINDS if enabled[kind])
-    return build_control_app(mcp, host), build_bridge_app(_phone_app)
+    bundle.physiclaw.enabled_detectors = tuple(kind for kind in KINDS if enabled[kind])
+    return build_control_app(bundle.mcp, host), build_bridge_app(bundle.phone_app)

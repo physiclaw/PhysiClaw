@@ -48,8 +48,8 @@ def defang(text: str) -> str:
     can't contain a marker, but echoed content can — an error message
     repr-ing an agent argument is enough — and a pre-existing marker would
     forge the verdict the engine parses. `attach` defangs before writing
-    its own marker; the macro runner defangs its retained view's texts so
-    the one marker in a composed result is always the runner's.
+    its own marker. Read a composed result's verdict through `action_text`
+    so quoted screen text stays outside verdict parsing.
     """
     for marker in (SCREEN_UNCHANGED, SCREEN_CHANGED):
         if marker in text:
@@ -90,7 +90,7 @@ def screen_text(blocks: list[dict]) -> str:
     so a macro guard requiring the string a previous step just staged
     would otherwise match its own echo and gate nothing.
 
-    The optional listing immediately follows the image. A macro may
+    The listing immediately follows the image. A macro may
     prepend a step log, and a peek may append a camera notice. Neither
     belongs to the listing. Read raw blocks before provider-side fusing."""
     for i, block in enumerate(blocks):

@@ -127,7 +127,7 @@ class PhysiClaw:
         before the view ships (``GestureObserver.peek_frame`` owns that
         acquisition policy).
 
-        Returns a JPEG, its listing (omitted for an empty selection), the frame's
+        Returns a JPEG, its element listing, the frame's
         host publication time and a separate camera notice. MCP keeps the
         image/listing adjacent and carries the time as metadata.
         """
@@ -147,7 +147,7 @@ class PhysiClaw:
                 detect=self.enabled_detectors,
             )
 
-    def screenshot(self) -> tuple[bytes, str | None]:
+    def screenshot(self) -> tuple[bytes, str]:
         """Phone-native screenshot processed with the server's enabled detectors."""
         with self.rig.engaged(wait_seconds=TOOL_LOCK_WAIT_SECONDS):
             data = self.rig.take_screenshot()

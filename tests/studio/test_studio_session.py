@@ -8,13 +8,14 @@ from types import SimpleNamespace
 
 import pytest
 
+from physiclaw.common.listing import LISTING_HEADER
 from physiclaw.contract.observation import OBSERVATION_META
 from physiclaw.studio import session as session_mod
 from physiclaw.studio.session import StudioSession, view_reply
 from tests.timing_helpers import WAIT_TIMEOUT, ObservedAsyncLock, wait_for
 
 LISTING = (
-    'listing (id [kind] "label" [left,top,right,bottom] conf):\n'
+    f"{LISTING_HEADER}\n"
     '1 [text] "加入购物车" [0.100,0.900,0.400,0.950] 0.95\n'
     '2 [icon] "" [0.850,0.050,0.950,0.120] 0.80'
 )
@@ -46,20 +47,22 @@ def test_view_reply_gesture_shape_text_before_image_is_action_text() -> None:
     assert len(out["rows"]) == 2
 
 
-@pytest.mark.parametrize("detect", [False, True], ids=["image-only", "annotated"])
-def test_peek_shows_quality_notice_separately_from_listing(detect):
+@pytest.mark.parametrize(
+    "listing,row_count", [(LISTING_HEADER, 0), (LISTING, 2)], ids=["empty", "annotated"]
+)
+def test_peek_shows_quality_notice_separately_from_listing(listing, row_count):
     warning = "Camera view dark"
-    blocks = [{**IMAGE, "_meta": {OBSERVATION_META: {"quality_warning": warning}}}]
-    if detect:
-        blocks.extend(
-            [{"type": "text", "text": LISTING}, {"type": "text", "text": warning}]
-        )
-
-    out = view_reply(blocks)
+    out = view_reply(
+        [
+            {**IMAGE, "_meta": {OBSERVATION_META: {"quality_warning": warning}}},
+            {"type": "text", "text": listing},
+            {"type": "text", "text": warning},
+        ]
+    )
 
     assert out["text"] == warning
-    assert out["listing"] == (LISTING if detect else "")
-    assert len(out["rows"]) == (2 if detect else 0)
+    assert out["listing"] == listing
+    assert len(out["rows"]) == row_count
 
 
 def test_view_reply_text_only_fallback_has_no_view() -> None:

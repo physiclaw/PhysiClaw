@@ -14,7 +14,15 @@ import cv2
 import numpy as np
 import pytest
 
-from physiclaw.core.orchestration import gestures, observation, orchestrator, perception
+from physiclaw.common.listing import LISTING_HEADER
+from physiclaw.core.calibration.transforms import ScreenTransforms
+from physiclaw.core.orchestration import (
+    gestures,
+    observation,
+    orchestrator,
+    perception,
+    unlock,
+)
 from physiclaw.core.orchestration.clipboard import ClipboardSyncError
 from physiclaw.core.orchestration.orchestrator import PhysiClaw
 from tests.timing_helpers import WAIT_TIMEOUT
@@ -38,6 +46,18 @@ def pc(at_double) -> PhysiClaw:
     p._observer._quality = MagicMock()
     p._observer._quality.observe.return_value = None
     return p
+
+
+@pytest.fixture
+def tilted_arm(pc: PhysiClaw, wire_rig):
+    transforms = ScreenTransforms(
+        np.array([[70.0, -8.0, 10.0], [4.0, 150.0, 20.0]]),
+        np.array([[0.4, 0.0, 0.3], [0.0, 0.8, 0.1]]),
+        (640, 480),
+    )
+    wire_rig(pc.rig, transforms=transforms)
+    pc.rig._cam.snapshot.return_value = None
+    return pc.rig._arm
 
 
 # ---------- Composition ----------
@@ -339,7 +359,6 @@ def test_tilted_camera_raw_pixels_and_listed_box_reach_the_same_tap(
 ):
     from physiclaw.common.config import CONFIG
     from physiclaw.common.listing import decode_elements
-    from physiclaw.core.calibration.transforms import ScreenTransforms
     from physiclaw.core.vision.icon_detect import Element
     from physiclaw.core.vision.ocr import TextResult
     from physiclaw.core.vision.util import decode_image
@@ -375,7 +394,7 @@ def test_tilted_camera_raw_pixels_and_listed_box_reach_the_same_tap(
     pc.enabled_detectors = ()
     raw = pc.peek()
     image = decode_image(raw.jpeg)
-    assert raw.listing is None
+    assert raw.listing == LISTING_HEADER
     assert image.shape[:2] == (500, 230)
     x1, y1, x2, y2 = locate_marker(image)[0].bbox
     h, w = image.shape[:2]
@@ -417,7 +436,7 @@ def test_tilted_camera_raw_pixels_and_listed_box_reach_the_same_tap(
     pc.enabled_detectors = ()
     result = pc.tap(list(box))
     assert contacts == [pytest.approx(transforms.pct_to_grbl_mm(*target), abs=0.65)]
-    assert result.jpeg == raw.jpeg and result.listing is None
+    assert result.jpeg == raw.jpeg and result.listing == LISTING_HEADER
     assert "screen: no visible change" in result.text
     icon.assert_called_once()
     ocr.assert_called_once()
@@ -430,6 +449,28 @@ def test_unlock_without_ocr_fails_before_moving(pc, wire_rig):
         pc.unlock_phone()
     assert not pc.rig._arm.method_calls
     pc.rig._cam.snapshot.assert_not_called()
+
+
+def test_unlock_uses_keypad_and_returns_a_view_with_only_ocr_enabled(
+    mocker, pc: PhysiClaw, wire_rig
+) -> None:
+    wire_rig(pc.rig)
+    pc.enabled_detectors = ("text",)
+    frame = np.full((200, 100, 3), 128, dtype=np.uint8)
+    _wire_verdict_frames(mocker, pc, [frame, frame])
+    mocker.patch.object(unlock.time, "sleep")
+    mocker.patch.object(pc.perception, "ocr_reader")
+    find_digit = mocker.patch.object(
+        pc.perception, "wait_for_numpad_digit", return_value=[0.1, 0.2, 0.3, 0.4]
+    )
+
+    result = pc.unlock_phone()
+
+    find_digit.assert_called_once_with("1")
+    assert pc.rig._arm.tap.call_count == 1 + len(gestures.UNLOCK_PASSCODE)
+    assert result.text.startswith("Passcode entered")
+    assert result.detect == ("text",)
+    assert result.jpeg == b"VIEW_JPG"
 
 
 # ---------- screenshot ----------
@@ -465,7 +506,7 @@ def test_screenshot_timeout_carries_connectivity_hint(
         pc.screenshot()
 
 
-def test_image_only_screenshot_encodes_phone_pixels_without_detectors(
+def test_screenshot_encodes_phone_pixels_without_detectors(
     mocker, pc, wire_rig, bridge_double
 ):
     from physiclaw.core.vision.util import decode_image
@@ -481,7 +522,7 @@ def test_image_only_screenshot_encodes_phone_pixels_without_detectors(
 
     jpeg, listing = pc.screenshot()
 
-    assert listing is None
+    assert listing == LISTING_HEADER
     np.testing.assert_array_equal(decode_image(jpeg), phone)
     detect.assert_not_called()
 
@@ -546,13 +587,14 @@ def test_swipe_rejects_out_of_range_args(pc: PhysiClaw) -> None:
         pc.swipe([0.1, 0.1, 0.2, 0.2], "diagonal")
 
 
-def test_swipe_dispatches(pc: PhysiClaw, wire_rig) -> None:
-    wire_rig(pc.rig)
-
+def test_swipe_follows_the_tilted_screen_axes(pc: PhysiClaw, tilted_arm) -> None:
     out = pc.swipe([0.1, 0.1, 0.2, 0.2], "up", "m", "fast")
 
     assert "Swiped up m" in out.text
-    pc.rig._arm.swipe_to.assert_called_once()
+    # The upward swipe spans (0.15, 0.15) to (0.15, 0) on the phone.
+    tilted_arm.rapid_to.assert_any_call(pytest.approx(19.3), pytest.approx(43.1))
+    tilted_arm.swipe_to.assert_called_once()
+    assert tilted_arm.swipe_to.call_args.args[:2] == pytest.approx((20.5, 20.6))
 
 
 # ---------- send_to_clipboard ----------
@@ -995,13 +1037,25 @@ def test_gesture_view_absent_without_after_frame(
 # ---------- macro gestures ----------
 
 
-def test_home_screen_swipes_up(pc: PhysiClaw, wire_rig) -> None:
-    wire_rig(pc.rig)
-
+def test_home_screen_swipes_up_on_the_tilted_phone(pc: PhysiClaw, tilted_arm) -> None:
     out = pc.home_screen()
 
     assert "Went to home screen" in out.text
-    pc.rig._arm.swipe_to.assert_called_once()
+    # Home swipes from (0.5, 0.97) to (0.5, 0.22) along the phone.
+    tilted_arm.rapid_to.assert_any_call(pytest.approx(37.24), pytest.approx(167.5))
+    tilted_arm.swipe_to.assert_called_once()
+    assert tilted_arm.swipe_to.call_args.args[:2] == pytest.approx((43.24, 55.0))
+
+
+def test_setup_home_skips_detectors_with_a_valid_frame(mocker, pc, tilted_arm) -> None:
+    frame = np.full((200, 100, 3), 128, dtype=np.uint8)
+    _wire_verdict_frames(mocker, pc, [frame, frame])
+
+    pc.return_home_for_setup()
+
+    tilted_arm.swipe_to.assert_called_once()
+    observation.encode_view_jpeg.assert_called_once_with(frame)
+    pc.perception.detect.assert_not_called()
 
 
 def test_go_back_swipes_right(pc: PhysiClaw, wire_rig) -> None:

@@ -1,16 +1,11 @@
 """The layout store: schema, validation, persistence, rendering, the
 `record` tool entry point, and the first-run tail reminder.
 
-The agent captures three pages one at a time — Spotlight search, the IM chat
-with the keyboard down, and the same chat with it up. `screenshot` already
-returns every on-screen element with its bbox, so the AGENT reads the input /
-keyboard / Send boxes off that list (tapping and `peek`-ing to confirm the
-keyboard is up), then calls `report_screen_layout(page, field, bbox, app)` once
-per box with the coordinates it measured. This module does NOT detect anything
-— it only sanity-checks each box (valid geometry, in the rough region that
-field belongs to) and, if it passes, merges it into the running layout and
-writes
-``~/.physiclaw/screen-layout/``:
+The agent captures Spotlight and the chat with the keyboard hidden and shown.
+It reports each field with `report_screen_layout(page, field, bbox, app)`,
+using the listed box or measuring it on the screenshot if the listing is empty.
+This module validates each box's geometry and expected region before saving
+it under ``~/.physiclaw/screen-layout/``.
 
   layout.json  the structured bboxes (source of truth, built up per page),
                plus a `layout_learned` bool so out-of-module readers (the core
@@ -339,10 +334,7 @@ def record(page: str, field: str, bbox, app: str | None = None) -> str:
         # can collapse its left/right edges or move it outside its region.
         err = _validate_box(field, bbox)
     if err:
-        return (
-            f"Layout not saved — {err} Re-read the box off the screenshot "
-            "(copy the element's bbox verbatim) and call again."
-        )
+        return f"Layout not saved — {err} Re-read the box off the screenshot and call again."
 
     layout = _load()
     # Reporting the same field again is fine — it OVERWRITES (the re-measure /

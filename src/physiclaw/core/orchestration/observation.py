@@ -29,7 +29,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from physiclaw.common import verdict
-from physiclaw.common.listing import KINDS, DetectionKinds, ElementKind
+from physiclaw.common.listing import KINDS, LISTING_HEADER, DetectionKinds, ElementKind
 from physiclaw.core.hardware.frame_reader import PublishedFrame
 from physiclaw.core.vision import quality
 from physiclaw.core.vision.change import frames_changed
@@ -40,10 +40,10 @@ log = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class ViewResult:
-    """A camera image and its optional listing. Raw views skip detection."""
+    """A phone-screen image and its element listing, which may have zero rows."""
 
     jpeg: bytes
-    listing: str | None
+    listing: str
     observed_after: float | None = None
     warning: str | None = None
     detect: tuple[ElementKind, ...] = KINDS
@@ -51,11 +51,11 @@ class ViewResult:
 
 @dataclass(frozen=True)
 class GestureResult:
-    """What a screen-mutating gesture hands to the MCP tool layer: the
-    action text (screen-change verdict attached) plus a JPEG of the
-    same parked after-frame the verdict used. Selecting detectors adds
-    their element listing and draws boxes for any detected icons.
-    A missing JPEG means the camera or rendering failed."""
+    """Action text and the view of the same after-frame used for the verdict.
+
+    A successful view has a JPEG and an element listing, even with zero rows.
+    Both are absent if capture or rendering fails.
+    """
 
     text: str
     jpeg: bytes | None = None
@@ -358,9 +358,9 @@ class GestureObserver:
             log.warning("screen frame grab failed", exc_info=True)
             return Grab(frame=None, report=None, sharp=False, retuned=False)
 
-    def render_view(self, frame, *, detect: DetectionKinds) -> tuple[bytes, str | None]:
+    def render_view(self, frame, *, detect: DetectionKinds) -> tuple[bytes, str]:
         """Encode these exact pixels, optionally detecting and drawing elements first."""
-        listing = None
+        listing = LISTING_HEADER
         if detect:
             listing, frame = self._detect(frame, detect)
         return encode_view_jpeg(frame), listing

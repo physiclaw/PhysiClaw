@@ -51,9 +51,9 @@ def view_reply(blocks: list[dict]) -> dict:
     """Tool-reply blocks → the studio wire shape {text, image, rows,
     listing}.
 
-    `common.verdict` extracts action text and the optional listing. A peek
-    can carry a camera notice in image metadata, including in image-only
-    mode. Studio displays it in the log. The panes render from `rows`.
+    `common.verdict` extracts action text and the listing. Studio displays
+    any peek quality notice from the image metadata in the log and uses
+    `rows` to render the detected elements.
     """
     image = next((b for b in blocks if b["type"] == "image"), None)
     listing = verdict.screen_text(blocks)

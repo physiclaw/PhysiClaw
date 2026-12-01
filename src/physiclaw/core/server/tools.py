@@ -58,8 +58,7 @@ HINT_VIEW_AFTER_TAP = (
 )
 HINT_VIEW_AFTER_DOUBLE_TAP = "— read the attached view: did the zoom / selection land?"
 HINT_VIEW_AFTER_LONG_PRESS = (
-    "— the attached view shows the revealed popover / menu; tap your "
-    "target from its listing"
+    "— locate the menu item in the attached view before tapping it"
 )
 HINT_VIEW_AFTER_SWIPE = "— the attached view shows the page after the swipe"
 HINT_VIEW_AFTER_HOME = (
@@ -86,8 +85,8 @@ NO_VIEW_FALLBACK = "(auto-view unavailable — retry `peek` for a fresh image)"
 
 
 def _view_reply(name: str, view: ViewResult | GestureResult) -> list:
-    """Attach view metadata and include the listing when detection ran."""
-    if view.jpeg is None:
+    """Return the image followed by its bound element listing."""
+    if view.jpeg is None or view.listing is None:
         return []
     save_tool_call(name, view.listing, view.jpeg)
     image = Image(data=view.jpeg, format="jpeg").to_image_content()
@@ -105,7 +104,7 @@ def _view_reply(name: str, view: ViewResult | GestureResult) -> list:
     except ValueError:
         # A bad view must still reach the LLM; it provides no decision evidence.
         pass
-    return [image] if view.listing is None else [image, view.listing]
+    return [image, view.listing]
 
 
 def _gesture_reply(name: str, res: GestureResult, hint: str) -> str | list:
@@ -113,8 +112,7 @@ def _gesture_reply(name: str, res: GestureResult, hint: str) -> str | list:
     blocks = _view_reply(name, res)
     if not blocks:
         return f"{res.text} {NO_VIEW_FALLBACK}"
-    text = res.text if res.listing is None else f"{res.text} {hint}"
-    return [text, *blocks]
+    return [f"{res.text} {hint}", *blocks]
 
 
 # The rig's declared failure vocabulary. `HardwareError` and
@@ -159,19 +157,19 @@ def register(mcp: MCPServer, physiclaw: PhysiClaw) -> None:
         Leaves the phone UI untouched. Use after waiting, after a screenshot,
         or when a gesture's attached view is missing or still loading.
 
-        Returns an upright JPEG. By default, icons are numbered on the image
-        and a listing gives icon and OCR text boxes in normalized screen
-        coordinates. Copy the target's four coordinates from its row.
+        Returns an upright JPEG followed by an element listing. Detected
+        icons are numbered on the image. For a listed target, copy its
+        four normalized screen coordinates from the row.
 
             id [kind] "label" [left,top,right,bottom] conf
 
-        The listing covers the detectors enabled at startup. With both off,
-        the reply contains only the JPEG. Gestures return their action result
+        If the listing contains only its header, measure the visible target's
+        normalized box from the JPEG. Gestures return their action result
         followed by this camera view when available.
         """
         view = await asyncio.to_thread(physiclaw.peek)
         reply = _view_reply("peek", view)
-        if view.warning is not None and view.listing is not None:
+        if view.warning is not None:
             reply.append(view.warning)
         return reply
 
@@ -180,9 +178,9 @@ def register(mcp: MCPServer, physiclaw: PhysiClaw) -> None:
     async def screenshot() -> list:
         """Capture an iOS screenshot for fine detail or targets the camera misses.
 
-        Enabled detectors read the screenshot at native resolution. The
-        returned JPEG may be smaller. Use its normalized boxes when recording
-        a screen layout.
+        Returns a JPEG and element listing in the same format as `peek`.
+        Detection uses the native resolution. Normalized boxes also apply
+        to the returned JPEG if it was resized.
 
         Taking a screenshot can open an overlay. Call `peek` before tapping
         a captured box to confirm the target is still in the same place.
@@ -315,8 +313,8 @@ def register(mcp: MCPServer, physiclaw: PhysiClaw) -> None:
     async def sequence(actions: SequenceActions) -> list | str:
         """Run 2–5 actions together when all targets are known and no step needs a fresh view.
 
-        Take each target box from the current listing, a still-valid saved
-        row, or a learned screen layout.
+        Ground each target in the current view or use a still-valid saved
+        box or learned screen layout.
         For example, bundle a long press and a Paste tap if the field's Paste
         box is already known. Make payment and order-confirmation taps
         individually from a fresh view.

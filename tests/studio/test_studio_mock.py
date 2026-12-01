@@ -111,6 +111,21 @@ def test_session_frames_reads_anthropic_tool_result_shape(tmp_path) -> None:
     assert [f.image.name for f in mock.session_frames(d)] == ["a.jpg"]
 
 
+def test_wire_replay_keeps_distinct_images_with_header_only_listings(tmp_path):
+    d = _session_dir(
+        tmp_path,
+        [
+            _request(_openai_view(f"images/{name}", LISTING_HEADER))
+            for name in ("a.jpg", "b.jpg")
+        ],
+        ["a.jpg", "b.jpg"],
+    )
+    assert [(f.image.name, f.listing) for f in mock.session_frames(d)] == [
+        ("a.jpg", LISTING_HEADER),
+        ("b.jpg", LISTING_HEADER),
+    ]
+
+
 def test_session_frames_ignores_the_system_prompt(tmp_path) -> None:
     # Doctrine quotes the listing header; a system message is never a view.
     listing = _listing("home")

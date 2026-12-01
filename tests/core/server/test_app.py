@@ -86,7 +86,6 @@ def test_default_assembly_is_a_build_server_product() -> None:
 
     assert app.physiclaw is app.default_bundle.physiclaw
     assert app._bridge is app.default_bundle.bridge
-    assert app._phone_app is app.default_bundle.phone_app
 
 
 def test_setup_step_snapshot_includes_phone_state_without_clipboard_text() -> None:

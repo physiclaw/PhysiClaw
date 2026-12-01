@@ -15,6 +15,7 @@ from physiclaw.common.bbox import parse_box
 from physiclaw.common.image import image_dimensions
 from physiclaw.common.listing import (
     KINDS,
+    LISTING_HEADER,
     DetectionKinds,
     Element,
     ElementKind,
@@ -30,7 +31,7 @@ IDENTITY_TRANSFORM = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0)
 
 def view_metadata(
     jpeg: bytes,
-    listing: str | None,
+    listing: str,
     *,
     source: str,
     detect: DetectionKinds = KINDS,
@@ -44,15 +45,13 @@ def view_metadata(
     sensor capture time remains unknown.
     """
     kinds = detection_kinds(detect)
-    if bool(kinds) != (listing is not None):
-        raise ValueError("detector selection and listing disagree")
+    if not kinds and listing != LISTING_HEADER:
+        raise ValueError("disabled detectors require a header-only listing")
     width, height = image_dimensions(jpeg)
     return {
         "id": uuid4().hex,
         "image_sha256": sha256(jpeg).hexdigest(),
-        "listing_sha256": sha256(listing.encode()).hexdigest()
-        if listing is not None
-        else None,
+        "listing_sha256": sha256(listing.encode()).hexdigest(),
         "detect": list(kinds),
         "width": width,
         "height": height,
@@ -144,11 +143,7 @@ class Observation:
 
 
 def read_observation(blocks: list[dict]) -> Observation | None:
-    """Read exactly one bound view; absent metadata means unknown evidence.
-
-    A view with detectors must be followed by its original listing. An
-    image-only view has an empty selection and a null listing hash.
-    """
+    """Read an image and its bound listing, or return None for an unbound view."""
     images = [i for i, b in enumerate(blocks) if b.get("type") == "image"]
     if not images:
         return None
@@ -162,21 +157,11 @@ def read_observation(blocks: list[dict]) -> Observation | None:
     raw = base64.b64decode(block["data"], validate=True)
     if sha256(raw).hexdigest() != metadata["image_sha256"]:
         raise ValueError("image/listing capture mismatch")
-    listing_hash = metadata["listing_sha256"]
-    elements: tuple[Element, ...] = ()
-    # Older observations always ran both detectors and carried a listing.
-    detect = detection_kinds(metadata.get("detect", KINDS))
-    if bool(detect) != (listing_hash is not None):
-        raise ValueError("detector selection and listing hash disagree")
-    if detect:
-        if index + 1 >= len(blocks) or blocks[index + 1].get("type") != "text":
-            raise ValueError("observation listing is missing")
-        listing = blocks[index + 1]["text"]
-        if sha256(listing.encode()).hexdigest() != listing_hash:
-            raise ValueError("image/listing capture mismatch")
-        elements = tuple(decode_elements(listing))
-    elif index + 1 != len(blocks):
-        raise ValueError("unexpected content after image-only observation")
+    if index + 1 >= len(blocks) or blocks[index + 1].get("type") != "text":
+        raise ValueError("observation listing is missing")
+    listing = blocks[index + 1]["text"]
+    if sha256(listing.encode()).hexdigest() != metadata["listing_sha256"]:
+        raise ValueError("image/listing capture mismatch")
     if image_dimensions(raw) != (metadata["width"], metadata["height"]):
         raise ValueError("observation dimensions do not match the image")
     return Observation(
@@ -187,12 +172,12 @@ def read_observation(blocks: list[dict]) -> Observation | None:
             width=metadata["width"],
             height=metadata["height"],
         ),
-        elements=elements,
+        elements=tuple(decode_elements(listing)),
         source=metadata["source"],
         captured_at=metadata["captured_at"],
         observed_after=metadata["observed_after"],
         coordinate_space=metadata["coordinate_space"],
         image_to_screen=metadata["image_to_screen"],
         quality_warning=metadata.get("quality_warning"),
-        detect=detect,
+        detect=metadata["detect"],
     )
