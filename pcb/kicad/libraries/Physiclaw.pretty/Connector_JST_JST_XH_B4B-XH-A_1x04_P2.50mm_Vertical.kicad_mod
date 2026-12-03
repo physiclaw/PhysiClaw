@@ -227,15 +227,15 @@
     (remove_unused_layers no)
   )
   (embedded_fonts no)
-  (model "${KICAD10_3DMODEL_DIR}/Connector_JST.3dshapes/JST_XH_B4B-XH-A_1x04_P2.50mm_Vertical.step"
+  (model "${KIPRJMOD}/../output/models/JST-B4B-XH-A-BK.step"
     (offset
-      (xyz 0 0 0)
+      (xyz 3.75 -0.525 0)
     )
     (scale
       (xyz 1 1 1)
     )
     (rotate
-      (xyz 0 0 0)
+      (xyz 0 0 180)
     )
   )
 )

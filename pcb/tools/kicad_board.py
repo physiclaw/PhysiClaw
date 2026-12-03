@@ -36,6 +36,35 @@ def rotate(x, y, degrees):
     return x * c + y * s, -x * s + y * c
 
 
+def fabrication_shapes(node, layer):
+    """Yield the footprint's fabrication primitives and their local outline points."""
+    for item in node:
+        if not isinstance(item, list) or not str(item[0]).startswith("fp_"):
+            continue
+        kind = str(item[0])
+        if kind == "fp_text" or values(item, "layer") != [layer]:
+            continue
+        if kind in ("fp_line", "fp_rect"):
+            a, b = values(item, "start"), values(item, "end")
+            points = (
+                [a, b] if kind == "fp_line" else [a, (a[0], b[1]), b, (b[0], a[1]), a]
+            )
+        elif kind == "fp_poly":
+            points = [p[1:] for p in values(item, "pts")]
+            points.append(points[0])
+        elif kind == "fp_circle":
+            x, y = values(item, "center")
+            radius = math.dist((x, y), values(item, "end"))
+            count = max(16, math.ceil(math.tau * radius / 0.2))
+            points = [
+                (x + radius * math.cos(angle), y + radius * math.sin(angle))
+                for angle in (math.tau * i / count for i in range(count + 1))
+            ]
+        else:
+            raise ValueError(f"Unsupported fabrication geometry: {kind}")
+        yield item, points
+
+
 @dataclass
 class Pad:
     number: str
@@ -179,13 +208,13 @@ class Board:
     def write_assembly_view(self, path: Path, board_name: str, version: str):
         # Move labels in the drawing copy to clear switches, slots and polarity marks.
         label_offsets = {
-            "J1": (5, -2.4),
-            "J3": (-3.75, -1.8),
+            "J3": (5, -2.4),
             "J4": (-3.75, -1.8),
+            "J5": (-3.75, -1.8),
             "SW1": (0, 0),
-            "D4": (-4, 0),
-            "D1": (0, -2.6),
-            "D2": (0, -4),
+            "D2": (-4, 0),
+            "D6": (0, -2.6),
+            "D7": (0, -4),
         }
         drawing = deepcopy(self.tree)
         for node, footprint in zip(

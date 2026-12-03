@@ -2,16 +2,19 @@
 
 from collections import defaultdict
 
-from pcb.tools.inspection_views import Box, boxes_overlap
+from pcb.tools.inspection_views import Box, box_inside, boxes_overlap
 
 BOARD_NAMES = {
-    "U2": ("ESP 32", 0, -4.7),
-    "J1": ("12V input", 6.4, 0),
-    "J2": ("USB-C", 1.5, 2.25),
-    "J3": ("X motor", 0, 0),
-    "J4": ("Y motor", 0, 0),
-    "J5": ("Solenoid", 0, 2.5),
+    "U3": ("ESP 32", 0, -4.7),
+    "J3": ("12V input", 6.4, 0),
+    "J1": ("USB-C", 1.5, 2.25),
+    "J4": ("X motor", 0, 0),
+    "J5": ("Y motor", 0, 0),
+    "J2": ("Solenoid", 0, 2.5),
 }
+LABEL_HEIGHT = 1.03
+LINE_SPACING = 1.10
+LABEL_BASELINE = 0.87
 GRID_RADIUS = 40
 OFFSETS = sorted(
     (
@@ -37,15 +40,6 @@ def area(box):
     return (c - a) * (d - b)
 
 
-def contains(outer, inner):
-    return (
-        outer[0] <= inner[0]
-        and outer[1] <= inner[1]
-        and inner[2] <= outer[2]
-        and inner[3] <= outer[3]
-    )
-
-
 def text_width(text):
     # Upper bounds for the drawing's Arial capitals, digits and lower-case names.
     widths = {"W": 0.97, "m": 0.86, " ": 0.30, "i": 0.30, "l": 0.30}
@@ -69,7 +63,7 @@ def place_label(anchor, size, frame, *obstacle_sets):
         for i, j in OFFSETS:
             cx, cy = x + i * step, y + j * step
             box = cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2
-            if contains(frame, box) and not any(
+            if box_inside(box, frame) and not any(
                 boxes_overlap(box, ink) for ink in nearby
             ):
                 return box
@@ -86,21 +80,21 @@ def routing_labels(anchors, bodies, hits, artwork, lands, frame, branches):
         name_w, ref_w = text_width(name), text_width(ref)
         other = [box for key, box in bodies.items() if key != ref]
         obstacles = artwork + other + fixed
-        if ref in ("J3", "J4"):
+        if ref in ("J4", "J5"):
             # Center the name under the housing. Its optional reference fits to the right.
             left, _, right, bottom = hits[ref]
             gap = 0.35
-            size = name_w + gap + ref_w, 1.03
+            size = name_w + gap + ref_w, LABEL_HEIGHT
             anchor = (left + right + gap + ref_w) / 2, bottom + 0.12 + size[1] / 2
             box = place_label(anchor, size, frame, obstacles)
             a, b, c, d = box
             name_box, ref_box = (a, b, a + name_w, d), (c - ref_w, b, c, d)
         else:
-            size = max(name_w, ref_w), 2.13
+            size = max(name_w, ref_w), LABEL_HEIGHT + LINE_SPACING
             x, y = anchors[ref]
             box = place_label((x + dx, y + dy), size, frame, obstacles)
             a, b, c, d = box
-            name_box, ref_box = (a, b, c, b + 1.03), (a, b + 1.10, c, d)
+            name_box, ref_box = (a, b, c, b + LABEL_HEIGHT), (a, b + LINE_SPACING, c, d)
         result[ref] = [(name, name_box), (ref, ref_box)]
         fixed.append(box)
 
@@ -114,14 +108,15 @@ def routing_labels(anchors, bodies, hits, artwork, lands, frame, branches):
     for ref, anchor in anchors.items():
         if ref in result:
             continue
-        width, height = text_width(ref), 1.03
+        width, height = text_width(ref), LABEL_HEIGHT
         a, b, c, d = hits[ref]
-        # Keep the nearest edge of the label within half a millimetre of the part.
+        # Keep the nearest edge within 0.5 mm and the text baseline within 2 mm.
+        label_top = anchor[1] - LABEL_BASELINE
         local = (
             max(frame[0], a - width - 0.5),
-            max(frame[1], b - height - 0.5),
+            max(frame[1], b - height - 0.5, label_top - 2),
             min(frame[2], c + width + 0.5),
-            min(frame[3], d + height + 0.5),
+            min(frame[3], d + height + 0.5, label_top + 2 + height),
         )
         other = [box for key, box in bodies.items() if key != ref]
         occupied = fixed + [

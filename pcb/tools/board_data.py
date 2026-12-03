@@ -50,16 +50,25 @@ def placement(footprint, part, row):
         and abs(math.remainder(float(row["Rot"]) - native, 360)) < 0.00001,
         "Native placement readback failed at " + ref,
     )
-    start, end = (pad_center(footprint, part[key]) for key in ("From pad", "To pad"))
-    dx, dy = end[0] - start[0], start[1] - end[1]  # CAD Y down to Gerber Y up
-    require(math.hypot(dx, dy) > 0.1, "Coincident orientation pads at " + ref)
     require(
         part["Catalog footprint ID"]
+        and part["From pad"]
+        and part["To pad"]
         and part["Catalog axis CCW deg"] in {"0", "90", "180", "270"},
         "Missing catalog orientation for " + ref,
     )
+    start, end = (pad_center(footprint, part[key]) for key in ("From pad", "To pad"))
+    dx, dy = end[0] - start[0], start[1] - end[1]  # CAD Y down to Gerber Y up
+    require(math.hypot(dx, dy) > 0.1, "Coincident orientation pads at " + ref)
     axis = math.degrees(math.atan2(dy, dx))
     angle = round(axis - float(part["Catalog axis CCW deg"]), 3) % 360
+    offset_x, offset_y = rotate(
+        float(part.get("CPL offset X mm") or 0),
+        float(part.get("CPL offset Y mm") or 0),
+        native,
+    )
+    x += offset_x
+    y += offset_y
     cpl = (ref, f"{x:.3f}", f"{-y:.3f}", "Top", f"{angle:.3f}")
     audit = (
         ref,
@@ -102,14 +111,14 @@ def assembly(
     with native_positions.open(encoding="utf-8") as stream:
         positions = list(csv.DictReader(stream))
     native = {row["Ref"]: row for row in positions}
-    smt = {r for r, f in parts.items() if "smd" in f.attributes}
     require(
-        len(positions) == len(smt) and native.keys() == smt,
-        "KiCad placement export does not cover the fitted SMT parts",
+        len(positions) == len(parts) and native.keys() == parts.keys(),
+        "KiCad placement export does not cover the fitted parts",
     )
     placements, audit = [], []
     grouped = defaultdict(list)
     lines = []
+    wave_count = 0
     for ref in sorted(parts, key=ref_key):
         f = parts[ref]
         c = schematic[ref]
@@ -132,15 +141,17 @@ def assembly(
             part["MPN"] == mpn and part["KiCad footprint"] == land.split(":", 1)[1],
             "Catalog identity or footprint mismatch at " + ref,
         )
-        if ref in smt:
-            cpl, evidence = placement(f, part, native[ref])
-            placements.append(cpl)
-            audit.append(evidence)
-        process = "SMT" if ref in smt else "THT"
-        require(
-            process == "SMT" or "through_hole" in f.attributes,
-            "Undefined assembly process at " + ref,
-        )
+        if "smd" in f.attributes:
+            process = "SMT"
+        else:
+            require(
+                "through_hole" in f.attributes, "Undefined assembly process at " + ref
+            )
+            process = "Wave"
+            wave_count += 1
+        cpl, evidence = placement(f, part, native[ref])
+        placements.append(cpl)
+        audit.append(evidence)
         grouped[(process, mpn, code, part["Package"])].append(ref)
         lines.append((ref, mpn, code, f.fields["Value"], land, process))
     require(
@@ -175,11 +186,11 @@ def assembly(
         ],
         audit,
     )
-    bom_rows: dict[str, list[tuple[str, str, str, int, str]]] = {"SMT": [], "THT": []}
+    bom_by_process = defaultdict(list)
     purchase = []
     for (process, mpn, code, package), refs in sorted(grouped.items()):
         designators = ",".join(refs)
-        bom_rows[process].append((mpn, designators, package, len(refs), code))
+        bom_by_process[process].append((mpn, designators, package, len(refs), code))
         purchase.append(
             (
                 mpn,
@@ -192,9 +203,12 @@ def assembly(
                 names[code]["Specification"],
             )
         )
-    for process, rows in bom_rows.items():
+    for path, rows in (
+        (bom_path, bom_by_process["SMT"] + bom_by_process["Wave"]),
+        (out / "tht-bom.csv", bom_by_process["Wave"]),
+    ):
         write_csv(
-            bom_path if process == "SMT" else out / "tht-bom.csv",
+            path,
             ["Comment", "Designator", "Footprint", "Quantity", "嘉立创元件编号"],
             rows,
         )
@@ -214,10 +228,11 @@ def assembly(
     )
     return {
         "fitted": len(parts),
-        "SMT": len(smt),
-        "THT": len(parts) - len(smt),
+        "SMT": len(parts) - wave_count,
+        "THT": wave_count,
         "MPNs": len(names),
-        "SMT_MPNs": len(bom_rows["SMT"]),
+        "SMT_MPNs": len(bom_by_process["SMT"]),
+        "wave_soldered": wave_count,
         "placements_with_rotation_correction": sum(
             abs(math.remainder(row[5] - row[4], 360)) > 0.001 for row in audit
         ),
@@ -310,7 +325,7 @@ def geometry(board, cam, fill_and_cap, out):
         "PTH": [drill_hit((x, y), (x, y), drill) for x, y, drill in board.vias],
         "NPTH": [],
     }
-    thermal_counts = {"U2": 12, "U5": 16, "U6": 16}
+    thermal_counts = {"U3": 12, "U9": 16, "U10": 16}
     require(
         not board.capped_vias,
         "Only the footprint thermal holes may be filled and capped",

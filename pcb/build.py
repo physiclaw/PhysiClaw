@@ -139,6 +139,14 @@ def prepare_render_models(cad_source, work):
     # Both boards use ${KIPRJMOD}/../output/models.
     render_models = work / "output/models"
     render_models.mkdir(parents=True)
+    incoming = work / "new-models"
+    incoming.mkdir()
+
+    def install_model(model):
+        shutil.copyfile(model, render_models / model.name)
+        # Publish each complete model atomically for the KiCad editor.
+        model.replace(cache / model.name)
+
     for name, model in library["models"].items():
         require(Path(name).name == name, f"Expected a model filename, got {name}")
         cached = cache / name
@@ -148,10 +156,11 @@ def prepare_render_models(cad_source, work):
             if digest(render_file) == model["sha256"]:
                 continue
         print(f"      Downloading {name}", flush=True)
+        download = incoming / name
         try:
             with (
                 urlopen(model["url"], timeout=60) as response,
-                render_file.open("wb") as stream,
+                download.open("wb") as stream,
             ):
                 shutil.copyfileobj(response, stream)
         except OSError as error:
@@ -159,13 +168,30 @@ def prepare_render_models(cad_source, work):
                 f"Could not download 3D model {name}: {error}"
             ) from error
         require(
-            digest(render_file) == model["sha256"],
+            digest(download) == model["sha256"],
             f"Downloaded model checksum mismatch: {name}",
         )
-        # Publish only a complete file. Concurrent builds have their own work directories.
-        temporary = work / name
-        shutil.copyfile(render_file, temporary)
-        temporary.replace(cached)
+        install_model(download)
+
+    # Use the project's locked CAD tools only for the populated 3D views.
+    subprocess.run(
+        [
+            "uv",
+            "run",
+            "--no-active",
+            "--locked",
+            "--only-group",
+            "cad",
+            "python",
+            ROOT / "tools/model_details.py",
+            render_models,
+            incoming,
+        ],
+        cwd=ROOT.parent,
+        check=True,
+    )
+    for detail in incoming.iterdir():
+        install_model(detail)
 
 
 def write_json(path, data):
@@ -532,17 +558,22 @@ def pcb_views(board, pcb, work, out, cam, capped_drills, assy, panel_path, run):
 
 def render_assembly(pcb, out, run):
     print("      Rendering assembly, top and underside views…", flush=True)
-    for side, rotation, zoom, filename, quality, background_options in (
-        (
-            "top",
-            "-20,0,0",
-            "1.02",
-            "3d-assembly.png",
-            "high",
-            ("opaque", "--floor", "--perspective"),
-        ),
-        ("top", "0,0,0", "1.1", "3d-top.png", "basic", ("transparent",)),
-        ("bottom", "0,0,0", "1.1", "3d-underside.png", "basic", ("transparent",)),
+    lighting = (
+        "--background",
+        "opaque",
+        "--floor",
+        "--light-top",
+        "0.66",
+        "--light-side",
+        "0.48",
+        "--light-camera",
+        "0.40",
+    )
+    transparent = ("--background", "transparent")
+    for name, side, rotation, zoom, quality, options in (
+        ("assembly", "top", "-34,-24,-27", "1.08", "high", lighting),
+        ("top", "top", "0,0,0", "1.1", "basic", transparent),
+        ("underside", "bottom", "0,0,0", "1.1", "basic", transparent),
     ):
         run(
             "pcb",
@@ -559,15 +590,14 @@ def render_assembly(pcb, out, run):
             "1200",
             "--quality",
             quality,
-            "--background",
-            *background_options,
+            *options,
             "-o",
-            out / filename,
+            out / f"3d-{name}.png",
             pcb,
         )
 
 
-def build(work, *, render_3d=False, verbose=False):
+def build(work, *, render_3d=True, verbose=False):
     cli = find_cli()
     env = kicad_environment(cli, work)
 
@@ -656,7 +686,6 @@ def build(work, *, render_3d=False, verbose=False):
         "pcb",
         "export",
         "pos",
-        "--smd-only",
         "--exclude-dnp",
         "--side",
         "front",
@@ -820,8 +849,9 @@ def main():
     parser.add_argument(
         "--3d",
         dest="render_3d",
-        action="store_true",
-        help="download missing package models and render the populated board",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="render the populated board by default, downloading missing models as needed",
     )
     args = parser.parse_args()
     start = perf_counter()
@@ -846,11 +876,20 @@ def main():
         ("jlc/", "JLCPCB order files"),
         ("review/", "Schematic, assembly drawings and inspection views"),
         ("review/schematic.html", "All schematic sheets"),
-        ("review/pcb-routing.html", "Top and bottom copper with component references"),
+        (
+            "review/pcb-routing.en.html",
+            "Top and bottom copper with component references",
+        ),
+        (
+            "review/pcb-routing.zh.html",
+            "PCB routing and parts list in Simplified Chinese",
+        ),
         ("review/checks/", "KiCad check reports"),
         ("review/manifest.json", "Build details and file checksums"),
     ):
         print(f"  {path:<21} {description}")
+    if args.render_3d:
+        print(f"  {'review/view/':<21} 3D assembly, top and underside images")
 
 
 if __name__ == "__main__":

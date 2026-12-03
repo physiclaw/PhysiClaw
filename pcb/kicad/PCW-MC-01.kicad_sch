@@ -7,7 +7,7 @@
   (embedded_fonts no)
   (title_block
     (title "PCW-MC-01")
-    (date "2026-11-17")
+    (date "2026-12-03")
     (rev "v1.0")
     (company "PhysiClaw")
     (comment 2 "System overview")
@@ -15,10 +15,11 @@
     (comment 1 "12 V / 3 A adapter | 2.5 A steady target | ENGINEERING DRAFT")
   )
   (sheet
-    (at 20.32 48.26)
-    (size 66.04 20.32)
+    (at 20.32 43.18)
+    (size 71.12 22.86)
     (stroke
-      (width 0.254)
+      (width 0.32)
+      (color 45 101 119 1)
       (type default)
     )
     (fill
@@ -26,7 +27,7 @@
     )
     (uuid "860f94de-3f00-5879-b14c-fd014db3bcc7")
     (property "Sheetname" "Protected 12 V input and 3.3 V supply"
-      (at 20.32 48.26 0)
+      (at 20.32 43.18 0)
       (effects
         (font
           (size 1.15 1.15)
@@ -36,7 +37,7 @@
       )
     )
     (property "Sheetfile" "schematics/01-power.kicad_sch"
-      (at 20.32 48.26 0)
+      (at 20.32 43.18 0)
       (effects
         (font
           (size 1.0 1.0)
@@ -54,10 +55,11 @@
     )
   )
   (sheet
-    (at 106.68 60.96)
-    (size 71.12 30.48)
+    (at 113.03 59.69)
+    (size 71.12 38.1)
     (stroke
-      (width 0.254)
+      (width 0.32)
+      (color 45 101 119 1)
       (type default)
     )
     (fill
@@ -65,7 +67,7 @@
     )
     (uuid "93785c43-3321-5cc5-ab0a-bbfae1ae7536")
     (property "Sheetname" "ESP32 and reset / programming controls"
-      (at 106.68 60.96 0)
+      (at 113.03 59.69 0)
       (effects
         (font
           (size 1.15 1.15)
@@ -75,7 +77,7 @@
       )
     )
     (property "Sheetfile" "schematics/02-mcu.kicad_sch"
-      (at 106.68 60.96 0)
+      (at 113.03 59.69 0)
       (effects
         (font
           (size 1.0 1.0)
@@ -93,10 +95,11 @@
     )
   )
   (sheet
-    (at 20.32 85.09)
-    (size 66.04 20.32)
+    (at 20.32 74.93)
+    (size 71.12 22.86)
     (stroke
-      (width 0.254)
+      (width 0.32)
+      (color 45 101 119 1)
       (type default)
     )
     (fill
@@ -104,7 +107,7 @@
     )
     (uuid "4dbb0b6b-fd34-54e4-8e58-173d69adc5f8")
     (property "Sheetname" "Self-powered USB-C programming interface"
-      (at 20.32 85.09 0)
+      (at 20.32 74.93 0)
       (effects
         (font
           (size 1.15 1.15)
@@ -114,7 +117,7 @@
       )
     )
     (property "Sheetfile" "schematics/03-usb.kicad_sch"
-      (at 20.32 85.09 0)
+      (at 20.32 74.93 0)
       (effects
         (font
           (size 1.0 1.0)
@@ -132,10 +135,11 @@
     )
   )
   (sheet
-    (at 198.12 45.72)
-    (size 78.74 17.78)
+    (at 205.74 43.18)
+    (size 71.12 22.86)
     (stroke
-      (width 0.254)
+      (width 0.32)
+      (color 45 101 119 1)
       (type default)
     )
     (fill
@@ -143,7 +147,7 @@
     )
     (uuid "c39f2b39-7315-5d53-944d-166a4d73f0d5")
     (property "Sheetname" "Motor X / TMC2209 address 0"
-      (at 198.12 45.72 0)
+      (at 205.74 43.18 0)
       (effects
         (font
           (size 1.15 1.15)
@@ -153,7 +157,7 @@
       )
     )
     (property "Sheetfile" "schematics/04-driver-x.kicad_sch"
-      (at 198.12 45.72 0)
+      (at 205.74 43.18 0)
       (effects
         (font
           (size 1.0 1.0)
@@ -171,10 +175,11 @@
     )
   )
   (sheet
-    (at 198.12 74.93)
-    (size 78.74 17.78)
+    (at 205.74 74.93)
+    (size 71.12 22.86)
     (stroke
-      (width 0.254)
+      (width 0.32)
+      (color 45 101 119 1)
       (type default)
     )
     (fill
@@ -182,7 +187,7 @@
     )
     (uuid "15f153c6-160b-5756-8790-30627324021f")
     (property "Sheetname" "Motor Y / TMC2209 address 1"
-      (at 198.12 74.93 0)
+      (at 205.74 74.93 0)
       (effects
         (font
           (size 1.15 1.15)
@@ -192,7 +197,7 @@
       )
     )
     (property "Sheetfile" "schematics/05-driver-y.kicad_sch"
-      (at 198.12 74.93 0)
+      (at 205.74 74.93 0)
       (effects
         (font
           (size 1.0 1.0)
@@ -210,10 +215,11 @@
     )
   )
   (sheet
-    (at 198.12 104.14)
-    (size 78.74 17.78)
+    (at 205.74 106.68)
+    (size 71.12 22.86)
     (stroke
-      (width 0.254)
+      (width 0.32)
+      (color 45 101 119 1)
       (type default)
     )
     (fill
@@ -221,7 +227,7 @@
     )
     (uuid "853bb181-974e-56e0-9beb-7f589ffa7d7d")
     (property "Sheetname" "Direct 12 V solenoid output"
-      (at 198.12 104.14 0)
+      (at 205.74 106.68 0)
       (effects
         (font
           (size 1.15 1.15)
@@ -231,7 +237,7 @@
       )
     )
     (property "Sheetfile" "schematics/06-solenoid.kicad_sch"
-      (at 198.12 104.14 0)
+      (at 205.74 106.68 0)
       (effects
         (font
           (size 1.0 1.0)
@@ -249,10 +255,11 @@
     )
   )
   (sheet
-    (at 106.68 111.76)
-    (size 71.12 17.78)
+    (at 113.03 106.68)
+    (size 71.12 22.86)
     (stroke
-      (width 0.254)
+      (width 0.32)
+      (color 45 101 119 1)
       (type default)
     )
     (fill
@@ -260,7 +267,7 @@
     )
     (uuid "325a3462-3fa7-5cdb-bc23-26f0c495b53c")
     (property "Sheetname" "Power, machine state and solenoid indicators"
-      (at 106.68 111.76 0)
+      (at 113.03 106.68 0)
       (effects
         (font
           (size 1.15 1.15)
@@ -270,7 +277,7 @@
       )
     )
     (property "Sheetfile" "schematics/07-indicators.kicad_sch"
-      (at 106.68 111.76 0)
+      (at 113.03 106.68 0)
       (effects
         (font
           (size 1.0 1.0)
@@ -288,11 +295,12 @@
     )
   )
   (sheet
-    (at 20.32 121.92)
-    (size 66.04 20.32)
+    (at 20.32 106.68)
+    (size 71.12 22.86)
     (fields_autoplaced yes)
     (stroke
-      (width 0.1524)
+      (width 0.32)
+      (color 45 101 119 1)
       (type solid)
     )
     (fill
@@ -300,7 +308,7 @@
     )
     (uuid "aeb7cffe-7f0f-5ed9-9e07-d55edbed23a7")
     (property "Sheetname" "Actuator inhibit / supervisor"
-      (at 20.32 121.92 0)
+      (at 20.32 106.68 0)
       (effects
         (font
           (size 1.15 1.15)
@@ -310,7 +318,7 @@
       )
     )
     (property "Sheetfile" "schematics/08-interlock.kicad_sch"
-      (at 20.32 121.92 0)
+      (at 20.32 106.68 0)
       (effects
         (font
           (size 1.27 1.27)
@@ -326,444 +334,428 @@
       )
     )
   )
-  (text "PCW-MC-01"
-    (at 20.32 21.59 0)
-    (effects
-      (font
-        (size 2.54 2.54)
-        (bold yes)
-      )
-      (justify left)
-    )
-    (uuid "4662187d-bf19-5703-9a7e-5d2a45a25c6c")
-  )
-  (text "Assembly PCW-MC-01-ASM"
-    (at 20.32 30.48 0)
-    (effects
-      (font
-        (size 1.524 1.524)
-      )
-      (justify left)
-    )
-    (uuid "b42730de-3042-5229-a47f-015658e963c4")
-  )
-  (text "2  POWER INPUT"
-    (at 24.13 53.339999999999996 0)
-    (effects
-      (font
-        (size 1.524 1.524)
-        (bold yes)
-      )
-      (justify left)
-    )
-    (uuid "388537bf-5933-5a32-b926-d6e0d7a0576d")
-  )
-  (text "12 V protection + 3.3 V buck"
-    (at 24.13 58.419999999999995 0)
-    (effects
-      (font
-        (size 1.27 1.27)
-      )
-      (justify left)
-    )
-    (uuid "32929798-a327-58f3-b375-fb9cfc290da7")
-  )
-  (text "3  ESP32 CONTROLLER"
-    (at 110.49000000000001 66.04 0)
-    (effects
-      (font
-        (size 1.524 1.524)
-        (bold yes)
-      )
-      (justify left)
-    )
-    (uuid "55f27754-e123-5769-a7fe-5cb1695eed9b")
-  )
-  (text "WROOM-32UE-N4 / external antenna"
-    (at 110.49000000000001 71.12 0)
-    (effects
-      (font
-        (size 1.27 1.27)
-      )
-      (justify left)
-    )
-    (uuid "597656b2-f583-5c91-8d37-49bc46f4aa51")
-  )
-  (text "UART0 + FluidNC GPIO"
-    (at 110.49000000000001 76.2 0)
-    (effects
-      (font
-        (size 1.27 1.27)
-      )
-      (justify left)
-    )
-    (uuid "0cc115f6-3bab-5c56-a752-aa15e0a42425")
-  )
-  (text "4  USB-C PROGRAMMING"
-    (at 24.13 90.17 0)
-    (effects
-      (font
-        (size 1.524 1.524)
-        (bold yes)
-      )
-      (justify left)
-    )
-    (uuid "5c328034-56d0-5b13-95ad-8e66a024c6d1")
-  )
-  (text "ESD / VBUS sense / CP2102N"
-    (at 24.13 95.25 0)
-    (effects
-      (font
-        (size 1.27 1.27)
-      )
-      (justify left)
-    )
-    (uuid "cf41101a-a81b-5f43-91a4-2f6cf2884a55")
-  )
-  (text "5  X MOTOR"
-    (at 201.93 50.8 0)
-    (effects
-      (font
-        (size 1.524 1.524)
-        (bold yes)
-      )
-      (justify left)
-    )
-    (uuid "86cc86ca-4bf1-5a12-b86e-bc2ba15c5a6d")
-  )
-  (text "TMC2209 / UART address 0"
-    (at 201.93 55.879999999999995 0)
-    (effects
-      (font
-        (size 1.27 1.27)
-      )
-      (justify left)
-    )
-    (uuid "cf31bfaf-bf36-54a1-8a03-99ea7d80d7bd")
-  )
-  (text "6  Y MOTOR"
-    (at 201.93 80.01 0)
-    (effects
-      (font
-        (size 1.524 1.524)
-        (bold yes)
-      )
-      (justify left)
-    )
-    (uuid "4d21871e-cd66-5bc3-9a82-85b08d20415a")
-  )
-  (text "TMC2209 / UART address 1"
-    (at 201.93 85.09 0)
-    (effects
-      (font
-        (size 1.27 1.27)
-      )
-      (justify left)
-    )
-    (uuid "12042cf4-d85f-5b01-8289-8f06c1c875c2")
-  )
-  (text "7  SOLENOID PWM"
-    (at 201.93 109.22 0)
-    (effects
-      (font
-        (size 1.524 1.524)
-        (bold yes)
-      )
-      (justify left)
-    )
-    (uuid "60c51072-f6f5-5785-b054-bd3e75e60062")
-  )
-  (text "P-channel high-side output / 12 V"
-    (at 201.93 114.3 0)
-    (effects
-      (font
-        (size 1.27 1.27)
-      )
-      (justify left)
-    )
-    (uuid "c46dbac8-53a6-590b-98bc-ec69e318fdf0")
-  )
-  (text "8  STATUS INDICATORS"
-    (at 110.49000000000001 116.84 0)
-    (effects
-      (font
-        (size 1.524 1.524)
-        (bold yes)
-      )
-      (justify left)
-    )
-    (uuid "6c713dbc-1937-57f2-a9dd-c98887085ccd")
-  )
-  (text "Power / idle / alarm / solenoid command and output"
-    (at 110.49000000000001 121.92 0)
-    (effects
-      (font
-        (size 1.27 1.27)
-      )
-      (justify left)
-    )
-    (uuid "90136393-1fb2-5a3a-9a55-a90b8ac1291d")
-  )
-  (text "9  ACTUATOR INHIBIT"
-    (at 24.13 127.0 0)
-    (effects
-      (font
-        (size 1.524 1.524)
-        (bold yes)
-      )
-      (justify left)
-    )
-    (uuid "6d7239aa-25cb-58f7-88ab-e46ade295e41")
-  )
-  (text "ARM + reset / supply supervision"
-    (at 24.13 132.08 0)
-    (effects
-      (font
-        (size 1.27 1.27)
-      )
-      (justify left)
-    )
-    (uuid "24d6bc21-9561-5717-98aa-c5884b22e341")
-  )
   (polyline
     (pts
-      (xy 86.36 58.42)
-      (xy 96.52 58.42)
-      (xy 96.52 68.58)
-      (xy 106.68 68.58)
+      (xy 91.44 54.61)
+      (xy 101.6 54.61)
+      (xy 101.6 67.31)
+      (xy 113.03 67.31)
     )
-    (stroke
-      (width 0.254)
-      (type default)
-    )
-    (fill
-      (type none)
-    )
+    (stroke (width 0.3) (type default) (color 50 109 130 1))
+    (fill (type none))
     (uuid "de5bb16d-0bd4-5d25-891c-33b70da2c9d5")
   )
   (polyline
     (pts
-      (xy 86.36 95.25)
-      (xy 96.52 95.25)
-      (xy 96.52 83.82)
-      (xy 106.68 83.82)
+      (xy 91.44 86.36)
+      (xy 113.03 86.36)
     )
-    (stroke
-      (width 0.254)
-      (type default)
-    )
-    (fill
-      (type none)
-    )
+    (stroke (width 0.3) (type default) (color 50 109 130 1))
+    (fill (type none))
     (uuid "3f2d64bc-1d80-574c-9a85-05c341466ea3")
   )
   (polyline
     (pts
-      (xy 177.8 68.58)
-      (xy 187.96 68.58)
-      (xy 187.96 54.61)
-      (xy 198.12 54.61)
+      (xy 184.15 67.31)
+      (xy 194.31 67.31)
+      (xy 194.31 54.61)
+      (xy 205.74 54.61)
     )
-    (stroke
-      (width 0.254)
-      (type default)
-    )
-    (fill
-      (type none)
-    )
+    (stroke (width 0.3) (type default) (color 50 109 130 1))
+    (fill (type none))
     (uuid "d908be90-ace6-520d-a2fb-b77b7c5e5813")
   )
   (polyline
     (pts
-      (xy 177.8 78.74)
-      (xy 198.12 78.74)
+      (xy 184.15 86.36)
+      (xy 205.74 86.36)
     )
-    (stroke
-      (width 0.254)
-      (type default)
-    )
-    (fill
-      (type none)
-    )
+    (stroke (width 0.3) (type default) (color 50 109 130 1))
+    (fill (type none))
     (uuid "133c45f4-15a2-5d2b-950d-b5e2c84309bd")
   )
   (polyline
     (pts
-      (xy 177.8 88.9)
-      (xy 187.96 88.9)
-      (xy 187.96 113.03)
-      (xy 198.12 113.03)
+      (xy 184.15 93.98)
+      (xy 194.31 93.98)
+      (xy 194.31 118.11)
+      (xy 205.74 118.11)
     )
-    (stroke
-      (width 0.254)
-      (type default)
-    )
-    (fill
-      (type none)
-    )
+    (stroke (width 0.3) (type default) (color 50 109 130 1))
+    (fill (type none))
     (uuid "362f2b49-6ead-5b13-b612-5081154e2a55")
   )
   (polyline
     (pts
-      (xy 142.24 91.44)
-      (xy 142.24 111.76)
+      (xy 148.59 97.79)
+      (xy 148.59 106.68)
     )
-    (stroke
-      (width 0.254)
-      (type default)
-    )
-    (fill
-      (type none)
-    )
+    (stroke (width 0.3) (type default) (color 50 109 130 1))
+    (fill (type none))
     (uuid "c2ddcf9f-5f64-50d2-909a-d4a1edb8e693")
   )
   (polyline
     (pts
-      (xy 86.36 132.08)
-      (xy 101.6 132.08)
-      (xy 101.6 96.52)
-      (xy 116.84 96.52)
-      (xy 116.84 91.44)
+      (xy 91.44 118.11)
+      (xy 101.6 118.11)
+      (xy 101.6 93.98)
+      (xy 113.03 93.98)
     )
-    (stroke
-      (width 0.254)
-      (type default)
-    )
-    (fill
-      (type none)
-    )
+    (stroke (width 0.3) (type default) (color 50 109 130 1))
+    (fill (type none))
     (uuid "27f03d16-1da3-5ce1-8826-55e98a34a6ad")
   )
-  (text "CONNECTOR / CONTROL REFERENCE"
-    (at 20.32 153.67 0)
+  (text "Motion controller overview"
+    (at 20.32 20.32 0)
     (effects
-      (font
-        (size 1.524 1.524)
-        (bold yes)
-      )
+      (font (size 2.65 2.65) (bold yes) (color 22 55 85 1))
+      (justify left)
+    )
+    (uuid "4662187d-bf19-5703-9a7e-5d2a45a25c6c")
+  )
+  (text "PCW-MC-01     /     01 of 09"
+    (at 226.06 20.32 0)
+    (effects
+      (font (size 1.65 1.65) (bold yes) (color 22 55 85 1))
+      (justify left)
+    )
+    (uuid "b42730de-3042-5229-a47f-015658e963c4")
+  )
+  (text "Select a block to open its sheet in the HTML viewer. The lines show functional relationships."
+    (at 20.32 33.02 0)
+    (effects
+      (font (size 1.48 1.48) (color 38 62 81 1))
+      (justify left)
+    )
+    (uuid "388537bf-5933-5a32-b926-d6e0d7a0576d")
+  )
+  (text "02   Power supply"
+    (at 25.4 50.8 0)
+    (effects
+      (font (size 1.95 1.95) (bold yes) (color 6 92 109 1))
+      (justify left)
+    )
+    (uuid "32929798-a327-58f3-b375-fb9cfc290da7")
+  )
+  (text "12 V input protection and 3.3 V buck"
+    (at 25.4 58.42 0)
+    (effects
+      (font (size 1.57 1.57) (color 38 62 81 1))
+      (justify left)
+    )
+    (uuid "55f27754-e123-5769-a7fe-5cb1695eed9b")
+  )
+  (text "03   ESP32 controller"
+    (at 118.11 67.31 0)
+    (effects
+      (font (size 1.95 1.95) (bold yes) (color 6 92 109 1))
+      (justify left)
+    )
+    (uuid "597656b2-f583-5c91-8d37-49bc46f4aa51")
+  )
+  (text "ESP32-WROOM-32UE-N4"
+    (at 118.11 74.93 0)
+    (effects
+      (font (size 1.57 1.57) (color 38 62 81 1))
+      (justify left)
+    )
+    (uuid "0cc115f6-3bab-5c56-a752-aa15e0a42425")
+  )
+  (text "04   USB-C programming"
+    (at 25.4 82.55 0)
+    (effects
+      (font (size 1.95 1.95) (bold yes) (color 6 92 109 1))
+      (justify left)
+    )
+    (uuid "5c328034-56d0-5b13-95ad-8e66a024c6d1")
+  )
+  (text "CP2102N USB-to-UART bridge"
+    (at 25.4 90.17 0)
+    (effects
+      (font (size 1.57 1.57) (color 38 62 81 1))
+      (justify left)
+    )
+    (uuid "cf41101a-a81b-5f43-91a4-2f6cf2884a55")
+  )
+  (text "05   X-axis motor"
+    (at 210.82 50.8 0)
+    (effects
+      (font (size 1.95 1.95) (bold yes) (color 6 92 109 1))
+      (justify left)
+    )
+    (uuid "86cc86ca-4bf1-5a12-b86e-bc2ba15c5a6d")
+  )
+  (text "TMC2209 at UART address 0"
+    (at 210.82 58.42 0)
+    (effects
+      (font (size 1.57 1.57) (color 38 62 81 1))
+      (justify left)
+    )
+    (uuid "cf31bfaf-bf36-54a1-8a03-99ea7d80d7bd")
+  )
+  (text "06   Y-axis motor"
+    (at 210.82 82.55 0)
+    (effects
+      (font (size 1.95 1.95) (bold yes) (color 6 92 109 1))
+      (justify left)
+    )
+    (uuid "4d21871e-cd66-5bc3-9a82-85b08d20415a")
+  )
+  (text "TMC2209 at UART address 1"
+    (at 210.82 90.17 0)
+    (effects
+      (font (size 1.57 1.57) (color 38 62 81 1))
+      (justify left)
+    )
+    (uuid "12042cf4-d85f-5b01-8289-8f06c1c875c2")
+  )
+  (text "07   Solenoid"
+    (at 210.82 114.3 0)
+    (effects
+      (font (size 1.95 1.95) (bold yes) (color 6 92 109 1))
+      (justify left)
+    )
+    (uuid "60c51072-f6f5-5785-b054-bd3e75e60062")
+  )
+  (text "12 V high-side PWM switch"
+    (at 210.82 121.92 0)
+    (effects
+      (font (size 1.57 1.57) (color 38 62 81 1))
+      (justify left)
+    )
+    (uuid "c46dbac8-53a6-590b-98bc-ec69e318fdf0")
+  )
+  (text "08   Indicators"
+    (at 118.11 114.3 0)
+    (effects
+      (font (size 1.95 1.95) (bold yes) (color 6 92 109 1))
+      (justify left)
+    )
+    (uuid "6c713dbc-1937-57f2-a9dd-c98887085ccd")
+  )
+  (text "Idle, alarm and solenoid output"
+    (at 118.11 121.92 0)
+    (effects
+      (font (size 1.57 1.57) (color 38 62 81 1))
+      (justify left)
+    )
+    (uuid "90136393-1fb2-5a3a-9a55-a90b8ac1291d")
+  )
+  (text "09   Actuator interlock"
+    (at 25.4 114.3 0)
+    (effects
+      (font (size 1.95 1.95) (bold yes) (color 6 92 109 1))
+      (justify left)
+    )
+    (uuid "6d7239aa-25cb-58f7-88ab-e46ade295e41")
+  )
+  (text "Supply monitor, reset and ARM"
+    (at 25.4 121.92 0)
+    (effects
+      (font (size 1.57 1.57) (color 38 62 81 1))
+      (justify left)
+    )
+    (uuid "24d6bc21-9561-5717-98aa-c5884b22e341")
+  )
+  (text "External antenna and FluidNC GPIO"
+    (at 118.11 82.55 0)
+    (effects
+      (font (size 1.57 1.57) (color 38 62 81 1))
       (justify left)
     )
     (uuid "f1070604-43d0-5e2a-b93e-00e4f578eec2")
   )
-  (text "J1   12 V / 3 A adapter, center + (5.5 / 2.5 mm)"
-    (at 20.32 161.29 0)
+  (text "UART0 for programming"
+    (at 118.11 90.17 0)
     (effects
-      (font
-        (size 1.27 1.27)
-      )
+      (font (size 1.57 1.57) (color 38 62 81 1))
       (justify left)
     )
     (uuid "be65fb7d-650f-5970-bbde-15fb6dea71cc")
   )
-  (text "J2   USB-C data; external 12 V required for programming"
-    (at 20.32 166.37 0)
+  (text "Connectors and controls"
+    (at 20.32 142.24 0)
     (effects
-      (font
-        (size 1.27 1.27)
-      )
+      (font (size 1.75 1.75) (bold yes) (color 6 92 109 1))
       (justify left)
     )
     (uuid "51fe4a03-b8f7-5e9a-9186-23233baa0b5f")
   )
-  (text "J3   X motor: 1/2 = coil A, 3/4 = coil B; top-entry XH"
-    (at 20.32 171.45 0)
+  (text "${84a86638-4e00-51a3-a54a-f5d08b6b7a8d:REFERENCE}"
+    (at 20.32 149.86 0)
     (effects
-      (font
-        (size 1.27 1.27)
-      )
+      (font (size 1.55 1.55) (bold yes) (color 22 55 85 1))
       (justify left)
     )
     (uuid "bbca3f04-3a49-557d-b768-8d71d2f61695")
   )
-  (text "J4   Y motor: 1/2 = coil A, 3/4 = coil B; top-entry XH"
-    (at 20.32 176.53 0)
+  (text "USB-C data. Connect 12 V at ${b617d6eb-c69c-582c-aa5d-988202c021da:REFERENCE} for programming."
+    (at 35.56 149.86 0)
     (effects
-      (font
-        (size 1.27 1.27)
-      )
+      (font (size 1.48 1.48) (color 38 62 81 1))
       (justify left)
     )
     (uuid "b5019dc0-3022-5067-9428-9a66e4260ffa")
   )
-  (text "J5   Solenoid: 1 = switched +12 V, 2 = GND; screw clamp"
-    (at 20.32 181.60999999999999 0)
+  (text "${fa0834da-bc02-5b9e-8e81-b2503b6a0191:REFERENCE}"
+    (at 20.32 157.48 0)
     (effects
-      (font
-        (size 1.27 1.27)
-      )
+      (font (size 1.55 1.55) (bold yes) (color 22 55 85 1))
       (justify left)
     )
     (uuid "67d0983f-9644-51cb-b927-df080ee93e41")
   )
-  (text "SW1  RESET; recovery pads TP1 = GPIO0, TP2 = GND"
-    (at 20.32 186.69 0)
+  (text "Solenoid screw terminal. Pin 1 is switched +12 V and pin 2 is ground."
+    (at 35.56 157.48 0)
     (effects
-      (font
-        (size 1.27 1.27)
-      )
+      (font (size 1.48 1.48) (color 38 62 81 1))
       (justify left)
     )
     (uuid "9b4dce6e-7b11-530d-8a88-6d4ab7be9262")
   )
-  (text "READING THIS DRAWING"
-    (at 198.12 135.89 0)
+  (text "${b617d6eb-c69c-582c-aa5d-988202c021da:REFERENCE}"
+    (at 20.32 165.1 0)
     (effects
-      (font
-        (size 1.524 1.524)
-        (bold yes)
-      )
+      (font (size 1.55 1.55) (bold yes) (color 22 55 85 1))
       (justify left)
     )
     (uuid "ba8b44d3-1bb8-53ac-9c5b-6881975b7af8")
   )
-  (text "Click a block to open its circuit sheet."
-    (at 198.12 142.24 0)
+  (text "12 V, 3 A adapter with a 2.5 mm center-positive pin."
+    (at 35.56 165.1 0)
     (effects
-      (font
-        (size 1.27 1.27)
-      )
+      (font (size 1.48 1.48) (color 38 62 81 1))
       (justify left)
     )
     (uuid "298bf190-c65e-57db-86a9-adf31c002556")
   )
-  (text "Matching net labels are connected."
-    (at 198.12 146.685 0)
+  (text "${f28d22c2-b0cd-5a38-805a-5024504630fb:REFERENCE}"
+    (at 20.32 172.72 0)
     (effects
-      (font
-        (size 1.27 1.27)
-      )
+      (font (size 1.55 1.55) (bold yes) (color 22 55 85 1))
       (justify left)
     )
     (uuid "3a619c41-0bb6-57d5-95d8-339a44907a52")
   )
-  (text "_N suffix means active LOW."
-    (at 198.12 151.13 0)
+  (text "X motor, top-entry XH. Pins 1 and 2 form coil A, pins 3 and 4 form coil B."
+    (at 35.56 172.72 0)
     (effects
-      (font
-        (size 1.27 1.27)
-      )
+      (font (size 1.48 1.48) (color 38 62 81 1))
       (justify left)
     )
     (uuid "bea7bea0-6fcf-5a58-8b84-e59589b4321b")
   )
-  (text "V12 = protected 12 V; V3V3 = 3.3 V."
-    (at 198.12 155.57500000000002 0)
+  (text "${3566dc3d-abf4-5d71-b05d-d0bc250860dc:REFERENCE}"
+    (at 20.32 180.34 0)
     (effects
-      (font
-        (size 1.27 1.27)
-      )
+      (font (size 1.55 1.55) (bold yes) (color 22 55 85 1))
       (justify left)
     )
     (uuid "6b35da36-d756-5d88-88e1-796eead3faf9")
   )
-  (text "Signal map above is functional only."
-    (at 198.12 160.02 0)
+  (text "Y motor, top-entry XH. Coil pairs follow the same order as ${f28d22c2-b0cd-5a38-805a-5024504630fb:REFERENCE}."
+    (at 35.56 180.34 0)
     (effects
-      (font
-        (size 1.27 1.27)
-      )
+      (font (size 1.48 1.48) (color 38 62 81 1))
       (justify left)
     )
     (uuid "82a76e5a-84e7-5cd7-aeb0-c780efe0cb24")
+  )
+  (text "${5057921e-a36a-5356-9d64-30c50f089b60:REFERENCE}"
+    (at 20.32 187.96 0)
+    (effects
+      (font (size 1.55 1.55) (bold yes) (color 22 55 85 1))
+      (justify left)
+    )
+    (uuid "34fad626-a364-504c-bc38-32c02a5151db")
+  )
+  (text "Reset switch. The recovery pads are marked IO0 (TP5) and GND (TP6)."
+    (at 35.56 187.96 0)
+    (effects
+      (font (size 1.48 1.48) (color 38 62 81 1))
+      (justify left)
+    )
+    (uuid "fdf90157-26d8-55af-b99b-4b3375a9c8b4")
+  )
+  (text "Reading the circuits"
+    (at 180.34 142.24 0)
+    (effects
+      (font (size 1.75 1.75) (bold yes) (color 6 92 109 1))
+      (justify left)
+    )
+    (uuid "239fb292-b898-50cd-b1b2-400b0505e097")
+  )
+  (text "Matching labels connect across sheets. The suffix _N means active low."
+    (at 180.34 148.59 0)
+    (effects
+      (font (size 1.48 1.48) (color 38 62 81 1))
+      (justify left)
+    )
+    (uuid "22ab6729-0210-5ebe-a17f-86a0350377ba")
+  )
+  (text "V12 supplies the motors and solenoid. V3V3 supplies the logic."
+    (at 180.34 154.94 0)
+    (effects
+      (font (size 1.48 1.48) (color 38 62 81 1))
+      (justify left)
+    )
+    (uuid "6d92bf93-9c81-5df0-a293-f8cd506e8618")
+  )
+  (text "The green 3.3 V power indicator is on sheet 2."
+    (at 180.34 161.29 0)
+    (effects
+      (font (size 1.48 1.48) (color 38 62 81 1))
+      (justify left)
+    )
+    (uuid "ed4b1be0-cdc9-5a58-b3bc-d4a23caf1020")
+  )
+  (text "3.3 V"
+    (at 96.52 50.8 0)
+    (effects
+      (font (size 1.24 1.24) (color 40 83 99 1))
+    )
+    (uuid "98f18966-4a11-5991-8ab6-3415635b6aad")
+  )
+  (text "UART"
+    (at 102.235 82.55 0)
+    (effects
+      (font (size 1.24 1.24) (color 40 83 99 1))
+    )
+    (uuid "07390ee2-4fc6-5a93-b149-82c28275f039")
+  )
+  (text "ARM"
+    (at 96.52 114.3 0)
+    (effects
+      (font (size 1.24 1.24) (color 40 83 99 1))
+    )
+    (uuid "4eb91bed-4d22-5cf6-946c-ca611d2fdbd2")
+  )
+  (text "STEP"
+    (at 200.66 50.8 0)
+    (effects
+      (font (size 1.24 1.24) (color 40 83 99 1))
+    )
+    (uuid "ca5caadf-dd61-5372-b9b5-3ca4cc44ef0f")
+  )
+  (text "STEP"
+    (at 194.945 82.55 0)
+    (effects
+      (font (size 1.24 1.24) (color 40 83 99 1))
+    )
+    (uuid "1e2eb6a9-dea7-5881-9841-a264102e7e7e")
+  )
+  (text "PWM"
+    (at 200.66 114.3 0)
+    (effects
+      (font (size 1.24 1.24) (color 40 83 99 1))
+    )
+    (uuid "cd733106-3615-5bad-996a-7fdd990b96b5")
+  )
+  (text "Status"
+    (at 160.02 102.235 0)
+    (effects
+      (font (size 1.24 1.24) (color 40 83 99 1))
+    )
+    (uuid "48aa87cd-80b8-5741-9ef3-01dcbb1649de")
   )
 )

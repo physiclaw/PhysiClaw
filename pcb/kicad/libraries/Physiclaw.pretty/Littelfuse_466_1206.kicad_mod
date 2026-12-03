@@ -1,11 +1,11 @@
-(footprint "Fuse_0603_1608Metric"
+(footprint "Littelfuse_466_1206"
   (version 20260206)
   (generator "kicad-footprint-generator")
   (layer "F.Cu")
-  (descr "Fuse SMD 0603 (1608 Metric), square (rectangular) end terminal, IPC-7351 nominal, (Body size source: http://www.tortai-tech.com/upload/download/2011102023233369053.pdf)")
+  (descr "Littelfuse 466 series 1206, recommended reflow lands, https://datasheet.lcsc.com/datasheet/pdf/0bcfbc78ab5946639ddffe2b4625af7e.pdf?productCode=C57525")
   (tags "fuse")
   (property "Reference" "REF**"
-    (at 0 -1.43 0)
+    (at 0 -1.8 0)
     (layer "F.SilkS")
     (effects
       (font
@@ -14,8 +14,8 @@
       )
     )
   )
-  (property "Value" "Fuse_0603_1608Metric"
-    (at 0 1.43 0)
+  (property "Value" "Littelfuse_466_1206"
+    (at 0 1.8 0)
     (layer "F.Fab")
     (effects
       (font
@@ -38,8 +38,8 @@
   (attr smd)
   (duplicate_pad_numbers_are_jumpers no)
   (fp_line
-    (start -0.162779 -0.51)
-    (end 0.162779 -0.51)
+    (start -0.48 -0.93)
+    (end 0.48 -0.93)
     (stroke
       (width 0.15)
       (type solid)
@@ -47,8 +47,8 @@
     (layer "F.SilkS")
   )
   (fp_line
-    (start -0.162779 0.51)
-    (end 0.162779 0.51)
+    (start -0.48 0.93)
+    (end 0.48 0.93)
     (stroke
       (width 0.15)
       (type solid)
@@ -56,8 +56,8 @@
     (layer "F.SilkS")
   )
   (fp_rect
-    (start -1.48 -0.73)
-    (end 1.48 0.73)
+    (start -2.16 -1.27)
+    (end 2.16 1.27)
     (stroke
       (width 0.05)
       (type solid)
@@ -66,8 +66,8 @@
     (layer "F.CrtYd")
   )
   (fp_rect
-    (start -0.8 -0.4)
-    (end 0.8 0.4)
+    (start -1.5875 -0.812)
+    (end 1.5875 0.812)
     (stroke
       (width 0.1)
       (type solid)
@@ -86,19 +86,19 @@
     )
   )
   (pad "1" smd roundrect
-    (at -0.7875 0)
-    (size 0.875 0.95)
+    (at -1.335 0)
+    (size 1.14 2.03)
     (layers "F.Cu" "F.Mask" "F.Paste")
-    (roundrect_rratio 0.25)
+    (roundrect_rratio 0.08)
   )
   (pad "2" smd roundrect
-    (at 0.7875 0)
-    (size 0.875 0.95)
+    (at 1.335 0)
+    (size 1.14 2.03)
     (layers "F.Cu" "F.Mask" "F.Paste")
-    (roundrect_rratio 0.25)
+    (roundrect_rratio 0.08)
   )
   (embedded_fonts no)
-  (model "${KICAD10_3DMODEL_DIR}/Fuse.3dshapes/Fuse_0603_1608Metric.step"
+  (model "${KICAD10_3DMODEL_DIR}/Fuse.3dshapes/Fuse_1206_3216Metric.step"
     (offset
       (xyz 0 0 0)
     )

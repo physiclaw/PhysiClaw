@@ -9,9 +9,10 @@ from xml.etree import ElementTree as ET
 from PIL import Image, ImageDraw, ImageFont
 
 from pcb.tools.board_data import drill_hit, read_drill, require
-from pcb.tools.kicad_board import Point, children, rotate, values
+from pcb.tools.kicad_board import Point, children, fabrication_shapes, rotate, values
 
 type Box = tuple[float, float, float, float]
+type LabelPosition = tuple[Box, tuple[Point, Point] | None]
 
 SVG = "{http://www.w3.org/2000/svg}"
 PAPER = "#f8fafc"
@@ -64,6 +65,9 @@ def lines_intersect(first, second):
 
 def line_intersects_box(line, box):
     a, b, c, d = box
+    (x1, y1), (x2, y2) = line
+    if max(x1, x2) < a or min(x1, x2) > c or max(y1, y2) < b or min(y1, y2) > d:
+        return False
     corners = ((a, b), (c, b), (c, d), (a, d))
     return any(a <= x <= c and b <= y <= d for x, y in line) or any(
         lines_intersect(line, edge)
@@ -71,79 +75,127 @@ def line_intersects_box(line, box):
     )
 
 
+def box_inside(inner, outer, margin=0):
+    a, b, c, d = inner
+    return (
+        outer[0] + margin <= a
+        and c <= outer[2] - margin
+        and outer[1] + margin <= b
+        and d <= outer[3] - margin
+    )
+
+
+def nearest_point(box, x, y):
+    left, top, right, bottom = box
+    return min(max(x, left), right), min(max(y, top), bottom)
+
+
 def place_labels(
-    panel, anchors, bounds, *, size, clearance, spacing, artwork, leader_obstacles=None
+    panel,
+    anchors,
+    bounds,
+    *,
+    size,
+    clearance,
+    spacing,
+    artwork,
+    leader_obstacles=None,
+    footprint_boxes=None,
 ):
-    """Place captions near their anchors with clearance from the supplied artwork."""
+    """Place horizontal captions inside their package or in clear space nearby."""
     left, top, width, height = bounds
-    right, bottom = left + width, top + height
-    leader_obstacles = leader_obstacles or {}
-    placed: list[Box] = []
-    placed_lines: list[tuple[Point, Point]] = []
+    frame = left, top, left + width, top + height
     leaders = draw(panel, "g", stroke="#64748b", stroke_width=size * 0.1)
     labels = draw(panel, "g", font_weight="bold")
-    occupied = [
-        (x - clearance, y - clearance, x + clearance, y + clearance)
-        for x, y, _ in anchors
-    ]
-
-    layouts = []
+    if footprint_boxes is not None:
+        labels.set("font-family", "Arial, Helvetica, sans-serif")
+        occupied = footprint_boxes
+    else:
+        occupied = {
+            label: (x - clearance, y - clearance, x + clearance, y + clearance)
+            for x, y, label in anchors
+        }
+    centers = {label: (x, y) for x, y, label in anchors}
+    layouts: dict[str, list[LabelPosition]] = {}
+    priorities = {}
+    extents = {}
     for x, y, label in anchors:
-        w = size * (0.70 * len(label) + 0.26 + 0.2 * label.count("W"))
-        h = size * 1.24
-        nearby_bounds = x - 6, y - 6, x + 6, y + 6
-        nearby = [box for box in artwork if boxes_overlap(box, nearby_bounds)]
-        # Only anchors within reach of this label's candidate grid can block it.
-        reach_x, reach_y = 4.4 + w / 2, 4.4 + h / 2
-        extent = x - reach_x, y - reach_y, x + reach_x, y + reach_y
-        anchor_boxes = [box for box in occupied if boxes_overlap(extent, box, spacing)]
+        body = footprint_boxes[label] if footprint_boxes is not None else None
+        if body is None:
+            w = size * (0.70 * len(label) + 0.26 + 0.2 * label.count("W"))
+            h = size * 1.24
+        else:
+            # Reference designators use narrower tabular digits than capitals.
+            digits = sum(char.isdigit() for char in label)
+            w = size * (
+                0.14
+                + 0.60 * digits
+                + 0.80 * (len(label) - digits)
+                + 0.2 * label.count("W")
+            )
+            h = size * 1.02
+        rx, ry = 4.4 + w / 2, 4.4 + h / 2
+        extent = x - rx, y - ry, x + rx, y + ry
+        extents[label] = extent
+        neighbours = [
+            box
+            for ref, box in occupied.items()
+            if ref != label and boxes_overlap(extent, box, spacing)
+        ]
+        ink = [box for box in artwork if boxes_overlap(extent, box)]
+        leader_boxes = neighbours + [
+            box
+            for box in (leader_obstacles or {}).get(label, ())
+            if boxes_overlap(extent, box, spacing) and not box_inside((x, y, x, y), box)
+        ]
         choices = []
+        free = close = 0
         for dx, dy in LABEL_OFFSETS:
             a, b = x + dx - w / 2, y + dy - h / 2
-            c, d = a + w, b + h
-            box = a, b, c, d
-            if not (left <= a and c <= right and top <= b and d <= bottom):
-                continue
-            if any(boxes_overlap(box, previous, spacing) for previous in anchor_boxes):
-                continue
-            if any(boxes_overlap(box, stroke) for stroke in nearby):
-                continue
-            choices.append(box)
-        close = sum(
-            (a + w / 2 - x) ** 2 + (b + h / 2 - y) ** 2 < 6 for a, b, _, _ in choices
-        )
-        priority = (len(choices), close)
-        layouts.append((priority, x, y, label, choices))
-
-    # Place the most constrained label first. Break ties using the close candidates.
-    layouts.sort(key=lambda layout: layout[0])
-    for _, x, y, label, choices in layouts:
-        # A pad callout may leave its own trace and marker.
-        obstacles = (*leader_obstacles.get(label, ()), *occupied)
-        blocked = [
-            (a, b, c, d)
-            for a, b, c, d in obstacles
-            if not (a <= x <= c and b <= y <= d)
-        ]
-        blocked.extend(placed)
-        for box in choices:
-            a, b, c, d = box
-            if any(boxes_overlap(box, previous, spacing) for previous in placed):
-                continue
-            end = min(max(x, a), c), min(max(y, b), d)
-            line = (x, y), end
-            if any(line_intersects_box(line, obstacle) for obstacle in blocked) or any(
-                lines_intersect(line, prior) or line_intersects_box(prior, box)
-                for prior in placed_lines
+            box = a, b, a + w, b + h
+            if not box_inside(box, frame) or any(
+                boxes_overlap(box, n, spacing) for n in neighbours
             ):
                 continue
-            break
-        else:
+            if any(boxes_overlap(box, stroke) for stroke in ink):
+                continue
+            if body is not None and box_inside(box, body, clearance):
+                # An internal caption needs no leader; all other captions avoid its package.
+                choices = [(box, None)]
+                break
+            if boxes_overlap(box, occupied[label], spacing):
+                continue
+            free += 1
+            close += dx * dx + dy * dy < 6
+            end = nearest_point(box, x, y)
+            start = (x, y) if body is None else nearest_point(body, *end)
+            line = start, end
+            if any(line_intersects_box(line, obstacle) for obstacle in leader_boxes):
+                continue
+            choices.append((box, line))
+        layouts[label] = choices
+        priorities[label] = free, close
+
+    # Reserve scarce positions first. In the component map an occupied position
+    # can confine the next part in the same row, so update its priority as we go.
+    remaining = {
+        ref: layouts[ref] for ref in sorted(layouts, key=priorities.__getitem__)
+    }
+    while remaining:
+        label = (
+            min(remaining, key=lambda ref: len(remaining[ref]))
+            if footprint_boxes is not None
+            else next(iter(remaining))
+        )
+        choices = remaining.pop(label)
+        if not choices:
             raise ValueError(f"Could not place review label {label}")
-        placed.append(box)
-        placed_lines.append(line)
-        draw(leaders, "line", x1=x, y1=y, x2=end[0], y2=end[1])
-        draw(leaders, "circle", cx=x, cy=y, r=size * 0.12, fill="#64748b")
+        box, line = choices[0]
+        a, b, c, d = box
+        x, y = centers[label]
+        baseline = (
+            b + size * 0.97 if footprint_boxes is None else (b + d) / 2 + size * 0.36
+        )
         item = draw(
             labels,
             "g",
@@ -151,16 +203,57 @@ def place_labels(
             data_anchor=f"{x:g} {y:g}",
             data_box=f"{a:.6f} {b:.6f} {c:.6f} {d:.6f}",
         )
-        text(item, (a + c) / 2, b + size * 0.97, label, size=size, text_anchor="middle")
+        text(item, (a + c) / 2, baseline, label, size=size, text_anchor="middle")
+        if line is None:
+            continue
+        (sx, sy), (ex, ey) = line
+        callout = draw(leaders, "line", x1=sx, y1=sy, x2=ex, y2=ey)
+        if footprint_boxes is None:
+            draw(leaders, "circle", cx=x, cy=y, r=size * 0.12, fill="#64748b")
+        else:
+            callout.set("data-for", label)
+        extent = min(a, sx), min(b, sy), max(c, sx), max(d, sy)
+        for ref, options in remaining.items():
+            if not boxes_overlap(extent, extents[ref], spacing):
+                continue
+            remaining[ref] = [
+                (other, other_line)
+                for other, other_line in options
+                if not boxes_overlap(box, other, spacing)
+                and not line_intersects_box(line, other)
+                and (
+                    other_line is None
+                    or not (
+                        line_intersects_box(other_line, box)
+                        or lines_intersect(line, other_line)
+                    )
+                )
+            ]
 
 
-def component_anchors(board, bounds):
+def component_boxes(board, bounds):
+    """Locate each visible package in the coordinate system of the KiCad plot."""
     x0, y0, _, _ = bounds
-    return [
-        (f.xy[0] - x0, f.xy[1] - y0, f.ref)
-        for f in board.footprints
-        if "board_only" not in f.attributes and not f.ref.startswith("TP")
-    ]
+    boxes = {}
+    for node, fp in zip(
+        children(board.tree, "footprint"), board.footprints, strict=True
+    ):
+        corners = [
+            rotate(x, y, fp.angle)
+            for _, points in fabrication_shapes(node, fp.layer[0] + ".Fab")
+            for x, y in points
+        ]
+        if corners:
+            xs, ys = zip(*corners, strict=True)
+            x, y = fp.xy
+            box = x + min(xs), y + min(ys), x + max(xs), y + max(ys)
+        else:
+            lands = [pad.bounds(pad.size) for pad in fp.pads] or [(*fp.xy, *fp.xy)]
+            left, top, right, bottom = zip(*lands, strict=True)
+            box = min(left), min(top), max(right), max(bottom)
+        a, b, c, d = box
+        boxes[fp.ref] = a - x0, b - y0, c - x0, d - y0
+    return boxes
 
 
 def sheet(title, detail, width, height):
@@ -249,7 +342,7 @@ def drill_map(out, cam, capped, edges, bounds, board):
             length = diameter + math.dist(start, end)
             draw(hole, "title").text = f"{kind} · {diameter:g} × {length:g} mm"
     for footprint in board.footprints:
-        if footprint.ref in {"J1", "J2"}:
+        if footprint.ref in {"J3", "J1"}:
             slot_pads = [pad for pad in footprint.pads if pad.drill[0] != pad.drill[1]]
             if slot_pads:
                 x, y = min((pad.xy for pad in slot_pads), key=lambda p: p[0])
@@ -497,17 +590,21 @@ def component_reference(out, board, bounds, fab, board_name, version):
     svg = sheet(
         "Component reference",
         f"{board_name} · {version} · Top view",
-        width + 10,
-        height + 18,
+        width + 16,
+        height + 22,
     )
+    # Keep the print scale and give the standalone SVG a readable screen width.
+    draw(
+        svg, "style"
+    ).text = "@media screen { :root { width: min(100%, 1200px); height: auto; } }"
     panel = plot_panel(
         svg,
         fab,
         3,
         12,
-        width + 4,
-        height + 2,
-        f"-1 -1 {width + 4:g} {height + 2:g}",
+        width + 10,
+        height + 8,
+        f"-5 -4 {width + 10:g} {height + 8:g}",
         "#8a97a8",
     )
     for pad in mounting_pads(board):
@@ -523,20 +620,27 @@ def component_reference(out, board, bounds, fab, board_name, version):
             stroke_width=0.13,
         )
 
+    bodies = component_boxes(board, bounds)
+    anchors = []
+    for fp in board.footprints:
+        if "board_only" not in fp.attributes and not fp.ref.startswith("TP"):
+            a, b, c, d = bodies[fp.ref]
+            anchors.append(((a + c) / 2, (b + d) / 2, fp.ref))
     place_labels(
         panel,
-        component_anchors(board, bounds),
-        (0.35, 0.35, width - 0.7, height - 0.7),
-        size=1.00,
-        clearance=0.19,
-        spacing=0.12,
+        anchors,
+        (-4.8, -3.8, width + 9.6, height + 7.6),
+        size=1.10,
+        clearance=0.12,
+        spacing=0.24,
         artwork=list(artwork_boxes(panel)),
+        footprint_boxes=bodies,
     )
     save(svg, out / "component-reference.svg")
 
 
 def mask_and_paste(out, pcb, work, board, bounds, plot):
-    detail_rows = (("U4", 77), ("U5", 110))
+    detail_rows = (("U4", 77), ("U9", 110))
     paste_colour = "#74479b"
     top_colour = COPPER_COLOURS["F.Cu"]
     detail_columns = (
@@ -608,10 +712,10 @@ def usb_review(out, board, bounds, fab):
     anchors = []
     for footprint in board.footprints:
         if footprint.ref in usb_refs:
-            # Use the upper signal pad to keep the U3 callout above the pair.
+            # Use the upper signal pad to keep the U5 callout above the pair.
             xy = (
                 next(p.xy for p in footprint.pads if p.number == "1")
-                if footprint.ref == "U3"
+                if footprint.ref == "U5"
                 else footprint.xy
             )
             anchors.append((*xy, footprint.ref))
@@ -695,7 +799,7 @@ def usb_review(out, board, bounds, fab):
         )
         draw(node, "title").text = f"{ref}.{pad.number} · {pad.net}"
         contacts.append(pad.bounds(pad.size, margin=0.09))
-        if ref == "J2" and pad.number in {"B6", "B7"}:
+        if ref == "J1" and pad.number in {"B6", "B7"}:
             # Label the outer contacts of the four-pin row.
             _, pad_top, _, pad_bottom = pad.bounds(pad.size)
             pin_y = pad_top if pad.number == "B6" else pad_bottom

@@ -52,7 +52,7 @@ help:
 	@echo "  typecheck             - mypy on application and hardware port (scope in [tool.mypy])"
 	@echo "  loc                   - Total = Code + Test + Text (NO_COLOR=1 for plain output)"
 	@echo "  pcb-check             - run controller PCB geometry and routing viewer tests"
-	@echo "  pcb-build             - check the controller PCB and build JLC order files and review views"
+	@echo "  pcb-build             - check PCB and generate JLC files and 3D views (ARGS=--no-3d to skip rendering)"
 	@echo "  firmware [ARGS=...]    - rebuild fluidnc.zip, preserve output/.cache; ARGS=--help for options"
 	@echo "  bump [VERSION=X.Y.Z]   - increment a stable version's patch number by default."
 	@echo "                          Set VERSION explicitly for major/minor/prereleases."

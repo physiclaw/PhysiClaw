@@ -46,10 +46,37 @@ h1,h2,p,figure{margin:0}
 .routing-figure{border:1px solid var(--line)}
 .routing-figure figcaption{
   display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;
-  gap:8px 24px;padding:11px 18px;border-bottom:1px solid var(--line)
+  gap:6px 16px;padding:6px 18px;border-bottom:1px solid var(--line)
 }
 #board-view{font-size:.875rem;font-weight:650}
+.fullscreen-toggle,.copy-part{
+  border:0;background:transparent;color:var(--link);cursor:pointer
+}
+:is(.fullscreen-toggle,.copy-part):is(:hover,:focus-visible){color:var(--selection-ink)}
+.fullscreen-toggle{margin-left:auto;padding:7px 4px;font:600 .82rem/1.5 var(--sans)}
+.fullscreen-toggle::before{
+  content:"";display:inline-block;width:14px;height:14px;margin-right:7px;vertical-align:-2px;
+  border:2px solid;box-sizing:border-box;
+  mask:linear-gradient(90deg,#000 35%,transparent 35% 65%,#000 65%) intersect,
+    linear-gradient(#000 35%,transparent 35% 65%,#000 65%)
+}
+.expanded .fullscreen-toggle::before{
+  content:"×";border:0;mask:none;font:20px/14px var(--sans);vertical-align:-1px
+}
 .legend{display:flex;align-items:center;flex-wrap:wrap;gap:6px 20px;font:.78rem/1.5 var(--sans);color:var(--text)}
+@media screen {
+  body:has(.routing-figure.expanded){overflow:hidden}
+  .routing-figure.expanded{
+    position:fixed;inset:0;z-index:1;max-width:none;margin:0;border:0;background:white;
+    display:grid;grid-template-rows:auto minmax(0,1fr)
+  }
+  .expanded .drawing-frame{
+    container-type:size;display:grid;place-items:center;background:var(--drawing-paper);padding:8px
+  }
+  .expanded .drawing{
+    padding:0;width:min(100cqw,calc((100cqh - var(--ruler-size)) * var(--board-ratio) + var(--ruler-size)))
+  }
+}
 .legend-group,.legend-group > span{display:inline-flex;align-items:center}
 .legend-group{flex-wrap:wrap;gap:4px 14px}
 .legend-group > span{gap:6px}
@@ -105,7 +132,7 @@ h1,h2,p,figure{margin:0}
 .part-hit rect{fill:transparent;pointer-events:fill;stroke-width:0}
 .part-hit:focus-visible rect{stroke:var(--selection-ink);stroke-width:.16}
 .footprint.selected .body-art{stroke:var(--selection-ink);stroke-width:.16}
-.footprint.selected .land{fill:var(--selection-fill);stroke:var(--selection-ink);stroke-width:.12}
+.board:not(.net-active) .footprint.selected .land{fill:var(--selection-fill);stroke:var(--selection-ink);stroke-width:.12}
 .net-active :is(.trace,.via):not(.on-net,.wire-hover,:focus-visible){opacity:.2}
 .net-active .land:not(.on-net){fill:color-mix(in srgb,var(--pad-fill) 55%,var(--board-surface))}
 .connected .body-art,.land.on-net{stroke:var(--selection-ink);stroke-width:.14}
@@ -125,16 +152,32 @@ h1,h2,p,figure{margin:0}
 .bom .refs a,.bom .source{white-space:nowrap}
 .bom .refs a[aria-current]{color:var(--selection-ink);background:var(--selection-fill);font-weight:700}
 .bom .mpn{overflow-wrap:anywhere}
+.part-number{display:inline-block;position:relative;max-width:100%}
+.copy-part{display:none}
 .bom :is(.qty,thead th:nth-child(3)){text-align:right;font-variant-numeric:tabular-nums}
 @media screen {
   .bom tbody tr:hover{background:#faf9f7}
+  .part-number{padding-right:28px}
+  .copy-part{
+    display:grid;place-items:center;position:absolute;right:0;top:-1px;width:24px;height:24px;
+    padding:0;font:600 13px var(--sans)
+  }
+  .copy-part:empty::before,.copy-part:empty::after{
+    content:"";position:absolute;width:7px;height:9px;border:1px solid;border-radius:2px
+  }
+  .copy-part:empty::before{transform:translate(-2px,-2px);clip-path:polygon(0 0,100% 0,100% 3px,3px 3px,3px 100%,0 100%)}
+  .copy-part:empty::after{transform:translate(2px,2px)}
+}
+@media screen and (hover:hover) and (pointer:fine){
+  .part-number:not(:hover) .copy-part:empty:not(:focus-visible){opacity:0}
+}
+@media screen and (max-width:980px){
+  .legend{order:1;width:100%;column-gap:14px}
 }
 @media screen and (max-width:720px){
   .pcb-routing{margin:10px auto;padding:24px 12px 48px}
   .board-meta{gap:2px 12px;font-size:.74rem}
   .routing-figure figcaption{padding:10px 12px;gap:6px}
-  #board-view{width:100%}
-  .legend{column-gap:14px}
   .bom thead{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%)}
   .bom tbody tr{
     display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;
@@ -152,7 +195,7 @@ h1,h2,p,figure{margin:0}
 }
 @media print{
   .routing-intro{margin-bottom:12px}
-  .board-meta a{display:none}
+  .board-meta a,.fullscreen-toggle{display:none}
   .drawing{padding:0}
   .board,.legend{print-color-adjust:exact}
   .bom{margin-top:20px}

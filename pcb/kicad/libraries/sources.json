@@ -7,9 +7,9 @@
       "note": "AO4407A uses generic PMOS drawing with manufacturer SOIC-8 pin mapping"
     },
     {
-      "local_symbol": "Connector_Barrel_Jack_Switch",
-      "source": "Connector:Barrel_Jack_Switch",
-      "note": "Flattened installed KiCad 10.0.8 symbol; grouped pins expanded without changing connectivity"
+      "local_symbol": "Connector_Barrel_Jack_MountingPin",
+      "source": "Connector:Barrel_Jack_MountingPin",
+      "note": "KiCad 10.0.8 mounting pin numbered 3 to match the four HRO housing tabs."
     },
     {
       "local_symbol": "Connector_USB_C_Receptacle_USB2.0_16P",
@@ -118,8 +118,7 @@
     }
   ],
   "footprints": {
-    "Physiclaw:Connector_BarrelJack_BarrelJack_CUI_PJ-102BH_Horizontal": "Connector_BarrelJack:BarrelJack_CUI_PJ-102AH_Horizontal",
-    "Physiclaw:Fuse_Fuse_0603_1608Metric": "Fuse:Fuse_0603_1608Metric",
+    "Physiclaw:Littelfuse_466_1206": "Littelfuse 466 series recommended reflow layout, https://datasheet.lcsc.com/datasheet/pdf/0bcfbc78ab5946639ddffe2b4625af7e.pdf?productCode=C57525",
     "Physiclaw:Package_SO_SOIC-8_3.9x4.9mm_P1.27mm": "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm",
     "Physiclaw:Resistor_SMD_R_0603_1608Metric": "Resistor_SMD:R_0603_1608Metric",
     "Physiclaw:Diode_SMD_D_SOD-123": "Diode_SMD:D_SOD-123",
@@ -136,56 +135,63 @@
     "Physiclaw:Connector_JST_JST_XH_B4B-XH-A_1x04_P2.50mm_Vertical": "Connector_JST:JST_XH_B4B-XH-A_1x04_P2.50mm_Vertical",
     "Physiclaw:Resistor_SMD_R_1206_3216Metric": "Resistor_SMD:R_1206_3216Metric",
     "Physiclaw:Diode_SMD_D_SMA": "Diode_SMD:D_SMA",
-    "Physiclaw:TerminalBlock_TerminalBlock_MaiXu_MX126-5.0-02P_1x02_P5.00mm": "TerminalBlock:TerminalBlock_MaiXu_MX126-5.0-02P_1x02_P5.00mm",
     "Physiclaw:MountingHole_3.2mm_M3_Pad": "MountingHole:MountingHole_3.2mm_M3_Pad",
     "Physiclaw:TestPoint_Pad_D1.0mm": "TestPoint:TestPoint_Pad_D1.0mm",
     "Physiclaw:RF_Module_ESP32-WROOM-32UE": "RF_Module:ESP32-WROOM-32UE",
     "Physiclaw:Resistor_SMD_R_0402_1005Metric": "Resistor_SMD:R_0402_1005Metric",
     "Physiclaw:Package_TO_SOT_SMD_SOT-23-5": "Package_TO_SOT_SMD:SOT-23-5",
     "Physiclaw:Capacitor_SMD_C_1210_3225Metric": "Capacitor_SMD:C_1210_3225Metric",
-    "Physiclaw:Bourns_SRP5050FA": "Bourns SRP5050FA recommended layout, https://www.bourns.com/docs/product-datasheets/srp5050fa.pdf",
+    "Physiclaw:Cjiang_FXL0630": "Cjiang FXL0630 recommended layout, https://datasheet.lcsc.com/datasheet/pdf/cdeaf11c37761d852f97ebb5746bffdf.pdf?productCode=C167221",
     "Physiclaw:Capacitor_SMD_C_0402_1005Metric": "Capacitor_SMD:C_0402_1005Metric",
     "Physiclaw:SiliconLabs_CP2102N_QFN24": "Silicon Labs CP2102N Rev. 1.5, §7.2, figure and table 7.2. Body and courtyard from KiCad Package_DFN_QFN_QFN-24-1EP_4x4mm_P0.5mm_EP2.6x2.6mm",
-    "Physiclaw:Texas_DQA0010_USON-10": "TI SLVSBO7O, DQA0010A land and stencil examples, pages 29–30. Body and outlines from KiCad Package_SON:USON-10_2.5x1.0mm_P0.5mm. https://www.ti.com/lit/ds/symlink/tpd4e05u06.pdf"
+    "Physiclaw:Texas_DQA0010_USON-10": "TI SLVSBO7O, DQA0010A land and stencil examples, pages 29–30. Body and outlines from KiCad Package_SON:USON-10_2.5x1.0mm_P0.5mm. https://www.ti.com/lit/ds/symlink/tpd4e05u06.pdf",
+    "Physiclaw:BarrelJack_HRO_DC-053D-25A": "HRO DC-053D drawing and C2686352 catalog pad identification. https://www.lcsc.com/datasheet/C2686352.pdf",
+    "Physiclaw:TerminalBlock_KEFA_KF301-5.0-2P": "KEFA KF301-5.0 drawing, rev A. Two 1.20 mm finished holes on a 5 mm pitch. Housing 10 × 7.6 × 10 mm with a 0.67 mm side key. https://datasheet.lcsc.com/datasheet/pdf/dbe48a1bef5e997cc12dba31bc0ac67e.pdf"
   },
   "modifications": {
+    "Physiclaw:Connector_USB_USB_C_Receptacle_HRO_TYPE-C-31-M-12": "The 12 SMT lands follow the official EasyEDA C165948 footprint USB-C_SMD-TYPE-C-31-M-12_1. The lands are 1.30 mm long and centered 1.269 mm behind the locating holes. The eight signal lands are 0.30 mm wide. The four shared VBUS and ground lands are 0.60 mm wide, with opposing centers 4.80 mm apart for VBUS and 6.40 mm for ground. Copper, mask and paste use the project's rounded corners (KiCad roundrect ratio 0.25). https://easyeda.com/api/products/C165948/components?version=6.5.1 . The HRO drawing dated 2020-12-08 locates the PCB edge 5.79 mm from the locating holes, shown on Dwgs.User. Front shield drills are 0.60 × 1.40 mm with a 0.20 mm copper annulus. https://datasheet.lcsc.com/datasheet/pdf/9e56b777c022540fcce7c7f67825f55e.pdf",
     "Physiclaw:TestPoint_Pad_D1.0mm_Compact": "Derived from the vendored KiCad TestPoint:TestPoint_Pad_D1.0mm. The courtyard diameter is reduced to 1.5 mm. The 1.0 mm copper and mask pad is retained.",
-    "Physiclaw:RF_Module_ESP32-WROOM-32UE": "KiCad 10 ESP32-WROOM-32UE manufacturer land pattern. The 12 exposed-pad holes use 0.32 mm drills and 0.62 mm lands. Official Espressif STEP with verified offset.",
+    "Physiclaw:RF_Module_ESP32-WROOM-32UE": "KiCad 10 ESP32-WROOM-32UE manufacturer land pattern. The 12 exposed-pad holes use 0.32 mm drills and 0.62 mm lands. Official Espressif STEP with verified offset. The shield finish, family marking and antenna contact plating in the project-authored appearance model follow Espressif’s module illustration. https://documentation.espressif.com/esp32-wroom-32e_esp32-wroom-32ue_datasheet_en.html",
     "Physiclaw:Package_DFN_QFN_VQFN-28-1EP_5x5mm_P0.5mm_EP3.7x3.7mm_ThermalVias": "The 16 exposed-pad holes use 0.32 mm drills and 0.62 mm lands.",
     "Texas_DDC0006A": "TI TPS54302 datasheet, DDC0006A drawing 4214841/E. 1.10 × 0.60 mm lands, 0.95 mm pitch, 2.70 mm row spacing. The solder mask opening extends 0.05 mm beyond each copper edge. Body graphics and 3D envelope adapted from the local KiCad TSOT-23-6 footprint.",
     "Physiclaw:Button_Switch_SMD_SW_SPST_TS1187A": "XKB TS-1187A-B-A-B. Dedicated 1.00 × 0.75 mm rounded paste windows follow drawing SP-A0162-41 Rev 01. The TL3342 STEP file is a body envelope.",
     "Physiclaw:Connector_JST_JST_XH_B4B-XH-A_1x04_P2.50mm_Vertical": "JST XH, four circuits and 2.50 mm pitch. Finished drill target 1.00 mm with 1.70 × 1.95 mm copper lands.",
-    "Physiclaw:Connector_BarrelJack_BarrelJack_CUI_PJ-102BH_Horizontal": "Derived from installed KiCad PJ-102AH footprint; PJ-102BH Rev 1.05 confirms identical 6.0/3.0/4.7 mm terminal locations and 1.0 x 1.6 mm plated slots. Selected MPN PJ-102BH has a 2.5 mm center pin."
+    "Physiclaw:BarrelJack_HRO_DC-053D-25A": "The local metalwork model adds the nickel finish across the top, both sides and the front bezel, following the shell folds and retaining windows visible in the C2686352 photos. The center contact corrects the catalog model to 2.5 mm. https://item.szlcsc.com/2789321.html and https://www.lcsc.com/datasheet/C2686352.pdf"
   },
   "models": {
-    "PJ-102BH-envelope.wrl": {
-      "url": "https://raw.githubusercontent.com/physiclaw/PhysiClaw-MC/16f81de927e8b9bbbb11daad7947c36dfdb795ad/pcb/kicad/libraries/3d/PJ-102BH-envelope.wrl",
-      "note": "Project-authored from Same Sky PJ-102BH Rev 1.05; 2.5 mm center pin, 5.5 mm mating plug. PJ-102AH upstream footprint is the matching mechanical template.",
-      "sha256": "eec48f4d5a2a870571efc429d6dc5db0297737fa780bded65f8b2cde3ec3d707"
-    },
-    "HRO-TYPE-C-31-M-12-envelope.wrl": {
-      "url": "https://raw.githubusercontent.com/physiclaw/PhysiClaw-MC/16f81de927e8b9bbbb11daad7947c36dfdb795ad/pcb/kicad/libraries/3d/HRO-TYPE-C-31-M-12-envelope.wrl",
-      "note": "Project-authored from cited package/connector drawings",
-      "sha256": "c88220a3f5239cd581f34016e1db0eeb22c69afc3b34349f8f074c18d40db8b8"
-    },
     "TMC2209-envelope.wrl": {
       "url": "https://raw.githubusercontent.com/physiclaw/PhysiClaw-MC/16f81de927e8b9bbbb11daad7947c36dfdb795ad/pcb/kicad/libraries/3d/TMC2209-envelope.wrl",
       "note": "Project-authored from cited package/connector drawings",
       "sha256": "e49a4f0f9ad239b52c571b42f241f6a248832bf2dd6352512d1e9cadbd1b8805"
     },
-    "MX126-5.0-02P-envelope.wrl": {
-      "url": "https://raw.githubusercontent.com/physiclaw/PhysiClaw-MC/16f81de927e8b9bbbb11daad7947c36dfdb795ad/pcb/kicad/libraries/3d/MX126-5.0-02P-envelope.wrl",
-      "note": "Project-authored from cited package/connector drawings",
-      "sha256": "5f21ddb5e987c53deb3bad55a17e09e3700e1d41bf6c161f48282dbd002b56d8"
-    },
     "ESP32-WROOM-32UE.step": {
       "url": "https://www.espressif.com/sites/default/files/3dmodel/ESP32-WROOM-32UE%203D%20Model.STEP",
       "sha256": "831f0313c8c5c96c1eef71fb35d307b6790c781b29bdf7d49c81c803dbca5a1e"
     },
-    "SRP5050FA-envelope.wrl": {
-      "url": "https://raw.githubusercontent.com/physiclaw/PhysiClaw-MC/16f81de927e8b9bbbb11daad7947c36dfdb795ad/pcb/kicad/libraries/3d/SRP5050FA-envelope.wrl",
-      "note": "Project body and terminal envelope from Bourns SRP5050FA dimensions. The fitted Cjiang FEXL0550A has the same 5.5 × 5.3 × 4.8 mm nominal body and 4.3 × 1.1 mm terminal faces. Cjiang FEXL series specification, mechanical dimensions: https://datasheet.lcsc.com/datasheet/pdf/f40adaf039c1475297db7da23c31da4d.pdf",
-      "sha256": "c4bd844453c576f9152ef758d25502572a71f2a573368a5792cc8a3fdaf4110e"
+    "FXL0630.step": {
+      "url": "https://modules.easyeda.com/qAxj6KHrDKw4blvCG8QJPs7Y/d792f813c1054fc4ac994ff75db25e02",
+      "note": "Cjiang FXL0630 model from EasyEDA, C167221.",
+      "sha256": "a8df4ece50cce033d413c49b3133a1a9b80cfe2cb409f4a71361845abaca6db5"
+    },
+    "HRO-DC-053D-25A.step": {
+      "url": "https://modules.easyeda.com/qAxj6KHrDKw4blvCG8QJPs7Y/ab7ed01d3c1e4550a5f08a2bda27e8fd",
+      "note": "Supplier-specific STEP from the EasyEDA parts library.",
+      "sha256": "f2056603b4b969431606be60f0279130f68d61ca27eae569130aa976099b0218"
+    },
+    "JST-B4B-XH-A-BK.step": {
+      "url": "https://modules.easyeda.com/qAxj6KHrDKw4blvCG8QJPs7Y/ee369ec301ed4360ab6bee4b32b27f1d",
+      "note": "Supplier-specific STEP from the EasyEDA parts library.",
+      "sha256": "fa61debedda7a2997e04e4f06d097fcad756b90547c812bb2ee78afc1ca8a281"
+    },
+    "KEFA-KF301-5.0-2P.step": {
+      "url": "https://modules.easyeda.com/qAxj6KHrDKw4blvCG8QJPs7Y/ccfba28652874fb7a69eea8ba34eb61b",
+      "note": "Blue terminal block model associated with C474881 in EasyEDA. Used for assembly visualization. The footprint dimensions follow the KEFA drawing.",
+      "sha256": "f91801401dc23d5f6a1726eacdbf2591c952c18885e8364532d16ffe4c99467b"
+    },
+    "HRO-TYPE-C-31-M-12.step": {
+      "url": "https://modules.easyeda.com/qAxj6KHrDKw4blvCG8QJPs7Y/617b05f9bba7410b96c001093d8189e4",
+      "note": "C165948 catalog STEP with the USB-C shell, tongue, contacts and mounting stakes. Aligned to the two locating pegs and four shield slots.",
+      "sha256": "b083e67ce4d06850a2c3835a6366f4012b2def64f8f2781636381ebcaa33e9a0"
     }
   }
 }

@@ -673,4 +673,15 @@
 			(xyz 0 0 0)
 		)
 	)
+	(model "${KIPRJMOD}/../output/models/ESP32-WROOM-32UE-appearance.step"
+		(offset
+			(xyz -9 -9.6 -0.0349)
+		)
+		(scale
+			(xyz 1 1 1)
+		)
+		(rotate
+			(xyz 0 0 0)
+		)
+	)
 )

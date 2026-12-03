@@ -95,6 +95,20 @@ def assert_published(output, expected):
     assert not (output / ".publish-lock").exists()
 
 
+@pytest.mark.parametrize(
+    "args, expected", [([], True), (["--3d"], True), (["--no-3d"], False)]
+)
+def test_build_render_options(tmp_path, monkeypatch, args, expected):
+    def fake_build(work, *, render_3d, verbose):
+        assert render_3d is expected
+        return ()
+
+    monkeypatch.setattr(sys, "argv", ["build.py", *args])
+    monkeypatch.setattr(build, "OUTPUT", tmp_path)
+    monkeypatch.setattr(build, "build", fake_build)
+    build.main()
+
+
 def test_publish_updates_existing_directories_and_removes_stale_files(publication):
     output, work, _, new = publication
     original_directory = (output / "review").stat().st_ino

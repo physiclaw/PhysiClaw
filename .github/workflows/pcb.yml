@@ -110,7 +110,7 @@ jobs:
         run: make pcb-check
 
       - name: Build manufacturing files and review views
-        run: xvfb-run -a make pcb-build ARGS=--3d
+        run: xvfb-run -a make pcb-build
 
       - &verify_kicad
         name: Verify KiCad build version
@@ -182,6 +182,6 @@ jobs:
       - *pcb_tests
 
       - name: Build manufacturing files and review views
-        run: make pcb-build ARGS=--3d
+        run: make pcb-build
 
       - *verify_kicad

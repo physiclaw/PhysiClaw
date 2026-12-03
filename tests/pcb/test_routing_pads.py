@@ -1,15 +1,51 @@
 """Rendering regressions for routing artwork and its electrical connections."""
 
-from pathlib import Path
 from xml.etree import ElementTree as ET
 
 import pytest
 
 from pcb.tools.board_explorer import footprint_pads, routing_art, routing_ruler
-from pcb.tools.inspection_views import SVG
-from pcb.tools.kicad_board import Board, Footprint
+from pcb.tools.inspection_views import SVG, boxes_overlap, component_boxes, place_labels
+from pcb.tools.kicad_board import Footprint
 
-PCB = Path(__file__).resolve().parents[2] / "pcb"
+
+def test_reference_labels_respect_package_bodies_and_offset_connector(pcb_board):
+    frame = (100, 50, 70, 50)
+    bodies = component_boxes(pcb_board, frame)
+    refs = ("C9", "U3", "R13", "U4", "J3")
+    centers = []
+    for ref in refs:
+        a, b, c, d = bodies[ref]
+        centers.append(((a + c) / 2, (b + d) / 2, ref))
+    panel = ET.Element(SVG + "svg")
+    place_labels(
+        panel,
+        centers,
+        (0, 0, 70, 50),
+        size=1.1,
+        clearance=0.12,
+        spacing=0.24,
+        artwork=[],
+        footprint_boxes=bodies,
+    )
+    result = {
+        g.get("data-label"): tuple(map(float, g.get("data-box").split()))
+        for g in panel.findall(".//*[@data-label]")
+    }
+    assert set(result) == set(refs)
+    for ref, box in result.items():
+        assert all(
+            not boxes_overlap(box, other)
+            for name, other in bodies.items()
+            if ref != name
+        )
+    a, b, c, d = result["J3"]
+    # The barrel housing is centred 5.4 mm away from its footprint origin.
+    assert ((a + c) / 2, (b + d) / 2) == pytest.approx((63.8, 34.8))
+    assert {n.get("data-for") for n in panel.findall(".//*[@data-for]")} == {
+        "C9",
+        "R13",
+    }
 
 
 @pytest.mark.parametrize("axis", ["x", "y"])
@@ -34,16 +70,16 @@ class TestRoutingPad:
     footprints: dict[str, Footprint]
     by_id: dict[str, ET.Element]
 
-    @classmethod
-    def setup_class(cls):
-        board = Board(PCB / "kicad/PCW-MC-01.kicad_pcb")
-        cls.footprints = {fp.ref: fp for fp in board.footprints}
+    @pytest.fixture(scope="class", autouse=True)
+    def setup_artwork(self, pcb_board):
+        cls = type(self)
+        cls.footprints = {fp.ref: fp for fp in pcb_board.footprints}
         fitted = {
             fp.ref: fp.fields["Value"]
-            for fp in board.footprints
+            for fp in pcb_board.footprints
             if not fp.attributes.intersection({"board_only", "dnp"})
         }
-        cls.art = routing_art(board, fitted, set())
+        cls.art = routing_art(pcb_board, fitted, set())
         cls.by_id = {el.attrib["id"]: el for el in cls.art.iter() if el.get("id")}
 
     def runs(self, net):
@@ -80,14 +116,15 @@ class TestRoutingPad:
             }
 
         ground = [contacts(trace) for trace in self.runs("GND")]
-        assert {("C32", "2"), ("Via", 127.45, 75.98)} in ground
-        assert {("R19", "2"), ("Junction",)} in ground
+        assert {("C20", "2"), ("Via", 127.45, 75.98)} in ground
+        assert {("C8", "2"), ("Junction",)} in ground
+        assert {("R37", "2"), ("Via", 141.29, 81.1)} in ground
         motor = {trace.get("class"): trace for trace in self.runs("X_A1")}
         motor_via = ("Via", 123, 82.92)
-        assert contacts(motor["trace top"]) == {("U5", "24"), motor_via}
-        assert contacts(motor["trace bottom"]) == {("J3", "1"), motor_via}
+        assert contacts(motor["trace top"]) == {("U9", "24"), motor_via}
+        assert contacts(motor["trace bottom"]) == {("J4", "1"), motor_via}
         assert len(motor["trace top"].findall(SVG + "line")) == 2
-        assert {("U3", "2"), ("U4", "3")} in [
+        assert {("U5", "2"), ("U4", "3")} in [
             contacts(t) for t in self.runs("USB_DP_CONN")
         ]
 
@@ -120,11 +157,11 @@ class TestRoutingPad:
                 assert face is not None
                 assert face.get("transform") == fab.get("transform")
 
-        # Both the small resistor and the off-centre, chamfered DC jack must follow
+        # Both the small resistor and the off-centre DC jack must follow
         # their bodies rather than the pad extent, mounting tabs or hit margin.
         for ref, expected in (
-            ("R2", (-0.8, -0.4125, 0.8, 0.4125)),
-            ("J1", (-4.5, -0.7, 4.5, 13.7)),
+            ("R11", (-0.8, -0.4125, 0.8, 0.4125)),
+            ("J3", (-5.25, -1.2, 5.25, 12)),
         ):
             with subtests.test(ref=ref):
                 points = self.by_id[f"fill-{ref}"].find(polygon)
@@ -151,10 +188,10 @@ class TestRoutingPad:
             )
 
         for ref, kind in (
-            ("R47", "resistor"),
-            ("C2", "capacitor"),
-            ("C1", "capacitor"),
-            ("D3", "led"),
+            ("R13", "resistor"),
+            ("C5", "capacitor"),
+            ("C22", "capacitor"),
+            ("D1", "led"),
         ):
             center = center_of(ref)
             assert center is not None and center.get("data-kind") == kind
@@ -165,19 +202,19 @@ class TestRoutingPad:
             assert (
                 0 < float(center.attrib["stroke-width"]) < min(p.size[1] for p in pads)
             )
-        for ref in ("D1", "D2", "D4", "F1"):
+        for ref in ("D6", "D7", "D2", "F1"):
             assert center_of(ref) is None
-        assert "fill-TP1" not in self.by_id
+        assert "fill-TP5" not in self.by_id
 
     def test_routing_labels_stay_close_to_their_footprints(self, subtests):
-        for ref in ("R43", "C35"):
+        for ref in ("R2", "C2"):
             label = self.by_id["caption-" + ref].find(SVG + "text")
             fp = self.footprints[ref]
             assert label is not None
             assert abs(float(label.attrib["x"]) - fp.xy[0]) <= 2
             assert abs(float(label.attrib["y"]) - fp.xy[1]) <= 2
 
-        for ref in ("J3", "J4"):
+        for ref in ("J4", "J5"):
             with subtests.test(ref=ref):
                 housing = self.by_id[ref].find(SVG + "rect")
                 name, designator = self.by_id["caption-" + ref]
@@ -189,41 +226,58 @@ class TestRoutingPad:
                 assert name.attrib["y"] == designator.attrib["y"]
                 assert float(designator.attrib["x"]) > center
 
-    def test_signal_selection_follows_branches_and_plane_returns_stay_local(self):
-        def selection(net, start_pad):
-            return {
-                self.describe_contact(key)
-                for key in self.connection_contacts(net, start_pad)
-                if not key.startswith("node-")
-            }
-
-        assert selection("DRIVERS_DISABLE", "pad-U9-3") == {
-            ("U9", "4"),
-            ("R9", "2"),
-            ("U5", "2"),
-            ("U6", "2"),
-            ("TP5", "1"),
+    def selected_endpoints(self, net, start_pad):
+        return {
+            self.describe_contact(key)
+            for key in self.connection_contacts(net, start_pad)
+            if not key.startswith("node-")
         }
-        assert selection("X_A1", "pad-U5-27") == {
-            ("U5", "24"),
-            ("J3", "1"),
+
+    def test_signal_selection_follows_branches_and_plane_returns_stay_local(self):
+        assert self.selected_endpoints("DRIVERS_DISABLE", "pad-U8-3") == {
+            ("U8", "4"),
+            ("R35", "2"),
+            ("U9", "2"),
+            ("U10", "2"),
+            ("TP14", "1"),
+        }
+        assert self.selected_endpoints("X_A1", "pad-U9-27") == {
+            ("U9", "24"),
+            ("J4", "1"),
             ("Via", 123, 82.92),
         }
-        # J5 and D4 use the same ground via. Each wire has its own local pair.
-        assert selection("GND", "pad-J5-1") == {("J5", "2"), ("Via", 103.4, 70.45)}
-        assert selection("GND", "pad-D4-1") == {("D4", "2"), ("Via", 103.4, 70.45)}
+        # J2 and D2 use the same ground via. Each wire has its own local pair.
+        diode_return = self.selected_endpoints("GND", "pad-D2-1")
+        (shared_via,) = (contact for contact in diode_return if contact[0] == "Via")
+        assert diode_return == {("D2", "2"), shared_via}
+        assert self.selected_endpoints("GND", "pad-J2-1") == {("J2", "2"), shared_via}
 
     def test_buck_output_selection_reaches_the_feedback_and_both_plane_vias(self):
-        pins = {"pad-L1-1", "pad-C4-0", "pad-C5-0", "pad-R43-0", "pad-C35-0"}
-        contacts = self.connection_contacts("V3V3", "pad-C5-0")
+        pins = {"pad-L1-1", "pad-C3-0", "pad-C4-0", "pad-R2-0", "pad-C2-0"}
+        contacts = self.connection_contacts("V3V3", "pad-C4-0")
         assert {end for end in contacts if end.startswith("pad-")} == pins
         assert {self.describe_contact(end) for end in contacts - pins} == {
-            ("Via", 104.17, 63.43),
-            ("Via", 105.27, 63.43),
+            ("Via", 105.225, 64.643),
+            ("Via", 106.325, 64.643),
         }
 
+    def test_regulator_trace_selection_follows_each_physical_connection(self, subtests):
+        for net, start, contacts in (
+            ("V12", "pad-U1-2", {("U1", "3"), ("C5", "1"), ("Via", 111.84, 62.87)}),
+            ("BUCK_SW", "pad-U1-1", {("U1", "2"), ("L1", "1"), ("C1", "2")}),
+            ("BUCK_BST", "pad-U1-5", {("U1", "6"), ("C1", "1")}),
+            (
+                "Net-(U1-FB)",
+                "pad-U1-3",
+                {("U1", "4"), ("C2", "2"), ("R2", "2"), ("R1", "1")},
+            ),
+            ("GND", "pad-U1-0", {("U1", "1"), ("R1", "2")}),
+        ):
+            with subtests.test(net=net):
+                assert self.selected_endpoints(net, start) == contacts
+
     def test_thermal_arrays_stay_visible_above_the_exposed_pad(self, subtests):
-        for ref, count in (("U2", 12), ("U5", 16), ("U6", 16), ("J1", 0)):
+        for ref, count in (("U3", 12), ("U9", 16), ("U10", 16), ("J3", 0)):
             pads = self.footprints[ref].pads
             drills = [p for p in pads if p.drill[0]]
             capped = {(*p.xy, p.drill[0]) for p in drills} if count else set()

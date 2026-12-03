@@ -1,8 +1,61 @@
 const board = document.querySelector('.board');
+const zh = document.documentElement.lang === 'zh-CN';
 const partsLink = document.querySelector('.board-meta a');
 const connections = new Map();
 const incident = new Map();
 const contactsOf = new Map();
+
+const figure = board.closest('.routing-figure');
+const fullscreen = figure.querySelector('.fullscreen-toggle');
+const enterLabel = fullscreen.textContent;
+const exitLabel = zh ? '退出全屏' : 'Exit full screen';
+let scrollBeforeFullscreen;
+
+function setExpanded(expanded) {
+  if (expanded === figure.classList.contains('expanded')) return;
+  if (expanded) scrollBeforeFullscreen = window.scrollY;
+  figure.classList.toggle('expanded', expanded);
+  fullscreen.textContent = expanded ? exitLabel : enterLabel;
+  fullscreen.focus({preventScroll: true});
+  if (!expanded) window.scrollTo(0, scrollBeforeFullscreen);
+}
+
+fullscreen.hidden = false;
+fullscreen.addEventListener('click', async () => {
+  if (document.fullscreenElement === figure) return document.exitFullscreen();
+  if (figure.classList.contains('expanded')) return setExpanded(false);
+
+  setExpanded(true);
+  if (!document.fullscreenEnabled) return;
+  try {
+    await figure.requestFullscreen();
+  } catch {
+    // Keep the window-sized view when the browser denies full screen.
+  }
+});
+document.addEventListener('fullscreenchange', () => {
+  setExpanded(document.fullscreenElement === figure);
+});
+
+for (const part of document.querySelectorAll('.part-number')) {
+  const value = part.textContent;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'copy-part';
+  button.setAttribute('aria-label', (zh ? '复制 ' : 'Copy ') + value);
+  let reset;
+  button.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(value);
+      button.textContent = '✓';
+      clearTimeout(reset);
+      reset = setTimeout(() => { button.textContent = ''; }, 1500);
+    } catch {
+      window.prompt(zh ? '请手动复制料号' : 'Copy part number manually', value);
+    }
+  });
+  part.append(button);
+}
 
 function appendToGroup(groups, key, value) {
   if (!groups.has(key)) groups.set(key, []);
@@ -38,10 +91,14 @@ let tappedVia;
 function endpointName(el) {
   if (el.matches('.land')) {
     const ref = el.closest('.footprint').dataset.ref;
-    if (ref.startsWith('TP') && !captionOf(ref)) return ref + ' test point';
-    return el.dataset.pin ? ref + ' pin ' + el.dataset.pin : ref;
+    if (ref.startsWith('TP') && !captionOf(ref)) return ref + (zh ? ' 测试点' : ' test point');
+    const {pin} = el.dataset;
+    if (!pin) return ref;
+    return zh ? `${ref} 引脚 ${pin}` : `${ref} pin ${pin}`;
   }
-  return el.matches('.via') ? 'Via' : el.dataset.name;
+  if (el.matches('.via')) return zh ? '过孔' : 'Via';
+  if (zh) return el.dataset.name === 'Junction' ? '连接点' : '走线端点';
+  return el.dataset.name;
 }
 
 function connectionEnds(routes) {
@@ -81,6 +138,10 @@ function setSelection(target) {
     const reference = document.getElementById('bom-' + target.id);
     reference.setAttribute('aria-current', 'location');
     partsLink.setAttribute('href', '#' + reference.id);
+    // Selecting the regulator also shows its input supply path.
+    if (target.id === 'U1') {
+      highlightConnection(target.parentElement.querySelector('.land[data-pin="3"]'));
+    }
   } else {
     highlightConnection(target);
   }
@@ -104,10 +165,12 @@ function showEndpointLabels(refs) {
 function highlightConnection(wire) {
   const isTrace = wire.matches('.trace');
   const seeds = isTrace ? [wire] : incident.get(wire) || [];
+  // Keep the selected traces first when endpoint labels compete for space.
   const routes = new Set(seeds);
   for (const seed of seeds) {
     for (const trace of connections.get(seed.dataset.connection)) routes.add(trace);
   }
+
   const contacts = new Set(isTrace ? [] : [wire]);
   for (const trace of routes) {
     trace.classList.add('on-net');
@@ -271,6 +334,10 @@ board.addEventListener('keydown', event => {
 });
 document.addEventListener('keydown', event => {
   if (event.key !== 'Escape') return;
+  if (figure.classList.contains('expanded')) {
+    if (!document.fullscreenElement) setExpanded(false);
+    return;
+  }
   if (selected) selectInPlace(null);
   else previewWire(null);
 });

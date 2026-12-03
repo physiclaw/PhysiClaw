@@ -415,7 +415,7 @@
     )
     (embedded_fonts no)
   )
-  (symbol "Connector_Barrel_Jack_Switch"
+  (symbol "Connector_Barrel_Jack_MountingPin"
     (pin_names
       (hide yes)
     )
@@ -434,14 +434,15 @@
         )
       )
     )
-    (property "Value" "Barrel_Jack_Switch"
-      (at 0 -5.08 0)
+    (property "Value" "Connector_Barrel_Jack_MountingPin"
+      (at 1.27 -6.35 0)
       (show_name no)
       (do_not_autoplace no)
       (effects
         (font
           (size 1.27 1.27)
         )
+        (justify left)
       )
     )
     (property "Footprint" ""
@@ -466,7 +467,7 @@
         )
       )
     )
-    (property "Description" "DC Barrel Jack with an internal switch"
+    (property "Description" "DC Barrel Jack with a mounting pin"
       (at 0 0 0)
       (show_name no)
       (do_not_autoplace no)
@@ -499,7 +500,7 @@
         )
       )
     )
-    (symbol "Connector_Barrel_Jack_Switch_0_1"
+    (symbol "Connector_Barrel_Jack_MountingPin_0_1"
       (rectangle
         (start -5.08 3.81)
         (end 5.08 -3.81)
@@ -513,12 +514,7 @@
       )
       (polyline
         (pts
-          (xy -3.81 -2.54)
-          (xy -2.54 -2.54)
-          (xy -1.27 -1.27)
-          (xy 0 -2.54)
-          (xy 2.54 -2.54)
-          (xy 5.08 -2.54)
+          (xy -3.81 -2.54) (xy -2.54 -2.54) (xy -1.27 -1.27) (xy 0 -2.54) (xy 2.54 -2.54) (xy 5.08 -2.54)
         )
         (stroke
           (width 0.254)
@@ -550,19 +546,6 @@
         )
         (fill
           (type outline)
-        )
-      )
-      (polyline
-        (pts
-          (xy 1.27 -2.286)
-          (xy 1.905 -1.651)
-        )
-        (stroke
-          (width 0.254)
-          (type default)
-        )
-        (fill
-          (type none)
         )
       )
       (rectangle
@@ -578,23 +561,7 @@
       )
       (polyline
         (pts
-          (xy 5.08 2.54)
-          (xy 3.81 2.54)
-        )
-        (stroke
-          (width 0.254)
-          (type default)
-        )
-        (fill
-          (type none)
-        )
-      )
-      (polyline
-        (pts
-          (xy 5.08 0)
-          (xy 1.27 0)
-          (xy 1.27 -2.286)
-          (xy 0.635 -1.651)
+          (xy 5.08 2.54) (xy 3.81 2.54)
         )
         (stroke
           (width 0.254)
@@ -605,7 +572,27 @@
         )
       )
     )
-    (symbol "Connector_Barrel_Jack_Switch_1_1"
+    (symbol "Connector_Barrel_Jack_MountingPin_1_1"
+      (polyline
+        (pts
+          (xy -1.016 -4.572) (xy 1.016 -4.572)
+        )
+        (stroke
+          (width 0.1524)
+          (type default)
+        )
+        (fill
+          (type none)
+        )
+      )
+      (text "Mounting"
+        (at 0 -4.191 0)
+        (effects
+          (font
+            (size 0.381 0.381)
+          )
+        )
+      )
       (pin passive line
         (at 7.62 2.54 180)
         (length 2.54)
@@ -643,9 +630,9 @@
         )
       )
       (pin passive line
-        (at 7.62 0 180)
-        (length 2.54)
-        (name ""
+        (at 0 -7.62 90)
+        (length 3.048)
+        (name "MountPin"
           (effects
             (font
               (size 1.27 1.27)

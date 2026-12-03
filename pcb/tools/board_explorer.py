@@ -7,6 +7,7 @@ from html import escape
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
+from pcb.tools import routing_zh
 from pcb.tools.board_data import ref_key
 from pcb.tools.board_routes import board_routes, pad_id, trace_connections
 from pcb.tools.inspection_views import (
@@ -16,8 +17,14 @@ from pcb.tools.inspection_views import (
     draw,
     stroke_boxes,
 )
-from pcb.tools.kicad_board import children, read_kicad, rotate, values
-from pcb.tools.routing_labels import area, bounds, routing_labels
+from pcb.tools.kicad_board import (
+    children,
+    fabrication_shapes,
+    read_kicad,
+    rotate,
+    values,
+)
+from pcb.tools.routing_labels import LABEL_BASELINE, area, bounds, routing_labels
 
 UI = Path(__file__).resolve().parent / "explorer"
 COMPONENT_KINDS = ("Resistor", "Capacitor", "LED")
@@ -110,47 +117,27 @@ def package_art(node, fp, group, fill):
     )
     strokes = []
     lines, contours = [], []
-    for item in node:
-        if not isinstance(item, list) or not str(item[0]).startswith("fp_"):
-            continue
-        if values(item, "layer") != [side + ".Fab"]:
-            continue
+    for item, points in fabrication_shapes(node, side + ".Fab"):
         kind = str(item[0])
-        if kind in ("fp_line", "fp_rect"):
-            a, b = values(item, "start"), values(item, "end")
-            points = [a, b]
-            if kind == "fp_line":
-                draw(art, "path", d=f"M{coords(a)}L{coords(b)}")
-                lines.append((tuple(a), tuple(b)))
-            else:
-                points = [a, (a[0], b[1]), b, (b[0], a[1]), a]
-                rect(
-                    art,
-                    min(a[0], b[0]),
-                    min(a[1], b[1]),
-                    abs(b[0] - a[0]),
-                    abs(b[1] - a[1]),
-                )
+        if kind == "fp_line":
+            a, b = points
+            draw(art, "path", d=f"M{coords(a)}L{coords(b)}")
+            lines.append((tuple(a), tuple(b)))
+        elif kind == "fp_rect":
+            a, b = points[0], points[2]
+            rect(
+                art,
+                min(a[0], b[0]),
+                min(a[1], b[1]),
+                abs(b[0] - a[0]),
+                abs(b[1] - a[1]),
+            )
         elif kind == "fp_poly":
-            pts = [p[1:] for p in values(item, "pts")]
-            points = [*pts, pts[0]]
-            draw(art, "polygon", points=" ".join(coords(p) for p in pts))
+            draw(art, "polygon", points=" ".join(coords(p) for p in points[:-1]))
         elif kind == "fp_circle":
             x, y = values(item, "center")
             r = math.dist((x, y), values(item, "end"))
             draw(art, "circle", cx=fmt(x), cy=fmt(y), r=fmt(r))
-            count = max(16, math.ceil(math.tau * r / 0.2))
-            points = [
-                (
-                    x + r * math.cos(math.tau * i / count),
-                    y + r * math.sin(math.tau * i / count),
-                )
-                for i in range(count + 1)
-            ]
-        elif kind == "fp_text":
-            continue
-        else:
-            raise ValueError(f"Unsupported fabrication geometry: {kind}")
 
         if kind != "fp_line":
             contours.append(points)
@@ -358,7 +345,7 @@ def routing_art(board, parts, capped_drills):
                 caption,
                 "text",
                 x=fmt((a + c) / 2),
-                y=fmt(b + 0.87),
+                y=fmt(b + LABEL_BASELINE),
                 **{"class": "ref-label" if label == ref else "board-name"},
             ).text = label
     art.append(captions)
@@ -371,7 +358,7 @@ def routing_art(board, parts, capped_drills):
     return art
 
 
-def routing_ruler(axis, origin, length, view_origin, view_length):
+def routing_ruler(axis, origin, length, view_origin, view_length, *, zh=False):
     """Align ticks to the board viewBox, with tick heights and labels in CSS pixels."""
     along, across = ("x", "y") if axis == "x" else ("y", "x")
     svg = ET.Element(
@@ -379,7 +366,9 @@ def routing_ruler(axis, origin, length, view_origin, view_length):
         {
             "class": f"ruler ruler-{axis}",
             "role": "img",
-            "aria-label": f"{axis.upper()} ruler, 0 to {fmt(length)} millimetres",
+            "aria-label": f"{axis.upper()} 轴标尺，0 至 {fmt(length)} 毫米"
+            if zh
+            else f"{axis.upper()} ruler, 0 to {fmt(length)} millimetres",
         },
     )
 
@@ -442,7 +431,10 @@ def schematic_html(schematic, folder, parts):
                 ref = node.text
                 link = ET.Element(
                     SVG + "a",
-                    {"href": f"pcb-routing.html#{ref}", "aria-label": f"{ref} on PCB"},
+                    {
+                        "href": f"pcb-routing.en.html#{ref}",
+                        "aria-label": f"{ref} on PCB",
+                    },
                 )
                 end = i + 1
                 if end < len(group) and group[end].get("class") == "stroked-text":
@@ -473,7 +465,24 @@ def schematic_html(schematic, folder, parts):
     )
 
 
-def bom_html(rows, fitted_count):
+def bom_html(rows, fitted_count, *, zh=False):
+    if zh:
+        headings = ("元器件", "位号", "数量", "型号与封装", "嘉立创")
+        summary = f"共 {fitted_count} 个元器件 · {len(rows)} 种物料"
+        part_url = "https://www.jlc-smt.com/lcsc/detail/{code}.html"
+    else:
+        headings = (
+            "Component",
+            "References",
+            "Qty",
+            "Part number and package",
+            "JLCPCB",
+        )
+        summary = f"{fitted_count} fitted components · {len(rows)} distinct parts"
+        part_url = "https://jlcpcb.com/partdetail/{code}"
+    _, references, qty, _, supplier = headings
+    part_number = "型号" if zh else "Part number"
+    through_hole = "插件" if zh else "Through-hole"
     body = []
     for row in rows:
         refs = row["Designators"].split(",")
@@ -481,26 +490,32 @@ def bom_html(rows, fitted_count):
         links = ", ".join(
             f'<a id="bom-{ref}" href="#{ref}">{ref}</a>' for ref in map(escape, refs)
         )
+        component = row["Component"]
+        spec = row["Specification"]
+        process = row["Process"]
         package = (
-            row["Package"]
-            .replace("插件", "Through-hole")
-            .replace("Plugin", "Through-hole")
+            row["Package"].replace("Plugin", through_hole).replace("插件", through_hole)
         )
+        if zh:
+            component = routing_zh.COMPONENTS.get(component, component)
+            spec = routing_zh.specification(spec)
+            process = routing_zh.PROCESSES.get(process, process)
         package = ", ".join(field.strip() for field in package.split(","))
         body.append(
-            f'<tr><th scope="row" class="component">{escape(row["Component"])}'
-            f'<span class="part-detail">{escape(row["Specification"])}</span></th>'
-            f'<td class="refs" data-label="References">{links}</td>'
-            f'<td class="qty" data-label="Qty">{int(row["Quantity"])}</td>'
-            f'<td class="mpn" data-label="Part number">{escape(row["MPN"])}'
-            f'<span class="part-detail">{escape(package)} · {escape(row["Process"])}</span></td>'
-            f'<td class="source" data-label="JLCPCB"><a href="https://jlcpcb.com/partdetail/{code}">{code}</a></td></tr>'
+            f'<tr><th scope="row" class="component">{escape(component)}'
+            f'<span class="part-detail">{escape(spec)}</span></th>'
+            f'<td class="refs" data-label="{references}">{links}</td>'
+            f'<td class="qty" data-label="{qty}">{int(row["Quantity"])}</td>'
+            f'<td class="mpn" data-label="{part_number}">'
+            f'<span class="part-number">{escape(row["MPN"])}</span>'
+            f'<span class="part-detail">{escape(package)} · {escape(process)}</span></td>'
+            f'<td class="source" data-label="{supplier}"><span class="part-number">'
+            f'<a href="{part_url.format(code=code)}">{code}</a></span></td></tr>'
         )
-    headings = ("Component", "References", "Qty", "Part number and package", "JLCPCB")
     return (
         '<section class="bom" id="parts" aria-labelledby="bom-title">'
-        '<h2 id="bom-title">Bill of materials</h2>'
-        f'<p class="metadata">{fitted_count} fitted components · {len(rows)} distinct parts</p>'
+        f'<h2 id="bom-title">{"物料清单" if zh else "Bill of materials"}</h2>'
+        f'<p class="metadata">{summary}</p>'
         '<table id="bom-table" aria-labelledby="bom-title"><thead><tr>'
         + "".join(f'<th scope="col">{heading}</th>' for heading in headings)
         + "</tr></thead><tbody>"
@@ -525,14 +540,22 @@ def write_board_pages(output, board, schematic, plots, capped_drills):
     title_block = children(board.tree, "title_block")[0]
     board_name = escape(values(title_block, "title")[0])
     revision = escape(board.revision.removeprefix("v"))
-    board_label = f"{board_name} · Rev {revision}"
     css = (UI / "explorer.css").read_text(encoding="utf-8")
 
-    def write_page(view, title, content, script="", *, extra_css=""):
+    def write_page(view, title, content, script="", *, extra_css="", zh=False):
         html = template.format(
-            view=view, title=title, css=css + extra_css, content=content, script=script
+            lang="zh-CN" if zh else "en",
+            docs="文档" if zh else "Docs",
+            view=view,
+            title=title,
+            css=css + extra_css,
+            content=content,
+            script=script,
         )
-        (output / f"{view}.html").write_text(html, encoding="utf-8", newline="\n")
+        suffix = (".zh" if zh else ".en") if view == "pcb-routing" else ""
+        (output / f"{view}{suffix}.html").write_text(
+            html, encoding="utf-8", newline="\n"
+        )
 
     write_page(
         "schematic",
@@ -544,35 +567,57 @@ def write_board_pages(output, board, schematic, plots, capped_drills):
     x, y, width, height = board_bounds(board_edges(board))
     art = routing_art(board, parts, capped_drills)
     vx, vy, vw, vh = map(float, art.get("viewBox").split())
-    component_keys = "".join(
-        f'<span><i class="chip-key" data-kind="{kind.lower()}"></i>{kind}</span>'
-        for kind in COMPONENT_KINDS
-    )
     rail_keys = "".join(
         f'<span><i class="via-key" data-net="{net}"></i>{voltage}</span>'
         for net, voltage in VIA_RAILS.items()
     )
-    write_page(
-        "pcb-routing",
-        "PCB routing",
-        f"""<div class="routing-intro"><h1>PCB routing</h1>
-<p class="board-meta"><span>{board_label}</span><span>{width:g} × {height:g} mm</span><a href="#parts">Bill of materials <span aria-hidden="true">↓</span></a></p></div>
+    script = "<script>" + (UI / "routing.js").read_text(encoding="utf-8") + "</script>"
+    for zh in (False, True):
+        title = "PCB 布线图" if zh else "PCB routing"
+        board_label = f"{board_name} · {'版本' if zh else 'Rev'} {revision}"
+        if zh:
+            # Reuse the English page's geometry, including the expensive label layout.
+            art.set(
+                "aria-label",
+                "顶层俯视图，顶层与底层走线叠加显示。选择过孔或走线可高亮显示其连接。",
+            )
+            for via in art.findall('.//*[@class="via"]'):
+                net = via.get("data-net")
+                via.set("aria-label", f"{VIA_RAILS.get(net, net)} 过孔")
+            for hit in art.findall('.//*[@class="part-hit"]'):
+                ref = hit.get("id")
+                name = parts[ref]
+                hit.set("aria-label", f"{ref}，{routing_zh.COMPONENTS.get(name, name)}")
+        component_keys = "".join(
+            f'<span><i class="chip-key" data-kind="{kind.lower()}"></i>{routing_zh.COMPONENTS[kind] if zh else kind}</span>'
+            for kind in COMPONENT_KINDS
+        )
+        write_page(
+            "pcb-routing",
+            title,
+            f"""<div class="routing-intro"><h1>{title}</h1>
+<p class="board-meta"><span>{board_label}</span><span>{width:g} × {height:g} mm</span><a href="#parts">{"物料清单" if zh else "Bill of materials"} <span aria-hidden="true">↓</span></a></p></div>
 <figure class="routing-figure" aria-labelledby="board-view">
-<figcaption><strong id="board-view">Component-side view</strong><span class="legend">
+<figcaption><strong id="board-view">{"顶层俯视图" if zh else "Component-side view"}</strong>
+<span class="legend">
   <span class="legend-group">{component_keys}</span>
   <span class="legend-group">
-    <span><i class="top-key"></i>Top copper</span>
-    <span><i class="bottom-key"></i>Bottom copper</span>
+    <span><i class="top-key"></i>{"顶层铜箔" if zh else "Top copper"}</span>
+    <span><i class="bottom-key"></i>{"底层铜箔" if zh else "Bottom copper"}</span>
   </span>
   <span class="legend-group">
-    <b>Vias</b>{rail_keys}
-    <span><i class="via-key"></i>GND / Signal</span>
+    <b>{"过孔" if zh else "Vias"}</b>{rail_keys}
+    <span><i class="via-key"></i>{"地 / 信号" if zh else "GND / Signal"}</span>
   </span>
-</span></figcaption>
+</span>
+<button type="button" class="fullscreen-toggle" hidden>{"全屏" if zh else "Full screen"}</button>
+</figcaption>
+<div class="drawing-frame" style="--board-ratio:{vw / vh}">
 <div class="drawing"><span class="ruler-unit" aria-hidden="true">mm</span>
-{routing_ruler("x", x, width, vx, vw)}
-{routing_ruler("y", y, height, vy, vh)}
-{ET.tostring(art, encoding="unicode")}</div></figure>
-{bom_html(rows, len(parts))}""",
-        "<script>" + (UI / "routing.js").read_text(encoding="utf-8") + "</script>",
-    )
+{routing_ruler("x", x, width, vx, vw, zh=zh)}
+{routing_ruler("y", y, height, vy, vh, zh=zh)}
+{ET.tostring(art, encoding="unicode")}</div></div></figure>
+{bom_html(rows, len(parts), zh=zh)}""",
+            script,
+            zh=zh,
+        )
