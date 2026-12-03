@@ -1,5 +1,6 @@
 """Setup page rendering and phone listener URL substitution."""
 
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,6 +16,21 @@ from physiclaw.core.setup.pages import (
 
 def _fake_request(url_port=8048):
     return SimpleNamespace(url=SimpleNamespace(port=url_port))
+
+
+@pytest.mark.parametrize("serve", [serve_qr_page, handle_setup_page])
+async def test_bridge_name_resolution_leaves_event_loop_free_for_phone_polls(
+    serve, mocker
+):
+    event_loop_thread = threading.get_ident()
+
+    def resolve(port):
+        assert threading.get_ident() != event_loop_thread
+        return "http://phone.local:8049", "http://10.0.0.1:8049"
+
+    mocker.patch.object(pages.runtime_state, "read_live", return_value={})
+    mocker.patch.object(pages, "bridge_base_urls", side_effect=resolve)
+    assert (await serve(_fake_request())).status_code == 200
 
 
 # ---------- serve_bridge_page ----------

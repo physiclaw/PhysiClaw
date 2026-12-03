@@ -555,6 +555,20 @@ def test_wait_screenshot_arms_for_its_own_duration(bs: BridgeState) -> None:
     assert bs.upload_armed()
 
 
+def test_wait_screenshot_discards_stale_pending_then_accepts_live_upload(bs, mocker):
+    bs.receive_screenshot(b"old")
+    cutoff = bs._screenshot_received_at
+
+    def upload(timeout):
+        token = bs.screenshot_upload_token()
+        assert token is not None
+        assert bs.receive_screenshot(b"live", upload_token=token)
+        return True
+
+    mocker.patch.object(bs._screenshot_ready, "wait", side_effect=upload)
+    assert bs.wait_screenshot(received_after=cutoff) == b"live"
+
+
 def test_upload_ip_gate_tofu_then_match(bs: BridgeState) -> None:
     assert bs.upload_ip_allowed("192.168.1.30")  # nothing fresh → admitted
     assert not bs.upload_ip_allowed("192.168.1.66")  # fresh sender known → reject

@@ -97,7 +97,9 @@ class FrameReader:
         self._thread.start()
 
     def stop(self) -> None:
-        self._stopped.set()
+        with self._cond:
+            self._stopped.set()
+            self._cond.notify_all()
         if self._thread.is_alive():
             self._thread.join(timeout=self.JOIN_TIMEOUT_SECONDS)
 
@@ -172,10 +174,11 @@ class FrameReader:
         (reader stalled) — callers treat that as a failed meter."""
         with self._cond:
             target = self._frame_seq + n
-            return self._cond.wait_for(
-                lambda: self._frame_seq >= target,
+            reached = self._cond.wait_for(
+                lambda: self._stopped.is_set() or self._frame_seq >= target,
                 timeout=timeout,
             )
+            return reached and not self._stopped.is_set()
 
     def fresh_frame(self) -> PublishedFrame | None:
         """The latest published frame and its time, or ``None``.
@@ -187,12 +190,18 @@ class FrameReader:
         with self._cond:
             fresh = self._cond.wait_for(
                 lambda: (
-                    self._frame is not None
-                    and time.monotonic() - self._frame_time < self.FRESH_MAX_AGE_SECONDS
+                    self._stopped.is_set()
+                    or (
+                        self._frame is not None
+                        and time.monotonic() - self._frame_time
+                        < self.FRESH_MAX_AGE_SECONDS
+                    )
                 ),
                 timeout=self.FRAME_WAIT_SECONDS,
             )
-            return PublishedFrame(self._frame, self._published_at) if fresh else None
+            if not fresh or self._stopped.is_set():
+                return None
+            return PublishedFrame(self._frame, self._published_at)
 
     # ─── The loop ───────────────────────────────────────────────
 

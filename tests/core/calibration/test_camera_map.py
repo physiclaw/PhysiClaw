@@ -17,7 +17,9 @@ import pytest
 
 from physiclaw.core.bridge.calib import CalibrationState
 from physiclaw.core.calibration import camera_map as camera_map_mod
+from physiclaw.core.calibration._common import PreconditionError
 from physiclaw.core.calibration.transforms import ViewportShift
+from physiclaw.core.vision.preprocess import rectify_phone_screen
 from tests.core.calibration.conftest import make_cal as _make_cal
 
 
@@ -181,6 +183,104 @@ def test_compute_camera_mapping_requires_viewport_shift(mocker) -> None:
 
     with pytest.raises(RuntimeError, match="Viewport shift not measured"):
         camera_map_mod.compute_camera_mapping(MagicMock(), cal, rotation=-1)
+
+
+def test_visible_dot_grid_cannot_certify_a_clipped_phone_screen(mocker) -> None:
+    mocker.patch.object(camera_map_mod.time, "sleep")
+    frame = _grid_dot_image()[:, 60:].copy()
+    cam = MagicMock(focus_lockable=False)
+    cam.raw_frame.return_value = frame
+
+    with pytest.raises(RuntimeError, match="camera sees the whole screen"):
+        camera_map_mod.compute_camera_mapping(cam, _make_cal(), rotation=-1)
+
+
+@pytest.mark.parametrize(
+    "tilt", [0.04, 0.30], ids=["mild-perspective", "steep-perspective"]
+)
+def test_perspective_fit_must_still_rectify_screen_edges(mocker, tilt, caplog) -> None:
+    mocker.patch.object(camera_map_mod.time, "sleep")
+    cal = _real_cal()
+
+    def camera_pixel(x, y):
+        offset = np.array([x - 0.5, y - 0.5])
+        position = 0.5 + offset * [0.45, 0.70] / (1 + tilt * offset[1])
+        return tuple(np.rint(position * [600, 900]).astype(int))
+
+    grid = np.zeros((900, 600, 3), np.uint8)
+    for row in cal.GRID_ROWS_PCT:
+        for col in cal.GRID_COLS_PCT:
+            cv2.circle(grid, camera_pixel(col, row), 10, (0, 0, 255), -1)
+    cam = MagicMock(focus_lockable=False)
+    cam.raw_frame.return_value = grid
+    if tilt == 0.30:
+        # All 15 dots agree with a homography and their maximum affine
+        # residual is only 0.015 in camera coordinates. The old fit shifted
+        # the control at (0.12, 0.07) to (0.066, 0.022) after rectification.
+        with pytest.raises(RuntimeError, match="straight on"):
+            camera_map_mod.compute_camera_mapping(cam, cal, -1)
+        assert "Affine corner error" in caplog.text
+        assert "full screen in frame: False" not in caplog.text
+        return
+
+    affine, size, _ = camera_map_mod.compute_camera_mapping(cam, cal, -1)
+    target = (0.12, 0.07)
+    marker = np.zeros_like(grid)
+    cv2.circle(marker, camera_pixel(*target), 5, (255, 0, 0), -1)
+    screen = rectify_phone_screen(marker, affine, size, (600, 900))
+    ys, xs = np.nonzero(screen[:, :, 0] > 128)
+    assert (xs.mean() / screen.shape[1], ys.mean() / screen.shape[0]) == pytest.approx(
+        target, abs=0.015
+    )
+
+
+def test_camera_mapping_rejects_offscreen_grid_before_capture():
+    cal = _real_cal()
+    cal.screen_dimension["viewport_width"] = 2 * cal.viewport_shift.screenshot_width
+    cam = MagicMock()
+    with pytest.raises(PreconditionError, match="remeasure the viewport"):
+        camera_map_mod.compute_camera_mapping(cam, cal, -1)
+    cam.raw_frame.assert_not_called()
+    assert cal.phase == "idle"
+
+
+def test_calibrated_viewport_rectifies_to_screenshot_coordinates(mocker) -> None:
+    mocker.patch.object(camera_map_mod.time, "sleep")
+    cal = CalibrationState()
+    cal.screen_dimension = {"viewport_width": 370, "viewport_height": 700}
+    shift = ViewportShift(30, 140, 3, 1170, 2532)
+    cal.viewport_shift = shift
+    angle = np.radians(25)
+    rotation = np.array(
+        [[np.cos(angle), -np.sin(angle)], [np.sin(angle), np.cos(angle)]]
+    )
+    axes = rotation @ np.diag([300, 650])
+
+    def camera_pixel(screen_pct, scale=1):
+        xy = (axes @ (np.array(screen_pct) - 0.5) + [300, 450]) * scale
+        return tuple(np.rint(xy).astype(int))
+
+    grid = np.zeros((900, 600, 3), np.uint8)
+    for row in cal.GRID_ROWS_PCT:
+        for col in cal.GRID_COLS_PCT:
+            point = cal.viewport_pct_to_screenshot_pct(col, row)
+            cv2.circle(grid, camera_pixel(point), 7, (0, 0, 255), -1)
+    cam = MagicMock(focus_lockable=False)
+    cam.raw_frame.return_value = cv2.rotate(grid, cv2.ROTATE_90_COUNTERCLOCKWISE)
+    affine, size, _ = camera_map_mod.compute_camera_mapping(
+        cam, cal, cv2.ROTATE_90_CLOCKWISE
+    )
+
+    # Later the same camera opens at half the resolution. The marker is
+    # measured in screenshot coordinates, outside the calibration dot grid.
+    live_frame = np.zeros((450, 300, 3), np.uint8)
+    target = (0.17, 0.82)
+    cv2.circle(live_frame, camera_pixel(target, scale=0.5), 5, (255, 0, 0), -1)
+    screen = rectify_phone_screen(live_frame, affine, size, (1170, 2532))
+    ys, xs = np.nonzero(screen[:, :, 0] > 128)
+    assert (xs.mean() / screen.shape[1], ys.mean() / screen.shape[0]) == pytest.approx(
+        target, abs=0.01
+    )
 
 
 # ---------- focus pin ----------
@@ -366,7 +466,12 @@ def test_focus_meter_failure_records_specific_cause(
     cam.wait_frames.return_value = settled
     record = mocker.patch.object(camera_map_mod, "record_event")
 
-    result = camera_map_mod._pin_focus(cam, -1, polygon)
+    screen = (
+        camera_map_mod._ScreenRegion((5, 4), polygon / (5, 4))
+        if polygon is not None
+        else None
+    )
+    result = camera_map_mod._pin_focus(cam, -1, screen)
 
     observation = next(
         c.kwargs for c in record.call_args_list if c.args[0] == "camera.focus_meter"
@@ -525,6 +630,54 @@ def test_mapping_recovers_washed_out_grid_without_changing_verified_focus(
     assert focus == 42
     assert cam.applied and cam.frozen
     assert cam.manual_exposures == [camera_map_mod.CONFIG.camera.exposure]
+
+
+def test_mapping_rescales_corner_fence_for_focus_grid_and_exposure(mocker):
+    mocker.patch.object(camera_map_mod.time, "sleep")
+    cal = _real_cal()
+    cam = _WashedGridCamera(cal)
+    cam.frames["corners"] = _corner_frame([(60, 90), (540, 90), (540, 810), (60, 810)])
+    cam.frames["focus"] = _sharp_frame(w=800, h=1200)
+    cam.frames["grid"] = np.full((450, 300, 3), 255, np.uint8)
+    cam.recovered = _grid_dot_image(w=1200, h=1800)
+    cam.recovered[np.all(cam.recovered == 0, axis=2)] = 215
+    crop = mocker.spy(camera_map_mod, "_focus_region")
+
+    affine, size, focus = camera_map_mod.compute_camera_mapping(cam, cal, -1)
+
+    assert np.allclose(affine, np.eye(2, 3), atol=1e-6)
+    assert size == (1200, 1800) and focus == 42
+    assert cam.manual_exposures
+    regions = {}
+    for call in crop.call_args_list:
+        frame, polygon = call.args
+        h, w = frame.shape[:2]
+        regions[(w, h)] = polygon / (w, h)
+    assert set(regions) == {(800, 1200), (300, 450), (1200, 1800)}
+    for polygon in regions.values():
+        np.testing.assert_allclose(polygon, regions[(300, 450)])
+
+
+def test_detect_screen_region_returns_polygon_in_rotated_camera_pixels():
+    positions = [(60, 90), (540, 90), (540, 810), (60, 810)]
+    cam = MagicMock()
+    cam.raw_frame.return_value = cv2.rotate(
+        _corner_frame(positions), cv2.ROTATE_90_CLOCKWISE
+    )
+    polygon = camera_map_mod._detect_screen_region(cam, cv2.ROTATE_90_COUNTERCLOCKWISE)
+    np.testing.assert_allclose(polygon.mean(axis=0), [300, 450], atol=0.01)
+
+
+@pytest.mark.parametrize("phase", ["focus", "grid"])
+def test_mapping_rejects_aspect_change_even_without_corner_fence(mocker, phase):
+    mocker.patch.object(camera_map_mod.time, "sleep")
+    cal = _real_cal()
+    cam = _PhaseCamera(cal)
+    cam.frames[phase] = np.zeros((600, 900, 3), np.uint8)
+
+    with pytest.raises(ValueError, match="Camera aspect changed"):
+        camera_map_mod.compute_camera_mapping(cam, cal, -1)
+    assert not cam.focus_pinned
 
 
 @pytest.mark.parametrize("missing_frames", [0, 1, 2, 3])
@@ -902,10 +1055,10 @@ def test_camera_mapping_rejects_unusable_fit_and_releases_lens(mocker, affine) -
 
 
 def _compressed_grid():
-    frame = np.zeros((1800, 600, 3), np.uint8)
+    frame = np.zeros((1800, 1200, 3), np.uint8)
     for row in CalibrationState.GRID_ROWS_PCT:
         for col in CalibrationState.GRID_COLS_PCT:
-            center = (int(col * 600), int(900 + (row - 0.5) * 150))
+            center = (int(col * 1200), int(900 + (row - 0.5) * 150))
             cv2.circle(frame, center, 5, (0, 0, 255), -1)
     return frame
 

@@ -5,14 +5,13 @@ arm tapped; detecting them in a rotated camera frame and fitting an
 affine gives screen 0-1 → camera 0-1. Two robustness layers turn a
 silently-wrong fit into a loud retry: the screen is first fenced off
 via the RGBM corner blocks (an off-screen reflection can't masquerade
-as a dot), and every candidate fit is gated on RANSAC-homography
-inliers plus affine reprojection residual — a mis-corresponded grid
-lands a full row/column away, so the gates cleanly separate good from
-bad while tolerating lens distortion and mild perspective.
+as a dot), and every candidate affine must agree with the dot positions
+and with the fitted homography at the screen corners.
 """
 
 import logging
 import time
+from dataclasses import dataclass
 
 import cv2
 import numpy as np
@@ -24,9 +23,14 @@ from physiclaw.core.calibration._common import (
     grid_positions,
     require_screen_dimension,
     require_viewport_shift,
+    screen_target,
 )
 from physiclaw.core.calibration.state import ROTATION_NAMES
 from physiclaw.core.geometry import validate_affine
+from physiclaw.core.geometry.screen import (
+    require_same_camera_aspect,
+    screen_in_camera_frame,
+)
 from physiclaw.core.hardware import exposure, focus
 from physiclaw.core.hardware.camera import Camera
 from physiclaw.core.vision.grid_detect import (
@@ -47,18 +51,38 @@ log = logging.getLogger(__name__)
 # model.
 GRID_FIT_MIN_INLIERS = 14  # of 15; RANSAC homography @ 0.01 screen-0-1
 GRID_FIT_MAX_RESIDUAL = 0.04  # max affine reprojection error, camera 0-1
+# The dots cover the middle of the viewport. At the extrapolated screenshot
+# corners allow twice the 0.015 screen-space tap tolerance for centroid noise.
+GRID_FIT_MAX_CORNER_ERROR = 0.03
 # Outward margin on the corner-bounded screen polygon, as a fraction of the
 # shorter frame side — generous enough never to clip a real grid dot.
 SCREEN_POLY_MARGIN_FRAC = 0.05
 
 
-def _detect_screen_region(cam: Camera, rotation: int) -> np.ndarray | None:
-    """Grab a frame in the ``corners`` phase and return the screen-bounding
-    polygon (camera px, rotated frame) from the RGBM corner blocks — or None if
-    all four corners cannot be identified (caller then proceeds ungated)."""
+@dataclass
+class _ScreenRegion:
+    """The corner fence in normalized coordinates of the rotated capture."""
+
+    frame_size: tuple[int, int] | None = None
+    polygon: np.ndarray | None = None
+
+    def pixels(self, frame: np.ndarray) -> np.ndarray | None:
+        h, w = frame.shape[:2]
+        if self.frame_size is None:
+            # The corner capture may have failed; the first usable frame
+            # then establishes the mode for the rest of this mapping run.
+            self.frame_size = (w, h)
+        require_same_camera_aspect(self.frame_size, (w, h))
+        return None if self.polygon is None else self.polygon * (w, h)
+
+
+def _capture_corner_polygon(
+    cam: Camera, rotation: int
+) -> tuple[tuple[int, int] | None, np.ndarray | None]:
+    """Measure the rotated capture size and optional four-corner fence in pixels."""
     f = cam.raw_frame()
     if f is None:
-        return None
+        return None, None
     frame = cv2.rotate(f, rotation) if rotation >= 0 else f
     corners = detect_screen_corners(frame)
     margin = min(frame.shape[:2]) * SCREEN_POLY_MARGIN_FRAC
@@ -77,7 +101,14 @@ def _detect_screen_region(cam: Camera, rotation: int) -> np.ndarray | None:
         f"  Screen corners: detected {len(corners)} "
         f"→ {'polygon gate active' if poly is not None else 'no gate (need 4 corners)'}"
     )
-    return poly
+    h, w = frame.shape[:2]
+    return (w, h), poly
+
+
+def _detect_screen_region(cam: Camera, rotation: int) -> np.ndarray | None:
+    """The screen polygon in rotated camera pixels, as exposed by the calibration facade."""
+    _, polygon = _capture_corner_polygon(cam, rotation)
+    return polygon
 
 
 def _mask_outside(frame: np.ndarray, poly: np.ndarray | None) -> np.ndarray:
@@ -121,7 +152,9 @@ def _record_focus_fallback(
     )
 
 
-def _pin_focus(cam: Camera, rotation: int, poly: np.ndarray | None) -> float | None:
+def _pin_focus(
+    cam: Camera, rotation: int, screen: _ScreenRegion | None
+) -> float | None:
     """Search and verify a focus peak before measuring the dot grid."""
     # Release any previous pin so AF can converge again. Clearing its
     # remembered value also prevents reconnect from replaying it mid-step.
@@ -158,6 +191,7 @@ def _pin_focus(cam: Camera, rotation: int, poly: np.ndarray | None) -> float | N
             log.debug("  Focus meter: reader returned no frame — meter aborts")
             return None
         frame = cv2.rotate(f, rotation) if rotation >= 0 else f
+        poly = screen.pixels(frame) if screen is not None else None
         region = _focus_region(frame, poly)
         if region.size == 0:
             record_event(
@@ -228,12 +262,13 @@ def _fit_grid_mapping(
     """Fit screen 0-1 → camera 0-1 affine and score the correspondence.
 
     Returns (pct_to_cam, inliers, max_residual). ``pct_to_cam`` is None when the
-    fit fails outright. ``inliers`` counts RANSAC-homography agreements (a
+    fit fails or its full-screen corners disagree with the homography.
+    ``inliers`` counts RANSAC-homography agreements (a
     wrong correspondence falls out as an outlier); ``max_residual`` is the
     largest affine reprojection error in camera 0-1 — it catches a fit too
     skewed for an affine, or a swapped dot the homography still tolerated.
     """
-    _, mask = cv2.findHomography(camera_01, screen_pcts, cv2.RANSAC, 0.01)
+    cam_to_screen, mask = cv2.findHomography(camera_01, screen_pcts, cv2.RANSAC, 0.01)
     inliers = int(mask.sum()) if mask is not None else 0
     pct_to_cam, _ = cv2.estimateAffine2D(screen_pcts, camera_01)
     if pct_to_cam is None:
@@ -244,6 +279,27 @@ def _fit_grid_mapping(
         return None, inliers, float("inf")
     proj = (pct_to_cam @ np.c_[screen_pcts, np.ones(len(screen_pcts))].T).T
     max_res = float(np.max(np.linalg.norm(proj - camera_01, axis=1)))
+    if cam_to_screen is None or inliers < GRID_FIT_MIN_INLIERS:
+        return None, inliers, max_res
+
+    # A tilted phone's grid can fit both models well in the middle, yet the
+    # affine can place a control near the bezel several icon widths away.
+    corners = np.array([[0, 0], [1, 0], [1, 1], [0, 1]], dtype=np.float64)
+    cam_corners = corners @ pct_to_cam[:, :2].T + pct_to_cam[:, 2]
+    projected = np.c_[cam_corners, np.ones(4)] @ cam_to_screen.T
+    depth = projected[:, 2:]
+    corner_error = float("inf")
+    if np.all(depth > 0) or np.all(depth < 0):
+        corner_error = float(
+            np.max(np.linalg.norm(projected[:, :2] / depth - corners, axis=1))
+        )
+    if not corner_error <= GRID_FIT_MAX_CORNER_ERROR:
+        log.warning(
+            "    Affine corner error %.4f exceeds %.3f in screenshot coordinates",
+            corner_error,
+            GRID_FIT_MAX_CORNER_ERROR,
+        )
+        return None, inliers, max_res
     return pct_to_cam, inliers, max_res
 
 
@@ -259,8 +315,8 @@ def compute_camera_mapping(
 
     Robustness: the screen is first fenced off via the RGBM corner blocks so an
     off-screen reflection can't masquerade as a dot, and every candidate fit is
-    gated on homography inliers + reprojection residual — a mis-corresponded
-    grid is retried, then fails loudly, never returned as a silently-wrong map.
+    checked against the measured dots and the full-screen corners. A poor fit
+    is retried before the step fails.
     """
     log.info(
         "═══ Camera ↔ Screen mapping (Mapping B) ═══",
@@ -280,10 +336,7 @@ def compute_camera_mapping(
     # order sort_dots_to_grid yields, converted to screenshot 0-1 so
     # Mapping B shares Mapping A's coordinate space.
     screen_pcts = np.array(
-        [
-            list(cal.viewport_pct_to_screenshot_pct(col, row))
-            for col, row in grid_positions(cal)
-        ],
+        [screen_target(cal, col, row) for col, row in grid_positions(cal)],
         dtype=np.float64,
     )
 
@@ -293,16 +346,19 @@ def compute_camera_mapping(
         #    a corner cluster's red block would otherwise read as a 16th dot.
         cal.set_phase("corners")
         time.sleep(1.0)
-        screen_poly = _detect_screen_region(cam, rotation)
+        corner_size, corner_polygon = _capture_corner_polygon(cam, rotation)
+        screen = _ScreenRegion(corner_size)
+        if corner_size is not None and corner_polygon is not None:
+            screen.polygon = corner_polygon / corner_size
 
         # Calibrate focus before the dot grid so a saved position matches
         # the mapping's lens state. The checkerboard supplies the texture
         # needed to judge sharpness (see hardware/focus.py).
         cal.set_phase("focus")
         time.sleep(1.0)
-        cam_focus = _pin_focus(cam, rotation, screen_poly)
+        cam_focus = _pin_focus(cam, rotation, screen)
         pct_to_cam, cam_size = _detect_grid_mapping(
-            cam, cal, rotation, screen_pcts, screen_poly, expected
+            cam, cal, rotation, screen_pcts, screen, expected
         )
         # The reader can reconnect while verification/grid frames arrive.
         # Sharp pixels alone do not prove that the focus restore succeeded.
@@ -332,7 +388,7 @@ def _detect_grid_mapping(
     cal: CalibrationState,
     rotation: int,
     screen_pcts: np.ndarray,
-    screen_poly: np.ndarray | None,
+    screen: _ScreenRegion,
     expected: int,
 ) -> tuple[np.ndarray, tuple[int, int]]:
     """Capture and fit a complete grid under the established lens state."""
@@ -358,6 +414,7 @@ def _detect_grid_mapping(
             time.sleep(0.7)
             continue
         frame = cv2.rotate(f, rotation) if rotation >= 0 else f
+        screen_poly = screen.pixels(frame)
         dots = detect_red_dots(_mask_outside(frame, screen_poly), expected=expected)
         last_dots = len(dots)
         record_event(
@@ -378,7 +435,7 @@ def _detect_grid_mapping(
             # Recover washed-out dots once, then retry detection and fitting.
             if not exposure_recovery_attempted and cam.exposure_tunable:
                 exposure_recovery_attempted = _recover_grid_exposure(
-                    cam, frame, rotation, screen_poly
+                    cam, frame, rotation, screen
                 )
             time.sleep(0.7)
             continue
@@ -392,6 +449,9 @@ def _detect_grid_mapping(
         camera_01[:, 1] /= frame_h
 
         pct_to_cam, inliers, max_res = _fit_grid_mapping(screen_pcts, camera_01)
+        screen_visible = (
+            screen_in_camera_frame(pct_to_cam) if pct_to_cam is not None else None
+        )
         record_event(
             "camera.grid_fit",
             capture_attempt=attempt + 1,
@@ -403,6 +463,7 @@ def _detect_grid_mapping(
             min_inliers=GRID_FIT_MIN_INLIERS,
             max_residual=max_res,
             max_allowed_residual=GRID_FIT_MAX_RESIDUAL,
+            full_screen_in_frame=screen_visible,
             coordinate_space="camera_normalized_0_1",
         )
         log.info(
@@ -411,6 +472,7 @@ def _detect_grid_mapping(
         )
         if (
             pct_to_cam is not None
+            and screen_visible
             and inliers >= GRID_FIT_MIN_INLIERS
             and max_res <= GRID_FIT_MAX_RESIDUAL
         ):
@@ -422,8 +484,8 @@ def _detect_grid_mapping(
             best = (pct_to_cam, (frame_w, frame_h))
             break
         log.warning(
-            f"    fit rejected (need ≥{GRID_FIT_MIN_INLIERS} inliers and "
-            f"residual ≤{GRID_FIT_MAX_RESIDUAL}) — retrying"
+            f"    fit rejected (full screen in frame: {screen_visible if screen_visible is not None else 'unverified'}, "
+            f"need ≥{GRID_FIT_MIN_INLIERS} inliers and residual ≤{GRID_FIT_MAX_RESIDUAL}) — retrying"
         )
         time.sleep(0.7)
 
@@ -434,7 +496,7 @@ def _detect_grid_mapping(
             f"Camera mapping FAILED — no frame produced a clean {expected}-dot "
             f"grid passing the fit gate (last saw {last_dots} dots inside the "
             "screen). Check lighting, focus, the grid page, and that the camera "
-            "sees the whole screen."
+            "sees the whole screen straight on."
         )
 
     pct_to_cam, cam_size = best
@@ -451,10 +513,10 @@ def _detect_grid_mapping(
 
 
 def _recover_grid_exposure(
-    cam: Camera, frame: np.ndarray, rotation: int, screen_poly: np.ndarray | None
+    cam: Camera, frame: np.ndarray, rotation: int, screen: _ScreenRegion
 ) -> bool:
     """Recover a washed-out grid; return whether exposure tuning was attempted."""
-    crop = _focus_region(frame, screen_poly)
+    crop = _focus_region(frame, screen.pixels(frame))
     if not crop.size:
         return False
     quality = assess(crop)
@@ -471,7 +533,7 @@ def _recover_grid_exposure(
         if raw is None:
             return None
         frame = cv2.rotate(raw, rotation) if rotation >= 0 else raw
-        crop = _focus_region(frame, screen_poly)
+        crop = _focus_region(frame, screen.pixels(frame))
         return assess(crop) if crop.size else None
 
     result = exposure.converge(

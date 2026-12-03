@@ -444,8 +444,8 @@ const STR = {
   s_armcal_btn: { en: "Start", zh: "开始" },
   s_armcal_busy: { en: "Tapping 18 points…", zh: "正在点击 18 个位置…" },
   s_armcal_input: {
-    en: "No saved arm calibration was found. Move the stylus tip directly above the orange circle in the center of the screen, then click Start.",
-    zh: "没有找到之前的机械臂校准记录。请把触控笔尖移到屏幕中央橙色圆圈的正上方，再点击「开始」。",
+    en: "Move the stylus by hand so its tip is directly above the orange circle on your phone, then click Start.",
+    zh: "手动把触控笔尖移到手机屏幕上橙色圆圈的正上方，再点击「开始」。",
   },
   s_armcal_ok: { en: (r) => `Arm calibrated using ${r.body.pairs} tap positions.`, zh: (r) => `机械臂校准完成，已记录 ${r.body.pairs} 个点击位置。` },
   s_armcal_warnSkew: {
@@ -645,7 +645,7 @@ const STEPS = [
   { key: "arm", done: (s) => s.arm, render: connectArm },
   { key: "camera", done: (s) => s.camera, render: connectCamera },
   { key: "viewport", done: (s) => "viewport_shift" in (s.steps || {}), render: viewportShift },
-  { key: "armcal", done: (s) => "mapping_a" in (s.steps || {}), render: calibrateArm },
+  { key: "armcal", done: (s) => s.origin_pinned && "mapping_a" in (s.steps || {}), render: calibrateArm },
   { key: "camcal", done: (s) => "mapping_b" in (s.steps || {}), render: calibrateCamera },
   { key: "validate", done: (s) => (s.steps || {}).validated === true, render: validate },
   { key: "at", done: (s) => "assistive_touch" in (s.steps || {}), render: assistiveTouch },
@@ -657,7 +657,15 @@ let VIEW_ID = 0;
 let WORKING = false;
 let STEP_READY = Promise.resolve();
 let STATUS = { steps: {} };
+let resumeAfterPhone = false;
 const START = Date.now();
+
+function resumeStep(s) {
+  const pending = STEPS.findIndex((step, i) => i > 0 && !step.done(s));
+  const finish = STEPS.length - 1;
+  if (pending < 0 || pending === finish) return finish;
+  return s.bridge ? pending : 0;
+}
 
 async function refreshStatus() {
   const r = await api("GET", "/api/status");
@@ -710,10 +718,13 @@ async function go(i, automatic = false) {
   if (!automatic) { stopAuto(); AUTO_ARMED = false; }
   const prepared = STEP_READY;
   const view = ++VIEW_ID;
+  const reconnecting = resumeAfterPhone && automatic && CURRENT === 0;
   CURRENT = Math.max(0, Math.min(i, STEPS.length - 1));
   await prepared;
   await refreshStatus();
   if (VIEW_ID !== view) return false;
+  if (reconnecting) CURRENT = resumeStep(STATUS);
+  resumeAfterPhone = reconnecting && CURRENT === 0;
   render();
   return true;
 }
@@ -1085,7 +1096,7 @@ function assistiveTouch(ctx) {
   runAction(ctx, actions.querySelector("#go"), st, {
     busy: t("s_at_busy"),
     prepare: () => api("POST", "/api/calibrate/assistive-touch/show"),
-    call: () => api("POST", "/api/calibrate/assistive-touch/verify", null, 25000),
+    call: () => api("POST", "/api/calibrate/assistive-touch/verify"),
     ok: r => r.ok && r.body && r.body.passed,
     onOk: r => {
       const clip = r.body.clipboard || {};
@@ -1213,9 +1224,10 @@ document.addEventListener("keydown", (e) => {
   // step. A freshly started server with the phone bridge already connected is
   // NOT progress, so it still starts at step 1 rather than skipping ahead.
   const inProgress = s.arm || s.camera || Object.keys(s.steps || {}).length > 0;
-  let i = 0;
-  if (inProgress) for (; i < STEPS.length; i++) { if (!STEPS[i].done(s)) break; }
-  CURRENT = Math.min(i, STEPS.length - 1);
+  if (inProgress) {
+    CURRENT = resumeStep(s);
+    resumeAfterPhone = CURRENT === 0;
+  }
   render();
 })();
 </script>

@@ -243,7 +243,7 @@ async def handle_clipboard_fetch(request, bridge: BridgeState):
     return PlainTextResponse(text)
 
 
-async def handle_mode_switch(request, phone: PageState):
+async def handle_mode_switch(request, phone: PageState, locked):
     """POST /api/bridge/switch — switch the phone page between bridge and calibrate modes.
 
     Body: {"mode": "bridge"} or {"mode": "calibrate", "phase": "<phase>", ...phase_kwargs}
@@ -254,18 +254,24 @@ async def handle_mode_switch(request, phone: PageState):
     mode = body.get("mode")
     if mode not in ("bridge", "calibrate"):
         return _request_error("mode must be 'bridge' or 'calibrate'")
+    kwargs = (
+        {k: v for k, v in body.items() if k != "mode"} if mode == "calibrate" else {}
+    )
+    if mode == "calibrate" and not kwargs.get("phase"):
+        return _request_error("phase required for calibrate mode")
+    try:
+        # Wizard previews share the phone display with the active setup step.
+        # Read the request first, then acquire the rig only for the state change.
+        with locked():
+            phone.set_mode(mode, **kwargs)
+    except ValueError as e:
+        return _request_error(str(e))
+    except RuntimeError as e:
+        return _request_error(str(e), 409)
+    result = {"ok": True, "mode": mode}
     if mode == "calibrate":
-        phase_name = body.get("phase")
-        if not phase_name:
-            return _request_error("phase required for calibrate mode")
-        kwargs = {k: v for k, v in body.items() if k not in ("mode", "phase")}
-        try:
-            phone.set_mode(mode, phase_name, **kwargs)
-        except ValueError as e:
-            return _request_error(str(e))
-        return JSONResponse({"ok": True, "mode": mode, "phase": phase_name})
-    phone.set_mode(mode)
-    return JSONResponse({"ok": True, "mode": mode})
+        result["phase"] = kwargs["phase"]
+    return JSONResponse(result)
 
 
 async def handle_calib_touch(request, cal: CalibrationState):
@@ -314,7 +320,7 @@ async def handle_calib_touch(request, cal: CalibrationState):
         # Touch arrived before pre-cal measured the shift — a state
         # conflict, not a malformed request.
         return _request_error(str(e), 409)
-    if not math.isfinite(body["x"]) or not math.isfinite(body["y"]):
+    if not (0 <= body["x"] <= 1 and 0 <= body["y"] <= 1):
         return _request_error("touch coordinates exceed the screenshot range")
     if not cal.report_touch(body, touch_token=touch_token, phase_id=body["phase_id"]):
         return _request_error("calibration step changed", 409)

@@ -245,6 +245,28 @@ def test_wait_frames_times_out_without_publisher() -> None:
     assert r.wait_frames(1, timeout=0.05) is False
 
 
+def test_stop_wakes_waiters_and_disallows_cached_frames(mocker):
+    from concurrent.futures import ThreadPoolExecutor
+
+    reader = _reader()
+    reader.publish(_frame())
+    assert reader.fresh_frame() is not None
+    waiting = threading.Event()
+    original_wait = reader._cond.wait
+
+    def wait(timeout):
+        waiting.set()
+        return original_wait(timeout)
+
+    mocker.patch.object(reader._cond, "wait", side_effect=wait)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        waiter = pool.submit(reader.wait_frames, 1, WAIT_TIMEOUT * 2)
+        assert waiting.wait(WAIT_TIMEOUT)
+        reader.stop()
+        assert not waiter.result(timeout=WAIT_TIMEOUT)
+    assert reader.fresh_frame() is None
+
+
 # ---------- the loop ----------
 
 

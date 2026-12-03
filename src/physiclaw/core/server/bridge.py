@@ -35,6 +35,8 @@ from physiclaw.core.setup.pages import serve_bridge_page, serve_qr_page
 if TYPE_CHECKING:
     from mcp.server.mcpserver import MCPServer
 
+    from physiclaw.core.orchestration import HardwareRig
+
 log = logging.getLogger(__name__)
 
 
@@ -42,6 +44,7 @@ def register(
     mcp: "MCPServer",
     bridge: BridgeState,
     phone: PageState,
+    rig: "HardwareRig",
 ) -> None:
     """Register the control-plane bridge routes (loopback callers only).
     (No ``calib`` here — only the phone-facing routes touch it.)"""
@@ -56,7 +59,7 @@ def register(
 
     @mcp.custom_route("/api/bridge/switch", methods=["POST"])
     async def _bridge_switch(request: Request) -> Response:
-        return await handle_mode_switch(request, phone)
+        return await handle_mode_switch(request, phone, rig.locked)
 
 
 def register_phone(

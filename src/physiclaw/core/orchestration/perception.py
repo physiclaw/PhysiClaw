@@ -240,7 +240,11 @@ class Perception:
             frame = self._rig.require_cam().peek()
             if frame is None:
                 return {"wake": False, "reason": ""}
-            return self._watchdog.poll(frame, self._rig.transforms)
+            return self._watchdog.poll(
+                frame,
+                self._rig.require_transforms(),
+                self._rig.calibration.screenshot_size,
+            )
 
     # ─── Camera settle (exposure tune) ───────────────────────
 

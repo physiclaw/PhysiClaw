@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import time
-from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
 from freezegun import freeze_time
 
+from physiclaw.core.calibration.transforms import ScreenTransforms
 from physiclaw.core.vision import watchdog
 from physiclaw.core.vision.watchdog import (
     BADGE_HUE_RANGES,
@@ -182,21 +182,15 @@ def test_ema_update_blends_frames() -> None:
 # ---------- _crop_zones ----------
 
 
-def _fake_transforms(*, w: int = 100, h: int = 200):
-    """Transforms whose pct_to_cam_pixel maps (px, py) → (px*w, py*h)."""
-    t = MagicMock()
-    t.pct_to_cam_pixel.side_effect = lambda px, py: (int(px * w), int(py * h))
-    t.bbox_to_pixel_rect.side_effect = lambda b: (
-        t.pct_to_cam_pixel(b[0], b[1]),
-        t.pct_to_cam_pixel(b[2], b[3]),
-    )
-    return t
+def _transforms(w=100, h=200):
+    identity = np.eye(2, 3)
+    return ScreenTransforms(identity, identity, (w, h))
 
 
 def test_crop_zones_returns_three_crops() -> None:
     frame = np.zeros((200, 100, 3), dtype=np.uint8)
 
-    crops = _crop_zones(frame, _fake_transforms(w=100, h=200))
+    crops = _crop_zones(frame, _transforms(w=100, h=200))
 
     assert crops is not None
     assert len(crops) == len(ZONES)
@@ -207,9 +201,8 @@ def test_crop_zones_returns_three_crops() -> None:
 
 def test_crop_zones_returns_none_on_empty_crop() -> None:
     frame = np.zeros((10, 10, 3), dtype=np.uint8)
-    t = MagicMock()
-    # Both corners map outside frame → empty crop.
-    t.bbox_to_pixel_rect.return_value = ((1000, 1000), (1000, 1000))
+    t = _transforms(10, 10)
+    t.pct_to_cam[0, 2] = 2.0
 
     assert _crop_zones(frame, t) is None
 
@@ -231,7 +224,7 @@ def test_watchdog_init_state() -> None:
 def test_watchdog_first_poll_initializes_ema() -> None:
     w = Watchdog()
 
-    out = w.poll(_frame(), _fake_transforms())
+    out = w.poll(_frame(), _transforms())
 
     assert out["wake"] is False
     assert out["reason"] == "ema initialized"
@@ -240,8 +233,7 @@ def test_watchdog_first_poll_initializes_ema() -> None:
 
 def test_watchdog_returns_no_wake_when_zones_unavailable() -> None:
     w = Watchdog()
-    t = MagicMock()
-    t.bbox_to_pixel_rect.return_value = ((1000, 1000), (1000, 1000))
+    t = None
 
     out = w.poll(np.zeros((10, 10, 3), dtype=np.uint8), t)
 
@@ -250,7 +242,7 @@ def test_watchdog_returns_no_wake_when_zones_unavailable() -> None:
 
 def test_watchdog_reinitializes_after_stale_gap(mocker) -> None:
     w = Watchdog()
-    w.poll(_frame(), _fake_transforms())
+    w.poll(_frame(), _transforms())
     # Jump time forward past EMA_STALE.
     mocker.patch.object(
         watchdog.time,
@@ -258,14 +250,14 @@ def test_watchdog_reinitializes_after_stale_gap(mocker) -> None:
         return_value=w._poll_time + EMA_STALE + 1,
     )
 
-    out = w.poll(_frame(), _fake_transforms())
+    out = w.poll(_frame(), _transforms())
 
     assert out["reason"] == "ema initialized"
 
 
 def test_watchdog_steady_frames_no_wake() -> None:
     w = Watchdog()
-    t = _fake_transforms()
+    t = _transforms()
     f = _frame()
     w.poll(f, t)
 
@@ -276,7 +268,7 @@ def test_watchdog_steady_frames_no_wake() -> None:
 
 def test_watchdog_banner_change_wakes() -> None:
     w = Watchdog()
-    t = _fake_transforms()
+    t = _transforms()
     base = np.full((200, 100, 3), 100, dtype=np.uint8)
     w.poll(base, t)
     # Modify only the banner zone (y 0-0.1 → rows 0-19 of 200).
@@ -291,7 +283,7 @@ def test_watchdog_banner_change_wakes() -> None:
 
 def test_watchdog_bottom_change_wakes() -> None:
     w = Watchdog()
-    t = _fake_transforms()
+    t = _transforms()
     base = np.full((200, 100, 3), 100, dtype=np.uint8)
     w.poll(base, t)
     bright = base.copy()
@@ -310,7 +302,7 @@ def test_watchdog_dock_red_badge_wakes_on_first_poll() -> None:
     # to saturate (that was the miss: a badge arriving with a banner never got
     # the follow-up polls). See the raw-vs-slow note in watchdog.poll.
     w = Watchdog()
-    t = _fake_transforms()
+    t = _transforms()
     base = np.full((200, 100, 3), 100, dtype=np.uint8)
     w.poll(base, t)  # init EMA, no badge
     badged = base.copy()
@@ -328,7 +320,7 @@ def test_watchdog_badge_wakes_in_any_dock_slot(x0: int) -> None:
     # The dock zone is full-width, so a badge in any of the 4 dock slots counts
     # — the IM app can be pinned to any slot, on any iPhone model.
     w = Watchdog()
-    t = _fake_transforms()
+    t = _transforms()
     base = np.full((200, 100, 3), 100, dtype=np.uint8)
     w.poll(base, t)  # init, no badge
     badged = base.copy()
@@ -349,11 +341,11 @@ def test_watchdog_idle_fallback_during_work_hours() -> None:
 
     with freeze_time("2026-04-28 10:00:00"):
         # First poll initializes EMA.
-        w.poll(_frame(), _fake_transforms())
+        w.poll(_frame(), _transforms())
         # Force last_wake to long ago.
         w._last_wake = time.monotonic() - IDLE_INTERVAL - 100
 
-        out = w.poll(_frame(), _fake_transforms())
+        out = w.poll(_frame(), _transforms())
 
     assert out["wake"] is True
     assert "idle check-in" in out["reason"]
@@ -362,9 +354,9 @@ def test_watchdog_idle_fallback_during_work_hours() -> None:
 def test_watchdog_idle_fallback_outside_work_hours() -> None:
     w = Watchdog()
     with freeze_time("2026-04-28 22:00:00"):
-        w.poll(_frame(), _fake_transforms())
+        w.poll(_frame(), _transforms())
         w._last_wake = time.monotonic() - IDLE_INTERVAL - 100
-        out = w.poll(_frame(), _fake_transforms())
+        out = w.poll(_frame(), _transforms())
 
     # Outside work hours — no idle wake.
     assert out["wake"] is False
@@ -372,7 +364,7 @@ def test_watchdog_idle_fallback_outside_work_hours() -> None:
 
 def test_watchdog_resets_last_wake_on_real_wake() -> None:
     w = Watchdog()
-    t = _fake_transforms()
+    t = _transforms()
     base = np.full((200, 100, 3), 100, dtype=np.uint8)
     w.poll(base, t)
     bright = base.copy()
@@ -406,7 +398,7 @@ def test_crop_zones_normalizes_wide_crops_to_work_width() -> None:
     # working width.
     frame = np.zeros((3800, 2000, 3), dtype=np.uint8)
 
-    crops = _crop_zones(frame, _fake_transforms(w=2000, h=3800))
+    crops = _crop_zones(frame, _transforms(w=2000, h=3800))
 
     assert crops is not None
     assert all(c.shape[1] == watchdog._ZONE_WORK_WIDTH for c in crops)
@@ -417,15 +409,13 @@ def test_crop_zones_leaves_1080p_scale_crops_untouched() -> None:
     # behavior for existing tuning.
     frame = np.zeros((200, 100, 3), dtype=np.uint8)
 
-    crops = _crop_zones(frame, _fake_transforms(w=100, h=200))
+    crops = _crop_zones(frame, _transforms(w=100, h=200))
 
     assert crops is not None
     assert all(c.shape[1] == 100 for c in crops)
 
 
 def test_poll_resolution_change_resets_baseline_without_wake(clock):
-    from physiclaw.core.calibration.transforms import ScreenTransforms
-
     identity = np.array([[1.0, 0, 0], [0, 1.0, 0]])
     watch = Watchdog()
     watch.poll(
@@ -442,8 +432,6 @@ def test_poll_resolution_change_resets_baseline_without_wake(clock):
 
 
 def test_poll_reflected_calibration_detects_banner(clock):
-    from physiclaw.core.calibration.transforms import ScreenTransforms
-
     identity = np.array([[1.0, 0, 0], [0, 1.0, 0]])
     reflected = np.array([[-1.0, 0, 1], [0, 1.0, 0]])
     transforms = ScreenTransforms(identity, reflected, (100, 200))
@@ -457,3 +445,36 @@ def test_poll_reflected_calibration_detects_banner(clock):
 
     assert result["wake"] is True
     assert "banner" in result["reason"]
+
+
+def test_tilted_banner_ignores_desk_inside_its_camera_bounding_box(clock):
+    t = ScreenTransforms(
+        np.eye(2, 3), np.array([[0.5, -0.2, 0.4], [0.2, 0.5, 0.1]]), (200, 200)
+    )
+    frame = np.zeros((200, 200, 3), dtype=np.uint8)
+    watch = Watchdog()
+    watch.poll(frame, t, (100, 200))
+    frame[20:42, 149:178] = 255
+    clock.tick(1)
+
+    result = watch.poll(frame, t, (100, 200))
+
+    assert result["wake"] is False
+    assert result["banner"]["mean_delta"] == 0
+
+
+def test_watchdog_finds_badge_after_same_aspect_mode_change(clock, monkeypatch):
+    # Badges are counted at the watchdog's working scale even if agent views
+    # are configured to use a smaller image.
+    monkeypatch.setattr(watchdog.CONFIG.compact, "max_image_edge_px", 32)
+    t = _transforms(80, 160)
+    frame = np.zeros((320, 160, 3), dtype=np.uint8)
+    watch = Watchdog()
+    watch.poll(frame, t)
+    frame[285:293, 135:143] = (0, 0, 255)
+    clock.tick(1)
+
+    result = watch.poll(frame, t)
+
+    assert result["dock"]["warm_delta"] == 64
+    assert "badge" in result["reason"]

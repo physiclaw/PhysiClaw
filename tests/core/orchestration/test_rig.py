@@ -79,6 +79,18 @@ def test_ready_false_when_work_frame_is_no_longer_pinned(rig, wire_rig) -> None:
 
     assert rig.ready is False
     assert rig.status()["ready"] is False
+    assert rig.status()["calibrated"] is False
+
+
+def test_unvalidated_mappings_cannot_enable_gestures_or_skip_setup(rig, wire_rig):
+    wire_rig(rig)
+    rig.mark_ready()
+    rig.calibration.validated = False
+
+    assert not rig.ready
+    assert not rig.status()["calibrated"]
+    with pytest.raises(RuntimeError, match="Hardware not set up"), rig.engaged():
+        pytest.fail("gesture ran before calibration passed validation")
 
 
 def test_hardware_ready_requires_arm_cam_and_transforms(
@@ -267,7 +279,8 @@ def test_require_assistive_touch_raises_when_not_ready(rig) -> None:
         rig.require_assistive_touch()
 
 
-def test_require_assistive_touch_returns_calibrated(rig) -> None:
+def test_require_assistive_touch_returns_calibrated(rig, wire_rig) -> None:
+    wire_rig(rig)
     assert rig.require_assistive_touch() is rig._assistive_touch
 
 
@@ -708,11 +721,14 @@ def test_borrow_arm_calibration_seats_affine_without_pin(rig, arm_double) -> Non
     # physical park spot) and no direction-mapping propagation — nothing
     # claims a probe confirmed it.
     rig._arm = arm_double()
+    rig._origin_pinned = True
+    rig.calibration.validated = True
 
     rig.borrow_arm_calibration(np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]))
 
     assert rig.calibration.pct_to_grbl is not None
     assert rig.origin_pinned is False
+    assert not rig.calibration.validated
     rig._arm.set_direction_mapping.assert_not_called()
 
 
@@ -783,7 +799,8 @@ def test_shutdown_handles_no_hardware() -> None:
 def test_shutdown_continues_when_coil_release_fails(
     rig, arm_double, cam_double
 ) -> None:
-    # A failed stylus lift must not strand the serial/camera handles.
+    # With the spring release unconfirmed, close both devices without dragging
+    # the tip across the screen.
     rig._arm = arm_double()
     rig._arm.lift_stylus.side_effect = RuntimeError("serial timeout")
     rig._cam = cam_double()
@@ -791,7 +808,8 @@ def test_shutdown_continues_when_coil_release_fails(
     arm, cam = rig.arm, rig.cam
     rig.shutdown()  # swallows the error
 
-    arm.return_to_origin.assert_called_once()
+    arm.return_to_origin.assert_not_called()
+    arm.rapid_to.assert_not_called()
     arm.close.assert_called_once()
     cam.close.assert_called_once()
 
@@ -959,6 +977,7 @@ def test_regression_engaged_rechecks_devices_after_waiting_for_lock(rig, wire_ri
 
     class CalibrationDuringWait:
         pct_to_grbl = None
+        validated = True
 
         @property
         def transforms_ready(self):

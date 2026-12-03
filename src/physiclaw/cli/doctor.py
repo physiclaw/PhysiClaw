@@ -25,6 +25,7 @@ from physiclaw.cli._doctor_report import info as _fmt_info
 from physiclaw.cli._doctor_report import ok as _fmt_ok
 from physiclaw.cli._doctor_report import warn as _fmt_warn
 from physiclaw.cli._update_check import maybe_print_update_banner
+from physiclaw.cli.status import pending_verification
 from physiclaw.common import paths, runtime_state
 from physiclaw.common.ready import STATUS_PATH, ready_from_status
 
@@ -232,14 +233,14 @@ def _probe_camera_frame(index: int) -> Check:
         finally:
             cap.release()
     h, w = frame.shape[:2]
-    good, clause = _frame_quality_verdict(frame)
+    good, clause = _frame_quality_verdict(frame, index)
     if good:
         return _fmt_ok(f"Camera {index}", f"Frame captured ({w}x{h})", clause)
     issue, _, metrics = clause.partition("\n")
     return _fmt_warn(f"Camera {index}", issue, f"Frame captured ({w}x{h})", metrics)
 
 
-def _frame_quality_verdict(frame) -> tuple[bool, str]:
+def _frame_quality_verdict(frame, index: int) -> tuple[bool, str]:
     """One quality clause for the camera line, measured on the rectified screen
     when the calibration bundle allows it (rotated-frame size must match
     the bundle's cam_size aspect — a same-aspect size difference is a
@@ -254,19 +255,26 @@ def _frame_quality_verdict(frame) -> tuple[bool, str]:
     scope = "whole frame; no calibration crop"
     cal = Calibration.load()  # None on missing/unreadable bundle, logged
     transforms = cal.transforms() if cal is not None else None
-    if cal is not None and transforms is not None:
+    if cal is not None and transforms is not None and cal.cam_index in (None, index):
         rotation = cal.effective_rotation()
         if rotation != -1:
             frame = cv2.rotate(frame, rotation)
         h, w = frame.shape[:2]
         cal_w, cal_h = transforms.cam_size
         if cal.reconcile_cam_size((w, h)):
-            frame = rectify_phone_screen(
-                frame, transforms.pct_to_cam, transforms.cam_size, cal.screenshot_size
-            )
-            scope = "phone screen"
-            if (w, h) != (cal_w, cal_h):
-                scope += f" (calibrated {cal_w}x{cal_h}, rescaled to {w}x{h})"
+            try:
+                frame = rectify_phone_screen(
+                    frame,
+                    transforms.pct_to_cam,
+                    transforms.cam_size,
+                    cal.screenshot_size,
+                )
+            except ValueError as exc:
+                scope = f"whole frame; {exc}; recalibrate"
+            else:
+                scope = "phone screen"
+                if (w, h) != (cal_w, cal_h):
+                    scope += f" (calibrated {cal_w}x{cal_h}, rescaled to {w}x{h})"
         else:
             scope = (
                 f"whole frame; aspect ratio changed from {cal_w}x{cal_h} "
@@ -302,6 +310,8 @@ def _probe_calibration_deep() -> Check:
     except (TypeError, ValueError, KeyError) as e:
         return _fmt_error("Calibration data", "Could not read calibration", str(e))
     if cal.complete:
+        if pending := pending_verification(cal):
+            return _fmt_warn("Calibration data", pending)
         return _fmt_ok("Calibration data", "Complete")
     missing = [k for k, v in data.items() if v is None]
     return _fmt_warn(
@@ -313,36 +323,25 @@ def _probe_calibration_deep() -> Check:
     )
 
 
-def _probe_bridge_deep(host: str, port: int) -> Check:
-    """``port`` is the control port; the bridge listens on port+1 (see
-    ``core/bridge/lan.bridge_port``). The bridge plane is ungated, so a
-    plain loopback GET works here."""
-    from physiclaw.common.config import url_host
+def _probe_bridge_deep(port: int, status: dict) -> Check:
+    """Check the LAN listener and use the control server's last phone heartbeat."""
     from physiclaw.core.bridge.lan import bridge_port
 
     try:
-        try:
-            state = _http.fetch_json(
-                f"http://{url_host(host)}:{bridge_port(port)}/api/bridge/state",
-                timeout=1.0,
-            )
-        except urllib.error.HTTPError as error:
-            error.close()
-            raise
-        if not isinstance(state, dict):
-            raise ValueError("invalid bridge state: expected a JSON object")
-        connected = state.get("connected", False)
+        # The phone listener binds to 0.0.0.0 even for an IPv6 control host.
+        _http.head(f"http://127.0.0.1:{bridge_port(port)}/bridge", timeout=1.0)
+        connected = status.get("bridge", False)
         if not isinstance(connected, bool):
-            raise ValueError("invalid bridge state: connected must be a boolean")
+            raise ValueError("invalid server status: bridge must be a boolean")
     except (OSError, ValueError) as e:
-        # Network/parse failures are errors, unlike an unpaired phone.
+        if isinstance(e, urllib.error.HTTPError):
+            e.close()
         return _fmt_error(
             "Phone bridge", "Connection check failed", f"{type(e).__name__}: {e}"
         )
     if connected:
         return _fmt_ok("Phone bridge", "Phone connected")
-    # An unpaired phone is an informational state, not a failed check.
-    return _fmt_info("Phone bridge", "Phone not paired")
+    return _fmt_info("Phone bridge", "Phone bridge page is not polling")
 
 
 def _skills_lines() -> list[Check]:
@@ -699,7 +698,7 @@ def doctor(
             result = _fmt_ok if passed else _fmt_warn
             report.check(result(label, yes if passed else no))
         if deep:
-            report.check(_probe_bridge_deep(host, port))
+            report.check(_probe_bridge_deep(port, status))
     else:
         for check in _offline_hardware_lines(deep):
             report.check(check)

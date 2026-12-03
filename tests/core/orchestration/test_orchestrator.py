@@ -161,19 +161,29 @@ def test_become_ready_repeated_request_skips_completed_tune(mocker, pc, wire_rig
     tune.assert_not_called()
 
 
-def test_become_ready_park_failure_still_marks_ready_and_releases_lock(
+def test_become_ready_park_failure_withholds_readiness_and_releases_lock(
     mocker, pc, wire_rig, caplog
 ):
     wire_rig(pc.rig)
     mocker.patch.object(pc.rig, "park", side_effect=OSError("serial disconnected"))
+    tune = mocker.patch.object(pc.perception, "tune_now")
 
     ready = pc.become_ready()
 
-    assert ready is True
-    assert pc.rig.ready
-    assert "camera settle failed" in caplog.text
+    assert ready is False
+    assert not pc.rig.ready
+    assert "Arm could not park" in caplog.text
+    tune.assert_not_called()
     with pc.rig.locked():
         pc.rig.assert_locked()
+
+
+def test_become_ready_camera_tuning_failure_preserves_readiness(mocker, pc, wire_rig):
+    wire_rig(pc.rig)
+    mocker.patch.object(pc.perception, "tune_now", side_effect=OSError("camera busy"))
+
+    assert pc.become_ready()
+    assert pc.rig.ready
 
 
 def test_become_ready_concurrent_requests_share_one_completed_tune(
@@ -248,6 +258,17 @@ def test_regression_unpinned_arm_cannot_become_ready(mocker, pc, wire_rig):
     assert pc.rig._ready is False
     tune.assert_not_called()
     pc.rig.arm.rapid_to.assert_not_called()
+
+
+def test_become_ready_requires_verified_shortcuts(mocker, pc, wire_rig):
+    wire_rig(pc.rig)
+    pc.rig.calibration.assistive_touch_verified = False
+    tune = mocker.patch.object(pc.perception, "tune_now")
+
+    assert pc.rig.hardware_ready
+    assert "assistive_touch" not in pc.rig.status()["steps"]
+    assert not pc.become_ready()
+    tune.assert_not_called()
 
 
 def test_become_ready_after_origin_restore_settles_once(mocker, pc, wire_rig):

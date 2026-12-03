@@ -387,7 +387,7 @@ def _step_verify_assistive_touch(auto: bool) -> None:
         "Adjust AT position. Retry?",
         auto,
         predicate=lambda resp: resp and resp.get("passed") is True,
-        timeout=20,
+        timeout=60,
     )
     if r.get("clipboard", {}).get("fetched"):
         print(f"  Clipboard text: {r['clipboard'].get('text')}")
@@ -469,7 +469,12 @@ def run(auto: bool = False, trace: bool = False) -> None:
     if not ok(response):
         sys.exit(f"Couldn't begin setup: {_msg(response)}")
     if status.get("calibrated") is True:
-        print("Already calibrated, finalizing...")
+        print("Already calibrated.")
+        if "assistive_touch" not in (status.get("steps") or {}):
+            _step_connect_phone(status, auto)
+            _step_verify_assistive_touch(auto)
+        if trace:
+            _step_edge_trace(auto)
         _return_home_and_ready()
         _done("PhysiClaw is ready")
         return
@@ -528,17 +533,20 @@ def await_bridge_and_calibrate(host: str, port: int) -> None:
         status = api("GET", STATUS_PATH)
         if status and (
             status.get("bridge") is True
-            or status.get("calibrated") is True
+            or (
+                status.get("calibrated") is True
+                and "assistive_touch" in (status.get("steps") or {})
+            )
             or ready_from_status(status)
         ):
             break
         time.sleep(1.0)
 
     log.info(
-        "auto: phone bridge connected — starting calibration.",
+        "auto: starting hardware setup.",
         extra={
             "console": True,
-            "console_message": "Phone connected — starting calibration",
+            "console_message": "Starting hardware setup",
         },
     )
     from physiclaw.common.logger import LineLogStream, make_tagged_logger

@@ -13,6 +13,7 @@ import logging
 from collections.abc import Callable
 from typing import TYPE_CHECKING, cast
 
+import numpy as np
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
@@ -37,7 +38,10 @@ from physiclaw.core.calibration.calibrate import (
 from physiclaw.core.calibration.state import Calibration
 from physiclaw.core.calibration.transforms import ViewportShift
 from physiclaw.core.setup.errors import ManualPositionRequired
-from physiclaw.core.setup.hardware_handlers import capture_setup_view
+from physiclaw.core.setup.hardware_handlers import (
+    capture_setup_view,
+    invalidate_camera_mapping,
+)
 from physiclaw.core.setup.run_log import record_rejection, run_setup_step
 
 if TYPE_CHECKING:
@@ -108,6 +112,10 @@ async def _run_locked_step(
                 result = do()
                 capture_setup_view(rig, "after_step")
                 return result
+            except ManualPositionRequired:
+                # The centering precondition failed before any motion. A park
+                # here would move the arm using the very mapping we rejected.
+                raise
             except BaseException:
                 # A mid-step failure must not leave the tip at the failure
                 # position — the retry's restore_park_origin would declare
@@ -190,9 +198,10 @@ async def handle_measure_viewport_shift(
                 rig.park()
             finally:
                 rig.uninstall_arm_calibration()
-                _invalidate_camera_mapping(rig)
+                invalidate_camera_mapping(rig)
                 rig.assistive_touch.at_screen = None
                 rig.assistive_touch.at_radius_screen = None
+                rig.calibration.retire_shortcut_verification(new_viewport=result)
         return dataclasses.asdict(result)
 
     return await _run_locked_step(
@@ -209,20 +218,28 @@ async def handle_measure_viewport_shift(
 
 
 def _borrow_saved_affine(rig: "HardwareRig") -> bool:
-    """Seat the saved bundle's affine into the live one when none is
-    live (plain server boot) — `rig.borrow_arm_calibration`. Returns
-    True on a borrow; raises when there is nothing to borrow. Kept
-    separate from the centering MOTION so the caller can flag the
-    borrow before any operation that can raise — a serial error
-    mid-move must be able to undo it, not just a failed probe."""
-    if rig.calibration.pct_to_grbl is not None:
+    """Require a verified arm mapping for automatic centering, borrowing if absent."""
+    current = rig.calibration
+    if current.pct_to_grbl is not None and current.validated:
         return False
     prior = Calibration.load()
-    if prior is None or prior.pct_to_grbl is None:
-        raise ManualPositionRequired(
-            "No saved arm calibration. Move the stylus tip above the orange "
-            "center circle, then press Start."
+    if (
+        prior is None
+        or not prior.validated
+        or prior.pct_to_grbl is None
+        or prior.viewport_shift != current.viewport_shift
+        or (
+            current.pct_to_grbl is not None
+            and not np.array_equal(prior.pct_to_grbl, current.pct_to_grbl)
         )
+    ):
+        raise ManualPositionRequired(
+            "Automatic centering needs a verified arm calibration for this setup. "
+            "Move the stylus tip above the orange center circle, then press Start "
+            "in the wizard or run `physiclaw setup hardware` interactively."
+        )
+    if current.pct_to_grbl is not None:
+        return False
     rig.borrow_arm_calibration(prior.pct_to_grbl)
     return True
 
@@ -298,6 +315,8 @@ async def handle_calibrate_arm(
             # The operator hand-positioned the stylus. Old controller counts
             # and the previous affine no longer describe that position.
             rig.uninstall_arm_calibration()
+            Calibration.retire_saved_geometry()
+        rig.calibration.validated = False
         rig.unmark_ready()
         phone.set_mode("calibrate", phase="center")
         if from_park:
@@ -349,16 +368,8 @@ async def handle_calibrate_arm(
 # ─── Camera frame calibration — setup check + rotation ──────
 
 
-def _invalidate_camera_mapping(rig: "HardwareRig") -> None:
-    """A frame or lens change makes the previous camera fit unusable."""
-    rig.calibration.pct_to_cam = None
-    rig.calibration.cam_size = None
-    rig.calibration.cam_focus = None
-    rig.unmark_ready()
-
-
 async def handle_calibrate_camera_frame(
-    request: Request, rig: "HardwareRig", calib: CalibrationState
+    request: Request, rig: "HardwareRig", phone: PageState
 ) -> JSONResponse:
     """POST /api/calibrate/camera — one-frame camera setup + rotation.
 
@@ -379,9 +390,12 @@ async def handle_calibrate_camera_frame(
         cam = rig.cam
         if cam is None:  # prechecked; re-narrow under the lock
             raise PreconditionError("Camera not connected")
+        invalidate_camera_mapping(rig)
+        rig.calibration.cam_rotation = None
+        cam.rotation = -1
         rig.park()
-        _invalidate_camera_mapping(rig)
-        result = calibrate_camera_frame(cam, calib)
+        phone.set_mode("calibrate")
+        result = calibrate_camera_frame(cam, phone.cal)
         rig.calibration.cam_rotation = result["rotation"]
         cam.rotation = result["rotation"]
         return result
@@ -392,25 +406,36 @@ async def handle_calibrate_camera_frame(
 # ─── Camera mapping: screen → camera affine (Mapping B) ─────
 
 
+def _require_camera_rotation(rig: "HardwareRig") -> None:
+    if rig.calibration.cam_rotation is None:
+        raise PreconditionError(
+            "Run camera frame calibration to measure rotation first"
+        )
+
+
 async def handle_compute_camera_mapping(
-    request: Request, rig: "HardwareRig", calib: CalibrationState
+    request: Request, rig: "HardwareRig", phone: PageState
 ) -> JSONResponse:
     """POST /api/calibrate/camera-mapping — compute screen 0-1 → camera 0-1 affine."""
 
     def _precheck() -> None:
         if rig.cam is None:
             raise PreconditionError("Camera not connected")
-        require_viewport_shift(calib)
-        require_screen_dimension(calib)
+        require_viewport_shift(phone.cal)
+        require_screen_dimension(phone.cal)
+        _require_camera_rotation(rig)
 
     def _do() -> dict:
         cam = rig.cam
         if cam is None:  # prechecked; re-narrow under the lock
             raise PreconditionError("Camera not connected")
-        rotation = rig.calibration.effective_rotation()
+        rotation = cast(int, rig.calibration.cam_rotation)
         rig.park()
-        _invalidate_camera_mapping(rig)
-        pct_to_cam, cam_size, cam_focus = compute_camera_mapping(cam, calib, rotation)
+        invalidate_camera_mapping(rig)
+        phone.set_mode("calibrate")
+        pct_to_cam, cam_size, cam_focus = compute_camera_mapping(
+            cam, phone.cal, rotation
+        )
         rig.calibration.pct_to_cam = pct_to_cam
         rig.calibration.cam_size = cam_size
         rig.calibration.cam_focus = cam_focus
@@ -452,6 +477,7 @@ async def handle_validate_calibration(
             raise PreconditionError("Run arm calibration and camera-mapping first")
         require_viewport_shift(calib)
         require_screen_dimension(calib)
+        _require_camera_rotation(rig)
         _require_pinned_origin(rig)
 
     def _do() -> dict:
@@ -469,37 +495,43 @@ async def handle_validate_calibration(
             or cal_state.cam_size is None
         ):
             raise PreconditionError("Run arm calibration and camera-mapping first")
+        rig.unmark_ready()
+        cal_state.begin_validation()
+        phone.set_mode("calibrate")
         results = validate_calibration(
             arm,
             cam,
             calib,
-            cal_state.effective_rotation(),
+            cast(int, cal_state.cam_rotation),
             cal_state.pct_to_grbl,
             cal_state.pct_to_cam,
             cam_size=cal_state.cam_size,
         )
         passed = sum(1 for r in results if r["passed"])
+        minimum_passed = 2
+        calibrated = passed >= minimum_passed
         record_event(
             "validation.acceptance",
             passed=passed,
             total=len(results),
-            minimum_passed=2,
-            calibrated=passed >= 2,
+            minimum_passed=minimum_passed,
+            calibrated=calibrated,
         )
-        if passed >= 2:
+        # The next step assumes the tip has returned to its resting position.
+        rig.park()
+        if calibrated:
             phone.set_mode("bridge")
             # Capture the phone's current screen_dimension so warm-start
             # doesn't have to wait for a fresh /bridge page load.
-            rig.calibration.screen_dimension = calib.screen_dimension
-            rig.calibration.save()
-        # Park off-phone after the validation taps so the AssistiveTouch
-        # verification step shows an unobstructed phone.
-        rig.park()
+            cal_state.screen_dimension = calib.screen_dimension
+            cal_state.save_validated(
+                assistive_touch_verified=cal_state.assistive_touch_verified
+            )
         return {
             "results": results,
             "passed": passed,
             "total": len(results),
-            "calibrated": passed >= 2,
+            "calibrated": calibrated,
         }
 
     return await _run_locked_step(rig, _do, step="validate", precheck=_precheck)
@@ -556,8 +588,12 @@ async def handle_show_assistive_touch(
     def _do() -> dict:
         nonce = generate_nonce()
         shift = cast(ViewportShift, calib.viewport_shift)
-        rig.assistive_touch.compute_at_screen_pos(shift)
-        at_screen = cast("tuple[float, float]", rig.assistive_touch.at_screen)
+        rig.unmark_ready()
+        rig.calibration.retire_shortcut_verification()
+        try:
+            at_screen = rig.assistive_touch.compute_at_screen_pos(shift)
+        except ValueError as exc:
+            raise PreconditionError(str(exc)) from exc
         phone.set_mode("calibrate", phase="assistive_touch", nonce_bits=nonce)
         return {
             "at_screen": list(at_screen),
@@ -592,6 +628,13 @@ async def handle_verify_assistive_touch(
         require_viewport_shift(calib)
         _require_pinned_origin(rig)
 
+    def _show_retry_target() -> None:
+        # The clipboard leg leaves the plain bridge page visible. Restore
+        # the target while the operator can still reposition the button.
+        phone.set_mode(
+            "calibrate", phase="assistive_touch", nonce_bits=generate_nonce()
+        )
+
     def _do() -> dict:
         # Prechecked; the re-reads narrow and re-verify under the lock.
         arm = rig.arm
@@ -600,7 +643,9 @@ async def handle_verify_assistive_touch(
         pct_to_grbl = rig.calibration.pct_to_grbl
         if pct_to_grbl is None:
             raise PreconditionError("Run arm calibration first")
-        return verify_assistive_touch(
+        rig.unmark_ready()
+        rig.calibration.retire_shortcut_verification()
+        result = verify_assistive_touch(
             arm,
             rig.assistive_touch,
             bridge,
@@ -608,7 +653,21 @@ async def handle_verify_assistive_touch(
             pct_to_grbl,
             phone,
         )
+        # A failed shortcut check returns a verdict too. In either case
+        # the last press left the tip on the button.
+        rig.park()
+        if not result["passed"]:
+            _show_retry_target()
+        elif rig.calibration.validated:
+            rig.calibration.save_validated(assistive_touch_verified=True)
+        else:
+            rig.calibration.assistive_touch_verified = True
+        return result
 
     return await _run_locked_step(
-        rig, _do, step="assistive_touch.verify", precheck=_precheck
+        rig,
+        _do,
+        step="assistive_touch.verify",
+        precheck=_precheck,
+        on_failure=_show_retry_target,
     )

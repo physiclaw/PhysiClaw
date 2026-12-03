@@ -215,7 +215,7 @@ body.mode-bridge #bridge-layer{
   // ════════════════════════════════════════════════════════
   var lastCalKey = '';
   function renderCalibrate(data){
-    var calKey = JSON.stringify([W, H, data.phase, data.square, data.dot,
+    var calKey = JSON.stringify([W, H, data.phase, data.square, data.dot, data.markers,
                                  data.grid, data.at, data.nonce]);
     if(calKey === lastCalKey) return;
     lastCalKey = calKey;
@@ -240,10 +240,13 @@ body.mode-bridge #bridge-layer{
         break;
       case 'markers':
         var mSize = Math.min(W, H) * 0.12;
-        rect(W*0.5-mSize*1.2, H*0.12-mSize*0.6, mSize*2.4, mSize*1.2, '#2563eb', 8);
-        text(W*0.5, H*0.12, 'UP', mSize, '#ffffff');
-        rect(W*0.82-mSize*1.8, H*0.5-mSize*0.6, mSize*3.6, mSize*1.2, '#ef4444', 8);
-        text(W*0.82, H*0.5, 'RIGHT', mSize*0.8, '#ffffff');
+        var markers = data.markers || {up: [0.5, 0.12], right: [0.82, 0.5]};
+        var upX = W*markers.up[0], upY = H*markers.up[1];
+        var rightX = W*markers.right[0], rightY = H*markers.right[1];
+        rect(upX-mSize*1.2, upY-mSize*0.6, mSize*2.4, mSize*1.2, '#2563eb', 8);
+        text(upX, upY, 'UP', mSize, '#ffffff');
+        rect(rightX-mSize*1.8, rightY-mSize*0.6, mSize*3.6, mSize*1.2, '#ef4444', 8);
+        text(rightX, rightY, 'RIGHT', mSize*0.8, '#ffffff');
         break;
       case 'corners':
         // 2×2 RGBM cluster at every screen corner. Any single cluster

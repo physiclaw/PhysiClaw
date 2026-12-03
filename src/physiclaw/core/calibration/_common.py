@@ -68,6 +68,16 @@ def grid_positions(cal: "CalibrationState") -> Iterator[tuple[float, float]]:
             yield col, row
 
 
+def screen_target(cal: CalibrationState, vx: float, vy: float) -> tuple[float, float]:
+    """Map a viewport calibration target onto the physical screenshot."""
+    x, y = cal.viewport_pct_to_screenshot_pct(vx, vy)
+    if not (0 <= x <= 1 and 0 <= y <= 1):
+        raise PreconditionError(
+            "Calibration target is outside the phone screen — remeasure the viewport shift"
+        )
+    return x, y
+
+
 def _tap_once(arm: StylusArm) -> None:
     """Single calibration tap: fire the solenoid for CAL_STRIKE_DURATION."""
     arm.tap(duration=CAL_STRIKE_DURATION)

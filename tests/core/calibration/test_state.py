@@ -51,6 +51,50 @@ def test_rotation_names_maps_each_cv2_code() -> None:
     }
 
 
+def test_cannot_persist_validation_for_incomplete_geometry(mocker):
+    calibration = Calibration()
+    save = mocker.patch.object(Calibration, "save")
+
+    with pytest.raises(ValueError, match="incomplete calibration"):
+        calibration.save_validated(assistive_touch_verified=True)
+
+    save.assert_not_called()
+    assert not calibration.validated
+    assert not calibration.assistive_touch_verified
+
+
+@pytest.mark.parametrize(
+    ("mapping", "message"),
+    [
+        # Screen width fits, but including the park requires 115.5 mm on X.
+        ([[-105.0, 0, 50], [0, 140, -70]], "gantry travel"),
+        # At this origin, rounding would hide a full metre of travel.
+        ([[1000, 0, 1e20], [0, 1000, 1e20]], "work origin"),
+    ],
+)
+def test_unusable_arm_travel_cannot_be_saved_or_restored_as_verified(
+    mocker, mapping, message
+):
+    calibration = Calibration(
+        viewport_shift=ViewportShift(0, 0, 1, 390, 844),
+        cam_rotation=-1,
+        pct_to_grbl=np.array(mapping),
+        pct_to_cam=np.eye(2, 3),
+        cam_size=(100, 200),
+        screen_dimension={"viewport_width": 390, "viewport_height": 844},
+    )
+    save = mocker.patch.object(Calibration, "save")
+    with pytest.raises(ValueError, match=message):
+        calibration.save_validated(assistive_touch_verified=True)
+    save.assert_not_called()
+
+    payload = calibration.to_dict()
+    payload["validated"] = True
+    assert not Calibration.from_dict(payload).validated
+    del payload["validated"]
+    assert not Calibration.from_dict(payload).validated
+
+
 def test_default_rotation_is_counterclockwise() -> None:
     assert DEFAULT_ROTATION == cv2.ROTATE_90_COUNTERCLOCKWISE
 
@@ -196,7 +240,9 @@ def test_summary_includes_filled_fields_with_per_field_formatting() -> None:
     assert summary["rotation"] == "180°"
     assert summary["mapping_a"] == "OK"
     assert summary["mapping_b"] == "OK"
-    assert summary["validated"] is True
+    assert "validated" not in summary
+    c.validated = True
+    assert c.summary()["validated"] is True
 
 
 def test_summary_uses_string_fallback_for_unknown_rotation_code() -> None:
@@ -246,6 +292,8 @@ def test_to_dict_with_empty_calibration_yields_all_nones() -> None:
         "screen_dimension": None,
         "cam_focus": None,
         "cam_focus_version": 1,
+        "validated": False,
+        "assistive_touch_verified": False,
     }
 
 
@@ -301,6 +349,34 @@ def test_from_dict_without_cam_focus_key_loads_as_none() -> None:
     restored = Calibration.from_dict({"version": 1})
 
     assert restored.cam_focus is None
+
+
+def test_validation_status_survives_roundtrip_and_legacy_bundle_loading():
+    calibration = Calibration(
+        viewport_shift=ViewportShift(0, 0, 1, 100, 200),
+        cam_rotation=-1,
+        pct_to_grbl=np.eye(2, 3),
+        pct_to_cam=np.eye(2, 3),
+        cam_size=(100, 200),
+        screen_dimension={"viewport_width": 100, "viewport_height": 200},
+    )
+    assert not Calibration.from_dict(calibration.to_dict()).validated
+    calibration.validated = True
+    assert Calibration.from_dict(calibration.to_dict()).validated
+    assert not Calibration.from_dict(calibration.to_dict()).assistive_touch_verified
+    calibration.assistive_touch_verified = True
+    assert Calibration.from_dict(calibration.to_dict()).assistive_touch_verified
+
+    legacy = calibration.to_dict()
+    del legacy["assistive_touch_verified"]
+    assert not Calibration.from_dict(legacy).assistive_touch_verified
+    del legacy["validated"]
+    assert Calibration.from_dict(legacy).validated
+    assert Calibration.from_dict(legacy).assistive_touch_verified
+    legacy["pct_to_cam"][0][2] = -0.1
+    restored = Calibration.from_dict(legacy)
+    assert not restored.validated
+    assert np.array_equal(restored.pct_to_grbl, calibration.pct_to_grbl)
 
 
 @pytest.mark.parametrize("revision", [None, 0, 2, True, "1"])
@@ -395,6 +471,39 @@ def test_from_dict_reconstructs_pct_to_grbl_as_float64_ndarray() -> None:
 
 
 # ---------- save / load ----------
+
+
+@pytest.mark.parametrize(
+    ("live_size", "saved_still_valid"),
+    [((1280, 720), False), ((1280, 960), True)],
+    ids=["same-aspect", "different-aspect"],
+)
+def test_revalidation_only_retires_saved_proof_for_compatible_camera_modes(
+    tmp_path, monkeypatch, live_size, saved_still_valid
+):
+    path = tmp_path / "bundle.json"
+    load, save = Calibration.load, Calibration.save
+    monkeypatch.setattr(Calibration, "load", classmethod(lambda cls: load(path)))
+    monkeypatch.setattr(Calibration, "save", lambda self: save(self, path))
+    candidate = Calibration(
+        viewport_shift=ViewportShift(0, 0, 1, 100, 200),
+        cam_rotation=-1,
+        pct_to_grbl=np.eye(2, 3),
+        pct_to_cam=np.eye(2, 3),
+        cam_size=(1920, 1080),
+        screen_dimension={"viewport_width": 100, "viewport_height": 200},
+        validated=True,
+    )
+    candidate.save()
+    candidate.cam_size = live_size
+
+    candidate.begin_validation()
+
+    assert not candidate.validated
+    saved = load(path)
+    assert saved is not None
+    assert saved.cam_size == (1920, 1080)
+    assert saved.validated is saved_still_valid
 
 
 def test_save_writes_two_space_indented_json_to_disk(tmp_path: Path) -> None:

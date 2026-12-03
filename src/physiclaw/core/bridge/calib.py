@@ -28,6 +28,7 @@ from physiclaw.core.geometry import (
     ViewportShift,
     nonce_css_x,
 )
+from physiclaw.core.geometry.screen import RIGHT_MARKER_PCT, UP_MARKER_PCT
 
 log = logging.getLogger(__name__)
 
@@ -255,6 +256,8 @@ class CalibrationState:
                     "y": SQUARE_CSS_Y,
                     "size": SQUARE_CSS_SIZE,
                 }
+            if self.phase == "markers":
+                d["markers"] = {"up": UP_MARKER_PCT, "right": RIGHT_MARKER_PCT}
             if self.dot_position:
                 d["dot"] = {"x": self.dot_position[0], "y": self.dot_position[1]}
             if self.phase == "assistive_touch" and self._screenshot_nonce is not None:

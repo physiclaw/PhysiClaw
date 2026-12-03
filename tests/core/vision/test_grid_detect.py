@@ -133,6 +133,23 @@ def test_sort_dots_to_grid_returns_float64_dtype() -> None:
     assert grid.dtype == np.float64
 
 
+@pytest.mark.parametrize("degrees", [-44.9, -32, 28, 44.9])
+def test_sort_interleaved_rows_of_a_tilted_grid(degrees):
+    angle = np.deg2rad(degrees)
+    rotation = np.array(
+        [[np.cos(angle), -np.sin(angle)], [np.sin(angle), np.cos(angle)]]
+    )
+    upright = np.array(
+        [(x, y) for y in (80, 160, 200, 240, 320) for x in (50, 100, 150)]
+    )
+    rng = np.random.default_rng(8)
+    points = upright @ rotation.T + rng.normal(0, 0.3, upright.shape)
+
+    sorted_dots = sort_dots_to_grid(rng.permutation(points).tolist(), 5, 3)
+
+    np.testing.assert_array_equal(sorted_dots, points)
+
+
 # ---------- compute_affine_transforms ----------
 
 

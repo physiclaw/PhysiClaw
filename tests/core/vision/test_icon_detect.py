@@ -280,3 +280,17 @@ def test_detect_discards_unusable_model_box(mocker, tmp_path, prediction):
     result = detector.detect(frame)
 
     assert result == []
+
+
+def test_prediction_in_padding_cannot_suppress_a_visible_icon(mocker, tmp_path):
+    # Only the first 640 columns of the model input contain camera pixels.
+    detector, _ = _make_detector(
+        mocker,
+        _yolo_output([(665, 200, 50, 100, 0.95), (660, 200, 60, 100, 0.9)]),
+        tmp_path / "m.onnx",
+    )
+    frame = np.zeros((1000, 500, 3), dtype=np.uint8)
+
+    result = detector.detect(frame)
+
+    assert [icon.bbox for icon in result] == [(492, 117, 500, 195)]

@@ -119,17 +119,37 @@ def sort_dots_to_grid(
             f"Check lighting, camera focus, and that the grid page is displayed."
         )
 
-    # Sort by Y to group into rows
-    dots_sorted = sorted(dots, key=lambda d: d[1])
+    points = np.array(dots, dtype=np.float64).reshape(-1, 2)
+    if not len(points):
+        return points
+    # Camera rotation has already removed quarter turns. Residual roll or
+    # shear can still put the right end of one row below the next row's
+    # left end. The grid's outer rows supply candidate slopes on its hull.
+    hull = cv2.convexHull(points.astype(np.float32)).reshape(-1, 2)
+    edges = np.roll(hull, -1, axis=0) - hull
+    # On the rectangular calibration grid the number of dots distinguishes
+    # rows from columns even at 45 degrees. A square grid is ambiguous, so
+    # use the direction closer to horizontal for that case.
+    slopes = [0.0] + [
+        float(dy) / float(dx)
+        for dx, dy in edges
+        if dx and (rows != cols or abs(dy) <= abs(dx))
+    ]
+    x, y = points.T
 
-    grid = []
-    for r in range(rows):
-        row_dots = dots_sorted[r * cols : (r + 1) * cols]
-        # Sort by X within each row
-        row_dots.sort(key=lambda d: d[0])
-        grid.extend(row_dots)
+    def row_spread(slope: float) -> float:
+        levels = np.sort(y - slope * x).reshape(rows, cols)
+        # Splitting one column into several apparent rows can give small
+        # spreads, but those rows have no separation from one another.
+        spacing = np.min(np.diff(levels.mean(axis=1)), initial=np.inf)
+        if spacing <= 0:
+            return float("inf")
+        return float(np.max(levels[:, -1] - levels[:, 0]) / spacing)
 
-    return np.array(grid, dtype=np.float64)
+    slope = min(slopes, key=row_spread)
+    by_row = np.argsort(y - slope * x).reshape(rows, cols)
+    by_column = np.argsort(x[by_row], axis=1)
+    return points[np.take_along_axis(by_row, by_column, axis=1).ravel()]
 
 
 # ─── Affine transform computation ─────────────────────────────

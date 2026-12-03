@@ -51,7 +51,7 @@ class AssistiveTouch:
 
     @property
     def ready(self) -> bool:
-        """True when AT position is known and verified."""
+        """True when the button has a position that can be tested."""
         return self.at_screen is not None
 
     def overlaps_at(self, sx: float, sy: float) -> bool:
@@ -105,6 +105,11 @@ class AssistiveTouch:
         """
         # CSS viewport → screenshot 0-1 (center of AT button)
         sx, sy = t.css_to_pct(self.AT_CSS_X, self.AT_CSS_Y)
+        if not (0 <= sx <= 1 and 0 <= sy <= 1):
+            self.at_screen = self.at_radius_screen = None
+            raise ValueError(
+                "AssistiveTouch target is outside the phone screen — remeasure the viewport shift"
+            )
         self.at_screen = (sx, sy)
         # AT button radius in screenshot 0-1 (different for x/y due to aspect ratio)
         rx = self.AT_RADIUS * t.dpr / t.screenshot_width

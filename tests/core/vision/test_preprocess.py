@@ -10,6 +10,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
+from physiclaw.core.calibration.transforms import ScreenTransforms
 from physiclaw.core.vision.preprocess import (
     CONFIG,
     crop_to_phone_screen,
@@ -135,41 +136,43 @@ def test_phone_screen_crop_box_returns_none_when_transforms_missing() -> None:
     assert phone_screen_crop_box(frame, None) is None
 
 
-def test_phone_screen_crop_box_returns_clamped_box_for_in_bounds_rect() -> None:
+def _projected_rect(first_corner, second_corner):
+    return SimpleNamespace(
+        bbox_to_pixel_rect=lambda bbox, *, frame_size: (first_corner, second_corner)
+    )
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "expected"),
+    [
+        pytest.param((100, 80), (700, 520), (100, 80, 700, 520), id="in-bounds"),
+        pytest.param((-50, -30), (900, 700), (0, 0, 800, 600), id="clamped"),
+        pytest.param((100, 100), (100, 100), None, id="zero-area"),
+        pytest.param((700, 520), (100, 80), (100, 80, 700, 520), id="reversed"),
+    ],
+)
+def test_phone_screen_crop_box_from_projected_corners(first, second, expected):
     frame = np.zeros((600, 800, 3), dtype=np.uint8)
-    transforms = SimpleNamespace(bbox_to_pixel_rect=lambda b: ((100, 80), (700, 520)))
 
-    out = phone_screen_crop_box(frame, transforms)
-
-    assert out == (100, 80, 700, 520)
+    assert phone_screen_crop_box(frame, _projected_rect(first, second)) == expected
 
 
-def test_phone_screen_crop_box_clamps_box_to_frame_bounds() -> None:
-    frame = np.zeros((600, 800, 3), dtype=np.uint8)
-    # tl beyond top-left, br beyond bottom-right.
-    transforms = SimpleNamespace(bbox_to_pixel_rect=lambda b: ((-50, -30), (900, 700)))
+def test_crop_box_uses_live_resolution_before_rounding():
+    frame = np.zeros((160, 80, 3), dtype=np.uint8)
+    mapping = np.array([[0.51, 0, 0.24], [0, 0.5, 0.25]])
+    transforms = ScreenTransforms(np.eye(2, 3), mapping, (40, 80))
 
-    out = phone_screen_crop_box(frame, transforms)
+    box = phone_screen_crop_box(frame, transforms)
 
-    assert out == (0, 0, 800, 600)
-
-
-def test_phone_screen_crop_box_returns_none_for_degenerate_rect() -> None:
-    frame = np.zeros((600, 800, 3), dtype=np.uint8)
-    # Both corners at the same point — zero area after clamping.
-    transforms = SimpleNamespace(bbox_to_pixel_rect=lambda b: ((100, 100), (100, 100)))
-
-    assert phone_screen_crop_box(frame, transforms) is None
+    assert box == (19, 40, 60, 120)
 
 
-def test_phone_screen_crop_box_handles_inverted_corners() -> None:
-    frame = np.zeros((600, 800, 3), dtype=np.uint8)
-    # Coords swapped: br listed first conceptually.
-    transforms = SimpleNamespace(bbox_to_pixel_rect=lambda b: ((700, 520), (100, 80)))
+def test_crop_box_rejects_changed_camera_aspect():
+    frame = np.zeros((160, 80, 3), dtype=np.uint8)
+    transforms = ScreenTransforms(np.eye(2, 3), np.eye(2, 3), (160, 80))
 
-    out = phone_screen_crop_box(frame, transforms)
-
-    assert out == (100, 80, 700, 520)
+    with pytest.raises(ValueError, match="Camera aspect changed"):
+        phone_screen_crop_box(frame, transforms)
 
 
 # ---------- crop_to_phone_screen ----------
@@ -185,7 +188,7 @@ def test_crop_to_phone_screen_returns_frame_unchanged_when_transforms_none() -> 
 
 def test_crop_to_phone_screen_returns_cropped_region_when_box_fits() -> None:
     frame = np.zeros((480, 640, 3), dtype=np.uint8)
-    transforms = SimpleNamespace(bbox_to_pixel_rect=lambda b: ((100, 80), (300, 200)))
+    transforms = _projected_rect((100, 80), (300, 200))
 
     out = crop_to_phone_screen(frame, transforms, max_long_edge=1024)
 
@@ -194,7 +197,7 @@ def test_crop_to_phone_screen_returns_cropped_region_when_box_fits() -> None:
 
 def test_crop_to_phone_screen_downscales_when_long_edge_exceeds_cap() -> None:
     frame = np.zeros((900, 700, 3), dtype=np.uint8)
-    transforms = SimpleNamespace(bbox_to_pixel_rect=lambda b: ((0, 0), (700, 900)))
+    transforms = _projected_rect((0, 0), (700, 900))
 
     out = crop_to_phone_screen(frame, transforms, max_long_edge=400)
 
@@ -208,7 +211,7 @@ def test_crop_to_phone_screen_default_cap_reads_compact_config(monkeypatch) -> N
     # knob decides how large a view the LLM sees.
     monkeypatch.setattr(CONFIG.compact, "max_image_edge_px", 400)
     frame = np.zeros((900, 700, 3), dtype=np.uint8)
-    transforms = SimpleNamespace(bbox_to_pixel_rect=lambda b: ((0, 0), (700, 900)))
+    transforms = _projected_rect((0, 0), (700, 900))
 
     out = crop_to_phone_screen(frame, transforms)
 
@@ -241,7 +244,7 @@ def test_resize_to_width_preserves_nonempty_pixels(h, w, cap):
 
 def test_crop_to_phone_screen_off_frame_calibration_rejects_desk_pixels():
     frame = np.zeros((100, 100, 3), dtype=np.uint8)
-    transforms = SimpleNamespace(bbox_to_pixel_rect=lambda b: ((200, 200), (300, 300)))
+    transforms = _projected_rect((200, 200), (300, 300))
 
     with pytest.raises(ValueError, match="screen.*outside|screen.*overlap"):
         crop_to_phone_screen(frame, transforms)

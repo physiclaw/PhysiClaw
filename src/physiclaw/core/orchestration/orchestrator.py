@@ -81,8 +81,8 @@ class PhysiClaw:
         wait for the first tune and then no-op; the rig lock supplies
         both device ownership and single-flight behavior.
 
-        A failed park/tune is fail-open, but a busy or closed rig is not
-        marked ready. Wait as long as a tool operation before skipping.
+        Parking must succeed before the optional camera adjustment. Wait
+        as long as a tool operation when the rig is busy.
         Return whether readiness was confirmed.
         Callers: warm-start, /api/ready."""
         if self.rig.ready:
@@ -93,9 +93,19 @@ class PhysiClaw:
                     return True
                 # A reconnect invalidates the arm's work frame. Settling the
                 # camera cannot make gestures safe until it has been re-pinned.
-                self.rig.require_hardware()
+                if not self.rig.setup_complete:
+                    return False
                 try:
                     self.rig.park()
+                except Exception:
+                    log.exception(
+                        "Arm could not park before readiness",
+                        extra={
+                            "console_message": "Arm could not park — check its position before continuing"
+                        },
+                    )
+                    return False
+                try:
                     self.perception.tune_now()
                 except Exception:
                     log.exception(

@@ -368,7 +368,11 @@ def test_run_finalizes_when_already_calibrated(
         hw_mod,
         "api",
         side_effect=[
-            {"ready": False, "calibrated": True},  # GET /api/status
+            {
+                "ready": False,
+                "calibrated": True,
+                "steps": {"assistive_touch": "(0.1, 0.2)"},
+            },
             {"status": "ok"},  # POST /api/setup/begin
             {"ok": True},  # POST /api/phone/home
             {"ok": True},  # POST /api/ready
@@ -401,6 +405,7 @@ def test_run_finalizes_when_already_calibrated(
 def test_regression_setup_does_not_report_unconfirmed_readiness(
     mocker, capsys, responses
 ):
+    responses[0]["steps"] = {"assistive_touch": "(0.1, 0.2)"}
     mocker.patch.object(
         hw_mod, "api", side_effect=[responses[0], {"status": "ok"}, *responses[1:]]
     )
@@ -411,6 +416,37 @@ def test_regression_setup_does_not_report_unconfirmed_readiness(
         hw_mod.run(auto=True)
 
     assert "PhysiClaw is ready" not in capsys.readouterr().out
+
+
+def test_resume_after_geometry_validation_still_checks_shortcuts(mocker):
+    status = {"calibrated": True, "steps": {"validated": True}}
+    calls = mocker.patch.object(
+        hw_mod,
+        "api",
+        side_effect=[
+            status,
+            {"status": "ok"},
+            {"bridge": True},
+        ],
+    )
+    mocker.patch.object(hw_mod, "lan_ip", return_value="192.0.2.10")
+    verify = mocker.patch.object(
+        hw_mod,
+        "_step_verify_assistive_touch",
+        side_effect=SystemExit("shortcut failed"),
+    )
+    finish = mocker.patch.object(hw_mod, "_return_home_and_ready")
+
+    with pytest.raises(SystemExit, match="shortcut failed"):
+        hw_mod.run(auto=True)
+
+    assert [args for args, _ in calls.call_args_list] == [
+        ("GET", "/api/status"),
+        ("POST", "/api/setup/begin"),
+        ("GET", "/api/status"),
+    ]
+    verify.assert_called_once_with(True)
+    finish.assert_not_called()
 
 
 def test_hardware_sets_base_and_calls_run(mocker) -> None:
@@ -785,11 +821,13 @@ def test_await_bridge_and_calibrate_polls_until_bridge(mocker) -> None:
     assert m["sleep"].call_count == 2  # one wait per non-connected poll
 
 
-def test_await_bridge_and_calibrate_starts_on_already_calibrated(mocker) -> None:
-    # A resumed server may already be calibrated/ready — proceed (run() itself
-    # short-circuits) rather than waiting forever for a fresh bridge flag.
+def test_await_bridge_and_calibrate_starts_if_shortcuts_also_verified(mocker) -> None:
     m = _patch_auto_worker(mocker)
-    m["api"].return_value = {"status": "ok", "calibrated": True}
+    m["api"].return_value = {
+        "status": "ok",
+        "calibrated": True,
+        "steps": {"assistive_touch": "(0.1, 0.2)"},
+    }
 
     hw_mod.await_bridge_and_calibrate("127.0.0.1", 8048)
 
@@ -941,7 +979,10 @@ def test_regression_setup_stops_on_failed_required_request(path, wizard_server):
 
 
 def test_regression_failed_ready_request_never_polls_stale_ready(wizard_server):
-    wizard_server.initial = {"calibrated": True}
+    wizard_server.initial = {
+        "calibrated": True,
+        "steps": {"assistive_touch": "(0.1, 0.2)"},
+    }
     wizard_server.overrides["/api/ready"] = {"error": "not accepted"}
 
     result = runner.invoke(app, ["--auto"])
@@ -957,7 +998,7 @@ def test_regression_failed_ready_request_never_polls_stale_ready(wizard_server):
 
 @pytest.mark.parametrize("poll_delay", [0.1, 1, 5, 1000])
 def test_regression_readiness_timeout_bounds_http_polling(poll_delay, wizard_server):
-    wizard_server.initial = {"calibrated": True}
+    wizard_server.initial = {"calibrated": True, "bridge": True}
     wizard_server.poll_delay = poll_delay
     wizard_server.ready_delay = 4
 
@@ -1083,11 +1124,22 @@ def test_setup_interactive_happy_path_uses_verified_steps(
     cache.write_bytes(b"cached")
     mocker.patch.object(hw_mod.paths, "calibration_cache_dir", return_value=tmp_path)
     hw_mod.platform.camera_aim_hint.return_value = "Use the OS camera preview."
-    wizard_server.overrides["/api/calibrate/assistive-touch/verify"] = {
-        "status": "ok",
-        "passed": True,
-        "clipboard": {"fetched": True, "text": "match"},
-    }
+
+    def verify_with_slow_shortcuts(method, path, body, timeout):
+        # Both shortcuts can succeed late, followed by the confirmation
+        # display and the physical return to park.
+        wizard_server.sleep(min(28, timeout))
+        if timeout < 28:
+            return None
+        return {
+            "status": "ok",
+            "passed": True,
+            "clipboard": {"fetched": True, "text": "match"},
+        }
+
+    wizard_server.overrides["/api/calibrate/assistive-touch/verify"] = (
+        verify_with_slow_shortcuts
+    )
 
     result = runner.invoke(app, ["--trace"])
 
@@ -1300,7 +1352,9 @@ def test_auto_worker_waits_for_boolean_bridge_confirmation(wizard_server, mocker
     fake_net = types.ModuleType("physiclaw.core.server.net")
     fake_net.wait_for_port = lambda *_: True
     mocker.patch.dict("sys.modules", {fake_net.__name__: fake_net})
-    statuses = iter([{"bridge": "false"}, {"bridge": True}, {"ready": True}])
+    statuses = iter(
+        [{"calibrated": True, "bridge": "false"}, {"bridge": True}, {"ready": True}]
+    )
     wizard_server.overrides["/api/status"] = lambda *_: next(statuses)
 
     hw_mod.await_bridge_and_calibrate("127.0.0.1", 8048)
@@ -1345,7 +1399,7 @@ def test_setup_sends_mode_specific_calibration_requests(
     "response,message", [(None, "no response"), ({"error": "offline"}, "offline")]
 )
 def test_setup_home_failure_has_actionable_diagnosis(response, message, wizard_server):
-    wizard_server.initial = {"calibrated": True}
+    wizard_server.initial = {"calibrated": True, "bridge": True}
     wizard_server.overrides["/api/phone/home"] = response
 
     result = runner.invoke(app, ["--auto"])
@@ -1507,7 +1561,7 @@ def test_setup_phone_can_connect_in_final_fraction_of_wait(wizard_server, mocker
 def test_setup_accepts_readiness_in_final_fraction_of_timeout(wizard_server):
     replies = iter(
         [
-            (0, {"calibrated": True}),
+            (0, {"calibrated": True, "bridge": True}),
             *[(5, {"ready": False})] * 7,
             (1.5, {"ready": False}),
             (0, {"ready": True}),

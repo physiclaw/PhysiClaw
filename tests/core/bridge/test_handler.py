@@ -9,6 +9,7 @@ instances.
 from __future__ import annotations
 
 import json
+from contextlib import nullcontext
 from types import SimpleNamespace
 from typing import Any
 
@@ -428,7 +429,9 @@ async def test_mode_switch_bridge_returns_ok() -> None:
     cal = CalibrationState()
     phone = PageState(bridge, cal)
 
-    resp = await handle_mode_switch(_fake_request(json_obj={"mode": "bridge"}), phone)
+    resp = await handle_mode_switch(
+        _fake_request(json_obj={"mode": "bridge"}), phone, nullcontext
+    )
 
     import json
 
@@ -452,6 +455,7 @@ async def test_mode_switch_calibrate_with_phase_passes_kwargs() -> None:
             }
         ),
         phone,
+        nullcontext,
     )
 
     import json
@@ -466,7 +470,9 @@ async def test_mode_switch_calibrate_with_phase_passes_kwargs() -> None:
 async def test_mode_switch_400_on_unknown_mode() -> None:
     phone = PageState(BridgeState(), CalibrationState())
 
-    resp = await handle_mode_switch(_fake_request(json_obj={"mode": "weird"}), phone)
+    resp = await handle_mode_switch(
+        _fake_request(json_obj={"mode": "weird"}), phone, nullcontext
+    )
 
     assert resp.status_code == 400
 
@@ -476,7 +482,7 @@ async def test_mode_switch_400_on_calibrate_without_phase() -> None:
     phone = PageState(BridgeState(), CalibrationState())
 
     resp = await handle_mode_switch(
-        _fake_request(json_obj={"mode": "calibrate"}), phone
+        _fake_request(json_obj={"mode": "calibrate"}), phone, nullcontext
     )
 
     assert resp.status_code == 400
@@ -494,6 +500,7 @@ async def test_mode_switch_400_on_unknown_phase() -> None:
             }
         ),
         phone,
+        nullcontext,
     )
 
     assert resp.status_code == 400
@@ -578,7 +585,7 @@ async def test_mode_switch_400_on_malformed_json() -> None:
     cal = CalibrationState()
 
     resp = await handle_mode_switch(
-        _fake_request(body_bytes=b"not json"), PageState(bridge, cal)
+        _fake_request(body_bytes=b"not json"), PageState(bridge, cal), nullcontext
     )
 
     assert resp.status_code == 400
@@ -654,10 +661,15 @@ async def test_regression_nonfinite_touch_never_enters_calibration(value, field)
 
 
 @pytest.mark.asyncio
-async def test_touch_conversion_overflow_never_enters_calibration():
+@pytest.mark.parametrize("client_x", [1e308, 200, -1])
+async def test_touch_outside_screenshot_never_enters_calibration(client_x):
     cal = _touch_ready_cal()
     cal.viewport_shift = ViewportShift(0, 0, 3, 200, 400)
-    body = {"clientX": 1e308, "clientY": 200, "phase_id": cal.get_state()["phase_id"]}
+    body = {
+        "clientX": client_x,
+        "clientY": 100,
+        "phase_id": cal.get_state()["phase_id"],
+    }
 
     response = await handle_calib_touch(_fake_request(json_obj=body), cal)
 
@@ -804,7 +816,9 @@ async def test_invalid_mode_request_preserves_pollable_phone_state(body):
     phone = PageState(BridgeState(), CalibrationState())
     before = phone.get_state()
 
-    response = await handle_mode_switch(_fake_request(json_obj=body), phone)
+    response = await handle_mode_switch(
+        _fake_request(json_obj=body), phone, nullcontext
+    )
     poll = await handle_phone_state(_fake_request(), phone)
 
     assert response.status_code == 400

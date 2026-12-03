@@ -77,7 +77,7 @@ def _cache_viewport(data: bytes) -> None:
 
 
 def _decode_screenshot_square(
-    data: bytes,
+    data: bytes, dimension: dict | None = None
 ) -> tuple[np.ndarray, tuple[int, int, int, int]]:
     """Decode screenshot bytes and locate the orange pre-cal square.
 
@@ -103,14 +103,29 @@ def _decode_screenshot_square(
         mask, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
     )
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    if not contours:
+    # The bridge's preceding phase and touch animation also draw orange
+    # circles. Only the axis-aligned, filled square measures the CSS scale.
+    incompatible_square = False
+    for contour in sorted(contours, key=cv2.contourArea, reverse=True):
+        x, y, w, h = cv2.boundingRect(contour)
+        square = abs(w - h) <= max(2, 0.03 * max(w, h))
+        filled = cv2.contourArea(contour) >= 0.9 * (w - 1) * (h - 1)
+        if not (square and filled):
+            continue
+        if dimension and not _square_matches_screen((sw, sh), (x, y, w, h), dimension):
+            incompatible_square = True
+            continue
+        break
+    else:
+        if incompatible_square:
+            raise RuntimeError(
+                "Screenshot does not match the current screen dimensions"
+            )
         raise RuntimeError(
             "Could not detect orange square in screenshot. "
             "Make sure the phone shows the orange square."
         )
 
-    largest = max(contours, key=cv2.contourArea)
-    x, y, w, h = cv2.boundingRect(largest)
     record_event(
         "viewport.square_detected",
         screenshot_size=[sw, sh],
@@ -118,6 +133,42 @@ def _decode_screenshot_square(
         hsv_range=ORANGE_HSV_RANGE,
     )
     return img, (x, y, w, h)
+
+
+def _square_matches_screen(
+    size: tuple[int, int], square: tuple[int, int, int, int], dimension: dict
+) -> bool:
+    """Compare the square's measured CSS scale with the current device."""
+    width, height = dimension.get("width"), dimension.get("height")
+    if not width or not height:
+        return True  # Older dimension reports only carry the browser viewport.
+    x, y, w, h = square
+    scale = w / SQUARE_CSS_SIZE
+    # Quantizing both square edges can move its detected width by two pixels.
+    # Compare scales so resized uploads work at their effective pixel ratio.
+    tolerance = 2 / SQUARE_CSS_SIZE
+    px_size = sorted(size)
+    css_size = sorted((width, height))  # screen.width can use natural orientation
+    if not all(
+        abs(px / css - scale) <= tolerance + 1 / css
+        for px, css in zip(px_size, css_size, strict=True)
+    ):
+        return False
+
+    # The viewport must fit to each side of its known marker center. This
+    # also distinguishes a rotated capture when screen.width stays portrait.
+    min_scale = scale - tolerance
+    for px, center, css_start, viewport in (
+        (size[0], x + w / 2, SQUARE_CSS_X, dimension["viewport_width"]),
+        (size[1], y + h / 2, SQUARE_CSS_Y, dimension["viewport_height"]),
+    ):
+        css_center = css_start + SQUARE_CSS_SIZE / 2
+        if (
+            center + 1 < css_center * min_scale
+            or px - center + 1 < (viewport - css_center) * min_scale
+        ):
+            return False
+    return True
 
 
 def measure_viewport_shift(
@@ -163,7 +214,7 @@ def measure_viewport_shift(
         )
     log.info(f"  Phone viewport: {dim['viewport_width']}×{dim['viewport_height']}pt")
 
-    # Show orange square at viewport center. If the phone was already in
+    # Show the orange square at its known CSS position. If the phone was already in
     # this phase (the wizard switches as soon as the step opens), the
     # phase-entry clock keeps ticking from that earlier switch.
     cal.set_phase("screenshot_cal")
@@ -175,8 +226,17 @@ def measure_viewport_shift(
 
     cached = None
     decoded: tuple[np.ndarray, tuple[int, int, int, int]] | None = None
-    data: bytes | None
-    if not fresh:
+    # A post-phase upload measures the current device and browser chrome.
+    # Prefer it even when a previous screenshot remains on disk.
+    data = bridge.take_pending_screenshot(received_after=cal.phase_since)
+    if data is not None:
+        record_event("viewport.screenshot_source", source="pending_upload")
+        try:
+            decoded = _decode_screenshot_square(data, dim)
+            log.info(f"  Using already-uploaded screenshot: {len(data)} bytes")
+        except (RuntimeError, ImageSizeError) as exc:
+            log.info(f"  Pending upload unusable ({exc})")
+    if decoded is None and not fresh:
         try:
             cached = _find_viewport_cache()
             if cached is not None:
@@ -184,47 +244,32 @@ def measure_viewport_shift(
                 record_event(
                     "viewport.screenshot_source", source="cache", path=str(cached)
                 )
-                decoded = _decode_screenshot_square(data)
+                decoded = _decode_screenshot_square(data, dim)
                 log.info(f"  Using cached screenshot: {cached} ({len(data)} bytes)")
         except (OSError, RuntimeError, ImageSizeError) as exc:
             log.warning(f"  Viewport cache unusable ({exc}) — waiting for an upload")
             cached = None
     if decoded is None:
-        # Best case: the user already tapped while the square was on
-        # screen (the wizard says to upload before pressing Measure) — use
-        # that shot straight away. The phase-entry cutoff excludes uploads
-        # that predate the square; a shot that decodes but shows no square
-        # (tapped mid-render) falls through to a fresh wait.
-        data = bridge.take_pending_screenshot(received_after=cal.phase_since)
-        if data is not None:
-            record_event("viewport.screenshot_source", source="pending_upload")
-            try:
-                decoded = _decode_screenshot_square(data)
-                log.info(f"  Using already-uploaded screenshot: {len(data)} bytes")
-            except (RuntimeError, ImageSizeError) as e:
-                log.info(f"  Pending upload unusable ({e}) — waiting for a fresh one")
-        if data is None or decoded is None:
-            bridge.clear_screenshot()
-            log.info(
-                "  Waiting for phone screenshot (tap AssistiveTouch once)...",
-                extra={
-                    "event": "calibration.waiting_for_user",
-                    "console": True,
-                    "console_message": "Waiting for phone screenshot — tap AssistiveTouch once",
-                },
+        log.info(
+            "  Waiting for phone screenshot (tap AssistiveTouch once)...",
+            extra={
+                "event": "calibration.waiting_for_user",
+                "console": True,
+                "console_message": "Waiting for phone screenshot — tap AssistiveTouch once",
+            },
+        )
+        data = bridge.wait_screenshot(timeout=30.0, received_after=cal.phase_since)
+        if data is None:
+            hint = bridge.connectivity_hint()
+            raise RuntimeError(
+                f"Timeout — no screenshot received; {hint}."
+                if hint
+                else "Timeout — no screenshot received. "
+                "Tap AssistiveTouch once to upload."
             )
-            data = bridge.wait_screenshot(timeout=30.0)
-            if data is None:
-                hint = bridge.connectivity_hint()
-                raise RuntimeError(
-                    f"Timeout — no screenshot received; {hint}."
-                    if hint
-                    else "Timeout — no screenshot received. "
-                    "Tap AssistiveTouch once to upload."
-                )
-            log.info(f"  Screenshot received: {len(data)} bytes")
-            record_event("viewport.screenshot_source", source="fresh_upload")
-            decoded = _decode_screenshot_square(data)
+        log.info(f"  Screenshot received: {len(data)} bytes")
+        record_event("viewport.screenshot_source", source="fresh_upload")
+        decoded = _decode_screenshot_square(data, dim)
     img, rect = decoded
 
     sh, sw = img.shape[:2]

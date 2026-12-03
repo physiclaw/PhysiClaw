@@ -205,7 +205,10 @@ for (const language of ['en', 'zh']) {
     assert.equal(ui.state().auto, false);
     assert.equal(calls(ui, '/api/calibrate/arm').length, 1);
     assert.equal(ui.el('panel').querySelectorAll('.note.err').length, 0);
-    assert.match(ui.el('panel').textContent, language === 'en' ? /No saved arm calibration.*click Start/ : /没有找到之前的机械臂校准记录.*开始/);
+    const instruction = ui.el('panel').querySelector('.note.info').textContent;
+    assert.match(instruction, language === 'en'
+      ? /by hand.*tip.*above the orange circle.*click Start/
+      : /手动.*笔尖.*橙色圆圈的正上方.*点击「开始」/);
     assert.equal(ui.current().textContent, language === 'en' ? 'Start' : '开始');
 
     await ui.current().click();
@@ -462,4 +465,51 @@ test('opening completed setup does not repeat any hardware action', async () => 
   assert.equal(ui.state().current, 9);
   assert.match(ui.el('panel').textContent, /PhysiClaw is ready/);
   assert.equal(posts(ui).length, 0);
+});
+
+test('refresh after an arm reconnect requires a pinned frame before validation', async () => {
+  const ui = await createSetup({initial: {
+    arm: true, camera: true, origin_pinned: false,
+    steps: {viewport_shift: 'OK', mapping_a: 'OK', mapping_b: 'OK', validated: true},
+  }});
+  assert.equal(ui.state().current, 5);
+  assert.equal(calls(ui, '/api/phone/home').length, 0);
+});
+
+const validatedSetup = {
+  arm: true, camera: true, origin_pinned: true, bridge: false,
+  steps: {viewport_shift: 'OK', mapping_a: 'OK', mapping_b: 'OK', validated: true},
+};
+
+test('reconnecting a phone resumes the pending shortcut check and waits for both shortcuts', async () => {
+  const ui = await createSetup({initial: validatedSetup});
+  assert.equal(ui.state().current, 0);
+
+  ui.status.bridge = true;
+  await ui.advance(1500);
+  await ui.click('nextBtn');
+  assert.equal(ui.state().current, 8);
+  assert.deepEqual(posts(ui).map(r => r.url), ['/api/calibrate/assistive-touch/show']);
+
+  const verify = Promise.withResolvers();
+  ui.overrides.set('/api/calibrate/assistive-touch/verify', () => verify.promise);
+  const action = ui.click('go');
+  await ui.flush();
+  await ui.advance(28000);
+  assert.equal(ui.state().working, true);
+  verify.resolve({status: 'ok', passed: true});
+  await ui.flush();
+  await ui.advance(700);
+  await action;
+  assert.equal(ui.state().current, 9);
+});
+
+test('verified setup can finish after refresh with the bridge tab backgrounded', async () => {
+  const ui = await createSetup({initial: {...validatedSetup,
+    steps: {...validatedSetup.steps, assistive_touch: 'OK'},
+  }});
+  await ui.drain();
+
+  assert.equal(ui.status.ready, true);
+  assert.deepEqual(posts(ui).map(r => r.url), ['/api/phone/home', '/api/ready']);
 });

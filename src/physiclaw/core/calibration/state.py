@@ -22,9 +22,14 @@ import numpy as np
 from physiclaw.common import paths
 from physiclaw.common.logger import write_json_atomic
 from physiclaw.common.text import read_text
-from physiclaw.core.calibration.transforms import ScreenTransforms, ViewportShift
+from physiclaw.core.calibration.transforms import (
+    ScreenTransforms,
+    ViewportShift,
+    arm_operating_points,
+    arm_span_reachable,
+)
 from physiclaw.core.geometry import apply_affine, validate_affine
-from physiclaw.core.geometry.screen import same_camera_aspect
+from physiclaw.core.geometry.screen import same_camera_aspect, validate_screen_mapping
 
 log = logging.getLogger(__name__)
 
@@ -118,6 +123,8 @@ class Calibration:
     # request AF where supported. Deliberately NOT part of `complete`: a rig
     # without it is degraded, not broken.
     cam_focus: float | None = None
+    validated: bool = False  # full-chain tap check passed for the current mappings
+    assistive_touch_verified: bool = False
 
     @property
     def screenshot_size(self) -> tuple[int, int] | None:
@@ -219,7 +226,7 @@ class Calibration:
             out["mapping_b"] = "OK"
         if self.cam_focus is not None:
             out["focus"] = f"pinned @ {self.cam_focus:g}"
-        if self.transforms_ready:
+        if self.validated and self.transforms_ready:
             out["validated"] = True
         return out
 
@@ -250,6 +257,8 @@ class Calibration:
             "screen_dimension": self.screen_dimension,
             "cam_focus": self.cam_focus,
             "cam_focus_version": FOCUS_CALIBRATION_VERSION,
+            "validated": self.validated,
+            "assistive_touch_verified": self.assistive_touch_verified,
         }
 
     @classmethod
@@ -306,7 +315,7 @@ class Calibration:
                     <= 0
                 ):
                     raise ValueError(f"screen_dimension.{field} must be positive")
-        return cls(
+        calibration = cls(
             viewport_shift=_load_viewport_shift(payload.get("viewport_shift")),
             cam_rotation=rotation,
             pct_to_grbl=_load_affine(payload.get("pct_to_grbl"), "pct_to_grbl"),
@@ -316,6 +325,28 @@ class Calibration:
             screen_dimension=dimension,
             cam_focus=focus,
         )
+        # Older versions only saved the complete bundle after a successful
+        # tap check. Partial bundles never imply verification.
+        verified = payload.get("validated", calibration.complete)
+        if type(verified) is not bool:
+            raise ValueError("validated must be a boolean")
+        if verified and calibration.complete:
+            try:
+                calibration._require_valid_geometry()
+            except ValueError as exc:
+                log.warning("Saved calibration requires recalibration: %s", exc)
+            else:
+                calibration.validated = True
+        # Legacy bundles predate both flags. Resume historically trusted
+        # their AT shortcuts, which were never recorded in that format.
+        at_verified = payload.get(
+            "assistive_touch_verified",
+            "validated" not in payload and calibration.validated,
+        )
+        if type(at_verified) is not bool:
+            raise ValueError("assistive_touch_verified must be a boolean")
+        calibration.assistive_touch_verified = at_verified
+        return calibration
 
     def save(self, path: Path = BUNDLE_PATH) -> None:
         """Write this bundle to disk as JSON — atomically (tmp + rename),
@@ -324,6 +355,75 @@ class Calibration:
         path.parent.mkdir(parents=True, exist_ok=True)
         write_json_atomic(path, self.to_dict())
         log.info(f"Saved calibration bundle → {path}")
+
+    def begin_validation(self) -> None:
+        """Retire the previous verdict before testing these mappings again."""
+        self.validated = False
+        saved = Calibration.load()
+        if (
+            saved is None
+            or not saved.validated
+            or saved.cam_size is None
+            or self.cam_size is None
+            or not same_camera_aspect(saved.cam_size, self.cam_size)
+        ):
+            return
+        # The normalized affines survive a same-aspect resolution change or USB
+        # re-enumeration. Keep a distinct last-good fit while testing a candidate.
+        current, previous = self.to_dict(), saved.to_dict()
+        geometry = (
+            "viewport_shift",
+            "cam_rotation",
+            "cam_focus",
+            "pct_to_cam",
+            "pct_to_grbl",
+        )
+        if all(current[key] == previous[key] for key in geometry):
+            saved.validated = False
+            saved.save()
+
+    def retire_shortcut_verification(
+        self, *, new_viewport: ViewportShift | None = None
+    ) -> None:
+        """Invalidate the shortcut check, preserving a saved check for the new viewport."""
+        self.assistive_touch_verified = False
+        saved = Calibration.load()
+        if (
+            saved is not None
+            and saved.assistive_touch_verified
+            and saved.viewport_shift != new_viewport
+        ):
+            saved.assistive_touch_verified = False
+            saved.save()
+
+    @classmethod
+    def retire_saved_geometry(cls, *, camera_index: int | None = None) -> None:
+        """Withdraw saved verification before moving the arm frame or re-aiming its camera."""
+        saved = cls.load()
+        if saved is None or not saved.validated:
+            return
+        # Bundles predating camera selection reopen index zero on resume.
+        if camera_index is not None and camera_index != (saved.cam_index or 0):
+            return
+        saved.validated = False
+        saved.save()
+
+    def _require_valid_geometry(self) -> None:
+        if not self.complete or self.pct_to_cam is None or self.pct_to_grbl is None:
+            raise ValueError("Cannot validate an incomplete calibration")
+        validate_screen_mapping(self.pct_to_cam)
+        validate_affine(self.pct_to_grbl)
+        if not arm_span_reachable(arm_operating_points(self.pct_to_grbl)):
+            raise ValueError("Phone screen and park position exceed the gantry travel")
+
+    def save_validated(self, *, assistive_touch_verified: bool) -> None:
+        """Persist a verified fit before publishing its verdict to status readers."""
+        self._require_valid_geometry()
+        dataclasses.replace(
+            self, validated=True, assistive_touch_verified=assistive_touch_verified
+        ).save()
+        self.validated = True
+        self.assistive_touch_verified = assistive_touch_verified
 
     @classmethod
     def load(cls, path: Path = BUNDLE_PATH) -> Calibration | None:

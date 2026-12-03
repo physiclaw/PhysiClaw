@@ -14,7 +14,10 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from physiclaw.core.bridge import BridgeState, CalibrationState, PageState
+from physiclaw.core.orchestration import HardwareRig
 from physiclaw.core.server import bridge as bridge_reg
+from tests.core.conftest import stream_request
 
 
 def test_bridge_register_wires_control_routes_only(fake_mcp) -> None:
@@ -22,6 +25,7 @@ def test_bridge_register_wires_control_routes_only(fake_mcp) -> None:
         fake_mcp,
         bridge=MagicMock(),
         phone=MagicMock(),
+        rig=MagicMock(),
     )
 
     expected = {
@@ -97,7 +101,8 @@ async def test_bridge_routes_forward_to_handlers(
         s.side_effect = _ok
 
     br, cb, ph = MagicMock(), MagicMock(), MagicMock()
-    bridge_reg.register(fake_mcp, br, ph)
+    rig = MagicMock()
+    bridge_reg.register(fake_mcp, br, ph, rig)
     bridge_reg.register_phone(fake_mcp, br, cb, ph)
 
     req = async_request()
@@ -127,7 +132,26 @@ async def test_bridge_routes_forward_to_handlers(
     spies["handle_clipboard_fetch"].assert_called_once_with(req, br)
 
     await fake_mcp.get("/api/bridge/switch", "POST")(req)
-    spies["handle_mode_switch"].assert_called_once_with(req, ph)
+    spies["handle_mode_switch"].assert_called_once_with(req, ph, rig.locked)
 
     await fake_mcp.get("/api/bridge/touch", "POST")(req)
     spies["handle_calib_touch"].assert_called_once_with(req, cb)
+
+
+@pytest.mark.parametrize(
+    "body", [b'{"mode":"bridge"}', b'{"mode":"calibrate","phase":"center"}']
+)
+async def test_setup_preview_preserves_active_calibration_when_rig_busy(fake_mcp, body):
+    rig, bridge, cal = HardwareRig(), BridgeState(), CalibrationState()
+    phone = PageState(bridge, cal)
+    phone.set_mode("calibrate", phase="grid")
+    cal.report_touch({"x": 0.5, "y": 0.5})
+    bridge_reg.register(fake_mcp, bridge, phone, rig)
+    switch = fake_mcp.get("/api/bridge/switch", "POST")
+    before = phone.get_state()
+    with rig.locked():
+        response = await switch(stream_request(body))
+    assert response.status_code == 409
+    assert phone.get_state() == before
+    assert cal.touches == [{"x": 0.5, "y": 0.5}]
+    assert (await switch(stream_request(body))).status_code == 200

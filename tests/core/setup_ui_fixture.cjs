@@ -58,12 +58,13 @@ async function createSetup({saved = true, language = 'en', initial = {}, respons
   const routes = new Map([
     ['/api/status', () => structuredClone(status)],
     ['/api/bridge/switch', () => ({ok: true})],
-    ['/api/connect-arm', () => { status.arm = true; return {status: 'ok'}; }],
+    ['/api/connect-arm', () => { status.arm = true; status.origin_pinned = false; return {status: 'ok'}; }],
     ['/api/connect-camera', () => { status.camera = true; return {status: 'ok', index: 0}; }],
     ['/api/calibrate/viewport-shift', () => { status.steps.viewport_shift = 'OK'; return {status: 'ok'}; }],
     ['/api/calibrate/arm', request => {
       if (!saved && request.body?.from_park) return {status: 'needs_input', message: 'No saved arm calibration'};
       status.steps.mapping_a = 'OK';
+      status.origin_pinned = true;
       return {status: 'ok', pairs: 18, aligned: true};
     }],
     ['/api/calibrate/camera', () => ({status: 'ok', rotation_name: 'none', coverage: 0.9})],

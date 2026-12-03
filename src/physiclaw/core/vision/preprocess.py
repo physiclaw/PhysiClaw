@@ -18,8 +18,10 @@ import cv2
 import numpy as np
 
 from physiclaw.common.config import CONFIG
-from physiclaw.core.geometry import validate_affine
-from physiclaw.core.geometry.screen import same_camera_aspect
+from physiclaw.core.geometry.screen import (
+    require_same_camera_aspect,
+    validate_screen_mapping,
+)
 
 
 def grayscale(frame: np.ndarray) -> np.ndarray:
@@ -73,13 +75,16 @@ def phone_screen_crop_box(
 ) -> tuple[int, int, int, int] | None:
     """Camera pixel rectangle (left, top, right, bottom) enclosing the phone screen.
 
-    Returns None if calibration is missing or the rectangle degenerates
-    after clamping to frame bounds.
+    Uses the live frame dimensions. Returns None if calibration is missing
+    or the rectangle degenerates after clamping. A changed camera aspect
+    raises ValueError because the calibrated coordinates no longer apply.
     """
     if transforms is None:
         return None
-    (x0, y0), (x1, y1) = transforms.bbox_to_pixel_rect([0.0, 0.0, 1.0, 1.0])
     h, w = frame.shape[:2]
+    (x0, y0), (x1, y1) = transforms.bbox_to_pixel_rect(
+        [0.0, 0.0, 1.0, 1.0], frame_size=(w, h)
+    )
     left, right = max(0, min(x0, x1)), min(w, max(x0, x1))
     top, bottom = max(0, min(y0, y1)), min(h, max(y0, y1))
     if right <= left or bottom <= top:
@@ -99,7 +104,7 @@ def crop_to_phone_screen(
     payload.
 
     Returns the frame untouched if calibration is missing. Raises ValueError
-    if a calibrated screen does not overlap the frame.
+    if the camera aspect changed or the calibrated screen misses the frame.
     """
     if max_long_edge is None:
         max_long_edge = CONFIG.compact.max_image_edge_px
@@ -117,24 +122,24 @@ def rectify_phone_screen(
     pct_to_cam: np.ndarray,
     camera_size: tuple[int, int],
     screen_size: tuple[int, int] | None,
+    *,
+    max_width: int | None = None,
 ) -> np.ndarray:
     """Warp the calibrated screen to an upright image with normalized tap coordinates.
 
     The camera mapping is normalized, so a same-aspect capture can use a
     different resolution. Older calibrations without a screenshot size use
     the lengths of the projected screen axes to estimate the aspect ratio.
+    Views use the configured long-edge cap. A width-calibrated consumer
+    such as the badge detector can supply its own working width instead.
     """
     h, w = frame.shape[:2]
     if min(w, h, *camera_size) <= 0 or (
         screen_size is not None and min(screen_size) <= 0
     ):
         raise ValueError("Camera and screen dimensions must be positive")
-    if not same_camera_aspect(camera_size, (w, h)):
-        raise ValueError("Camera aspect changed — recalibrate the phone screen")
-    validate_affine(pct_to_cam)
-    corners = pct_to_cam @ np.array([[0, 1, 1, 0], [0, 0, 1, 1], [1, 1, 1, 1]])
-    if (corners < -1e-9).any() or (corners > 1 + 1e-9).any():
-        raise ValueError("Calibrated phone screen extends outside the camera frame")
+    require_same_camera_aspect(camera_size, (w, h))
+    validate_screen_mapping(pct_to_cam)
 
     # Columns are the two screen axes in camera pixels. Use their lengths
     # for the available resolution, and the phone's screenshot for the aspect.
@@ -155,4 +160,6 @@ def rectify_phone_screen(
         flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
         borderMode=cv2.BORDER_REPLICATE,
     )
+    if max_width is not None:
+        return resize_to_width(screen, max_width)
     return resize_to_max_edge(screen, CONFIG.compact.max_image_edge_px)

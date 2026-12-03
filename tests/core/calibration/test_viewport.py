@@ -16,6 +16,7 @@ import cv2
 import numpy as np
 import pytest
 
+from physiclaw.core.bridge import BridgeState
 from physiclaw.core.calibration import viewport as viewport_mod
 from physiclaw.core.calibration.transforms import ViewportShift
 from physiclaw.core.calibration.viewport import (
@@ -245,8 +246,10 @@ def test_oversized_candidate_falls_back_to_a_fresh_screenshot(
     transform = measure_viewport_shift(cal, bridge, fresh=source == "pending")
 
     assert isinstance(transform, ViewportShift)
-    bridge.clear_screenshot.assert_called_once()
-    bridge.wait_screenshot.assert_called_once()
+    bridge.clear_screenshot.assert_not_called()
+    bridge.wait_screenshot.assert_called_once_with(
+        timeout=30.0, received_after=cal.phase_since
+    )
     decode.assert_called_once()
     assert decode.call_args.args[0].tobytes() == fresh
     assert cache_stem.with_suffix(".img").read_bytes() == fresh
@@ -295,9 +298,9 @@ def test_measure_viewport_shift_succeeds_and_caches(
     assert cal.viewport_shift is transform
     # Cache was written.
     assert cache_stem.with_suffix(".img").exists()
-    # No usable pending upload → any stale shot is discarded before the
-    # wait, so it only sees post-square uploads.
-    bridge.clear_screenshot.assert_called_once()
+    bridge.wait_screenshot.assert_called_once_with(
+        timeout=30.0, received_after=cal.phase_since
+    )
 
 
 def test_measure_viewport_shift_uses_pending_upload_without_waiting(
@@ -339,8 +342,45 @@ def test_measure_viewport_shift_falls_back_when_pending_upload_unusable(
     transform = measure_viewport_shift(cal, bridge, fresh=True)
 
     assert isinstance(transform, ViewportShift)
-    bridge.clear_screenshot.assert_called_once()
-    bridge.wait_screenshot.assert_called_once()
+    bridge.clear_screenshot.assert_not_called()
+    bridge.wait_screenshot.assert_called_once_with(
+        timeout=30.0, received_after=cal.phase_since
+    )
+
+
+def test_upload_in_flight_when_measure_starts_is_preserved(mocker, tmp_path):
+    mocker.patch.object(viewport_mod.time, "sleep")
+    mocker.patch.object(viewport_mod, "VIEWPORT_CACHE_STEM", tmp_path / "viewport")
+    cal = MagicMock(
+        phase_since=0, screen_dimension={"viewport_width": 390, "viewport_height": 844}
+    )
+    bridge = BridgeState()
+    bridge.arm_upload()
+    token = bridge.screenshot_upload_token()
+    data = _orange_square_image()
+
+    def pending_check(**kwargs):
+        assert bridge.receive_screenshot(data, upload_token=token)
+        return None  # check raced the upload completing
+
+    mocker.patch.object(bridge, "take_pending_screenshot", side_effect=pending_check)
+    mocker.patch.object(
+        bridge._screenshot_ready,
+        "wait",
+        side_effect=AssertionError("lost pending upload"),
+    )
+    assert measure_viewport_shift(cal, bridge, fresh=True).screenshot_width == 1170
+
+
+def test_viewport_detects_square_among_other_orange_shapes():
+    image = np.zeros((300, 300, 3), dtype=np.uint8)
+    image[10:110, 160:290] = (0, 165, 255)
+    cv2.circle(image, (80, 70), 65, (0, 165, 255), -1)
+    image[150:200, 100:150] = (0, 165, 255)
+    ok, encoded = cv2.imencode(".png", image)
+    assert ok
+    _, rect = viewport_mod._decode_screenshot_square(encoded.tobytes())
+    assert rect == (100, 150, 50, 50)
 
 
 def test_measure_viewport_shift_uses_cache_when_not_fresh(
@@ -354,6 +394,7 @@ def test_measure_viewport_shift_uses_cache_when_not_fresh(
     cal = MagicMock()
     cal.screen_dimension = {"viewport_width": 390, "viewport_height": 844}
     bridge = MagicMock()
+    bridge.take_pending_screenshot.return_value = None
 
     transform = measure_viewport_shift(cal, bridge, fresh=False)
 
@@ -400,6 +441,7 @@ def test_regression_fresh_jpeg_supersedes_legacy_png_cache(mocker, tmp_path) -> 
     cal, bridge = _viewport_upload(mocker, tmp_path, data)
     fresh = measure_viewport_shift(cal, bridge, fresh=True)
 
+    bridge.take_pending_screenshot.return_value = None
     cached = measure_viewport_shift(cal, bridge)
 
     assert fresh.offset_y > 50
@@ -415,26 +457,111 @@ def test_measure_viewport_shift_replaces_corrupt_cache_from_upload(
     cache = tmp_path / "viewport.img"
     cache.write_bytes(bad_data)
     data = _orange_square_image()
-    cal, bridge = _viewport_upload(mocker, tmp_path, data)
+    cal, bridge = _viewport_upload(mocker, tmp_path, None)
+    bridge.wait_screenshot.return_value = data
 
     transform = measure_viewport_shift(cal, bridge)
 
     assert cal.viewport_shift is transform
     assert cache.read_bytes() == data
-    bridge.wait_screenshot.assert_not_called()
+    bridge.wait_screenshot.assert_called_once()
 
 
 def test_measure_viewport_shift_uses_upload_when_cache_read_fails(
     mocker, tmp_path
 ) -> None:
     (tmp_path / "viewport.img").write_bytes(b"unreadable")
-    cal, bridge = _viewport_upload(mocker, tmp_path, _orange_square_image())
+    cal, bridge = _viewport_upload(mocker, tmp_path, None)
+    bridge.wait_screenshot.return_value = _orange_square_image()
     mocker.patch.object(Path, "read_bytes", side_effect=OSError("read failed"))
 
     transform = measure_viewport_shift(cal, bridge)
 
     assert cal.viewport_shift is transform
-    bridge.take_pending_screenshot.assert_called_once()
+    bridge.wait_screenshot.assert_called_once()
+
+
+def test_pending_upload_updates_offset_even_when_the_cache_matches_the_device(
+    mocker, tmp_path
+):
+    cache = tmp_path / "viewport.img"
+    cache.write_bytes(_orange_square_image(encoding=".png"))
+    data = _orange_square_image(actual_cy=775, encoding=".png")
+    cal, bridge = _viewport_upload(mocker, tmp_path, data)
+    cal.screen_dimension.update(width=390, height=844, viewport_height=760)
+
+    transform = measure_viewport_shift(cal, bridge)
+
+    assert transform.offset_y == 100
+    assert cache.read_bytes() == data
+    bridge.wait_screenshot.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "wrong_size",
+    [(1170, 2532, 3), (1334, 750, 2)],
+    ids=["other-device", "other-orientation"],
+)
+def test_mismatched_cached_geometry_remeasures_current_phone(
+    mocker, tmp_path, wrong_size
+):
+    cache = tmp_path / "viewport.img"
+    w, h, scale = wrong_size
+    cache.write_bytes(_orange_square_image(sw=w, sh=h, dpr=scale, encoding=".png"))
+    current = _orange_square_image(sw=750, sh=1334, dpr=2, encoding=".png")
+    cal, bridge = _viewport_upload(mocker, tmp_path, None)
+    cal.screen_dimension.update(
+        width=375, height=667, viewport_width=375, viewport_height=600
+    )
+    bridge.wait_screenshot.return_value = current
+
+    transform = measure_viewport_shift(cal, bridge)
+
+    assert transform.css_to_pct(300, 400) == pytest.approx((0.8, 800 / 1334))
+    assert cache.read_bytes() == current
+    bridge.wait_screenshot.assert_called_once()
+
+
+def test_resized_landscape_cache_matches_natural_orientation_report(mocker, tmp_path):
+    # The browser reports portrait screen dimensions. The current window and
+    # screenshot are landscape, and the upload is half native Retina size.
+    data = _orange_square_image(sw=667, sh=375, dpr=1, encoding=".png")
+    (tmp_path / "viewport.img").write_bytes(data)
+    cal, bridge = _viewport_upload(mocker, tmp_path, None)
+    cal.screen_dimension.update(
+        width=375, height=667, viewport_width=667, viewport_height=320
+    )
+
+    transform = measure_viewport_shift(cal, bridge)
+
+    assert transform == ViewportShift(0, 0, 1, 667, 375)
+    bridge.wait_screenshot.assert_not_called()
+
+
+@pytest.mark.parametrize("pending", [True, False])
+@pytest.mark.parametrize(
+    "bad_square",
+    [{"sw": 750, "sh": 1334, "dpr": 2}, {"actual_cx": 820}],
+    ids=["other-device", "offscreen-viewport"],
+)
+def test_unusable_upload_cannot_replace_a_matching_cache(
+    mocker, tmp_path, pending, bad_square
+):
+    cached = _orange_square_image(encoding=".png")
+    cache = tmp_path / "viewport.img"
+    cache.write_bytes(cached)
+    wrong = _orange_square_image(**bad_square, encoding=".png")
+    cal, bridge = _viewport_upload(mocker, tmp_path, wrong if pending else None)
+    cal.screen_dimension.update(width=390, height=844)
+    bridge.wait_screenshot.return_value = wrong
+
+    if pending:
+        assert measure_viewport_shift(cal, bridge).screenshot_width == 1170
+        bridge.wait_screenshot.assert_not_called()
+    else:
+        with pytest.raises(RuntimeError, match="current screen dimensions"):
+            measure_viewport_shift(cal, bridge, fresh=True)
+    assert cache.read_bytes() == cached
 
 
 def test_regression_cache_replace_failure_preserves_measurement_and_previous_bytes(

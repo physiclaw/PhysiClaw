@@ -83,6 +83,8 @@ def calibration() -> Calibration:
     cam_width, cam_height = CAMERA_SIZE
     left, top = SCREEN_ORIGIN
     return Calibration(
+        validated=True,
+        assistive_touch_verified=True,
         viewport_shift=ViewportShift(0, 0, 1, width, height),
         cam_rotation=cv2.ROTATE_90_CLOCKWISE,
         pct_to_grbl=np.array([[SCREEN_MM[0], 0, 0], [0, SCREEN_MM[1], 0]], dtype=float),

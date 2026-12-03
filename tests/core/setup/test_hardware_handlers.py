@@ -6,13 +6,16 @@ are tested in `tests/core/setup/test_camera_selection.py`."""
 from __future__ import annotations
 
 import base64
+import dataclasses
 import json
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
+import numpy as np
 import pytest
 
+from physiclaw.core.calibration.state import Calibration
 from physiclaw.core.setup import hardware_handlers as handler
 from physiclaw.core.setup.hardware_handlers import (
     handle_camera_preview,
@@ -230,6 +233,75 @@ async def test_handle_connect_camera_stores_index_in_calibration(mocker) -> None
 
 
 # ---------- handle_disconnect_camera ----------
+
+
+async def test_switching_camera_discards_rotation_focus_and_verified_fit_before_open():
+    rig = _fake_rig_cam_index(3)
+    cal = rig.calibration
+    cal.cam_index = 1
+    cal.validated = True
+    cal.cam_rotation = 0
+    cal.cam_focus = 33
+    cal.cam_size = (1920, 1080)
+
+    def open_camera(index):
+        assert index == 3
+        assert cal.cam_rotation is None and cal.cam_focus is None
+        assert cal.cam_size is None and cal.pct_to_cam is None
+        assert not cal.validated
+
+    rig.connect_camera.side_effect = open_camera
+    response = await handle_connect_camera(
+        _fake_request(json_obj={"index": 3}), rig, MagicMock()
+    )
+    assert response.status_code == 200
+    rig.connect_camera.assert_called_once_with(3)
+
+
+@pytest.mark.parametrize(
+    "size, compatible", [((40, 80), True), ((80, 40), False), (None, False)]
+)
+async def test_reconnecting_same_camera_checks_live_geometry(size, compatible):
+    rig = _fake_rig_cam_index(2)
+    mapping = np.eye(2, 3)
+    cal = rig.calibration = Calibration(
+        cam_index=2, cam_size=(20, 40), pct_to_cam=mapping, validated=True
+    )
+    rig.cam.peek.return_value = (
+        np.zeros((size[1], size[0], 3), np.uint8) if size else None
+    )
+
+    response = await handle_connect_camera(
+        _fake_request({"index": 2}), rig, MagicMock()
+    )
+
+    assert response.status_code == 200
+    assert cal.validated is compatible
+    assert cal.cam_size == (size if compatible else None)
+    assert cal.pct_to_cam is (mapping if compatible else None)
+
+
+async def test_releasing_camera_for_aim_retires_fit_before_same_index_reconnect(mocker):
+    rig = _fake_rig_cam_index(2)
+    cal = rig.calibration = Calibration(
+        cam_index=2,
+        cam_size=(20, 40),
+        pct_to_cam=np.eye(2, 3),
+        cam_rotation=0,
+        validated=True,
+    )
+    persisted = dataclasses.replace(cal)
+    mocker.patch.object(Calibration, "load", return_value=persisted)
+    save = mocker.patch.object(persisted, "save")
+    rig.disconnect_camera.return_value = True
+
+    assert (await handle_disconnect_camera(_fake_request(), rig)).status_code == 200
+    assert (
+        await handle_connect_camera(_fake_request({"index": 2}), rig, MagicMock())
+    ).status_code == 200
+    assert not cal.validated and cal.pct_to_cam is None and cal.cam_rotation is None
+    assert not persisted.validated
+    save.assert_called_once_with()
 
 
 @pytest.mark.asyncio

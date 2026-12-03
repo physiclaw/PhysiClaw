@@ -25,12 +25,35 @@ import numpy as np
 # The redundant alias marks it an intentional re-export.
 from physiclaw.core.geometry import ViewportShift as ViewportShift
 from physiclaw.core.geometry import apply_affine, invert_affine
+from physiclaw.core.geometry.screen import require_same_camera_aspect
+from physiclaw.core.hardware.arm import X_TRAVEL, Y_TRAVEL
 
 # The canonical off-phone resting spot, in screen-pct (0-1; off-phone values
 # allowed): left of the screen, slightly above the top edge. The arm parks
 # here between every operation, on clean shutdown, and warm-start re-pins the
 # origin from it on reconnect. Single source of truth for every off-phone park.
 PARK_PCT = (-0.1, -0.05)
+
+
+def arm_operating_points(pct_to_grbl: np.ndarray) -> np.ndarray:
+    """The limits of normal motion are the four screen corners and the park."""
+    targets = np.array([(0, 0), (1, 0), (1, 1), (0, 1), PARK_PCT])
+    origin = pct_to_grbl[:, 2]
+    with np.errstate(over="ignore", invalid="ignore"):
+        offsets = targets @ pct_to_grbl[:, :2].T
+        points = offsets + origin
+        # GRBL commands use three decimal places. A large saved work offset
+        # can round distinct positions to one point and hide the true travel.
+        if not np.allclose(points - origin, offsets, rtol=0, atol=0.0005):
+            raise ValueError("Arm work origin cannot represent the calibrated movement")
+    return points
+
+
+def arm_span_reachable(points) -> bool:
+    """Check total gantry travel independently of the chosen work origin."""
+    with np.errstate(over="ignore", invalid="ignore"):
+        span = np.ptp(np.asarray(points, dtype=np.float64), axis=0)
+    return bool(np.all(span <= (X_TRAVEL, Y_TRAVEL)))
 
 
 @dataclasses.dataclass
@@ -109,12 +132,13 @@ class ScreenTransforms:
         return apply_affine(self.cam_to_pct(), px_x / w, px_y / h)
 
     def bbox_to_pixel_rect(
-        self, bbox: list[float]
+        self, bbox: list[float], *, frame_size: tuple[int, int] | None = None
     ) -> tuple[tuple[int, int], tuple[int, int]]:
         """Enclose all four bbox corners in a camera pixel rectangle.
 
         Rotation or shear can put the extrema at any corner. Round outward
-        to retain edge pixels; the image consumer clamps to its frame bounds.
+        at the live frame size, or the saved size when omitted. The image
+        consumer clamps the result to its frame bounds.
         """
         left, top, right, bottom = bbox
         corners = [
@@ -122,7 +146,9 @@ class ScreenTransforms:
             for x, y in ((left, top), (right, top), (right, bottom), (left, bottom))
         ]
         xs, ys = zip(*corners, strict=True)
-        w, h = self.cam_size
+        if frame_size is not None:
+            require_same_camera_aspect(self.cam_size, frame_size)
+        w, h = frame_size or self.cam_size
         return (
             (math.floor(min(xs) * w), math.floor(min(ys) * h)),
             (math.ceil(max(xs) * w), math.ceil(max(ys) * h)),

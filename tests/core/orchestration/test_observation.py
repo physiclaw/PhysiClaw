@@ -432,6 +432,30 @@ def test_with_view_regrabs_after_brightness_flip(mocker) -> None:
     assert out.observed_after == 102.0
 
 
+def test_failed_flip_regrab_keeps_after_view_and_time_but_withholds_verdict(mocker):
+    mocker.patch.object(observation.time, "sleep")
+    obs = _observer([_flat(30), _flat(220)])
+
+    out = obs.with_view(lambda: "Acted")
+
+    assert out.text == "Acted"
+    assert out.jpeg is not None
+    assert out.observed_after == 101.0
+
+
+def test_failed_blur_retry_keeps_first_capture_and_time(mocker):
+    mocker.patch.object(observation.time, "sleep")
+    first = _flat(90)
+    obs = _observer([first])
+    obs.GRAB_BLUR_THRESHOLD = 1
+
+    grab = obs.grab_screen()
+
+    assert grab.frame is first
+    assert not grab.sharp
+    assert grab.observed_after == 100.0
+
+
 def test_with_view_no_flip_means_no_extra_grab(mocker) -> None:
     # Same-page delta stays under FLIP_MEDIAN_DELTA — exactly two grabs.
     sleep = mocker.patch.object(observation.time, "sleep")

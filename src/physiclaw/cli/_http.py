@@ -80,6 +80,12 @@ def fetch_json(url: str, timeout: float = 60):
         return json.loads(r.read())
 
 
+def head(url: str, timeout: float) -> None:
+    """Check a local server endpoint without downloading its response body."""
+    with _OPENER.open(urllib.request.Request(url, method="HEAD"), timeout=timeout):
+        pass
+
+
 def http_get(url: str, timeout: int = 120):
     """urlopen with a User-Agent set — the CDN's WAF blocks the default one."""
     return urllib.request.urlopen(

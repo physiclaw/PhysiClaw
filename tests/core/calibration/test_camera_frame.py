@@ -14,6 +14,7 @@ import cv2
 import numpy as np
 import pytest
 
+from physiclaw.core.bridge import CalibrationState
 from physiclaw.core.calibration import camera_frame as camera_frame_mod
 from physiclaw.core.calibration.camera_frame import (
     _pick_rotation_from_markers,
@@ -300,3 +301,39 @@ def test_pick_rotation_detects_red_at_high_hue_end() -> None:
     # low-hue no-rotation case, proving the high-hue red was detected).
     assert code == -1
     assert label == "0° — no rotation needed"
+
+
+@pytest.mark.parametrize(
+    ("capture_rotation", "expected"),
+    [
+        (-1, -1),
+        (cv2.ROTATE_90_COUNTERCLOCKWISE, cv2.ROTATE_90_CLOCKWISE),
+        (cv2.ROTATE_180, cv2.ROTATE_180),
+        (cv2.ROTATE_90_CLOCKWISE, cv2.ROTATE_90_COUNTERCLOCKWISE),
+    ],
+)
+def test_camera_frame_finds_quarter_turn_for_rolled_phone(
+    mocker, capture_rotation, expected
+):
+    mocker.patch.object(camera_frame_mod.time, "sleep")
+    cal = CalibrationState()
+    cal.screen_dimension = {"viewport_width": 390, "viewport_height": 700}
+    cal.set_phase("markers")
+    markers = cal.get_state()["markers"]
+    angle = np.radians(-26)
+    rotation = np.array(
+        [[np.cos(angle), -np.sin(angle)], [np.sin(angle), np.cos(angle)]]
+    )
+
+    def camera_point(viewport_pct):
+        offset = (np.array(viewport_pct) - 0.5) * (390, 700)
+        return tuple(np.rint(rotation @ offset + 450).astype(int))
+
+    frame = _frame_with_up_and_right(
+        camera_point(markers["up"]), camera_point(markers["right"]), shape=(900, 900, 3)
+    )
+    cam = MagicMock()
+    cam.raw_frame.return_value = (
+        cv2.rotate(frame, capture_rotation) if capture_rotation >= 0 else frame
+    )
+    assert calibrate_camera_frame(cam, cal)["rotation"] == expected

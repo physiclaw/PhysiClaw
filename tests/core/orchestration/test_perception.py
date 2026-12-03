@@ -314,6 +314,7 @@ def test_watch_returns_no_wake_when_frame_none(rig, per: Perception) -> None:
 
 def test_watch_polls_watchdog_with_frame(rig, per: Perception) -> None:
     frame = np.zeros((4, 4, 3), dtype=np.uint8)
+    rig.calibration.screenshot_size = (1170, 2532)
     rig._cam.peek.return_value = frame
     per._watchdog = MagicMock()
     per._watchdog.poll.return_value = {"wake": True, "reason": "screen change"}
@@ -321,7 +322,7 @@ def test_watch_polls_watchdog_with_frame(rig, per: Perception) -> None:
     out = per.watch()
 
     assert out == {"wake": True, "reason": "screen change"}
-    per._watchdog.poll.assert_called_once()
+    per._watchdog.poll.assert_called_once_with(frame, rig.transforms, (1170, 2532))
 
 
 # ---------- tune_exposure ----------

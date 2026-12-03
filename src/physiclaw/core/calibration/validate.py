@@ -28,9 +28,14 @@ from physiclaw.core.calibration._common import (
     _tap_and_read,
     require_screen_dimension,
     require_viewport_shift,
+    screen_target,
 )
 from physiclaw.core.calibration.transforms import PARK_PCT, ScreenTransforms
 from physiclaw.core.geometry import apply_affine, invert_affine, validate_affine
+from physiclaw.core.geometry.screen import (
+    require_same_camera_aspect,
+    validate_screen_mapping,
+)
 from physiclaw.core.hardware.arm import StylusArm
 from physiclaw.core.hardware.camera import Camera
 from physiclaw.core.vision.colors import CAMERA_ORANGE_HSV_RANGE
@@ -45,10 +50,9 @@ log = logging.getLogger(__name__)
 # reflection elsewhere can't win, and a match farther than this is rejected so
 # the known-position fallback kicks in.
 DOT_MATCH_MAX_DIST_FRAC = 0.15
-# A back-projected screen pct outside this margin is treated as off-screen and
-# rejected, so the arm is never sent past the panel edge.
-DOT_OFFSCREEN_LO = -0.05
-DOT_OFFSCREEN_HI = 1.05
+# Validation taps must land on the panel. Parking is a separate off-screen move.
+DOT_OFFSCREEN_LO = 0.0
+DOT_OFFSCREEN_HI = 1.0
 
 
 def _run_validation_test(
@@ -69,7 +73,6 @@ def _run_validation_test(
     Returns the result dict appended to ``validate_calibration``'s list —
     either the full pass/fail record or the no-touch failure record.
     """
-    cam_w, cam_h = cam_size
     log.info(f"  ── Test {i + 1}/{num_tests} ──")
 
     # Random viewport 0-1 position for rendering the dot
@@ -77,7 +80,7 @@ def _run_validation_test(
     vp_y = round(0.2 + random.random() * 0.6, 3)
 
     # Expected position in screenshot 0-1 (for comparison with touch results)
-    expected_x, expected_y = cal.viewport_pct_to_screenshot_pct(vp_x, vp_y)
+    expected_x, expected_y = screen_target(cal, vp_x, vp_y)
 
     def _failed() -> dict:
         """The no-touch failure record — expected position, sentinel error."""
@@ -103,9 +106,13 @@ def _run_validation_test(
     arm.wait_idle()
     time.sleep(0.3)
 
+    cam_w, cam_h = cam_size
     frame = cam.raw_frame()
-    if frame is not None and rotation >= 0:
-        frame = cv2.rotate(frame, rotation)
+    if frame is not None:
+        if rotation >= 0:
+            frame = cv2.rotate(frame, rotation)
+        cam_h, cam_w = frame.shape[:2]
+        require_same_camera_aspect(cam_size, (cam_w, cam_h))
 
     # We know where the dot should land in the camera (Mapping B forward),
     # so match the orange blob nearest that prediction, not the largest: a
@@ -133,7 +140,7 @@ def _run_validation_test(
         maximum_match_distance_px=max_dist,
         orange_hsv_range=CAMERA_ORANGE_HSV_RANGE,
         rotation=rotation,
-        camera_size=cam_size,
+        camera_size=(cam_w, cam_h),
         fallback=detected is None,
     )
     if detected is None:
@@ -276,7 +283,7 @@ def validate_calibration(
     require_viewport_shift(cal)
     require_screen_dimension(cal)
     validate_affine(pct_to_grbl)
-    validate_affine(pct_to_cam)
+    validate_screen_mapping(pct_to_cam)
 
     # Inverse of Mapping B for camera 0-1 → screen pct — the one
     # inverse implementation (see geometry.invert_affine).

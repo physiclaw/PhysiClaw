@@ -429,7 +429,9 @@ class BridgeState:
             shots = list(self._recent_screens)
         return shots[-n:] if n > 0 else shots
 
-    def wait_screenshot(self, timeout: float = 10.0) -> bytes | None:
+    def wait_screenshot(
+        self, timeout: float = 10.0, *, received_after: float = 0.0
+    ) -> bytes | None:
         """Block until a screenshot arrives, or timeout. Returns PNG/JPEG bytes.
 
         Called from the blocking MCP tool thread. Arms the upload window
@@ -437,22 +439,28 @@ class BridgeState:
         `clear_screenshot`, e.g. viewport pre-cal's manual tap).
         Waits on the event without holding the lock (otherwise
         receive_screenshot couldn't acquire it to store data). Once
-        signaled, grabs the lock briefly to read the data safely.
+        signaled, grabs the lock briefly to read the data safely. Discards
+        uploads predating the requested phase without retiring a fresh
+        upload that is already in flight.
         """
         deadline = time.monotonic() + timeout
         with self.lock:
             pending = self._take_screenshot_locked()
-            if pending is not None:
+            if pending is not None and self._screenshot_received_at > received_after:
                 return pending
             self._arm_upload_locked(timeout + UPLOAD_WINDOW_GRACE_SECONDS)
-        while self._screenshot_ready.wait(
-            timeout=max(0.0, deadline - time.monotonic())
-        ):
-            data = self.take_pending_screenshot()
-            if data is not None:
-                return data
-            # Another consumer or clear can win after wakeup. Keep the
-            # original deadline instead of reporting an early timeout.
-            if time.monotonic() >= deadline:
-                break
+        while self._screenshot_ready.wait(timeout=max(0, deadline - time.monotonic())):
+            with self.lock:
+                pending = self._take_screenshot_locked()
+                if (
+                    pending is not None
+                    and self._screenshot_received_at > received_after
+                ):
+                    return pending
+                # A competing consumer may have taken the upload and closed
+                # the window. Keep waiting under the original deadline.
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                self._arm_upload_locked(remaining + UPLOAD_WINDOW_GRACE_SECONDS)
         return None

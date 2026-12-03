@@ -25,7 +25,7 @@ vocabulary with the agent engine's stuck guard — byte-stable.
 import logging
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Any
 
 from physiclaw.common import verdict
@@ -309,8 +309,15 @@ class GestureObserver:
             else:
                 log.debug("gesture frame %s — waiting for AF/AE", kind)
             time.sleep(retry_seconds)
-            sample = self._grab()
-            report = quality.assess(sample.frame)
+            try:
+                retry = self._grab()
+                retry_report = quality.assess(retry.frame)
+            except Exception:
+                log.warning(
+                    "%s: retry failed; using the first capture", source, exc_info=True
+                )
+            else:
+                sample, report = retry, retry_report
         retuned = False
         if self._needs_fix(report):
             fixed, report, retuned = self._fix_exposure_grab(source, report)
@@ -392,6 +399,7 @@ class GestureObserver:
         before = self.grab_screen()
         result = action()
         after = self.grab_screen(settle=self.GESTURE_SETTLE_SECONDS)
+        settled = True
         if (
             before.report is not None
             and after.report is not None
@@ -417,19 +425,18 @@ class GestureObserver:
             )
             time.sleep(self.FLIP_SETTLE_SECONDS)
             flip = self.grab_screen()
-            # The regrab replaces `after`; retuned OR-merges both grabs so a
-            # retune in EITHER withholds the verdict (its frame and `before`
-            # would straddle two exposures — see Grab.retuned). The gate
-            # excludes an already-retuned after-grab today, so the left term
-            # is currently always False — kept so the merge stays correct if
-            # that gate ever admits one.
-            after = replace(flip, retuned=after.retuned or flip.retuned)
+            if flip.frame is None:
+                # The only surviving after-frame may still show a transition.
+                # Keep its pixels and original time for the view, skip its verdict.
+                settled = False
+            else:
+                after = flip
         changed = None
         jpeg = listing = None
         if after.frame is not None:
             # Verdict only from a comparable pair (see Grab.comparable_to);
             # the fused view below is best-effort either way.
-            if before.comparable_to(after):
+            if settled and before.comparable_to(after):
                 try:
                     changed = frames_changed(before.frame, after.frame)
                 except Exception:

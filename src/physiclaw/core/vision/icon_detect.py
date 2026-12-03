@@ -103,44 +103,23 @@ class IconDetector:
             & np.isfinite(preds).all(axis=1)
             & (preds[:, 2:4] > 0).all(axis=1)
         )
-        preds = preds[mask]
-        scores = scores[mask]
-
-        if len(preds) == 0:
-            return []
-
-        # Convert cx, cy, w, h → x1, y1, w, h (for NMS)
-        boxes_xywh = preds[:, :4].copy()
-        boxes_xywh[:, 0] -= boxes_xywh[:, 2] / 2  # x1
-        boxes_xywh[:, 1] -= boxes_xywh[:, 3] / 2  # y1
-
-        # NMS
-        indices = cv2.dnn.NMSBoxes(
-            boxes_xywh.tolist(),
-            scores.tolist(),
-            confidence,
-            NMS_THRESHOLD,
-        )
-
-        elements = []
-        for i in indices:
-            cx, cy, bw, bh = (float(v) for v in preds[i, :4])
-            conf = float(scores[i])
-
-            # Map back to original image coordinates
+        # Suppress overlaps in the visible image. A confident prediction on
+        # letterbox padding must never suppress a real icon at the screen edge.
+        candidates = []
+        boxes_xywh = []
+        for cx, cy, bw, bh, score in preds[mask].tolist():
             x1 = int(max(0, (cx - bw / 2) * w / new_w))
             y1 = int(max(0, (cy - bh / 2) * h / new_h))
             x2 = int(min(w, (cx + bw / 2) * w / new_w))
             y2 = int(min(h, (cy + bh / 2) * h / new_h))
-            if x1 >= x2 or y1 >= y2:
-                continue
+            if x1 < x2 and y1 < y2:
+                candidates.append(Element(bbox=(x1, y1, x2, y2), confidence=score))
+                boxes_xywh.append([x1, y1, x2 - x1, y2 - y1])
 
-            elements.append(
-                Element(
-                    bbox=(x1, y1, x2, y2),
-                    confidence=conf,
-                )
-            )
+        indices = cv2.dnn.NMSBoxes(
+            boxes_xywh, [e.confidence for e in candidates], 0.0, NMS_THRESHOLD
+        )
+        elements = [candidates[i] for i in indices]
 
         # Sort top-to-bottom, then left-to-right
         elements.sort(key=lambda e: (e.bbox[1], e.bbox[0]))

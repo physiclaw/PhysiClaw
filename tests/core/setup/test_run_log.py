@@ -872,7 +872,7 @@ async def test_cleanup_failure_does_not_hide_original_calibration_failure(
     caplog.set_level(logging.DEBUG)
     rig = SimpleNamespace(
         setup_recording=recorder,
-        cam=object(),
+        cam=SimpleNamespace(rotation=-1),
         calibration=SimpleNamespace(),
         locked=nullcontext,
         unmark_ready=lambda: None,
@@ -885,7 +885,7 @@ async def test_cleanup_failure_does_not_hide_original_calibration_failure(
     )
 
     response = await calibration_handlers.handle_calibrate_camera_frame(
-        object(), rig, object()
+        object(), rig, mocker.Mock()
     )
 
     assert json.loads(response.body)["message"] == "red marker missing"

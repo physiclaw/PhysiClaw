@@ -98,7 +98,18 @@ class HardwareRig:
     @property
     def ready(self) -> bool:
         """True only after setup has fully completed AND hardware is still up."""
-        return self._ready and self.hardware_ready and self._origin_pinned
+        return self._ready and self.setup_complete
+
+    @property
+    def setup_complete(self) -> bool:
+        """Whether final camera settling can run and publish readiness."""
+        return (
+            self.hardware_ready and self._origin_pinned and self._assistive_touch_ready
+        )
+
+    @property
+    def _assistive_touch_ready(self) -> bool:
+        return self._assistive_touch.ready and self.calibration.assistive_touch_verified
 
     def mark_ready(self) -> None:
         """Flip the ready flag. Kept pure (tests pin it).
@@ -123,12 +134,13 @@ class HardwareRig:
 
     @property
     def hardware_ready(self) -> bool:
-        """True when arm, camera, and grid calibration are all set."""
+        """True when both devices are connected and their mappings passed validation."""
         return (
             not self._closed
             and self._arm is not None
             and self._cam is not None
             and self.calibration.transforms_ready
+            and self.calibration.validated
         )
 
     def status(self) -> dict:
@@ -138,7 +150,7 @@ class HardwareRig:
         if arm is not None and arm.MOVE_DIRECTIONS:
             steps["alignment"] = "OK"
         at_pos = self._assistive_touch.at_screen
-        if self._assistive_touch.ready and at_pos is not None:  # ready ⇒ at_pos
+        if self._assistive_touch_ready and at_pos is not None:
             sx, sy = at_pos
             steps["assistive_touch"] = f"({sx:.3f}, {sy:.3f})"
         return {
@@ -146,7 +158,7 @@ class HardwareRig:
             "camera": self._cam is not None,
             "bridge": (self._bridge.connected if self._bridge is not None else False),
             "steps": steps,
-            "calibrated": self.hardware_ready,
+            "calibrated": self.hardware_ready and self._origin_pinned,
             "ready": self.ready,
             "origin_pinned": self._origin_pinned,
             "layout_learned": _layout_learned(),
@@ -441,7 +453,7 @@ class HardwareRig:
         frame the fresh affine is rebased to, so the two agree by
         construction. (`borrow_arm_calibration` is the provisional
         sibling; `uninstall_arm_calibration` the undo.)"""
-        self.calibration.pct_to_grbl = pct_to_grbl
+        self._replace_arm_mapping(pct_to_grbl)
         self._apply_bundle_to_arm()
         self._origin_pinned = True
 
@@ -453,14 +465,21 @@ class HardwareRig:
         what connect applied) — nothing here claims a probe confirmed
         the affine. Undone by `uninstall_arm_calibration` if the probe
         then fails."""
-        self.calibration.pct_to_grbl = pct_to_grbl
+        self._replace_arm_mapping(pct_to_grbl)
 
     def uninstall_arm_calibration(self) -> None:
         """The borrow/install undo: clears the affine and the pin
         together (a pin without an affine models nothing). Callers park
         BEFORE this — park needs both."""
-        self.calibration.pct_to_grbl = None
+        self._replace_arm_mapping(None)
+
+    def _replace_arm_mapping(self, pct_to_grbl) -> None:
+        """Changing the arm mapping invalidates its pin and both end-to-end checks."""
+        self.calibration.pct_to_grbl = pct_to_grbl
+        self.calibration.validated = False
+        self.calibration.assistive_touch_verified = False
         self._origin_pinned = False
+        self.unmark_ready()
 
     def _apply_bundle_to_arm(self, arm: StylusArm | None = None):
         """Propagate cached calibration into the newly-connected arm."""
@@ -530,7 +549,7 @@ class HardwareRig:
     def require_assistive_touch(self) -> AssistiveTouch:
         """The calibrated AssistiveTouch, or raise — for callers about to
         drive one of its iOS Shortcuts."""
-        if not self._assistive_touch.ready:
+        if not self._assistive_touch_ready:
             raise RuntimeError("AssistiveTouch not calibrated — run /setup first")
         return self._assistive_touch
 
@@ -680,9 +699,9 @@ class HardwareRig:
         """Release the coil, park the arm off-screen, and close every device
         handle.
 
-        Teardown is best-effort: each step is guarded so a failure in one (a
-        serial timeout, a GRBL alarm, an already-disconnected device) can't
-        skip the rest and leak the serial/camera handle or strand the coil.
+        Teardown is best-effort: a failed lift skips parking because the tip
+        may still be pressed onto the glass. A failed lift or park still
+        proceeds to coil release and closure of both device handles.
         Failures are logged, never raised — including a second Ctrl-C during
         the bounded lock wait (``try_locked`` absorbs it) — so callers
         (atexit / signal handlers) can rely on shutdown completing.
@@ -712,10 +731,12 @@ class HardwareRig:
         def _safe(action, desc):
             try:
                 action()
+                return True
             except BaseException:
                 # Teardown must finish even if another Ctrl-C interrupts a
                 # device call; the terminal flag prevents a later retry.
                 log.exception("shutdown: %s failed", desc)
+                return False
 
         # Order teardown after any in-flight holder (a gesture mid-move,
         # the resume thread mid-re-pin), but never hang an atexit handler.
@@ -724,8 +745,7 @@ class HardwareRig:
         with self.try_locked(lock_timeout) as got:
             if got:
                 arm = self._arm
-                if arm is not None:
-                    _safe(arm.lift_stylus, "lift stylus")
+                if arm is not None and _safe(arm.lift_stylus, "lift stylus"):
                     log.debug(
                         "Parking the arm",
                         extra={"event": "hardware.parking"},

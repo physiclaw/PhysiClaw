@@ -297,35 +297,44 @@ def test_probe_calibration_deep_partial_no_missing(mocker) -> None:
 # ---------- _probe_bridge_deep ----------
 
 
-def test_probe_bridge_deep_connected(mocker) -> None:
-    mocker.patch.object(
-        doctor_mod._http, "fetch_json", return_value={"connected": True}
-    )
+def test_probe_bridge_observes_real_phone_activity_without_registering_it(mocker):
+    from starlette.testclient import TestClient
 
-    out = _render_check(doctor_mod._probe_bridge_deep("localhost", 8048))
+    from physiclaw.core.bridge import BridgeState, CalibrationState, PageState
+    from physiclaw.core.server.bridge import register_phone
+    from physiclaw.core.server.planes import PhoneApp
 
-    assert "Phone connected" in out
+    bridge, cal = BridgeState(), CalibrationState()
+    phone_app = PhoneApp()
+    register_phone(phone_app, bridge, cal, PageState(bridge, cal))
+    with TestClient(phone_app.build()) as client:
 
+        def local_open(req, timeout):
+            assert req.full_url == "http://127.0.0.1:8049/bridge"
+            assert req.method == "HEAD"
+            response = client.request(req.method, req.full_url)
+            response.raise_for_status()
+            return io.BytesIO(response.content)
 
-def test_probe_bridge_deep_not_paired(mocker) -> None:
-    mocker.patch.object(
-        doctor_mod._http, "fetch_json", return_value={"connected": False}
-    )
-
-    out = _render_check(doctor_mod._probe_bridge_deep("localhost", 8048))
-
-    assert "not paired" in out
+        mocker.patch.object(doctor_mod._http._OPENER, "open", side_effect=local_open)
+        for expected in ["Phone bridge page is not polling", "Phone connected"]:
+            last_seen = bridge.last_seen
+            check = doctor_mod._probe_bridge_deep(8048, {"bridge": bridge.connected})
+            assert check.message == expected
+            assert bridge.last_seen == last_seen
+            if not last_seen:
+                assert client.get("/api/bridge/state").is_success
 
 
 def test_probe_bridge_deep_http_error(mocker) -> None:
     # The warn line carries the failure detail (exception type + message).
     mocker.patch.object(
         doctor_mod._http,
-        "fetch_json",
+        "head",
         side_effect=urllib.error.URLError("x"),
     )
 
-    out = _render_check(doctor_mod._probe_bridge_deep("localhost", 8048))
+    out = _render_check(doctor_mod._probe_bridge_deep(8048, {}))
 
     assert "URLError" in out
 
@@ -959,9 +968,7 @@ def doctor_io(mocker, monkeypatch):
             doctor_mod.runtime_state, "read_live", return_value=None
         ),
         api=mocker.patch.object(doctor_mod._http, "api", return_value={"ready": True}),
-        bridge=mocker.patch.object(
-            doctor_mod._http, "fetch_json", return_value={"connected": False}
-        ),
+        bridge=mocker.patch.object(doctor_mod._http, "head"),
         detect=mocker.patch(
             "physiclaw.core.hardware.grbl.detect_grbl", return_value=None
         ),
@@ -1017,28 +1024,23 @@ def test_regression_doctor_corrupt_onnx_reports_failure_and_continues(doctor_io)
     assert "No issues found" not in result.output
 
 
-@pytest.mark.parametrize(
-    "host, url_host",
-    [("::1", "[::1]"), ("2001:db8::1", "[2001:db8::1]"), ("::", "localhost")],
-)
-def test_regression_doctor_bridge_uses_valid_ipv6_url(doctor_io, host, url_host):
+@pytest.mark.parametrize("host", ["::1", "2001:db8::1", "::"])
+def test_doctor_probes_ipv4_phone_listener_for_an_ipv6_control_host(doctor_io, host):
     doctor_io.live.return_value = {"host": host, "port": 9048}
 
     result = runner.invoke(app, ["--deep"])
 
     assert result.exit_code == 0, result.exception
     doctor_io.bridge.assert_called_once_with(
-        f"http://{url_host}:9049/api/bridge/state", timeout=1.0
+        "http://127.0.0.1:9049/bridge", timeout=1.0
     )
 
 
-@pytest.mark.parametrize(
-    "payload", [[], None, "bad", 42, {"connected": "false"}, {"connected": 1}]
-)
+@pytest.mark.parametrize("payload", [[], None, "bad", 42, "false", 1])
 def test_regression_doctor_bad_bridge_state_reports_failure_and_continues(
     doctor_io, payload
 ):
-    doctor_io.bridge.return_value = payload
+    doctor_io.api.return_value = {"bridge": payload}
 
     result = runner.invoke(app, ["--deep"])
 
@@ -1165,7 +1167,7 @@ def test_doctor_ipv6_probe_urls_keep_host_and_successor_port(doctor_io, host, po
         f"http://{authority}:{port}", "GET", "/api/status", timeout=1.0
     )
     doctor_io.bridge.assert_called_once_with(
-        f"http://{authority}:{port + 1}/api/bridge/state", timeout=1.0
+        f"http://127.0.0.1:{port + 1}/bridge", timeout=1.0
     )
 
 
@@ -1251,6 +1253,40 @@ def test_doctor_frame_quality_respects_calibrated_geometry(
     assert result.exit_code == 0, result.exception
     assert "Image quality passed" in result.output
     assert re.search(r"Camera 0\s+Frame captured", result.output)
+    assert scope in " ".join(result.output.split())
+
+
+@pytest.mark.parametrize(
+    "cam_index,scope",
+    [
+        (
+            0,
+            "whole frame; Calibrated phone screen extends outside the camera frame; recalibrate",
+        ),
+        (1, "whole frame; no calibration crop"),
+    ],
+)
+def test_doctor_can_measure_camera_with_unusable_or_unrelated_mapping(
+    doctor_io, mocker, cam_index, scope
+):
+    import numpy as np
+
+    from physiclaw.core.calibration.state import Calibration
+
+    cal = Calibration(
+        cam_index=cam_index,
+        cam_size=(64, 48),
+        cam_rotation=-1,
+        pct_to_cam=np.array([[1.0, 0, 0.2], [0, 1.0, 0]]),
+        pct_to_grbl=np.eye(2, 3),
+    )
+    mocker.patch.object(Calibration, "load", return_value=cal)
+    _use_camera_frame(doctor_io, np.full((48, 64, 3), 127, dtype=np.uint8))
+
+    result = runner.invoke(app, ["--deep"])
+
+    assert result.exit_code == 0, result.exception
+    assert "Blurry" in result.output
     assert scope in " ".join(result.output.split())
 
 
@@ -1426,12 +1462,12 @@ def test_doctor_partial_calibration_names_missing_values(doctor_io):
 
 
 def test_doctor_bridge_requires_explicit_connection_flag(doctor_io):
-    doctor_io.bridge.return_value = {}
+    doctor_io.api.return_value = {}
 
     result = runner.invoke(app, ["--deep"])
 
     assert result.exit_code == 0, result.exception
-    assert "Phone not paired" in result.output
+    assert "Phone bridge page is not polling" in result.output
     assert "Phone connected" not in result.output
 
 

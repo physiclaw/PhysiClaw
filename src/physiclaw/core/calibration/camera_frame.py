@@ -10,6 +10,7 @@ can rotate first and treat the image as canonical portrait.
 """
 
 import logging
+import math
 import time
 
 import cv2
@@ -17,6 +18,7 @@ import numpy as np
 
 from physiclaw.common.logger.evidence import record_event
 from physiclaw.core.bridge import CalibrationState
+from physiclaw.core.geometry.screen import RIGHT_MARKER_PCT, UP_MARKER_PCT
 from physiclaw.core.hardware.camera import Camera
 from physiclaw.core.vision.blobs import find_largest_hsv_blob
 from physiclaw.core.vision.colors import red_ranges
@@ -25,7 +27,9 @@ from physiclaw.core.vision.util import check_phone_in_frame
 log = logging.getLogger(__name__)
 
 
-def _pick_rotation_from_markers(frame: np.ndarray) -> tuple[int, str]:
+def _pick_rotation_from_markers(
+    frame: np.ndarray, viewport_size: tuple[float, float] | None = None
+) -> tuple[int, str]:
     """Locate blue UP and red RIGHT markers, derive the cv2 rotation code.
 
     Returns (rotation_code, human_label). Rotation is -1 (none) or one of
@@ -68,13 +72,24 @@ def _pick_rotation_from_markers(frame: np.ndarray) -> tuple[int, str]:
         f"  Blue UP at ({up_x:.0f}, {up_y:.0f}), red RIGHT at ({right_x:.0f}, {right_y:.0f})"
     )
 
-    if up_y < right_y and abs(up_x - right_x) < abs(up_y - right_y):
-        return -1, "0° — no rotation needed"
-    if up_x < right_x and abs(up_y - right_y) < abs(up_x - right_x):
-        return cv2.ROTATE_90_CLOCKWISE, "90° clockwise"
-    if up_y > right_y and abs(up_x - right_x) < abs(up_y - right_y):
-        return cv2.ROTATE_180, "180°"
-    return cv2.ROTATE_90_COUNTERCLOCKWISE, "90° counter-clockwise"
+    # The red marker is below AND to the right of blue. Compare the
+    # observed angle to their actual rendered separation when known.
+    # Image y increases downwards, so positive angles rotate clockwise.
+    expected_angle = math.pi / 2
+    if viewport_size:
+        width, height = viewport_size
+        expected_angle = math.atan2(
+            (RIGHT_MARKER_PCT[1] - UP_MARKER_PCT[1]) * height,
+            (RIGHT_MARKER_PCT[0] - UP_MARKER_PCT[0]) * width,
+        )
+    observed_angle = math.atan2(right_y - up_y, right_x - up_x)
+    quarter_turns = round((expected_angle - observed_angle) / (math.pi / 2)) % 4
+    return (
+        (-1, "0° — no rotation needed"),
+        (cv2.ROTATE_90_CLOCKWISE, "90° clockwise"),
+        (cv2.ROTATE_180, "180°"),
+        (cv2.ROTATE_90_COUNTERCLOCKWISE, "90° counter-clockwise"),
+    )[quarter_turns]
 
 
 def calibrate_camera_frame(cam: Camera, cal: CalibrationState) -> dict:
@@ -104,7 +119,10 @@ def calibrate_camera_frame(cam: Camera, cal: CalibrationState) -> dict:
 
     checks = check_phone_in_frame(frame)
     record_event("camera.frame_checks", checks=checks)
-    rotation, rot_label = _pick_rotation_from_markers(frame)
+    dimension = cal.screen_dimension or {}
+    width, height = dimension.get("viewport_width"), dimension.get("viewport_height")
+    viewport = (width, height) if width and height else None
+    rotation, rot_label = _pick_rotation_from_markers(frame, viewport)
     # The CLI/browser setup surfaces the returned issues as warnings. Keep
     # advisory checks in server diagnostics instead of duplicating them as
     # production warnings; actual capture/marker failures still raise.

@@ -12,6 +12,9 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
+from physiclaw.core.bridge import CalibrationState
+from physiclaw.core.geometry import ViewportShift
+from physiclaw.core.hardware.iphone import AssistiveTouch
 from physiclaw.core.server import net, warm_start
 from tests.core.conftest import wire_locked
 
@@ -116,8 +119,10 @@ def _ready_bundle() -> MagicMock:
     """A complete-and-loaded Calibration mock."""
     cal = MagicMock()
     cal.complete = True
+    cal.validated = True
+    cal.assistive_touch_verified = True
     cal.viewport_shift = MagicMock()
-    cal.screen_dimension = (390, 844)
+    cal.screen_dimension = {"viewport_width": 390, "viewport_height": 844}
     cal.cam_index = 1
     cal.cam_rotation = 0
     cal.pct_to_grbl = MagicMock()
@@ -158,7 +163,7 @@ def _resume(app, cam_index_override=None, calib=None, **kwargs) -> bool:
     return warm_start.try_resume(
         cam_index_override=cam_index_override,
         physiclaw=app,
-        calib=calib if calib is not None else MagicMock(),
+        calib=calib if calib is not None else CalibrationState(),
         phone=MagicMock(),
         **kwargs,
     )
@@ -171,7 +176,7 @@ def test_try_resume_succeeds_on_clean_path(mocker) -> None:
         "physiclaw.core.calibration.state.Calibration.load",
         return_value=cal,
     )
-    fake_calib_state = MagicMock()
+    fake_calib_state = CalibrationState()
     mocker.patch.object(warm_start, "_sanity", return_value=True)
     mocker.patch.object(warm_start.sys.stdin, "isatty", return_value=False)
 
@@ -181,7 +186,7 @@ def test_try_resume_succeeds_on_clean_path(mocker) -> None:
     # Bundle replaced into the app + viewport_shift mirrored to bridge state.
     assert app.rig.calibration is cal
     assert fake_calib_state.viewport_shift is cal.viewport_shift
-    assert fake_calib_state.screen_dimension == (390, 844)
+    assert fake_calib_state.screen_dimension == cal.screen_dimension
     app.rig.assistive_touch.compute_at_screen_pos.assert_called_once_with(
         cal.viewport_shift,
     )
@@ -261,6 +266,7 @@ def test_try_resume_returns_false_when_sanity_fails(mocker) -> None:
     result = _resume(app)
 
     assert result is False
+    assert app.rig.calibration.validated is False
     app.become_ready.assert_not_called()
 
 
@@ -278,6 +284,8 @@ def test_try_resume_no_verify_skips_everything_that_touches_the_phone(
     result = _resume(app, verify=False)
 
     assert result is True
+    assert cal.validated is True
+    assert cal.assistive_touch_verified is True
     sanity.assert_not_called()
     app.rig.bridge.wait_for_connection.assert_not_called()
     app.return_home_for_setup.assert_not_called()
@@ -306,6 +314,51 @@ def test_try_resume_no_verify_still_requires_a_complete_bundle(
     )
 
 
+def test_unvalidated_saved_geometry_is_rejected_before_hot_start(mocker) -> None:
+    cal = _ready_bundle()
+    cal.validated = False
+    app = _ready_app(cal)
+    _patch_resume_env(mocker, cal, app)
+
+    assert not _resume(app, verify=False)
+    app.rig.connect_arm.assert_not_called()
+    app.become_ready.assert_not_called()
+
+
+@pytest.mark.parametrize("verify", [True, False])
+def test_saved_pending_shortcut_verification_cannot_resume(mocker, verify):
+    cal = _ready_bundle()
+    cal.assistive_touch_verified = False
+    app = _ready_app(cal)
+    _patch_resume_env(mocker, cal, app)
+    assert not _resume(app, verify=verify)
+    app.rig.connect_arm.assert_not_called()
+
+
+@pytest.mark.parametrize("verify", [True, False])
+def test_resume_rejects_offscreen_shortcut_before_connecting(mocker, verify):
+    saved = _ready_bundle()
+    saved.viewport_shift = ViewportShift(-150, 0, 3, 1170, 2532)
+    app = _ready_app(saved)
+    app.rig.assistive_touch = AssistiveTouch()
+    _patch_resume_env(mocker, saved, app)
+
+    assert not _resume(app, verify=verify)
+    app.rig.connect_arm.assert_not_called()
+    app.rig.restore_park_origin.assert_not_called()
+
+
+def test_resume_park_failure_keeps_restored_calibration_unpublished(mocker):
+    cal = _ready_bundle()
+    app = _ready_app(cal)
+    _patch_resume_env(mocker, cal, app)
+    app.rig.park.side_effect = OSError("disconnected")
+    assert not _resume(app)
+    assert not cal.validated and not cal.assistive_touch_verified
+    app.return_home_for_setup.assert_not_called()
+    app.become_ready.assert_not_called()
+
+
 def test_try_resume_reconciles_live_resolution_with_bundle(mocker) -> None:
     # The camera negotiated 4K but the bundle was calibrated at 1080p —
     # try_resume must offer the live ROTATED (w, h) to the bundle's
@@ -319,6 +372,49 @@ def test_try_resume_reconciles_live_resolution_with_bundle(mocker) -> None:
 
     assert result is True
     cal.reconcile_cam_size.assert_called_once_with((3840, 2160))
+
+
+@pytest.mark.parametrize("verify", [True, False])
+def test_resume_preserves_phone_report_and_rejects_changed_viewport(mocker, verify):
+    saved = _ready_bundle()
+    app = _ready_app(_ready_bundle())
+    _patch_resume_env(mocker, saved, app)
+    state = CalibrationState()
+    reported = {"viewport_width": 844, "viewport_height": 390}
+    state.screen_dimension = reported
+
+    assert not _resume(app, calib=state, verify=verify)
+    assert state.screen_dimension is reported and state.viewport_shift is None
+    app.rig.connect_arm.assert_not_called()
+    assert saved.validated and saved.assistive_touch_verified
+
+
+def test_resume_keeps_extra_fields_reported_by_current_phone(mocker):
+    saved = _ready_bundle()
+    app = _ready_app(saved)
+    _patch_resume_env(mocker, saved, app)
+    state = CalibrationState()
+    reported = {**saved.screen_dimension, "width": 390, "height": 844}
+    state.screen_dimension = reported
+
+    assert _resume(app, calib=state, verify=False)
+    assert state.screen_dimension is reported
+
+
+def test_resize_during_sanity_cannot_publish_readiness(mocker):
+    saved = _ready_bundle()
+    app = _ready_app(saved)
+    state = CalibrationState()
+    sanity = _patch_resume_env(mocker, saved, app)
+
+    def resize_phone(*args):
+        state.screen_dimension = {"viewport_width": 844, "viewport_height": 390}
+        return True
+
+    sanity.side_effect = resize_phone
+    assert not _resume(app, calib=state)
+    saved.save_validated.assert_not_called()
+    app.become_ready.assert_not_called()
 
 
 def test_try_resume_returns_false_when_aspect_changed(mocker) -> None:
@@ -380,6 +476,26 @@ def test_regression_resume_busy_leaves_live_calibration_untouched(mocker):
     assert app.rig.calibration is old_cal
     assert calib.viewport_shift is old_shift
     app.rig.assistive_touch.compute_at_screen_pos.assert_not_called()
+
+
+@pytest.mark.parametrize("verify", [True, False])
+def test_resume_reads_shortcut_verdict_after_acquiring_lock(mocker, verify):
+    app = _ready_app(_ready_bundle())
+    pending = _ready_bundle()
+    pending.assistive_touch_verified = False
+    load = mocker.patch(
+        "physiclaw.core.calibration.state.Calibration.load",
+        return_value=_ready_bundle(),
+    )
+
+    def finish_setup_step():
+        # A shortcut recheck retired the saved proof just before lock acquisition.
+        load.return_value = pending
+
+    app.rig.acquire.side_effect = finish_setup_step
+    assert not _resume(app, verify=verify)
+    app.rig.connect_arm.assert_not_called()
+    app.become_ready.assert_not_called()
 
 
 def test_try_resume_auto_parks_before_release_even_on_early_failure(

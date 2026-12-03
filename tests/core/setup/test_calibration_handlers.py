@@ -5,9 +5,10 @@ from __future__ import annotations
 import dataclasses
 import json
 from contextlib import contextmanager
+from functools import partial
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 import numpy as np
 import pytest
@@ -30,6 +31,7 @@ from physiclaw.core.setup.calibration_handlers import (
     handle_validate_calibration,
     handle_verify_assistive_touch,
 )
+from physiclaw.core.setup.hardware_handlers import handle_disconnect_camera
 from tests.core.conftest import stream_request, wire_locked
 
 
@@ -135,7 +137,7 @@ def _viewport_shift() -> ViewportShift:
 @pytest.mark.asyncio
 async def test_handle_measure_viewport_shift_happy_path(mocker) -> None:
     rig = _rig_mock()
-    rig.calibration = SimpleNamespace(viewport_shift=None)
+    rig.calibration = handler.Calibration()
     calib = MagicMock()
     bridge = MagicMock()
     phone = MagicMock()
@@ -212,7 +214,6 @@ def _identity_pct_to_grbl() -> np.ndarray:
         [
             [10.0, 0.0, 0.0],
             [0.0, 20.0, 0.0],
-            [0.0, 0.0, 1.0],
         ]
     )
 
@@ -259,6 +260,7 @@ async def test_handle_calibrate_arm_from_park_centers_stylus(mocker) -> None:
     rig.calibration = SimpleNamespace(
         pct_to_grbl=_identity_pct_to_grbl(),
         pct_to_grbl_mm=lambda x, y: (5.0, 6.0),
+        validated=True,
     )
     mocker.patch.object(
         handler,
@@ -306,7 +308,7 @@ async def test_handle_calibrate_arm_from_park_without_bundle_requests_position(
     body = _read_json(resp)
     assert resp.status_code == 409
     assert body["status"] == "needs_input"
-    assert "No saved arm calibration" in body["message"]
+    assert "verified arm calibration" in body["message"]
     assert "press Start" in body["message"]
     assert "waiting for stylus positioning" in caplog.text
     cal_arm.assert_not_called()  # never reached the probe
@@ -334,12 +336,19 @@ async def test_handle_calibrate_arm_failed_probe_borrow_lifecycle(
     rig = _rig_mock()
     rig.arm = MagicMock()
     rig.calibration = SimpleNamespace(
-        pct_to_grbl=live_affine, pct_to_grbl_mm=lambda x, y: (5.0, 6.0)
+        pct_to_grbl=live_affine,
+        pct_to_grbl_mm=lambda x, y: (5.0, 6.0),
+        validated=live_affine is not None,
+        viewport_shift=ViewportShift(0, 0, 1, 100, 100),
     )
     mocker.patch.object(
         handler.Calibration,
         "load",
-        return_value=SimpleNamespace(pct_to_grbl=_identity_pct_to_grbl()),
+        return_value=SimpleNamespace(
+            pct_to_grbl=_identity_pct_to_grbl(),
+            validated=True,
+            viewport_shift=rig.calibration.viewport_shift,
+        ),
     )
     mocker.patch.object(
         handler, "calibrate_arm", side_effect=RuntimeError("probe missed")
@@ -371,12 +380,18 @@ async def test_handle_calibrate_arm_borrow_undone_when_centering_fails(
     rig.arm = MagicMock()
     rig.arm.rapid_to.side_effect = RuntimeError("serial gone mid-move")
     rig.calibration = SimpleNamespace(
-        pct_to_grbl=None, pct_to_grbl_mm=lambda x, y: (5.0, 6.0)
+        pct_to_grbl=None,
+        pct_to_grbl_mm=lambda x, y: (5.0, 6.0),
+        viewport_shift=ViewportShift(0, 0, 1, 100, 100),
     )
     mocker.patch.object(
         handler.Calibration,
         "load",
-        return_value=SimpleNamespace(pct_to_grbl=_identity_pct_to_grbl()),
+        return_value=SimpleNamespace(
+            pct_to_grbl=_identity_pct_to_grbl(),
+            validated=True,
+            viewport_shift=rig.calibration.viewport_shift,
+        ),
     )
     cal_arm = mocker.patch.object(handler, "calibrate_arm")
 
@@ -394,7 +409,7 @@ async def test_failed_probe_and_cleanup_preserve_original_error_and_release_lock
     mocker, caplog
 ):
     rig, cal, bridge, phone = _active_setup(mocker)
-    prior = handler.Calibration(pct_to_grbl=rig.calibration.pct_to_grbl.copy())
+    prior = dataclasses.replace(rig.calibration)
     rig.uninstall_arm_calibration()
     mocker.patch.object(handler.Calibration, "load", return_value=prior)
     mocker.patch.object(
@@ -430,12 +445,18 @@ async def test_handle_calibrate_arm_confirmed_affine_survives_park_failure(
     rig.arm = MagicMock()
     rig.park.side_effect = RuntimeError("serial gone at park")
     rig.calibration = SimpleNamespace(
-        pct_to_grbl=None, pct_to_grbl_mm=lambda x, y: (5.0, 6.0)
+        pct_to_grbl=None,
+        pct_to_grbl_mm=lambda x, y: (5.0, 6.0),
+        viewport_shift=ViewportShift(0, 0, 1, 100, 100),
     )
     mocker.patch.object(
         handler.Calibration,
         "load",
-        return_value=SimpleNamespace(pct_to_grbl=_identity_pct_to_grbl()),
+        return_value=SimpleNamespace(
+            pct_to_grbl=_identity_pct_to_grbl(),
+            validated=True,
+            viewport_shift=rig.calibration.viewport_shift,
+        ),
     )
     mocker.patch.object(
         handler,
@@ -562,7 +583,7 @@ async def test_handle_calibrate_camera_frame_releases_on_failure(mocker) -> None
 async def test_handle_compute_camera_mapping_happy_path(mocker) -> None:
     rig = _rig_mock()
     rig.cam = MagicMock()
-    rig.calibration = SimpleNamespace(effective_rotation=lambda: 0)
+    rig.calibration = SimpleNamespace(cam_rotation=0)
     pct_to_cam = np.eye(2, 3)
     mocker.patch.object(
         handler,
@@ -606,7 +627,7 @@ async def test_handle_compute_camera_mapping_camera_not_connected() -> None:
 async def test_handle_compute_camera_mapping_releases_on_failure(mocker) -> None:
     rig = _rig_mock()
     rig.cam = MagicMock()
-    rig.calibration = SimpleNamespace(effective_rotation=lambda: 0)
+    rig.calibration = SimpleNamespace(cam_rotation=0)
     mocker.patch.object(
         handler,
         "compute_camera_mapping",
@@ -630,19 +651,27 @@ async def test_handle_compute_camera_mapping_releases_on_failure(mocker) -> None
 async def test_handle_validate_calibration_happy_path_and_persists(mocker) -> None:
     rig = _rig_mock()
     rig.arm = MagicMock()
-    cal = MagicMock()
-    cal.transforms_ready = True
+    cal = handler.Calibration()
     cal.pct_to_grbl = _identity_pct_to_grbl()
-    cal.pct_to_cam = np.eye(3)
+    cal.pct_to_cam = np.eye(2, 3)
     cal.cam_size = (1920, 1080)
-    cal.effective_rotation.return_value = 0
+    cal.cam_rotation = 0
     rig.calibration = cal
     calib = MagicMock()
-    calib.screen_dimension = (390, 844)
+    calib.viewport_shift = cal.viewport_shift = ViewportShift(0, 0, 1, 390, 844)
+    calib.screen_dimension = {"viewport_width": 390, "viewport_height": 844}
     phone = MagicMock()
 
     results = [{"passed": True}, {"passed": True}, {"passed": False}]
     mocker.patch.object(handler, "validate_calibration", return_value=results)
+
+    def check_saved(saved):
+        assert saved.validated and not saved.assistive_touch_verified
+        assert not cal.validated
+
+    save = mocker.patch.object(
+        handler.Calibration, "save", autospec=True, side_effect=check_saved
+    )
 
     resp = await handle_validate_calibration(
         _fake_request(),
@@ -655,9 +684,10 @@ async def test_handle_validate_calibration_happy_path_and_persists(mocker) -> No
     assert body["passed"] == 2
     assert body["total"] == 3
     assert body["calibrated"] is True
-    phone.set_mode.assert_called_once_with("bridge")
-    cal.save.assert_called_once()
-    assert cal.screen_dimension == (390, 844)
+    assert phone.set_mode.call_args_list == [call("calibrate"), call("bridge")]
+    save.assert_called_once()
+    assert cal.validated is True
+    assert cal.screen_dimension == calib.screen_dimension
 
 
 @pytest.mark.asyncio
@@ -666,13 +696,13 @@ async def test_handle_validate_calibration_does_not_save_when_not_calibrated(
 ) -> None:
     rig = _rig_mock()
     rig.arm = MagicMock()
-    cal = MagicMock()
-    cal.transforms_ready = True
+    cal = handler.Calibration()
     cal.pct_to_grbl = _identity_pct_to_grbl()
     cal.pct_to_cam = np.eye(3)
     cal.cam_size = (1920, 1080)
-    cal.effective_rotation.return_value = 0
+    cal.cam_rotation = 0
     rig.calibration = cal
+    save = mocker.patch.object(handler.Calibration, "save")
     phone = MagicMock()
     mocker.patch.object(
         handler,
@@ -689,8 +719,9 @@ async def test_handle_validate_calibration_does_not_save_when_not_calibrated(
 
     body = _read_json(resp)
     assert body["calibrated"] is False
-    cal.save.assert_not_called()
-    phone.set_mode.assert_not_called()
+    assert cal.validated is False
+    save.assert_not_called()
+    phone.set_mode.assert_called_once_with("calibrate")
 
 
 @pytest.mark.asyncio
@@ -799,7 +830,7 @@ async def test_handle_trace_edge_releases_on_failure(mocker) -> None:
 @pytest.mark.asyncio
 async def test_handle_show_assistive_touch_happy_path(mocker) -> None:
     rig = _rig_mock()
-    rig.assistive_touch.at_screen = (0.1, 0.2)
+    rig.assistive_touch.compute_at_screen_pos.return_value = (0.1, 0.2)
     calib = SimpleNamespace(viewport_shift=_viewport_shift())
     phone = MagicMock()
     mocker.patch.object(handler, "generate_nonce", return_value=[1, 0, 1])
@@ -848,27 +879,31 @@ async def test_handle_show_assistive_touch_requires_viewport_shift() -> None:
 
 @pytest.mark.asyncio
 async def test_handle_verify_assistive_touch_happy_path(mocker) -> None:
-    rig = _rig_mock()
-    rig.arm = MagicMock()
-    rig.calibration = SimpleNamespace(pct_to_grbl=_identity_pct_to_grbl())
+    rig, calib = _real_ready_rig(mocker)
+    park = mocker.spy(rig, "park")
+    release = mocker.spy(rig, "release")
     rig.assistive_touch.at_screen = (0.1, 0.2)
     spy = mocker.patch.object(
         handler,
         "verify_assistive_touch",
-        return_value={"verified": True},
+        return_value={"passed": True},
     )
+    save = mocker.patch.object(handler.Calibration, "save", autospec=True)
 
     resp = await handle_verify_assistive_touch(
         _fake_request(),
         rig,
-        MagicMock(),
+        calib,
         MagicMock(),
         MagicMock(),
     )
 
-    assert _read_json(resp) == {"status": "ok", "verified": True}
+    assert _read_json(resp) == {"status": "ok", "passed": True}
+    assert rig.calibration.assistive_touch_verified is True
+    assert save.call_args.args[0].assistive_touch_verified is True
+    park.assert_called_once_with()
     spy.assert_called_once()
-    rig.release.assert_called_once()
+    release.assert_called_once()
 
 
 @pytest.mark.asyncio
@@ -940,13 +975,31 @@ def _real_ready_rig(mocker):
     rig.calibration.cam_size = (100, 100)
     rig.calibration.cam_focus = 42
     rig.calibration.cam_rotation = -1
-    rig.mark_ready()
+    rig.calibration.validated = True
     calib = CalibrationState()
-    calib.viewport_shift = ViewportShift(0, 0, 1, 100, 100)
-    calib.screen_dimension = {"viewport_width": 100, "viewport_height": 100}
+    calib.viewport_shift = ViewportShift(0, 0, 1, 390, 844)
+    calib.screen_dimension = {"viewport_width": 390, "viewport_height": 844}
     rig.calibration.viewport_shift = calib.viewport_shift
     rig.calibration.screen_dimension = calib.screen_dimension
+    rig.assistive_touch.compute_at_screen_pos(calib.viewport_shift)
+    rig.calibration.assistive_touch_verified = True
+    rig.mark_ready()
     return rig, calib
+
+
+@pytest.mark.asyncio
+async def test_show_rejects_offscreen_target_and_clears_previous_position(mocker):
+    rig, calib = _real_ready_rig(mocker)
+    calib.viewport_shift = ViewportShift(-150, 0, 3, 1170, 2532)
+    response = await handle_show_assistive_touch(
+        _fake_request(), rig, calib, MagicMock()
+    )
+
+    assert response.status_code == 409
+    assert "remeasure the viewport" in _read_json(response)["message"]
+    assert not rig.assistive_touch.ready
+    assert rig.assistive_touch.at_radius_screen is None
+    rig.arm.rapid_to.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -961,10 +1014,12 @@ async def test_regression_camera_recalibration_failure_invalidates_old_mapping(
     mocker, route, step
 ) -> None:
     rig, calib = _real_ready_rig(mocker)
+    rig.cam.rotation = rig.calibration.cam_rotation = 0
     previous_arm_mapping = rig.calibration.pct_to_grbl
     mocker.patch.object(handler, step, side_effect=RuntimeError("measurement failed"))
 
-    response = await route(_fake_request(), rig, calib)
+    phone = PageState(BridgeState(), calib)
+    response = await route(_fake_request(), rig, phone)
 
     assert response.status_code == 500
     assert rig.calibration.pct_to_cam is None
@@ -973,6 +1028,36 @@ async def test_regression_camera_recalibration_failure_invalidates_old_mapping(
     assert rig.calibration.pct_to_grbl is previous_arm_mapping
     assert rig.origin_pinned is True
     assert rig.ready is False
+    assert "validated" not in rig.status()["steps"]
+    assert phone.mode == "calibrate"
+    if route is handle_calibrate_camera_frame:
+        assert rig.calibration.cam_rotation is None
+        assert rig.cam.rotation == -1
+        assert "rotation" not in rig.status()["steps"]
+    else:
+        assert rig.cam.rotation == rig.calibration.cam_rotation == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("route", "step"),
+    [("camera", "compute_camera_mapping"), ("validate", "validate_calibration")],
+)
+async def test_unmeasured_camera_rotation_blocks_mapping_and_validation(
+    mocker, route, step
+):
+    rig, cal, bridge, phone = _active_setup(mocker)
+    rig.calibration.cam_rotation = None
+    if route == "camera":
+        rig.calibration.pct_to_cam = None
+    measure = mocker.patch.object(handler, step)
+
+    response = await _invoke_setup(route, rig, cal, bridge, phone)
+
+    assert response.status_code == 409
+    assert "measure rotation" in _read_json(response)["message"]
+    measure.assert_not_called()
+    rig.arm.rapid_to.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -984,7 +1069,9 @@ async def test_camera_mapping_missing_prerequisite_preserves_existing_mapping(
     calib.viewport_shift = None
     step = mocker.patch.object(handler, "compute_camera_mapping")
 
-    response = await handle_compute_camera_mapping(_fake_request(), rig, calib)
+    response = await handle_compute_camera_mapping(
+        _fake_request(), rig, PageState(BridgeState(), calib)
+    )
 
     assert response.status_code == 409
     assert rig.calibration.pct_to_cam is previous
@@ -999,10 +1086,13 @@ async def test_successful_camera_remapping_requires_readiness_confirmation(mocke
         handler, "compute_camera_mapping", return_value=(np.eye(2, 3), (100, 100), 43)
     )
 
-    response = await handle_compute_camera_mapping(_fake_request(), rig, calib)
+    response = await handle_compute_camera_mapping(
+        _fake_request(), rig, PageState(BridgeState(), calib)
+    )
 
     assert response.status_code == 200
-    assert rig.hardware_ready is True
+    assert rig.calibration.transforms_ready is True
+    assert rig.status()["calibrated"] is False
     assert rig.calibration.cam_focus == 43
     assert rig.ready is False
 
@@ -1012,7 +1102,9 @@ async def test_regression_camera_frame_change_cannot_reuse_old_fit(mocker) -> No
     rig, calib = _real_ready_rig(mocker)
     mocker.patch.object(handler, "calibrate_camera_frame", return_value={"rotation": 2})
 
-    response = await handle_calibrate_camera_frame(_fake_request(), rig, calib)
+    response = await handle_calibrate_camera_frame(
+        _fake_request(), rig, PageState(BridgeState(), calib)
+    )
 
     assert response.status_code == 200
     assert rig.cam.rotation == 2
@@ -1043,14 +1135,121 @@ async def test_regression_accurate_fallback_taps_do_not_save_calibration(
     save.assert_not_called()
 
 
+@pytest.fixture
+def load_saved_calibration(tmp_path, mocker):
+    """Point both the setup worker and the simulated restart at the same bundle."""
+    path = tmp_path / "bundle.json"
+    save = handler.Calibration.save
+    load = partial(handler.Calibration.load, path)
+    mocker.patch.object(handler.Calibration, "save", lambda self: save(self, path))
+    mocker.patch.object(handler.Calibration, "load", side_effect=load)
+    return load
+
+
+@pytest.mark.parametrize("same_mapping", [True, False])
+async def test_rechecking_geometry_retires_only_matching_saved_proof(
+    mocker, load_saved_calibration, same_mapping
+):
+    rig, cal = _real_ready_rig(mocker)
+    bridge = BridgeState()
+    phone = PageState(bridge, cal)
+    saved = dataclasses.replace(rig.calibration)
+    if not same_mapping:
+        saved.pct_to_grbl = np.array([[10, 0, -5], [0, 20, -10]])
+    saved.save()
+    mocker.patch.object(
+        handler, "validate_calibration", return_value=[{"passed": False}]
+    )
+
+    assert not _read_json(
+        await handle_validate_calibration(_fake_request(), rig, cal, phone)
+    )["calibrated"]
+    assert not rig.calibration.validated
+    persisted = load_saved_calibration()
+    assert persisted.validated is (not same_mapping)
+    np.testing.assert_array_equal(persisted.pct_to_grbl, saved.pct_to_grbl)
+
+
 def _active_setup(mocker):
     rig, cal = _real_ready_rig(mocker)
     bridge = BridgeState()
     phone = PageState(bridge, cal)
     phone.set_mode("calibrate", phase="grid")
     cal.report_touch({"x": 0.5, "y": 0.5})
-    rig.assistive_touch.compute_at_screen_pos(cal.viewport_shift)
     return rig, cal, bridge, phone
+
+
+@pytest.mark.parametrize("interrupted", [False, True])
+async def test_failed_shortcut_check_remains_pending_after_status_refresh(
+    mocker, interrupted
+):
+    rig, cal, bridge, phone = _active_setup(mocker)
+    saved = dataclasses.replace(rig.calibration)
+    save = mocker.patch.object(saved, "save")
+    mocker.patch.object(handler.Calibration, "load", return_value=saved)
+
+    def failed_clipboard_check(*args):
+        phone.set_mode("bridge")
+        if interrupted:
+            raise RuntimeError("clipboard check interrupted")
+        return {"passed": False}
+
+    mocker.patch.object(
+        handler, "verify_assistive_touch", side_effect=failed_clipboard_check
+    )
+
+    await handle_show_assistive_touch(_fake_request(), rig, cal, phone)
+    assert "assistive_touch" not in rig.status()["steps"]
+    response = await handle_verify_assistive_touch(
+        _fake_request(), rig, cal, bridge, phone
+    )
+
+    if interrupted:
+        assert response.status_code == 500
+    else:
+        assert not _read_json(response)["passed"]
+    target = phone.get_state()
+    assert target["phase"] == "assistive_touch" and target["at"]
+    assert not rig.ready
+    assert "assistive_touch" not in rig.status()["steps"]
+    rig.arm.rapid_to.assert_called_once()
+    assert not saved.assistive_touch_verified
+    save.assert_called_once_with()
+
+
+async def test_restart_between_validation_and_shortcut_confirmation(
+    load_saved_calibration, mocker
+):
+    rig, cal = _real_ready_rig(mocker)
+    rig.calibration.assistive_touch_verified = False
+    bridge = BridgeState()
+    phone = PageState(bridge, cal)
+    mocker.patch.object(
+        handler, "validate_calibration", return_value=[{"passed": True}] * 5
+    )
+    mocker.patch.object(
+        handler,
+        "verify_assistive_touch",
+        side_effect=[{"passed": True}, {"passed": False}],
+    )
+
+    assert _read_json(
+        await handle_validate_calibration(_fake_request(), rig, cal, phone)
+    )["calibrated"]
+    pending = load_saved_calibration()
+    assert pending.validated and not pending.assistive_touch_verified
+
+    async def verify():
+        return _read_json(
+            await handle_verify_assistive_touch(
+                _fake_request(), rig, cal, bridge, phone
+            )
+        )["passed"]
+
+    assert await verify()
+    assert load_saved_calibration().assistive_touch_verified
+    assert not await verify()
+    assert not load_saved_calibration().assistive_touch_verified
 
 
 async def _invoke_setup(route, rig, cal, bridge, phone, body=None):
@@ -1059,7 +1258,7 @@ async def _invoke_setup(route, rig, cal, bridge, phone, body=None):
         "arm": (handle_calibrate_arm, (request, rig, cal, phone)),
         "viewport": (handle_measure_viewport_shift, (request, rig, cal, bridge, phone)),
         "show": (handle_show_assistive_touch, (request, rig, cal, phone)),
-        "camera": (handle_compute_camera_mapping, (request, rig, cal)),
+        "camera": (handle_compute_camera_mapping, (request, rig, phone)),
         "validate": (handle_validate_calibration, (request, rig, cal, phone)),
         "trace": (handle_trace_edge, (request, rig, phone)),
         "verify": (handle_verify_assistive_touch, (request, rig, cal, bridge, phone)),
@@ -1251,7 +1450,7 @@ async def test_auto_failed_borrow_parks_before_discarding_provisional_coordinate
     mocker,
 ):
     rig, cal, bridge, phone = _active_setup(mocker)
-    prior = handler.Calibration(pct_to_grbl=rig.calibration.pct_to_grbl.copy())
+    prior = dataclasses.replace(rig.calibration)
     rig.uninstall_arm_calibration()
     mocker.patch.object(handler.Calibration, "load", return_value=prior)
     mocker.patch.object(
@@ -1270,10 +1469,121 @@ async def test_auto_failed_borrow_parks_before_discarding_provisional_coordinate
     rig.arm.set_origin.assert_not_called()
 
 
+async def test_failed_manual_probe_retires_saved_fit_before_automatic_centering(
+    mocker, load_saved_calibration
+):
+    rig, cal, bridge, phone = _active_setup(mocker)
+    rig.calibration.save()
+
+    def fail_probe(*_args):
+        assert not load_saved_calibration().validated
+        raise RuntimeError("no touch")
+
+    probe = mocker.patch.object(handler, "calibrate_arm", side_effect=fail_probe)
+    response = await _invoke_setup("arm", rig, cal, bridge, phone)
+    assert response.status_code == 500
+    assert not rig.origin_pinned
+
+    retry = await _invoke_setup("arm", rig, cal, bridge, phone, {"from_park": True})
+
+    assert retry.status_code == 409
+    assert _read_json(retry)["status"] == "needs_input"
+    rig.arm.rapid_to.assert_not_called()
+    rig.arm.set_work_position.assert_not_called()
+    probe.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("saved_index", "released_index", "saved_still_valid"),
+    [(2, 2, False), (2, 3, True), (None, 0, False)],
+)
+async def test_aiming_camera_in_fresh_setup_retires_only_its_saved_fit(
+    mocker, load_saved_calibration, saved_index, released_index, saved_still_valid
+):
+    rig, _ = _real_ready_rig(mocker)
+    rig.calibration.cam_index = saved_index
+    rig.calibration.save()
+    rig.calibration = handler.Calibration(cam_index=released_index)
+    rig.cam.index = released_index
+
+    def close():
+        assert load_saved_calibration().validated is saved_still_valid
+
+    rig.cam.close.side_effect = close
+    response = await handle_disconnect_camera(_fake_request(), rig)
+
+    assert response.status_code == 200
+    assert _read_json(response)["released"]
+    assert load_saved_calibration().validated is saved_still_valid
+
+
+@pytest.mark.parametrize(
+    ("has_live_fit", "saved_state"),
+    [
+        (False, "failed_validation"),
+        (False, "different_viewport"),
+        (True, "failed_validation"),
+        (True, "different_fit"),
+    ],
+)
+async def test_auto_centering_requires_matching_verified_geometry(
+    mocker, load_saved_calibration, has_live_fit, saved_state
+):
+    rig, cal, bridge, phone = _active_setup(mocker)
+    saved = dataclasses.replace(rig.calibration)
+    if saved_state == "failed_validation":
+        saved.validated = False
+    elif saved_state == "different_viewport":
+        saved.viewport_shift = dataclasses.replace(saved.viewport_shift, offset_x=10)
+    else:
+        saved.pct_to_grbl = np.array([[20, 0, -10], [0, 20, -10]])
+    saved.save()
+    if not has_live_fit:
+        rig.uninstall_arm_calibration()
+    rig.calibration.validated = False
+    original = rig.calibration.pct_to_grbl
+    probe = mocker.patch.object(handler, "calibrate_arm")
+
+    response = await _invoke_setup("arm", rig, cal, bridge, phone, {"from_park": True})
+
+    assert response.status_code == 409
+    assert _read_json(response)["status"] == "needs_input"
+    assert "verified arm calibration" in _read_json(response)["message"]
+    assert rig.calibration.pct_to_grbl is original
+    assert rig.origin_pinned is has_live_fit
+    assert cal.phase == "grid"
+    rig.arm.rapid_to.assert_not_called()
+    rig.arm.set_work_position.assert_not_called()
+    probe.assert_not_called()
+
+
+@pytest.mark.parametrize("has_live_fit", [False, True])
+async def test_auto_centering_accepts_verified_geometry_with_shortcut_pending(
+    mocker, load_saved_calibration, has_live_fit
+):
+    rig, cal, bridge, phone = _active_setup(mocker)
+    rig.calibration.assistive_touch_verified = False
+    rig.calibration.save()
+    rig.calibration.validated = False
+    if not has_live_fit:
+        rig.uninstall_arm_calibration()
+    borrow = mocker.spy(rig, "borrow_arm_calibration")
+    mocker.patch.object(handler, "calibrate_arm", return_value=(np.eye(2, 3), 0.0, []))
+
+    response = await _invoke_setup("arm", rig, cal, bridge, phone, {"from_park": True})
+
+    assert response.status_code == 200
+    assert borrow.call_count == (0 if has_live_fit else 1)
+    assert rig.arm.rapid_to.call_args_list == [call(0.5, 0.5), call(-0.1, -0.05)]
+
+
 @pytest.mark.asyncio
 async def test_changed_viewport_retires_all_dependent_geometry_after_parking(mocker):
     rig, cal, bridge, phone = _active_setup(mocker)
     measured = dataclasses.replace(cal.viewport_shift, offset_y=20)
+    saved = dataclasses.replace(rig.calibration)
+    save = mocker.patch.object(saved, "save")
+    mocker.patch.object(handler.Calibration, "load", return_value=saved)
     mocker.patch.object(handler, "measure_viewport_shift", return_value=measured)
 
     response = await _invoke_setup("viewport", rig, cal, bridge, phone)
@@ -1288,6 +1598,8 @@ async def test_changed_viewport_retires_all_dependent_geometry_after_parking(moc
     assert rig.assistive_touch.at_screen is None
     assert rig.assistive_touch.at_radius_screen is None
     assert rig.origin_pinned is False
+    assert not saved.assistive_touch_verified
+    save.assert_called_once_with()
     assert rig.ready is False
     rig.arm.rapid_to.assert_called_once_with(-0.1, -0.05)
 

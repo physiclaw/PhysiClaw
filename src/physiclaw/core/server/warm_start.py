@@ -36,6 +36,7 @@ from physiclaw.core.server.net import wait_for_port as wait_for_port
 if TYPE_CHECKING:
     from physiclaw.core.bridge import CalibrationState, PageState
     from physiclaw.core.calibration import ViewportShift
+    from physiclaw.core.calibration.state import Calibration
     from physiclaw.core.orchestration import PhysiClaw
 
 log = logging.getLogger(__name__)
@@ -115,6 +116,76 @@ def _sanity(
     return False
 
 
+def _load_resume_calibration(verify: bool) -> "Calibration | None":
+    """Read the saved verification while the caller owns the rig lock."""
+    from physiclaw.core.calibration.state import BUNDLE_PATH, Calibration
+
+    flag = resume_flag(verify)
+    loaded = Calibration.load()
+    if loaded is None:
+        if BUNDLE_PATH.exists():
+            # The file is there but didn't parse (corrupt, or an
+            # incompatible schema version) — a different fix than
+            # "run setup for the first time".
+            log.error(
+                f"{flag}: calibration bundle on disk is unreadable or "
+                "incompatible — recalibrate with `physiclaw setup hardware`"
+            )
+        else:
+            log.error(
+                f"{flag}: no calibration bundle on disk",
+                extra={
+                    "console_message": "No saved calibration — run `physiclaw setup hardware`"
+                },
+            )
+        return None
+    log.info(
+        f"{flag}: loaded bundle (rotation={loaded.cam_rotation}, "
+        f"complete={loaded.complete})",
+        extra={
+            "event": "calibration.restoring",
+            "console": True,
+            "console_message": "Checking saved calibration"
+            if verify
+            else "Using saved calibration",
+        },
+    )
+    if not loaded.complete:
+        # Gate BEFORE any state lands in the session: an incomplete
+        # bundle must not leak a stale viewport shift / screen dimension
+        # into the live calib state the interactive wizard then runs
+        # against.
+        log.error(
+            f"{flag}: bundle on disk is incomplete",
+            extra={
+                "console_message": "Saved calibration is incomplete — run `physiclaw setup hardware`"
+            },
+        )
+        return None
+    if not loaded.validated:
+        log.error("%s: saved calibration has not passed validation — run setup", flag)
+        return None
+    if not loaded.assistive_touch_verified:
+        log.error("%s: saved AssistiveTouch setup is unverified — run setup", flag)
+        return None
+    return loaded
+
+
+def _phone_dimensions_match(saved: dict | None, reported: dict | None) -> bool:
+    """Compare the viewport and physical screen fields recorded by both versions."""
+    if saved is not None and reported is not None:
+        for field in ("width", "height", "viewport_width", "viewport_height"):
+            if field in saved and field in reported and reported[field] != saved[field]:
+                log.error(
+                    "Phone %s changed from %s to %s — remeasure the viewport in setup",
+                    field,
+                    saved[field],
+                    reported[field],
+                )
+                return False
+    return True
+
+
 def try_resume(
     cam_index_override: int | None,
     *,
@@ -142,80 +213,36 @@ def try_resume(
     The caller exits non-zero so the user can fall back to plain
     ``uv run physiclaw`` + ``setup.py``.
     """
-    from physiclaw.core.calibration.state import BUNDLE_PATH, Calibration
-
     flag = resume_flag(verify)
     rig = physiclaw.rig
-    loaded = Calibration.load()
-    if loaded is None:
-        if BUNDLE_PATH.exists():
-            # The file is there but didn't parse (corrupt, or an
-            # incompatible schema version) — a different fix than
-            # "run setup for the first time".
-            log.error(
-                f"{flag}: calibration bundle on disk is unreadable or "
-                "incompatible — recalibrate with `physiclaw setup hardware`"
-            )
-        else:
-            log.error(
-                f"{flag}: no calibration bundle on disk",
-                extra={
-                    "console_message": "No saved calibration — run `physiclaw setup hardware`"
-                },
-            )
-        return False
-    log.info(
-        f"{flag}: loaded bundle (rotation={loaded.cam_rotation}, "
-        f"complete={loaded.complete})",
-        extra={
-            "event": "calibration.restoring",
-            "console": True,
-            "console_message": "Checking saved calibration"
-            if verify
-            else "Using saved calibration",
-        },
-    )
-    if not loaded.complete:
-        # Gate BEFORE any state lands in the session: an incomplete
-        # bundle must not leak a stale viewport shift / screen dimension
-        # into the live calib state the interactive wizard then runs
-        # against.
-        log.error(
-            f"{flag}: bundle on disk is incomplete",
-            extra={
-                "console_message": "Saved calibration is incomplete — run `physiclaw setup hardware`"
-            },
-        )
-        return False
-    cal = loaded
-    cam_index = (
-        cam_index_override
-        if cam_index_override is not None
-        else (cal.cam_index if cal.cam_index is not None else 0)
-    )
-    # Hold the hardware lock from BEFORE the reconnect: connect_arm /
-    # connect_camera flip `hardware_ready` the moment they succeed, and the
-    # MCP plane is already serving — an unlocked gap between connect and
-    # restore_park_origin would let a concurrent tool call pass
-    # require_hardware() and drive (or auto-park) the arm in the mis-pinned
-    # G92 frame arm.setup() just declared (physically displacing the tip),
-    # or grab the lock first so the resume's own non-blocking acquire aborts
-    # with "busy". Acquiring up front makes the invariant structural: tools
-    # can never observe hardware_ready with the lock free until the origin
-    # is re-pinned; racing callers fail fast with the busy error instead.
-    # (rig.engaged() can't be used here — its require_hardware() gate would
-    # reject the not-yet-connected rig. rig.locked() is the same lock bracket
-    # without that gate; the auto-park below is this path's own.)
+    # Setup can invalidate the saved verification. Read it under the same
+    # lock that protects installing the mappings and re-pinning the arm.
     with rig.locked():
-        # Installing saved geometry also needs the lock: a concurrent gesture
-        # must not start with one mapping and finish with another, and a busy
-        # resume must leave the live session untouched.
-        rig.calibration = cal
+        cal = _load_resume_calibration(verify)
+        if cal is None:
+            return False
+        cam_index = (
+            cam_index_override
+            if cam_index_override is not None
+            else (cal.cam_index if cal.cam_index is not None else 0)
+        )
         shift = cast("ViewportShift", cal.viewport_shift)
         with calib.lock:
+            if not _phone_dimensions_match(
+                cal.screen_dimension, calib.screen_dimension
+            ):
+                return False
+            try:
+                rig.assistive_touch.compute_at_screen_pos(shift)
+            except ValueError as exc:
+                log.error("%s: %s", flag, exc)
+                return False
+            if calib.screen_dimension is None:
+                calib.screen_dimension = cal.screen_dimension
             calib.viewport_shift = shift
-            calib.screen_dimension = cal.screen_dimension
-        rig.assistive_touch.compute_at_screen_pos(shift)
+        cal.validated = False
+        cal.assistive_touch_verified = False
+        rig.calibration = cal
         try:
             try:
                 rig.connect_arm()
@@ -282,6 +309,11 @@ def try_resume(
                 else:
                     log.info(f"{flag}: non-interactive; running sanity immediately")
 
+                if not _phone_dimensions_match(
+                    cal.screen_dimension, calib.screen_dimension
+                ):
+                    return False
+                cal.begin_validation()
                 if not _sanity(physiclaw, calib, phone):
                     # _sanity logged the specific diagnosis.
                     return False
@@ -300,6 +332,23 @@ def try_resume(
                 rig.park()
             except Exception:
                 log.exception(f"{flag}: auto-park after resume failed")
+                parked = False
+            else:
+                parked = True
+        if not parked:
+            if not verify:
+                cal.begin_validation()
+            return False
+        if not _phone_dimensions_match(cal.screen_dimension, calib.screen_dimension):
+            return False
+        cal.cam_index = cam_index
+        if verify:
+            # Reissue the saved verdict only after the check and park both
+            # finished. A failed or interrupted check must survive a restart.
+            cal.save_validated(assistive_touch_verified=True)
+        else:
+            cal.validated = True
+            cal.assistive_touch_verified = True
     if verify:
         # Match setup.py's final step: send the phone home (swipe from
         # bottom), then flip ready. home_screen's engaged() context auto-parks

@@ -1,5 +1,7 @@
 """Setup-owned desktop and phone pages, including bridge URL substitution."""
 
+import asyncio
+
 from starlette.requests import Request
 from starlette.responses import HTMLResponse
 
@@ -31,17 +33,23 @@ async def serve_bridge_page(request: Request) -> HTMLResponse:
 async def serve_qr_page(request: Request) -> HTMLResponse:
     """Serve the phone connection page with its local shared QR script."""
     return HTMLResponse(
-        render_phone_page_html("qr.html", request.url.port or 8048),
+        await asyncio.to_thread(
+            render_phone_page_html, "qr.html", request.url.port or 8048
+        ),
         headers={"Cache-Control": "no-store"},
     )
 
 
 async def handle_setup_page(request: Request) -> HTMLResponse:
     """Serve the wizard driving the same server endpoints as the CLI."""
-    state = runtime_state.read_live() or {}
+
+    def render() -> str:
+        state = runtime_state.read_live() or {}
+        return render_phone_page_html(
+            "setup-hardware.html", request.url.port or 8048
+        ).replace("__NO_RUNTIME__", "true" if state.get("no_runtime") else "false")
+
     return HTMLResponse(
-        render_phone_page_html("setup-hardware.html", request.url.port or 8048).replace(
-            "__NO_RUNTIME__", "true" if state.get("no_runtime") else "false"
-        ),
+        await asyncio.to_thread(render),
         headers={"Cache-Control": "no-store"},
     )

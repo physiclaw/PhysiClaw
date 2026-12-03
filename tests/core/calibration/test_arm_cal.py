@@ -17,6 +17,7 @@ from hypothesis import strategies as st
 
 from physiclaw.core.bridge import CalibrationState
 from physiclaw.core.calibration import arm_cal as arm_cal_mod
+from physiclaw.core.calibration._common import PreconditionError
 from physiclaw.core.calibration.arm_cal import _tilt_from_affine
 from physiclaw.core.calibration.transforms import ViewportShift
 from tests.core.calibration.conftest import make_cal as _make_cal
@@ -40,15 +41,14 @@ def test_tilt_from_affine_one_for_perfectly_diagonal_arm_axis() -> None:
 
 
 def test_tilt_from_affine_one_for_singular_matrix() -> None:
-    # rank-1 — np.linalg.inv raises LinAlgError; helper returns 1.0.
+    # A collapsed axis cannot establish alignment.
     pct_to_grbl = np.array([[1.0, 1.0, 0.0], [2.0, 2.0, 0.0]])
 
     assert _tilt_from_affine(pct_to_grbl) == 1.0
 
 
 def test_tilt_from_affine_intermediate_value_for_partial_tilt() -> None:
-    # Rotation of arm-x by ~26.6° → tan(26.6°) ≈ 0.5. The minor/major
-    # ratio of the inverted basis comes out close to that.
+    # Rotation of arm-x by ~26.6° → tan(26.6°) ≈ 0.5.
     angle = np.radians(26.565)
     R = np.array([[np.cos(angle), -np.sin(angle)], [np.sin(angle), np.cos(angle)]])
     pct_to_grbl = np.zeros((2, 3))
@@ -60,19 +60,30 @@ def test_tilt_from_affine_intermediate_value_for_partial_tilt() -> None:
     assert tilt == pytest.approx(0.5, abs=0.05)
 
 
-def test_tilt_from_affine_returns_one_when_major_axis_near_zero(
-    mocker,
-) -> None:
-    # Edge case: A_inv computes successfully but the arm-x basis vector
-    # is essentially zero. We synthesize this by patching np.linalg.inv
-    # to return a degenerate row.
-    fake_inv = np.array([[1e-9, 1.0], [1e-9, 1.0]])
-    mocker.patch("numpy.linalg.inv", return_value=fake_inv)
+@pytest.mark.parametrize("width,height", [(70, 150), (150, 70)])
+def test_tilt_measures_physical_rotation_on_rectangular_phone(width, height) -> None:
+    angle = np.radians(2)
+    rotation = np.array(
+        [[np.cos(angle), -np.sin(angle)], [np.sin(angle), np.cos(angle)]]
+    )
+    affine = np.zeros((2, 3))
+    affine[:, :2] = rotation @ np.diag([width, height])
 
-    assert _tilt_from_affine(np.eye(2, 3)) == 1.0
+    assert _tilt_from_affine(affine) == pytest.approx(np.tan(angle))
 
 
 # ---------- calibrate_arm ----------
+
+
+def test_stale_viewport_rejects_grid_before_arm_probe():
+    cal = CalibrationState()
+    cal.viewport_shift = ViewportShift(0, 0, 3, 1170, 2532)
+    cal.screen_dimension = {"viewport_width": 844, "viewport_height": 390}
+    arm = MagicMock()
+    with pytest.raises(PreconditionError, match="remeasure the viewport"):
+        arm_cal_mod.calibrate_arm(arm, cal)
+    arm.rapid_to.assert_not_called()
+    assert cal.phase == "idle"
 
 
 def test_calibrate_arm_succeeds(mocker) -> None:

@@ -78,9 +78,9 @@ def server(
         bool,
         typer.Option(
             "--warm-start",
-            help="Auto-connect hardware from the saved calibration bundle and "
-            "mark ready, skipping `setup hardware`. Falls through if the "
-            "bundle is incomplete or hardware connect fails.",
+            help="Reconnect hardware using saved, verified calibration and run a "
+            "phone sanity check. The server exits if resume fails. Start plain "
+            "`physiclaw` to open the setup wizard.",
         ),
     ] = False,
     hot_start: Annotated[

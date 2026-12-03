@@ -125,13 +125,10 @@ def _frame(h: int = 480, w: int = 640) -> np.ndarray:
 
 
 def _open_camera_no_thread(mocker, *, vc: FakeVideoCapture) -> Camera:
-    """Construct a Camera with VideoCapture stubbed, then immediately
-    stop its reader thread so tests don't race with it."""
+    """Open the fake capture and let tests publish frames themselves."""
     mocker.patch.object(cv2, "VideoCapture", return_value=vc)
-    cam = Camera(index=0)
-    # Halt the background reader so subsequent attribute pokes are stable.
-    cam._reader.stop()
-    return cam
+    mocker.patch.object(camera_mod.FrameReader, "start")
+    return Camera(index=0)
 
 
 @pytest.mark.parametrize(
@@ -427,15 +424,12 @@ def test_camera_warmup_raises_after_repeated_read_failures(mocker) -> None:
 
 
 def _ready_camera(mocker) -> tuple[Camera, FakeVideoCapture]:
-    """Build a Camera with reader thread halted, ready for manual ticks."""
+    """Build a Camera ready for manual frame publications."""
     vc = FakeVideoCapture(
         index=0,
         read_results=[(True, _frame())] * 200,
     )
-    mocker.patch.object(cv2, "VideoCapture", return_value=vc)
-    cam = Camera(index=0)
-    cam._reader.stop()
-    return cam, vc
+    return _open_camera_no_thread(mocker, vc=vc), vc
 
 
 # ---------- _reopen ----------

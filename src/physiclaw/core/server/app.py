@@ -102,7 +102,7 @@ def build_server(
     _register_assets(mcp_)
     _register_tools(mcp_, pl)
     _register_status(mcp_, pl.rig)
-    _register_bridge(mcp_, bridge, phone)
+    _register_bridge(mcp_, bridge, phone, pl.rig)
     _register_bridge_phone(phone_app, bridge, calib, phone)
     _register_hardware(mcp_, pl.rig, phone)
     _register_calibration(mcp_, pl.rig, bridge, calib, phone)

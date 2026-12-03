@@ -42,11 +42,11 @@ def register(
 
     @mcp.custom_route("/api/calibrate/camera", methods=["POST"])
     async def _camera(request: Request) -> JSONResponse:
-        return await handle_calibrate_camera_frame(request, rig, calib)
+        return await handle_calibrate_camera_frame(request, rig, phone)
 
     @mcp.custom_route("/api/calibrate/camera-mapping", methods=["POST"])
     async def _camera_mapping(request: Request) -> JSONResponse:
-        return await handle_compute_camera_mapping(request, rig, calib)
+        return await handle_compute_camera_mapping(request, rig, phone)
 
     @mcp.custom_route("/api/calibrate/validate", methods=["POST"])
     async def _validate(request: Request) -> JSONResponse:

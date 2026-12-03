@@ -4,12 +4,25 @@ import sys
 from os import stat_result
 from pathlib import Path
 from stat import S_ISREG
+from typing import TYPE_CHECKING
 
 import typer
 
 from physiclaw.cli._format import next_hint, section
 from physiclaw.cli._update_check import maybe_print_update_banner
 from physiclaw.common import paths
+
+if TYPE_CHECKING:
+    from physiclaw.core.calibration.state import Calibration
+
+
+def pending_verification(calibration: "Calibration") -> str | None:
+    """Describe the first outstanding check on a complete calibration bundle."""
+    if not calibration.validated:
+        return "geometry validation pending"
+    if not calibration.assistive_touch_verified:
+        return "AssistiveTouch verification pending"
+    return None
 
 
 def _file_info(path: Path) -> tuple[stat_result | None, str | None]:
@@ -38,10 +51,12 @@ def _calibration_status() -> str:
     from physiclaw.core.calibration.state import Calibration
 
     try:
-        complete = Calibration.from_dict(data).complete
+        cal = Calibration.from_dict(data)
     except (TypeError, ValueError, KeyError):
         return "partial"  # doctor carries the deeper diagnosis
-    return "complete" if complete else "partial"
+    if not cal.complete:
+        return "partial"
+    return pending_verification(cal) or "complete"
 
 
 def _row(label: str, detail: str, ready: bool = False) -> None:

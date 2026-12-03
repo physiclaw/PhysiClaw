@@ -18,12 +18,38 @@ The affine point-math primitives live in the sibling ``affine`` module.
 
 import dataclasses
 
+import numpy as np
+
+from physiclaw.core.geometry.affine import validate_affine
+
+_SCREEN_CORNERS = np.array([[0, 1, 1, 0], [0, 0, 1, 1], [1, 1, 1, 1]])
+
+
+def screen_in_camera_frame(pct_to_cam: np.ndarray) -> bool:
+    """Whether the full normalized screenshot maps inside the camera frame."""
+    corners = pct_to_cam @ _SCREEN_CORNERS
+    return bool(np.all((corners >= -1e-9) & (corners <= 1 + 1e-9)))
+
+
+def validate_screen_mapping(pct_to_cam: np.ndarray) -> None:
+    """Require an invertible mapping that keeps the entire phone in view."""
+    validate_affine(pct_to_cam)
+    if not screen_in_camera_frame(pct_to_cam):
+        raise ValueError("Calibrated phone screen extends outside the camera frame")
+
 
 def same_camera_aspect(calibrated: tuple[int, int], live: tuple[int, int]) -> bool:
     """Whether a capture mode is within 1% of the calibrated aspect ratio."""
     cw, ch = calibrated
     w, h = live
-    return abs(w * ch - cw * h) <= 0.01 * cw * h
+    return min(cw, ch, w, h) > 0 and abs(w * ch - cw * h) <= 0.01 * cw * h
+
+
+def require_same_camera_aspect(
+    calibrated: tuple[int, int], live: tuple[int, int]
+) -> None:
+    if not same_camera_aspect(calibrated, live):
+        raise ValueError("Camera aspect changed — recalibrate the phone screen")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -57,6 +83,10 @@ class ViewportShift:
 # Pre-cal square (phase "screenshot_cal"): CSS top-left + size. The page
 # draws exactly this; viewport.py's screenshot mapping expects it here.
 SQUARE_CSS_X, SQUARE_CSS_Y, SQUARE_CSS_SIZE = 100, 200, 50
+
+# Orientation marker centers in viewport fractions (blue UP and red RIGHT).
+UP_MARKER_PCT = (0.50, 0.12)
+RIGHT_MARKER_PCT = (0.82, 0.50)
 
 # Calibration dot grid, viewport 0-1 (must match bridge.html and the
 # calibration plan): 3 columns × 5 rows = 15 dots. Tuples on purpose —

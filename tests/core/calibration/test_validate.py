@@ -12,10 +12,14 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
+import cv2
 import numpy as np
 import pytest
 
+from physiclaw.core.bridge import CalibrationState
 from physiclaw.core.calibration import validate as validate_mod
+from physiclaw.core.calibration._common import PreconditionError
+from physiclaw.core.geometry import ViewportShift
 from tests.core.calibration.conftest import make_cal as _make_cal
 
 
@@ -38,6 +42,37 @@ def _identity_pct_to_cam() -> np.ndarray:
 
 
 # ---------- validate_calibration ----------
+
+
+@pytest.mark.parametrize(
+    "viewport_size",
+    [(844, 390), (390, 1200)],
+)
+def test_stale_viewport_cannot_generate_offscreen_validation_motion(
+    mocker, viewport_size
+):
+    cal = CalibrationState()
+    cal.viewport_shift = ViewportShift(0, 0, 3, 1170, 2532)
+    w, h = viewport_size
+    cal.screen_dimension = {"viewport_width": w, "viewport_height": h}
+    mocker.patch.object(validate_mod.random, "random", return_value=0.9)
+    arm, camera = MagicMock(), MagicMock()
+
+    with pytest.raises(PreconditionError, match="remeasure the viewport"):
+        validate_mod.validate_calibration(
+            arm,
+            camera,
+            cal,
+            -1,
+            _identity_pct_to_grbl(),
+            _identity_pct_to_cam(),
+            num_tests=1,
+        )
+
+    arm.rapid_to.assert_not_called()
+    arm.tap.assert_not_called()
+    camera.raw_frame.assert_not_called()
+    assert cal.phase == "idle"
 
 
 def test_validate_calibration_records_passed_when_touches_match(mocker) -> None:
@@ -98,6 +133,50 @@ def test_validate_calibration_falls_back_when_dot_undetected(mocker) -> None:
     assert results[0]["camera_observed"] is False
     assert results[0]["error"] == 0
     arm.rapid_to.assert_called_with(5.0, 10.0)
+
+
+def test_validate_uses_live_rotated_camera_resolution(mocker) -> None:
+    mocker.patch.object(validate_mod.time, "sleep")
+    mocker.patch.object(validate_mod.random, "random", return_value=0.5)
+    arm, cam, cal = MagicMock(), MagicMock(), _make_cal()
+    frame = np.zeros((400, 200, 3), np.uint8)
+    cv2.circle(frame, (100, 200), 10, (0, 128, 255), -1)
+    cam.raw_frame.return_value = cv2.rotate(frame, cv2.ROTATE_90_COUNTERCLOCKWISE)
+    cal.flush_touches.side_effect = [[], [{"x": 0.5, "y": 0.5}]]
+
+    results = validate_mod.validate_calibration(
+        arm,
+        cam,
+        cal,
+        cv2.ROTATE_90_CLOCKWISE,
+        _identity_pct_to_grbl(),
+        _identity_pct_to_cam(),
+        cam_size=(100, 200),
+        num_tests=1,
+    )
+
+    assert results[0]["passed"]
+    arm.rapid_to.assert_called_with(5.0, 10.0)
+
+
+def test_validate_rejects_changed_camera_aspect_before_tapping(mocker) -> None:
+    mocker.patch.object(validate_mod.time, "sleep")
+    arm, cam, cal = MagicMock(), MagicMock(), _make_cal()
+    cam.raw_frame.return_value = np.zeros((100, 200, 3), np.uint8)
+
+    with pytest.raises(ValueError, match="Camera aspect changed"):
+        validate_mod.validate_calibration(
+            arm,
+            cam,
+            cal,
+            -1,
+            _identity_pct_to_grbl(),
+            _identity_pct_to_cam(),
+            cam_size=(100, 100),
+            num_tests=1,
+        )
+
+    arm.tap.assert_not_called()
 
 
 def test_validate_calibration_records_failure_on_no_touch(mocker, caplog) -> None:
@@ -169,7 +248,10 @@ def test_validate_calibration_refires_on_miss(mocker) -> None:
     assert results[0]["passed"] is True
 
 
-def test_validate_calibration_rejects_off_screen_backprojection(mocker, caplog) -> None:
+@pytest.mark.parametrize("detected", [(200, 200), (-2, 50)])
+def test_validate_calibration_rejects_off_screen_backprojection(
+    mocker, caplog, detected
+) -> None:
     # A detected blob that back-projects past the panel edge must not steer the
     # arm off-screen — the guard falls back to the known position instead.
     mocker.patch.object(validate_mod.time, "sleep")
@@ -179,7 +261,7 @@ def test_validate_calibration_rejects_off_screen_backprojection(mocker, caplog) 
     cam.raw_frame.return_value = np.zeros((100, 100, 3), np.uint8)
     cal = _make_cal()
     # (200, 200) on a 100×100 frame → camera 0-1 (2, 2) → back-projects off-screen.
-    mocker.patch.object(validate_mod, "_detect_orange_dot", return_value=(200, 200))
+    mocker.patch.object(validate_mod, "_detect_orange_dot", return_value=detected)
     cal.flush_touches.side_effect = [[], [{"x": 0.5, "y": 0.5}]]
 
     with caplog.at_level("WARNING"):

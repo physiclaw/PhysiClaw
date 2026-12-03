@@ -8,10 +8,9 @@ Watches three zones (skipping AOD clock at y 0.1–0.5):
                          (not the ~0.88 a badge sits at) for margin across
                          iPhone models, where the dock's screen fraction varies.
 
-Uses fast (5s) and slow (20s) EMAs of raw pixels. Fires when the fast
-EMA diverges from the slow: std or mean increase for content zones,
-red pixel increase for dock. Idle fallback wakes every 30 min during
-work hours.
+Content changes are measured between fast (5s) and slow (20s) averages.
+New badges are measured against the dock portion of the slow average.
+Idle fallback wakes every 30 min during work hours.
 """
 
 import datetime as dt
@@ -24,7 +23,7 @@ import numpy as np
 
 from physiclaw.common.config import CONFIG
 from physiclaw.core.vision.colors import hsv_mask
-from physiclaw.core.vision.preprocess import grayscale, resize_to_width, to_hsv
+from physiclaw.core.vision.preprocess import grayscale, rectify_phone_screen, to_hsv
 
 log = logging.getLogger(__name__)
 
@@ -142,21 +141,25 @@ def _ema_update(ema: np.ndarray, frame: np.ndarray, alpha: float) -> np.ndarray:
 _ZONE_WORK_WIDTH = 900
 
 
-def _crop_zones(frame, transforms) -> list[np.ndarray] | None:
-    """Crop ZONES from camera frame using calibration transforms,
-    normalized to at most ``_ZONE_WORK_WIDTH`` wide."""
-    h, w = frame.shape[:2]
-    crops = []
-    for y0, y1 in ZONES:
-        tl, br = transforms.bbox_to_pixel_rect([0.0, y0, 1.0, y1])
-        crop = frame[
-            max(0, min(tl[1], h)) : max(0, min(br[1], h)),
-            max(0, min(tl[0], w)) : max(0, min(br[0], w)),
-        ]
-        if not crop.size:
-            return None
-        crops.append(resize_to_width(crop, _ZONE_WORK_WIDTH))
-    return crops
+def _crop_zones(frame, transforms, screen_size=None) -> list[np.ndarray] | None:
+    """Slice the upright screen so tilt and mode changes preserve each zone."""
+    if transforms is None:
+        return None
+    try:
+        screen = rectify_phone_screen(
+            frame,
+            transforms.pct_to_cam,
+            transforms.cam_size,
+            screen_size,
+            max_width=_ZONE_WORK_WIDTH,
+        )
+    except ValueError:
+        # No trustworthy zones until the current camera geometry is calibrated.
+        return None
+    height = screen.shape[0]
+    return [
+        screen[math.floor(y0 * height) : math.ceil(y1 * height)] for y0, y1 in ZONES
+    ]
 
 
 # --- Watchdog ---
@@ -166,54 +169,54 @@ class Watchdog:
     """EMA-based wake detector. Thread-safe, 1 Hz polling."""
 
     def __init__(self):
-        self._ema = None  # ((fast, slow), ...) per zone, float32
+        self._ema = None  # fast and slow averages for banner and bottom
+        self._zone_shapes: tuple[tuple[int, ...], ...] = ()
         self._poll_time = 0.0
         self._last_wake = time.monotonic()
         self._lock = threading.Lock()
 
-    def poll(self, frame: np.ndarray, transforms) -> dict:
+    def poll(self, frame: np.ndarray, transforms, screen_size=None) -> dict:
         """Feed a camera frame. Returns {wake, reason, banner, bottom, dock}."""
         NO = {"wake": False, "reason": ""}
 
-        crops = _crop_zones(frame, transforms)
+        crops = _crop_zones(frame, transforms, screen_size)
         if crops is None:
             return NO
+        banner, bottom, dock = crops
+        content = (banner, bottom)
+        zone_shapes = tuple(crop.shape for crop in crops)
         now = time.monotonic()
 
         with self._lock:
             if (
                 self._ema is None
                 or (now - self._poll_time) > EMA_STALE
-                or any(
-                    f.shape != c.shape
-                    for (f, _), c in zip(self._ema, crops, strict=True)
-                )
+                or self._zone_shapes != zone_shapes
             ):
                 self._ema = tuple(
-                    (c.astype(np.float32), c.astype(np.float32)) for c in crops
+                    (c.astype(np.float32), c.astype(np.float32)) for c in content
                 )
+                self._zone_shapes = zone_shapes
                 self._poll_time = now
                 self._last_wake = now
                 return {**NO, "reason": "ema initialized"}
 
             self._ema = tuple(
                 (_ema_update(f, c, EMA_FAST), _ema_update(s, c, EMA_SLOW))
-                for (f, s), c in zip(self._ema, crops, strict=True)
+                for (f, s), c in zip(self._ema, content, strict=True)
             )
             self._poll_time = now
             ema = self._ema
 
-        (bf, bs), (tf, ts), (_, ds) = ema
-        banner_d = _check_content(bs.astype(np.uint8), bf.astype(np.uint8))
-        bottom_d = _check_content(ts.astype(np.uint8), tf.astype(np.uint8))
-        # Badge: RAW dock crop vs the slow-EMA baseline (not fast-vs-slow like
-        # the content zones). A badge appears discretely; in the fast EMA it's
-        # only ~EMA_FAST (~18%) blended on the poll it appears -> desaturated
-        # below BADGE_S_MIN -> missed, and one arriving with a banner never gets
-        # the follow-up polls to saturate (banner wakes first, then the EMA
-        # re-inits). The raw crop is full-saturation, caught at once; keyed
-        # against the slow baseline it stays specific to a newly appeared mark.
-        dock_d = _check_badge(ds.astype(np.uint8), crops[2])
+        (banner_fast, banner_slow), (bottom_fast, bottom_slow) = ema
+        banner_d = _check_content(
+            banner_slow.astype(np.uint8), banner_fast.astype(np.uint8)
+        )
+        bottom_baseline = bottom_slow.astype(np.uint8)
+        bottom_d = _check_content(bottom_baseline, bottom_fast.astype(np.uint8))
+        # The dock is the last rows of the bottom zone. Compare its raw pixels
+        # to those baseline rows so a badge is visible on the first poll.
+        dock_d = _check_badge(bottom_baseline[-dock.shape[0] :], dock)
 
         result = {
             "wake": False,

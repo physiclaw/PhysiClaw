@@ -114,6 +114,35 @@ def test_status_reports_calibration_complete(
 
 
 @pytest.mark.parametrize(
+    "overrides, expected, severity",
+    [
+        ({}, "complete", "OK"),  # Legacy complete bundle.
+        ({"validated": True, "assistive_touch_verified": True}, "complete", "OK"),
+        ({"validated": False}, "geometry validation pending", "WARN"),
+        ({"validated": True}, "AssistiveTouch verification pending", "WARN"),
+        (
+            {"pct_to_cam": [[1.0, 0.0, 0.2], [0.0, 1.0, 0.0]]},
+            "geometry validation pending",
+            "WARN",
+        ),
+    ],
+)
+def test_status_and_doctor_report_saved_verification(
+    overrides, expected, severity, mocker
+):
+    from physiclaw.cli.doctor import _probe_calibration_deep
+
+    mocker.patch.object(
+        status_mod.paths, "load_calibration_bundle", return_value=_bundle(**overrides)
+    )
+
+    assert status_mod._calibration_status() == expected
+    check = _probe_calibration_deep()
+    assert check.status == severity
+    assert check.message.lower() == expected.lower()
+
+
+@pytest.mark.parametrize(
     "overrides",
     [
         {"pct_to_cam": None},

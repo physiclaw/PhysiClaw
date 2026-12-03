@@ -18,6 +18,7 @@ from starlette.responses import JSONResponse
 from physiclaw.common.logger.evidence import current_evidence, record_event
 from physiclaw.core.bridge import PageState
 from physiclaw.core.bridge.handler import json_or_none
+from physiclaw.core.calibration.state import Calibration
 from physiclaw.core.hardware.device import DeviceNotFound
 from physiclaw.core.setup.camera_selection import camera_preview, resolve_auto_index
 from physiclaw.core.setup.run_log import record_rejection, run_setup_step
@@ -76,6 +77,15 @@ async def handle_connect_arm(request: Request, rig: "HardwareRig") -> JSONRespon
 # ─── Camera ─────────────────────────────────────────────────
 
 
+def invalidate_camera_mapping(rig: "HardwareRig") -> None:
+    """A different view or lens position needs a new fit and verification."""
+    rig.calibration.validated = False
+    rig.calibration.pct_to_cam = None
+    rig.calibration.cam_size = None
+    rig.calibration.cam_focus = None
+    rig.unmark_ready()
+
+
 async def handle_connect_camera(
     request: Request, rig: "HardwareRig", phone: PageState
 ) -> JSONResponse:
@@ -117,9 +127,25 @@ async def handle_connect_camera(
             # Auto-pick opens devices and changes the calibration page too.
             # Keep selection, connection, and the response snapshot in one lock.
             selected = resolve_auto_index(rig, phone) if index is None else index
+            if rig.calibration.cam_index != selected:
+                # Clear before opening: the camera constructor uses the saved
+                # focus and rotation to initialize the selected device.
+                invalidate_camera_mapping(rig)
+                rig.calibration.cam_rotation = None
             rig.connect_camera(selected)
             cam = rig.require_cam()
             rig.calibration.cam_index = cam.index
+            if rig.calibration.cam_size is not None:
+                # The same device can reopen in a different capture mode.
+                try:
+                    frame = cam.peek()
+                except Exception:
+                    invalidate_camera_mapping(rig)
+                    raise
+                if frame is None or not rig.calibration.reconcile_cam_size(
+                    (frame.shape[1], frame.shape[0])
+                ):
+                    invalidate_camera_mapping(rig)
             capture_setup_view(rig, "after_camera_connect")
             return cam.index
 
@@ -159,6 +185,12 @@ async def handle_disconnect_camera(
     def _do() -> bool:
         with rig.locked():
             capture_setup_view(rig, "before_camera_disconnect")
+            if rig.cam is not None:
+                # The operator may re-aim the camera while it is released.
+                # Retire the old fit before making the device available.
+                Calibration.retire_saved_geometry(camera_index=rig.cam.index)
+                invalidate_camera_mapping(rig)
+                rig.calibration.cam_rotation = None
             return rig.disconnect_camera()
 
     try:

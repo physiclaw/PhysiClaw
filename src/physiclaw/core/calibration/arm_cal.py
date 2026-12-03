@@ -23,8 +23,12 @@ from physiclaw.core.calibration._common import (
     grid_positions,
     require_screen_dimension,
     require_viewport_shift,
+    screen_target,
 )
-from physiclaw.core.calibration.transforms import PARK_PCT
+from physiclaw.core.calibration.transforms import (
+    arm_operating_points,
+    arm_span_reachable,
+)
 from physiclaw.core.geometry import apply_affine, validate_affine
 from physiclaw.core.hardware.arm import X_TRAVEL, Y_TRAVEL, StylusArm
 
@@ -50,9 +54,7 @@ def _require_fit(affine: np.ndarray | None, stage: str) -> np.ndarray:
 
 def _require_reachable_span(points) -> None:
     """Reject a trajectory too large for the build, without assuming its origin."""
-    with np.errstate(over="ignore", invalid="ignore"):
-        span = np.ptp(np.asarray(points, dtype=np.float64), axis=0)
-    if not np.isfinite(span).all() or np.any(span > (X_TRAVEL, Y_TRAVEL)):
+    if not arm_span_reachable(points):
         raise RuntimeError(
             "Arm calibration FAILED — predicted movement exceeds "
             f"the {X_TRAVEL}×{Y_TRAVEL}mm gantry travel; check the probe touches"
@@ -62,23 +64,15 @@ def _require_reachable_span(points) -> None:
 def _tilt_from_affine(pct_to_grbl: np.ndarray) -> float:
     """Derive the arm–phone axis mismatch ratio from the fitted affine.
 
-    Invert the 2×2 linear part so each column is an arm-axis basis vector
-    expressed in screen 0-1 units; the minor-axis / major-axis ratio of
-    arm-X's screen vector tells us how misaligned arm-X is with a phone
-    screen axis. 0 → perfectly aligned; 1 → diagonal.
+    Each column is a screen-axis vector in arm millimetres. Measure each
+    angle in those physical units and report the larger mismatch.
+    0 → perfectly aligned; 1 → diagonal.
     """
-    A = pct_to_grbl[:, :2]
-    try:
-        A_inv = np.linalg.inv(A)
-    except np.linalg.LinAlgError:
+    axes = pct_to_grbl[:, :2]
+    if np.linalg.matrix_rank(axes) != 2:
         return 1.0
-    arm_x_in_screen = A_inv[:, 0]
-    dx = abs(float(arm_x_in_screen[0]))
-    dy = abs(float(arm_x_in_screen[1]))
-    major = max(dx, dy)
-    if major < 1e-6:
-        return 1.0
-    return min(dx, dy) / major
+    magnitudes = np.abs(axes)
+    return float(np.max(magnitudes.min(axis=0) / magnitudes.max(axis=0)))
 
 
 def calibrate_arm(
@@ -110,6 +104,8 @@ def calibrate_arm(
     )
     require_viewport_shift(cal)
     require_screen_dimension(cal)
+    grid = list(grid_positions(cal))
+    screen_points = [screen_target(cal, col, row) for col, row in grid]
     cal.set_phase("center")
     time.sleep(0.5)
 
@@ -145,11 +141,7 @@ def calibrate_arm(
         affine=probe_affine,
     )
 
-    grid = list(grid_positions(cal))
-    grid_targets = [
-        apply_affine(probe_affine, *cal.viewport_pct_to_screenshot_pct(col, row))
-        for col, row in grid
-    ]
+    grid_targets = [apply_affine(probe_affine, x, y) for x, y in screen_points]
     trajectory = [*probe_grbl.tolist(), *grid_targets]
     _require_reachable_span(trajectory)
 
@@ -227,14 +219,7 @@ def calibrate_arm(
 
     # Re-origin at screen center.
     center_gx, center_gy = apply_affine(pct_to_grbl, 0.5, 0.5)
-    # Runtime may reach any screen edge and the off-screen parking point.
-    # A huge final scale can keep its center near zero, so checking only
-    # the center would still allow the handler's immediate park to run away.
-    operating_targets = [
-        apply_affine(pct_to_grbl, x, y)
-        for x, y in ((0, 0), (1, 0), (1, 1), (0, 1), PARK_PCT)
-    ]
-    _require_reachable_span([*trajectory, *operating_targets])
+    _require_reachable_span([*trajectory, *arm_operating_points(pct_to_grbl)])
     rebased = pct_to_grbl.copy()
     rebased[0, 2] -= center_gx
     rebased[1, 2] -= center_gy
