@@ -57,6 +57,43 @@ def bridge_server(http_servers):
     return http_servers["bridge"]
 
 
+async def test_late_interrupt_does_not_repeat_control_cleanup(http_servers, mocker):
+    control = http_servers["control"]
+    control.servers = []
+    control.lifespan = mocker.Mock(shutdown_event=asyncio.Event())
+
+    async def finish():
+        # Uvicorn already entered graceful cleanup when the second Ctrl+C arrives.
+        control.force_exit = True
+        control.lifespan.shutdown_event.set()
+
+    control.lifespan.shutdown = mocker.AsyncMock(side_effect=finish)
+    await wait_for(control.shutdown())
+    control.lifespan.shutdown.assert_awaited_once()
+
+
+async def test_forced_control_exit_bounds_lifespan_cleanup(
+    http_servers, mocker, caplog
+):
+    control = http_servers["control"]
+    timeouts = ManualTimeouts()
+    mocker.patch.object(server_mod, "asyncio", timeouts)
+
+    async def hang():
+        timeouts.expire()
+        await asyncio.Future()
+
+    control.servers = []
+    control.force_exit = True
+    control.lifespan = mocker.Mock(shutdown_event=asyncio.Event())
+    control.lifespan.shutdown = mocker.AsyncMock(side_effect=hang)
+    await wait_for(control.shutdown())
+
+    assert timeouts.delays == [server_mod.FORCED_LIFESPAN_SECONDS]
+    control.lifespan.shutdown.assert_awaited_once()
+    assert "Control service cleanup timed out" in caplog.text
+
+
 @pytest.mark.parametrize("plane", ["bridge", "control"])
 @pytest.mark.parametrize("disconnect", ["reset", "eof-reset"])
 def test_http_loop_detaches_reset_connection_before_wait_closed(

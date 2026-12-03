@@ -312,16 +312,27 @@ def test_abnormal_exit_is_bounded_and_reaps_child(tmp_path, mode, marker):
         assert "Fatal Python error" not in output
 
 
-def test_repeated_interrupt_forces_exit_without_repeating_cleanup(tmp_path):
+@pytest.mark.parametrize("wait_for_kill", [False, True], ids=["finishes", "killed"])
+def test_repeated_interrupt_forces_exit_without_repeating_cleanup(
+    tmp_path, wait_for_kill
+):
     with running(tmp_path, "tool") as (proc, path, port):
         wait_for(proc, path, "TOOL_STARTED")
         interrupt(proc)
         wait_for(proc, path, "Requesting runtime exit", timeout=WAIT_TIMEOUT)
         interrupt(proc)
         wait_for(proc, path, "Runtime exit forced (interrupt)", timeout=WAIT_TIMEOUT)
+        if wait_for_kill:
+            # Keep the tool blocked until its client is gone, as on a hard exit.
+            wait_for(proc, path, "Runtime child reaped", timeout=WAIT_TIMEOUT)
         release_hardware(proc)
         output = finished(proc, path, port)
     assert "Runtime exit forced (interrupt)" in output
+    assert proc.returncode == 0, output
+    assert "asyncio.exceptions.CancelledError" not in output, output
+    if wait_for_kill:
+        assert "CHILD_EXIT" not in output, output
+        assert "Control service cleanup timed out" not in output, output
     assert output.count("Runtime child reaped") == 1
     assert output.index("HARDWARE_DONE") < output.index("Phone bridge stopping")
 

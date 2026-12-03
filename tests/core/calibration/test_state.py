@@ -557,6 +557,46 @@ def test_load_logs_warning_on_corrupt_bundle(
     )
 
 
+def test_load_warns_once_per_stale_bundle(tmp_path: Path, caplog) -> None:
+    path = tmp_path / "bundle.json"
+    payload = Calibration(cam_focus=1).to_dict()
+    del payload["cam_focus_version"]
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    for _ in range(3):
+        assert Calibration.load(path) is None
+    other = tmp_path / "other.json"
+    Calibration().save(other)
+    assert Calibration.load(other) is not None
+    assert Calibration.load(path) is None
+    assert caplog.text.count("incompatible cam_focus_version") == 1
+
+    payload["cam_focus_version"] = 0
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    assert Calibration.load(path) is None
+    assert caplog.text.count("incompatible cam_focus_version") == 2
+
+
+@pytest.mark.parametrize("reset", ["save", "repair", "remove"])
+def test_load_warns_again_after_recovery(tmp_path: Path, caplog, reset) -> None:
+    path = tmp_path / "bundle.json"
+    path.write_text("{bad", encoding="utf-8")
+    assert Calibration.load(path) is None
+
+    if reset == "save":
+        Calibration().save(path)
+    elif reset == "repair":
+        path.write_text(json.dumps(Calibration().to_dict()), encoding="utf-8")
+        assert Calibration.load(path) is not None
+    else:
+        path.unlink()
+        assert Calibration.load(path) is None
+
+    caplog.clear()
+    path.write_text("{bad", encoding="utf-8")
+    assert Calibration.load(path) is None
+    assert "Failed to load calibration bundle" in caplog.text
+
+
 def test_save_then_load_round_trips_to_an_equal_bundle(tmp_path: Path) -> None:
     bundle_path = tmp_path / "bundle.json"
     pct_to_grbl = np.array([[100.0, 0.0, 5.0], [0.0, 200.0, 10.0]])

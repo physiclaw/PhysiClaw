@@ -71,7 +71,9 @@ def read_interrupts(loop=None, *, release=None) -> None:
 def child(base: str, mode: str) -> None:
     from physiclaw.agent.engine import engine, mcp_tool
     from physiclaw.agent.runtime import launcher, runtime
+    from physiclaw.agent.runtime.contract import SessionOutcome
     from physiclaw.agent.runtime.hook import Trigger
+    from physiclaw.agent.runtime.sentinel import DONE
     from physiclaw.agent.runtime.stopping import stop_event
 
     if mode == "unresponsive":
@@ -106,6 +108,7 @@ def child(base: str, mode: str) -> None:
         if mode == "standalone":
             read_interrupts(asyncio.get_running_loop())
         print("REACT_DONE", flush=True)
+        return SessionOutcome(status=DONE)
 
     async def hooks():
         return [Trigger(description="test", source="test")]

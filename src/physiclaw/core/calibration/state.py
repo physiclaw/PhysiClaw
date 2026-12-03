@@ -45,6 +45,9 @@ DEFAULT_ROTATION: int = cv2.ROTATE_90_COUNTERCLOCKWISE
 
 BUNDLE_PATH = paths.calibration_bundle()
 
+# Setup steps reread bundles. Remember only the last failure per file, never the fit.
+_load_failures: dict[Path, tuple[str, int]] = {}
+
 # Bump the schema version when persisted fields change meaning or shape.
 BUNDLE_VERSION = 1
 FOCUS_CALIBRATION_VERSION = 1
@@ -340,6 +343,7 @@ class Calibration:
         bundle and cost the operator a full re-calibration."""
         path.parent.mkdir(parents=True, exist_ok=True)
         write_json_atomic(path, self.to_dict())
+        _load_failures.pop(path, None)
         log.info(f"Saved calibration bundle → {path}")
 
     def begin_validation(self) -> None:
@@ -413,10 +417,17 @@ class Calibration:
     @classmethod
     def load(cls, path: Path = BUNDLE_PATH) -> Calibration | None:
         """Return the bundle at ``path``, or None if missing/unreadable."""
+        content = None
         try:
-            return cls.from_dict(json.loads(read_text(path)))
+            content = read_text(path)
+            loaded = cls.from_dict(json.loads(content))
         except FileNotFoundError:
-            return None
+            loaded = None
         except (OSError, ValueError, TypeError, KeyError) as e:
-            log.warning(f"Failed to load calibration bundle from {path}: {e}")
+            failure = (str(e), hash(content))
+            if failure != _load_failures.get(path):
+                _load_failures[path] = failure
+                log.warning("Failed to load calibration bundle from %s: %s", path, e)
             return None
+        _load_failures.pop(path, None)
+        return loaded

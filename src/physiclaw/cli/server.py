@@ -9,7 +9,7 @@ import socket
 import subprocess
 import sys
 import threading
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import ExitStack
 from functools import partial
 from typing import Annotated
@@ -25,6 +25,7 @@ from physiclaw.port import processes as process_port
 BRIDGE_DRAIN_SECONDS = 2
 BRIDGE_SHUTDOWN_SECONDS = 3
 SERVER_JOIN_SECONDS = 5
+FORCED_LIFESPAN_SECONDS = 2
 
 
 OCROption = Annotated[
@@ -305,6 +306,19 @@ def _open_listener(host: str, port: int) -> socket.socket:
         exit_error(f"cannot listen on {host}:{port}: {e}")
 
 
+async def _shutdown_timed_out(operation: Awaitable[None], seconds: float) -> bool:
+    """Only treat our deadline as a timeout. Propagate application errors."""
+    deadline = asyncio.timeout(seconds)
+    try:
+        async with deadline:
+            await operation
+    except TimeoutError:
+        if not deadline.expired():
+            raise
+        return True
+    return False
+
+
 def _serve(
     host: str,
     port: int,
@@ -337,6 +351,7 @@ def _serve(
     from physiclaw.common import runtime_state
     from physiclaw.core.bridge.lan import bridge_port
 
+    log = logging.getLogger(__name__)
     stopping = threading.Event()
     automatic_drain = AppStatus.enable_automatic_graceful_drain
     was_exiting = AppStatus.should_exit
@@ -347,20 +362,23 @@ def _serve(
             if runtime is not None:
                 await runtime.stop(force=lambda: self.force_exit)
                 AppStatus.should_exit = True
-            logging.getLogger(__name__).info("Control service stopping")
+            log.info("Control service stopping")
             await super().shutdown(sockets=sockets)
+            # On a second Ctrl+C Uvicorn can skip lifespan shutdown.
+            if not self.force_exit or self.lifespan.shutdown_event.is_set():
+                return
+            if await _shutdown_timed_out(
+                self.lifespan.shutdown(), FORCED_LIFESPAN_SECONDS
+            ):
+                log.warning("Control service cleanup timed out after forced exit")
 
     class BridgeServer(uvicorn.Server):
         async def shutdown(self, sockets=None) -> None:
-            deadline = asyncio.timeout(BRIDGE_SHUTDOWN_SECONDS)
-            try:
-                async with deadline:
-                    await super().shutdown(sockets=sockets)
-            except TimeoutError:
-                if not deadline.expired():
-                    raise
+            if await _shutdown_timed_out(
+                super().shutdown(sockets=sockets), BRIDGE_SHUTDOWN_SECONDS
+            ):
                 self.force_exit = True
-                logging.getLogger(__name__).warning(
+                log.warning(
                     "Phone bridge shutdown exceeded %ss",
                     BRIDGE_SHUTDOWN_SECONDS,
                     extra={
@@ -460,7 +478,7 @@ def _serve(
             if runtime is not None:
                 runtime.close()
         finally:
-            logging.getLogger(__name__).info("Phone bridge stopping")
+            log.info("Phone bridge stopping")
             bridge_server.should_exit = True
             for thread in threads:
                 if thread.ident is not None:
