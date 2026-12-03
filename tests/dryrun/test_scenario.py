@@ -20,7 +20,10 @@ from physiclaw.dryrun import DAILY_ACTIONS, KEY, MODEL, DryRunError
 from physiclaw.dryrun.devices import SerialDevice
 from physiclaw.dryrun.runner import _seed_learned_layout
 from physiclaw.dryrun.scenario import (
+    DAILY_RESULT,
     JOB_DESCRIPTION,
+    JOB_ID,
+    JOB_SOURCE,
     LOG_ENTRY,
     MESSAGE,
     PARKED,
@@ -36,6 +39,7 @@ from physiclaw.dryrun.scenario import (
 )
 
 _BOX = (0.25, 0.55, 0.75, 0.65)
+_LAMP_LABELS = ("Power on", "Warm selected", "Low brightness")
 
 
 @pytest.fixture
@@ -111,10 +115,18 @@ def test_back_gesture_rejects_stale_sent_image():
         _verify_image(image, "chats")
 
 
+async def _action(reply, expected, *content):
+    response = await reply(*content)
+    assert response.status_code == 200, response.text
+    text = response.json()["output"][0]["content"][0]["text"]
+    action = json.loads(text)["action"]
+    assert list(action) == [expected]
+    return action[expected]
+
+
 async def test_provider_follows_the_lamp_workflow(provider):
     reply, model = provider
     phone = Phone()
-    phone.notify()
     steps = [
         ("peek", "notification", [_wake()], ()),
         ("tap", "notification", _receipt("peek"), ("Open message",)),
@@ -127,12 +139,7 @@ async def test_provider_follows_the_lamp_workflow(provider):
             _receipt("create_job"),
             ("Power off", "Warm", "Brightness"),
         ),
-        (
-            "append_log",
-            "done",
-            _receipt("sequence"),
-            ("Power on", "Warm selected", "Low brightness"),
-        ),
+        ("append_log", "done", _receipt("sequence"), _LAMP_LABELS),
         ("read_logs", "done", _receipt("append_log"), ()),
         ("tap", "done", _receipt("read_logs", LOG_ENTRY), ("Reply to Sam",)),
         ("sequence", "chat", _receipt("tap"), ("Sam", "Message")),
@@ -144,18 +151,37 @@ async def test_provider_follows_the_lamp_workflow(provider):
 
     for expected, screen, receipt, labels in steps:
         phone.screen = screen
-        response = await reply(*receipt, *(_view(phone, *labels) if labels else []))
-        assert response.status_code == 200, response.text
-        action = json.loads(response.json()["output"][0]["content"][0]["text"])[
-            "action"
-        ]
-        assert list(action) == [expected]
+        view = _view(phone, *labels) if labels else []
+        action = await _action(reply, expected, *receipt, *view)
 
-    assert action["end_session"]["status"] == "DONE"
+    assert action["status"] == "DONE"
     assert model.turns == len(steps)
     extra = await reply()
     assert extra.status_code == 422
     assert "extra request" in extra.json()["error"]
+
+
+async def test_daily_session_logs_the_observation_and_finishes_the_job(provider):
+    reply, model = provider
+    model.actions = DAILY_ACTIONS
+    phone = Phone()
+    phone.screen = "home"
+    home = _view(phone, "Desk lamp")
+    phone.screen = "done"
+    lamp = _view(phone, *_LAMP_LABELS)
+
+    await _action(reply, "peek", _wake(JOB_SOURCE, JOB_DESCRIPTION))
+    await _action(reply, "tap", *_receipt("peek"), *home)
+    log = await _action(reply, "append_log", *_receipt("tap"), *lamp)
+    await _action(reply, "home_screen", *_receipt("append_log"))
+    job = await _action(reply, "finish_job", *_receipt("home_screen"), *home)
+    close = await _action(reply, "end_session", *_receipt("finish_job"))
+
+    assert model.turns == len(DAILY_ACTIONS)
+    assert DAILY_RESULT in log["entry"]
+    assert job == {"id": JOB_ID, "status": "done", "recap": DAILY_RESULT}
+    assert close["status"] == "DONE"
+    assert close["recap"] == DAILY_RESULT
 
 
 @pytest.mark.parametrize(
@@ -187,24 +213,75 @@ async def test_daily_session_rejects_unrelated_wake(provider, wake):
     assert "wake context" in response.json()["error"]
 
 
+def _touch(phone, start, end=None, duration=0.1):
+    def point(x, y):
+        return complex(
+            x * SCREEN_MM[0] / SCREEN_SIZE[0], y * SCREEN_MM[1] / SCREEN_SIZE[1]
+        )
+
+    phone.touch(point(*start), point(*(end or start)), duration)
+
+
+def test_lamp_settings_survive_returning_home_and_reopening_controls():
+    phone = Phone()
+    phone.screen = "controls"
+    _touch(phone, (210, 500))
+    _touch(phone, (210, 620))
+    _touch(phone, (300, 720), (175, 720))
+    assert phone.screen == "done"
+    _touch(phone, (210, 790), (210, 400))
+    assert phone.screen == "home"
+    phone.notify()
+    assert phone.screen == "home"
+    _touch(phone, (210, 500))
+    assert phone.failure is None
+    assert phone.screen == "done"
+
+
+@pytest.mark.parametrize(
+    ("screen", "start", "end", "duration", "error"),
+    [
+        ("idle", (210, 500), None, 0.1, "Unexpected touch"),
+        ("controls", (210, 500), None, 0.01, "ended after"),
+        ("controls", (210, 500), (250, 500), 0.1, "tap moved"),
+        ("warm", (300, 720), (350, 720), 0.3, "Brightness slider"),
+        ("done", (210, 790), (210, 700), 0.3, "bottom-edge swipe"),
+        ("sent", (10, 400), (100, 400), 0.3, "back swipe"),
+        ("keyboard", (39, 260), None, 0.1, "clipboard shortcut"),
+        ("keyboard", (170, 500), None, 0.1, "long press"),
+        ("draft", (360, 730), None, 0.1, "composer was empty"),
+    ],
+)
+def test_invalid_gesture_stops_the_virtual_phone(screen, start, end, duration, error):
+    phone = Phone(lambda: REPLY)
+    phone.screen = screen
+    _touch(phone, start, end, duration)
+    failure = phone.failure
+    assert failure is not None
+    assert error in failure
+
+    _touch(phone, (210, 500))
+    assert phone.screen == screen
+    assert phone.failure == failure
+
+
 def test_chat_reply_comes_from_the_fetched_and_pasted_text():
     phone = Phone(lambda: "Wrong reply")
     phone.screen = "chat"
-
-    def press(x, y, duration):
-        point = complex(
-            x * SCREEN_MM[0] / SCREEN_SIZE[0], y * SCREEN_MM[1] / SCREEN_SIZE[1]
-        )
-        phone.touch(point, point, duration)
-
-    press(180, 760, 0.1)
-    press(39, 260, 1.2)
-    press(170, 500, 1.2)
-    press(90, 450, 0.1)
-    press(360, 730, 0.1)
-    assert phone.failure is None and phone.screen == "sent"
+    _touch(phone, (180, 760))
+    _touch(phone, (39, 260), duration=1.2)
+    _touch(phone, (170, 500), duration=1.2)
+    _touch(phone, (90, 450))
+    _touch(phone, (360, 730))
+    assert phone.failure is None
+    assert phone.screen == "sent"
     assert phone.sent_reply == "Wrong reply"
     assert phone.sent_reply != REPLY
+    _touch(phone, (10, 400), (300, 400))
+    assert phone.screen == "chats"
+    _touch(phone, (210, 790), (210, 400))
+    assert phone.failure is None
+    assert phone.screen == "home"
 
 
 @pytest.mark.parametrize(
