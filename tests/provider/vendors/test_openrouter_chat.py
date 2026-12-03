@@ -252,9 +252,14 @@ async def test_failed_catalog_preparation_is_not_cached(provider, respx_mock):
 
 async def test_model_missing_from_catalog_still_reaches_chat_api(provider, respx_mock):
     provider._catalog = None
-    respx_mock.get("https://openrouter.ai/api/v1/models").respond(json={"data": []})
+    catalog = respx_mock.get("https://openrouter.ai/api/v1/models").respond(
+        json={"data": []}
+    )
     chat = respx_mock.post(URL).respond(json=reply())
     await provider.chat([UserMessage("Hello")], [], thinking="off")
+    await provider.chat([UserMessage("Again")], [], thinking="off")
+    assert catalog.call_count == 1
+    assert chat.call_count == 2
     assert json.loads(chat.calls[0].request.content)["model"] == MODEL
 
 

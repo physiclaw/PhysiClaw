@@ -14,6 +14,7 @@ import pytest
 import respx
 
 from physiclaw.agent.runtime import hook, runtime
+from physiclaw.agent.runtime.contract import SessionOutcome
 from physiclaw.agent.runtime.hook import Trigger
 from physiclaw.agent.runtime.runtime import Runtime, _check_ready, _maybe_await
 
@@ -62,7 +63,7 @@ async def test_check_ready_delegates_through_the_module_client(
 
 
 def test_runtime_init_with_defaults() -> None:
-    r = Runtime(react=lambda triggers: None)
+    r = Runtime(react=_done)
 
     assert r.interval == 1.0
     assert r.label == ""
@@ -70,14 +71,14 @@ def test_runtime_init_with_defaults() -> None:
 
 
 def test_runtime_init_with_custom_interval_and_label() -> None:
-    r = Runtime(react=lambda t: None, interval=0.5, label="qwen-engine")
+    r = Runtime(react=_done, interval=0.5, label="qwen-engine")
 
     assert r.interval == 0.5
     assert r.label == "qwen-engine"
 
 
 def test_runtime_stop_flips_flag() -> None:
-    r = Runtime(react=lambda t: None)
+    r = Runtime(react=_done)
     r._running = True
 
     r.stop()
@@ -86,6 +87,18 @@ def test_runtime_stop_flips_flag() -> None:
 
 
 # ---------- Runtime.start integration ----------
+
+
+def _done(triggers: list[Trigger]) -> SessionOutcome:
+    return SessionOutcome(status="DONE")
+
+
+def _record_triggers(received: list[Trigger]):
+    def react(triggers: list[Trigger]) -> SessionOutcome:
+        received.extend(triggers)
+        return _done(triggers)
+
+    return react
 
 
 def _stop_after_n(rt, n: int):
@@ -104,10 +117,9 @@ def _stop_after_n(rt, n: int):
 async def test_start_ready_calls_react_when_triggers_fire(mocker) -> None:
     react_calls: list = []
 
-    def _react(triggers):
-        react_calls.append(triggers)
-
-    rt = runtime.Runtime(react=_react, interval=0.01, label="qwen")
+    rt = runtime.Runtime(
+        react=_record_triggers(react_calls), interval=0.01, label="qwen"
+    )
     sleep_stub, _ = _stop_after_n(rt, 3)
     mocker.patch.object(rt, "_sleep", side_effect=sleep_stub)
     mocker.patch.object(runtime, "_check_ready", side_effect=_async_returning(True))
@@ -122,8 +134,7 @@ async def test_start_ready_calls_react_when_triggers_fire(mocker) -> None:
 
     await rt.start()
 
-    assert len(react_calls) >= 1
-    assert react_calls[0][0].source == "phone"
+    assert react_calls == triggers
 
 
 @pytest.mark.asyncio
@@ -149,7 +160,7 @@ async def test_start_warns_only_once_per_blip(
 ) -> None:
     import logging
 
-    rt = runtime.Runtime(react=lambda t: None, interval=0.01)
+    rt = runtime.Runtime(react=_done, interval=0.01)
     sleep_stub, _ = _stop_after_n(rt, 4)
     mocker.patch.object(rt, "_sleep", side_effect=sleep_stub)
 
@@ -175,7 +186,7 @@ async def test_start_logs_ready_transition(
 ) -> None:
     import logging
 
-    rt = runtime.Runtime(react=lambda t: None, interval=0.01, label="X")
+    rt = runtime.Runtime(react=_done, interval=0.01, label="X")
     sleep_stub, _ = _stop_after_n(rt, 2)
     mocker.patch.object(rt, "_sleep", side_effect=sleep_stub)
     mocker.patch.object(runtime, "_check_ready", side_effect=_async_returning(True))
@@ -196,7 +207,7 @@ async def test_start_exception_in_tick_logs_and_continues(
 ) -> None:
     import logging
 
-    rt = runtime.Runtime(react=lambda t: None, interval=0.01)
+    rt = runtime.Runtime(react=_done, interval=0.01)
     sleep_stub, _ = _stop_after_n(rt, 3)
     mocker.patch.object(rt, "_sleep", side_effect=sleep_stub)
     mocker.patch.object(runtime, "_check_ready", side_effect=_async_returning(True))
@@ -222,7 +233,7 @@ async def test_start_exception_in_tick_logs_and_continues(
 
 @pytest.mark.asyncio
 async def test_start_cancellation_propagates(mocker) -> None:
-    rt = runtime.Runtime(react=lambda t: None, interval=0.01)
+    rt = runtime.Runtime(react=_done, interval=0.01)
 
     async def _cancelled_check():
         raise asyncio.CancelledError
@@ -248,8 +259,6 @@ async def test_unproductive_sessions_back_off_the_wake_cadence(mocker) -> None:
     # STUCK/no-close streaks double the post-react cooldown (capped);
     # a DONE close resets it. A dead phone costs backoff windows, not a
     # full session per watchdog blip.
-    from physiclaw.agent.runtime.contract import SessionOutcome
-
     outcomes = [
         SessionOutcome(status="STUCK"),
         SessionOutcome(status="STUCK"),
@@ -305,8 +314,6 @@ def _backoff_rt(mocker, react, *, stop_after: int):
 
 @pytest.mark.asyncio
 async def test_backoff_caps_at_cap_seconds(mocker) -> None:
-    from physiclaw.agent.runtime.contract import SessionOutcome
-
     outcome = SessionOutcome(status="STUCK")
     rt, sleeps = _backoff_rt(mocker, lambda _t: outcome, stop_after=3)
     rt._streak = 50  # streak math must clamp, not overflow into hours
@@ -317,19 +324,16 @@ async def test_backoff_caps_at_cap_seconds(mocker) -> None:
 
 
 @pytest.mark.asyncio
-async def test_legacy_none_react_stays_flat(mocker) -> None:
-    # A fire-and-forget react (returns None) never grows a streak.
-    rt, sleeps = _backoff_rt(mocker, lambda _t: None, stop_after=3)
+async def test_session_without_a_close_backs_off(mocker) -> None:
+    rt, sleeps = _backoff_rt(mocker, lambda _: SessionOutcome(), stop_after=3)
 
     await rt.start()
 
-    assert rt._streak == 0
-    assert max(sleeps) == runtime.CONFIG.engine.react_cooldown_seconds
+    assert rt._streak == 1
+    assert max(sleeps) == 2 * runtime.CONFIG.engine.react_cooldown_seconds
 
 
 async def _run_failures(mocker, count, cooldown):
-    from physiclaw.agent.runtime.contract import SessionOutcome
-
     remaining = count
     sleeps = []
 
@@ -381,7 +385,7 @@ async def test_regression_invalid_hook_result_cannot_starve_a_valid_trigger(mock
     received = []
     hook.register(lambda: False)
     hook.register(lambda: Trigger(description="valid", source="test"))
-    rt = Runtime(lambda triggers: received.extend(triggers), interval=0.01)
+    rt = Runtime(_record_triggers(received), interval=0.01)
     sleeper, _ = _stop_after_n(rt, 1)
     mocker.patch.object(runtime, "load_hooks")
     mocker.patch.object(runtime, "_check_ready", side_effect=_async_returning(True))
@@ -395,12 +399,12 @@ async def test_regression_invalid_hook_result_cannot_starve_a_valid_trigger(mock
 @pytest.mark.parametrize("interval", [-1.0, float("nan"), float("inf"), -float("inf")])
 def test_runtime_rejects_invalid_poll_interval(interval):
     with pytest.raises(ValueError, match="interval must be finite and non-negative"):
-        Runtime(lambda triggers: None, interval=interval)
+        Runtime(_done, interval=interval)
 
 
 @pytest.mark.parametrize("interval", [0.0, 1e-320, 0.125, 1e308])
 def test_runtime_accepts_finite_non_negative_poll_interval(interval):
-    instance = Runtime(lambda triggers: None, interval=interval)
+    instance = Runtime(_done, interval=interval)
 
     assert instance.interval == interval
 
@@ -410,7 +414,7 @@ async def test_start_preserves_readiness_across_blips_and_resumes(mocker, caplog
     polls = [False, True, OSError("offline"), OSError("still offline"), True]
     received = []
     hook.register(lambda: Trigger(description="wake", source="phone"))
-    rt = Runtime(lambda triggers: received.extend(triggers), interval=0.125)
+    rt = Runtime(_record_triggers(received), interval=0.125)
     sleeper, _ = _stop_after_n(rt, 7)
     mocker.patch.object(runtime, "load_hooks")
     ready = mocker.patch.object(runtime, "check_ready", side_effect=polls)
@@ -444,7 +448,7 @@ async def test_fresh_runtime_polls_with_its_cached_http_client(
     )
     received = []
     hook.register(lambda: Trigger(description="wake", source="phone"))
-    rt = state["Runtime"](lambda triggers: received.extend(triggers), interval=0.125)
+    rt = state["Runtime"](_record_triggers(received), interval=0.125)
     sleeper, _ = _stop_after_n(rt, 4)
     monkeypatch.setitem(state, "load_hooks", lambda: None)
     monkeypatch.setattr(rt, "_sleep", sleeper)
@@ -482,7 +486,7 @@ async def test_stop_during_check_does_not_start_react(mocker, phase):
 async def test_stop_wakes_runtime_sleep(seconds, mocker):
     from tests.timing_helpers import wait_for
 
-    rt = Runtime(lambda triggers: None)
+    rt = Runtime(_done)
     entered = asyncio.Event()
     original_wait = rt._stopping.wait
 

@@ -21,13 +21,10 @@ from physiclaw.agent.engine.mcp_tool import close_mcp
 from physiclaw.agent.runtime import Runtime
 from physiclaw.agent.runtime.runtime import close_status_client
 from physiclaw.common import config, paths
-from physiclaw.common.config import (
-    SERVER_ENV_VAR,
-    model_ref_with_source,
-    server_url,
-)
+from physiclaw.common.config import SERVER_ENV_VAR, server_url
 from physiclaw.common.log_style import report_error
 from physiclaw.common.logger import setup_logging
+from physiclaw.common.model_ref import model_ref_with_source
 from physiclaw.common.provider_errors import ProviderConfigurationError
 from physiclaw.common.proxy import normalize_proxy_env
 from physiclaw.port import processes as process_port
@@ -135,9 +132,10 @@ def launch() -> None:
     try:
         config.load()
         ref, source = resolve()
-    except (config.ConfigError, RuntimeError) as e:
-        # Friendly exit: print the (already actionable) message to stderr
-        # and bail. No Python stack trace bleeds into the parent shell.
+    except config.ConfigError as e:
+        report_error(e.recovery_message(), tag="runtime")
+        sys.exit(1)
+    except RuntimeError as e:
         report_error(str(e), tag="runtime")
         sys.exit(1)
 

@@ -271,10 +271,14 @@ def test_studio_missing_session_is_reported_before_startup(launched):
 
 
 def test_studio_recorded_driver_requires_screen_frames(launched, tmp_path):
+    recording = tmp_path / "model.jsonl"
+    recording.write_text('{"kind":"request","messages":[]}\n', encoding="utf-8")
+    original = recording.read_bytes()
     result = runner.invoke(app, ["--session", str(tmp_path), "--no-open"])
 
     assert result.exit_code == 2
-    assert "model.jsonl" in result.output
+    assert "events.jsonl" in result.output
+    assert recording.read_bytes() == original
     assert launched == []
 
 

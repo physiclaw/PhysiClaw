@@ -395,6 +395,14 @@ test('failure to return home prevents readiness and displays its cause', async (
   assert.equal(calls(ui, '/api/ready').length, 0);
   assert.equal(ui.status.ready, false);
   assert.match(ui.el('panel').querySelector('.note.err').textContent, /Arm jammed/);
+  ui.click('langToggle');
+  await ui.drain();
+  assert.equal(calls(ui, '/api/phone/home').length, 1);
+  assert.match(ui.el('panel').querySelector('.note.err').textContent, /Arm jammed/);
+  ui.overrides.delete('/api/phone/home');
+  ui.current().click();
+  await ui.drain();
+  assert.equal(ui.status.ready, true);
 });
 
 test('readiness acknowledgement alone does not show success', async () => {
@@ -502,6 +510,16 @@ test('reconnecting a phone resumes the pending shortcut check and waits for both
   await ui.advance(700);
   await action;
   assert.equal(ui.state().current, 9);
+});
+
+test('changing language during Finish cannot repeat the Home gesture', async () => {
+  const ui = await createSetup({initial: {...validatedSetup,
+    steps: {...validatedSetup.steps, assistive_touch: 'OK'},
+  }});
+  ui.click('langToggle');
+  await ui.drain();
+  assert.deepEqual(posts(ui).map(r => r.url), ['/api/phone/home', '/api/ready']);
+  assert.equal(ui.el('langToggle').disabled, false);
 });
 
 test('verified setup can finish after refresh with the bridge tab backgrounded', async () => {

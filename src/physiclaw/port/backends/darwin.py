@@ -4,6 +4,7 @@ Imported by ``physiclaw.port`` on Darwin only. Callers should
 never import this module directly — go through ``physiclaw.port``.
 """
 
+import json
 import logging
 import math
 import socket
@@ -137,6 +138,44 @@ _uvc_terminal = None
 _uvc_lock = threading.Lock()
 
 
+# Mirror OpenCV cap_avfoundation_mac.mm: video + muxed, sorted by uniqueID.
+# Return only transport types. Never include camera identifiers in diagnostics.
+_CAMERA_TRANSPORTS = """
+ObjC.import('AVFoundation');
+var device = $.NSClassFromString("AVCaptureDevice");
+var cameras = device.devicesWithMediaType($.AVMediaTypeVideo)
+    .arrayByAddingObjectsFromArray(device.devicesWithMediaType($.AVMediaTypeMuxed));
+var found = [];
+for (var i = 0; i < cameras.count; i++) found.push(cameras.objectAtIndex(i));
+found.sort(function(a, b) { return a.uniqueID.compare(b.uniqueID); });
+JSON.stringify(found.map(function(camera) { return camera.transportType; }));
+"""
+_USB = int.from_bytes(b"usb ", "big")  # kIOAudioDeviceTransportTypeUSB
+
+
+def camera_controls_match(index: int) -> bool:
+    """Allow the single IOKit UVC channel only for the sole USB capture."""
+    try:
+        result = subprocess.run(
+            ["/usr/bin/osascript", "-l", "JavaScript", "-e", _CAMERA_TRANSPORTS],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=True,
+        )
+        transports = json.loads(result.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        log.debug("Could not match AVFoundation capture to USB", exc_info=True)
+        return False
+    return (
+        isinstance(transports, list)
+        and all(type(t) is int for t in transports)
+        and 0 <= index < len(transports)
+        and transports[index] == _USB
+        and transports.count(_USB) == 1
+    )
+
+
 def camera_reset_controls() -> None:
     """Drop the cached UVC interface before rebuilding the capture stream."""
     global _uvc_terminal
@@ -248,14 +287,15 @@ def camera_lock_focus(cap) -> bool:
     return channel is not None and channel.lock_focus()
 
 
-def camera_unlock_focus(cap) -> bool | None:
+def camera_unlock_focus(cap) -> bool:
     """Hand the lens back to continuous autofocus via UVC."""
     channel = _camera_terminal()
     if channel is None:
-        return None
+        return False
     if not channel.unlock_focus():
         log.warning("UVC: could not re-enable autofocus")
-    return None
+        return False
+    return True
 
 
 def camera_read_focus(cap) -> float | None:

@@ -10,7 +10,9 @@ from physiclaw.conductor.walk.ledger import Ledger
 
 
 def _walk(outputs=None, paid=None, **overrides) -> str:
-    ledger = Ledger(ref="demo/flow", task={}, decided=outputs or {}, paid=paid)
+    ledger = Ledger(ref="demo/flow", task={}, decided=outputs or {})
+    if paid is not None:
+        ledger.pay(paid, "¥")
     base = {"ledger": ledger, "where": "search (3/9)", "consented": None}
     return brief.walk_brief("move did not land", **{**base, **overrides})
 

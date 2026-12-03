@@ -38,6 +38,7 @@ class DoStep(Step[DoNode]):
                 walk.app,
                 f"payment move {node.id!r}",
                 consented=walk.gate.consented,
+                currency=walk.gate.currency,
                 total_label=walk.gate.total_label,
             )
             if blocked is not None:

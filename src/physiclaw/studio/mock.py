@@ -1,14 +1,8 @@
 """A recorded session standing in for the phone — `physiclaw studio
 --session <id>`.
 
-The page is checked against real frames without a rig or an MCP server:
-every screen view a session logged (the JPEG and its optional element
-listing — off the tool results the trace kept, a walk's turns included;
-off the wire log for a session recorded before it kept them) becomes
-one frame, and `MockSession`
-serves them behind the same `Session` door `StudioSession` has. A peek
-shows the current frame; a gesture advances to the next one, so
-tapping through the page walks the recorded session in order.
+Each recorded screen view in events.jsonl supplies a frame. Peeking
+shows the current frame and a gesture advances to the next one.
 """
 
 import asyncio
@@ -21,7 +15,6 @@ from physiclaw.common import gesture_vocab
 from physiclaw.common.listing import is_header, is_screen
 from physiclaw.common.logger.session_artifacts import mime_for, resolve_image
 from physiclaw.common.text import iter_jsonl
-from physiclaw.contract.wire import image_ref, iter_request_messages
 from physiclaw.studio.session import unpublished, view_reply
 
 # What the mock publishes: the gesture vocabulary, the camera view, and
@@ -52,43 +45,11 @@ def _has_listing_header(text: str) -> bool:
 
 
 def session_frames(session_dir: Path) -> list[Frame]:
-    """The screen views in a recorded session, in order: the
-    image a tool reply attached and the full listing beside it — the
-    tool results' own record when the session kept it, else the wire
-    log's requests (older views there are superseded to labels-only
-    stubs, so each request contributes its latest view; the same view
-    carried into the next request is not a second frame). Consecutive
-    copies of a listing collapse; returning to a previous screen is kept."""
-    frames = _event_frames(session_dir)
-    if frames:
-        return frames
-    wire = session_dir / "model.jsonl"
-    if not wire.exists():
+    """Read screen views in the order their tool results were recorded."""
+    if not (session_dir / "events.jsonl").is_file():
         raise FileNotFoundError(
-            f"no events.jsonl views or model.jsonl in {session_dir}"
+            f"no events.jsonl in {session_dir}. Select a session with recorded screen views."
         )
-    for role, blocks in iter_request_messages(wire):
-        if role == "system":  # doctrine quotes the header; never a view
-            continue
-        # One view per tool reply: its image and its listing travel in
-        # the same message (either order, by provider shape).
-        refs = [r for b in blocks if (r := image_ref(b)) is not None]
-        if not refs:
-            continue
-        screens = [
-            b["text"]
-            for b in blocks
-            if b.get("type") == "text"
-            and (_has_listing_header(b["text"]) or is_screen(b["text"]))
-        ]
-        for ref, listing in zip(refs, screens, strict=False):
-            _append_frame(frames, session_dir, ref, listing)
-    return frames
-
-
-def _event_frames(session_dir: Path) -> list[Frame]:
-    """The views the session's `tool_result` events carry: the result's
-    text whole (a screen) beside the frame it filed."""
     frames: list[Frame] = []
     for rec in iter_jsonl(session_dir / "events.jsonl", '"tool_result"'):
         text, refs = rec.get("text"), rec.get("images")

@@ -84,6 +84,28 @@ def test_show_preserves_empty_provider_credentials() -> None:
     )
 
 
+def test_show_includes_only_effective_endpoint_overrides_and_masks_credentials(
+    physiclaw_home,
+):
+    (physiclaw_home / "config.toml").write_text(
+        '[providers.openai]\nbase_url = "https://proxy.example/v1"\n'
+        '[providers."x.y"]\nbase_url = "http://u:secret@[::1]:8070/v1?key=secret#secret"\n'
+        'extra_key = "secret"\n'
+        '[providers.invalid]\nbase_url = "http://[secret"\n',
+        encoding="utf-8",
+    )
+
+    result = runner.invoke(config_app, ["show"])
+
+    assert result.exit_code == 0
+    assert "secret" not in result.stdout
+    assert tomllib.loads(result.stdout)["providers"] == {
+        "openai": {"base_url": "https://proxy.example/v1"},
+        "x.y": {"base_url": "http://[::1]:8070/v1"},
+        "invalid": {"base_url": "<redacted>"},
+    }
+
+
 def test_show_exits_1_on_config_error(mocker) -> None:
     mocker.patch.object(
         config_mod._config,

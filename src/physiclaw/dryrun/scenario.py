@@ -64,17 +64,22 @@ _TRANSITIONS = {
     "chats": ((140, 770, 280, 819), "home"),
     "home": (BUTTON, "controls"),
 }
+# Keep each screen more than twice the JPEG tolerance away from every
+# other screen in at least one channel, including intermediate views.
 _BUTTON_COLORS = {
-    "notification": (145, 180, 245),
-    "message": (160, 230, 225),
-    "controls": (106, 121, 226),
-    "powered": (139, 204, 145),
-    "warm": (139, 204, 145),
-    "done": (244, 193, 103),
-    "chat": (214, 232, 208),
-    "sent": (186, 217, 232),
-    "chats": (203, 194, 235),
-    "home": (167, 223, 224),
+    "notification": (125, 185, 245),
+    "message": (125, 245, 245),
+    "controls": (125, 125, 245),
+    "powered": (125, 185, 125),
+    "warm": (125, 245, 125),
+    "done": (245, 185, 125),
+    "chat": (245, 245, 185),
+    "keyboard": (245, 185, 185),
+    "paste": (185, 185, 185),
+    "draft": (185, 245, 185),
+    "sent": (185, 245, 245),
+    "chats": (185, 185, 245),
+    "home": (125, 245, 185),
 }
 
 
@@ -215,7 +220,7 @@ def _frame(screen: str, chat_text: str | None = None) -> np.ndarray:
             view,
             BUTTON[:2],
             BUTTON[2:],
-            _BUTTON_COLORS.get(screen, (220, 215, 210)),
+            _BUTTON_COLORS[screen],
             -1,
         )
         if screen == "sent" and chat_text:

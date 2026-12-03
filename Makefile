@@ -1,5 +1,5 @@
 .PHONY: test-bootstrap test test-cov test-all-cov test-fast test-encoding test-encoding-0 test-encoding-1 test-slow test-integration test-all testall test-studio-ui mutate lint fmt typecheck loc help firmware pcb-build pcb-check bump build publish release release-check release-start release-status release-approve release-watch docs-deploy check-site-assets \
-        manual hw-help hw-parts hw-build hw-check hw-step hw-print hw-manual hw-manual-pdf hw-sourcing hw-url hw-drawing hw-rebuild hw-preflight hw-prepare hw-verify hw-publish hw-release _hw-package
+        manual hw-help hw-parts hw-build hw-check hw-step hw-print hw-manual hw-manual-pdf hw-sourcing hw-url hw-drawing hw-rebuild hw-preflight hw-prepare hw-verify hw-publish hw-release
 
 PY ?= uv run
 PYTHON ?= $(PY) python
@@ -249,9 +249,6 @@ hw-release:
 
 hw-publish:
 	@$(HW_DOC) release publish $(ARGS)
-
-# Keep the legacy internal target on the guarded publication path.
-_hw-package: hw-publish
 
 # Redeploy docs.physiclaw.ai after a hardware release: the site pulls the
 # manual, sourcing guide and drawing from the latest release at build time.

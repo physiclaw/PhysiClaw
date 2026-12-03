@@ -33,6 +33,7 @@ from physiclaw.contract.dto import (
     AssistantMessage,
     FinishReason,
     ImageBlock,
+    OutputResultMessage,
     SystemMessage,
     TextBlock,
     ToolCall,
@@ -117,7 +118,7 @@ def test_build_client_uses_async_anthropic_sdk(mocker) -> None:
 def test_build_client_applies_config_base_url_override(mocker) -> None:
     fake = mocker.patch("anthropic.AsyncAnthropic")
     mocker.patch(
-        "physiclaw.common.config.provider_base_url_override",
+        "physiclaw.common.model_ref.provider_base_url_override",
         return_value="https://corp-proxy/anthropic",
     )
 
@@ -132,7 +133,7 @@ def test_build_client_default_base_url_is_sdk_default_not_class_attr(mocker) -> 
     stay None so the SDK uses its own endpoint, never the class attr."""
     fake = mocker.patch("anthropic.AsyncAnthropic")
     mocker.patch(
-        "physiclaw.common.config.provider_base_url_override", return_value=None
+        "physiclaw.common.model_ref.provider_base_url_override", return_value=None
     )
 
     _TestAnthropic(model="m")
@@ -324,6 +325,19 @@ def test_cache_markers_mark_tail_attaches_ephemeral_cache_control_to_inner_block
     assert out["content"][0]["cache_control"] == EPHEMERAL_CACHE_CONTROL
     # Original entry untouched (shallow copy).
     assert "cache_control" not in entry["content"][0]
+
+
+def test_native_output_feedback_preserves_all_blocks_at_cache_boundary(provider):
+    receipt = OutputResultMessage(
+        AssistantMessage("{}", [], FinishReason.STOP),
+        [ImageBlock("image/jpeg", "YQ=="), TextBlock("OCR")],
+    )
+
+    blocks = provider.serialize_history([receipt])[0]["content"]
+
+    assert [part["type"] for part in blocks] == ["text", "image", "text"]
+    assert blocks[-1]["text"] == "OCR"
+    assert blocks[-1]["cache_control"] == EPHEMERAL_CACHE_CONTROL
 
 
 def test_serialize_history_marks_stub_plus_dual_moving_tails(
@@ -1152,6 +1166,7 @@ async def test_generate_structured_signed_continuation_keeps_original_envelope(
 
     assert following["messages"][0]["content"] == response.model_dump()["content"]
     assert following["messages"][1]["content"][0]["tool_use_id"] == "envelope"
+    assert following["messages"][1]["content"][0]["is_error"] is True
     assert captured[0]["tool_choice"] == {
         "type": "auto",
         "disable_parallel_tool_use": True,

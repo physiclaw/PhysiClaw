@@ -111,6 +111,7 @@ def test_ensure_dirs_creates_intermediate_parents_for_LOG_DIR(
         ("model_cache", "models"),
         ("calibration_dir", "calibration"),
         ("calibration_cache_dir", "calibration/cache"),
+        ("viewport_cache", "calibration/cache/viewport.img"),
         ("snapshots_dir", "snapshots"),
         ("screenshots_dir", "screenshots"),
         ("tool_calls_dir", "tool_calls"),

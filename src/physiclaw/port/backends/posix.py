@@ -41,10 +41,6 @@ def pid_alive(pid: int) -> bool:
     return True
 
 
-def request_shutdown(pid: int) -> None:
-    os.kill(pid, signal.SIGINT)
-
-
 def native_path(path: Path) -> Path:
     return path
 

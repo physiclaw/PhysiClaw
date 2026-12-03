@@ -49,6 +49,8 @@ def _view_issue(observation: Observation | None) -> str | None:
         return "no_observation"
     if observation.source != "camera":
         return "requires_camera_view"
+    if observation.quality_warning is not None:
+        return "unreliable_view"
     if observation.observed_after is None:
         return "unknown_view_age"
     age = time.time() - observation.observed_after
@@ -126,11 +128,12 @@ class DecisionPlugin:
         if metadata.deadline is not None:
             deadline = min(deadline, metadata.deadline)
         request = projection.request(uuid4().hex)
+        view_issue = _view_issue(turn.observation)
         reason = None
         if request is None:
             reason = "blocked" if projection.blockers else "no_choices"
-        elif issue := _view_issue(turn.observation):
-            reason = issue
+        elif view_issue is not None:
+            reason = view_issue
         elif self._factory is None:
             reason = "provider_unavailable"
         elif self._task is not None and not self._task.done():
@@ -146,10 +149,21 @@ class DecisionPlugin:
                 reason = "action_streak_limit"
             if self._pending is not None:
                 call_id, image_hash = self._pending
-                self._pending = None
                 receipt = next(
                     (event for event in turn.events if event.call_id == call_id), None
                 )
+                same_view = (
+                    turn.observation is not None
+                    and turn.observation.frame.sha256 == image_hash
+                )
+                # Only a fresh, reliable camera view can establish a change.
+                # Screenshots and degraded frames can differ on a static UI.
+                if (
+                    turn.observation_issue is None
+                    and view_issue is None
+                    and not same_view
+                ):
+                    self._pending = None
                 if (
                     receipt is None
                     or not receipt.executed
@@ -157,10 +171,7 @@ class DecisionPlugin:
                     or receipt.changed is not True
                 ):
                     reason = "unverified_previous_action"
-                elif (
-                    turn.observation is not None
-                    and turn.observation.frame.sha256 == image_hash
-                ):
+                elif same_view:
                     reason = "unchanged_view"
         if reason is not None:
             event["evaluation"] = {"status": "skipped", "reason": reason}

@@ -697,7 +697,7 @@ def test_load_boolean_turn_does_not_create_numbered_group(tmp_path):
     assert [group["turn"] for group in model["groups"]] == [None]
 
 
-def test_load_micro_record_recovers_legacy_reason_and_frames(tmp_path):
+def test_micro_frames_do_not_require_a_recorded_reason(tmp_path):
     record = {
         "kind": "micro",
         "request": [
@@ -708,14 +708,14 @@ def test_load_micro_record_recovers_legacy_reason_and_frames(tmp_path):
                 ],
             }
         ],
-        "raw": {"choices": [{"message": {"content": '{"reason":"legacy reason"}'}}]},
+        "raw": {"choices": [{"message": {"content": '{"reason":"model reason"}'}}]},
     }
     (tmp_path / "model.jsonl").write_text(_lines(record), encoding="utf-8")
 
     model = viewer.load(tmp_path)
 
     row = _records(model, None)[0]
-    assert row["reason"] == "legacy reason"
+    assert "reason" not in row
     assert row["frames"] == ["images/frame.jpg"]
 
 
@@ -760,7 +760,7 @@ def test_load_note_preserves_the_turn_narrative(tmp_path):
 def test_load_reply_gist_and_explicit_reason_remain_available(tmp_path, kind):
     record = {
         "kind": kind,
-        "raw": {"choices": [{"message": {"content": '{"reason":"legacy"}'}}]},
+        "raw": {"choices": [{"message": {"content": '{"reason":"raw"}'}}]},
         "reason": "recorded reason",
     }
     (tmp_path / "model.jsonl").write_text(_lines(record), encoding="utf-8")
@@ -768,7 +768,7 @@ def test_load_reply_gist_and_explicit_reason_remain_available(tmp_path, kind):
     model = viewer.load(tmp_path)
 
     row = _records(model, None)[0]
-    assert row["gist"]["text"] == '{"reason":"legacy"}'
+    assert row["gist"]["text"] == '{"reason":"raw"}'
     assert row["reason"] == "recorded reason"
 
 

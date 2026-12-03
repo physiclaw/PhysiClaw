@@ -189,9 +189,6 @@ def _async_returning(value):
 
 def _patch_session_deps(mocker):
     """Stub everything _run_session pulls beyond the loop."""
-    mocker.patch(
-        "physiclaw.common.config.parse_model_ref", return_value=("fake", "fake-model")
-    )
     mocker.patch.object(
         engine_mod, "get_mcp", side_effect=_async_returning(FakeMcpClient())
     )
@@ -675,20 +672,56 @@ async def test_run_wait_without_create_job_auto_schedules(mocker) -> None:
     upsert.assert_called_once()
 
 
-@pytest.mark.asyncio
-async def test_run_wait_with_create_job_skips_auto_schedule(mocker) -> None:
-    upsert = mocker.patch("physiclaw.agent.engine.jobs.upsert_auto_wait_check")
-
+@pytest.mark.parametrize(
+    "created, canceled, expected",
+    [
+        (["resume"], [], {"resume"}),
+        (["resume"], ["resume"], {jobs_mod.AUTO_WAIT_JOB_ID}),
+        (["first", "second"], ["first"], {"second"}),
+    ],
+)
+async def test_wait_resumes_only_from_pending_jobs(
+    isolated_job_store, mocker, created, canceled, expected
+) -> None:
     async def fake_session(triggers, *, model_ref, session: Session, settings=None):
+        for job_id in created:
+            await builtin_tool_mod._handle_create_job(
+                session,
+                {
+                    "id": job_id,
+                    "description": "Recheck for a reply",
+                    "schedule": "0 7 * * *",
+                    "context": "The user is waiting for a reply",
+                },
+            )
+        for job_id in canceled:
+            await builtin_tool_mod._handle_finish_job(
+                session, {"id": job_id, "status": "cancel", "recap": "Changed plan"}
+            )
         session.sentinel_status = WAIT
         session.sentinel_recap = "scheduled"
-        session.sentinel_turn_created_job = True
 
     mocker.patch.object(engine_mod, "_run_session", side_effect=fake_session)
 
     await engine_mod.run([Trigger(description="t")], model_ref="x/y")
 
-    upsert.assert_not_called()
+    assert {j.id for j in jobs_mod.load_jobs() if j.status == "pend"} == expected
+
+
+async def test_wait_still_schedules_when_checking_created_jobs_fails(
+    isolated_job_store, mocker
+):
+    async def fake_session(triggers, *, model_ref, session: Session, settings=None):
+        session.created_job_ids.add("resume")
+        session.sentinel_status = WAIT
+
+    mocker.patch.object(engine_mod, "_run_session", side_effect=fake_session)
+    mocker.patch.object(jobs_mod, "load_jobs", side_effect=[OSError("busy"), []])
+
+    outcome = await engine_mod.run([Trigger(description="t")], model_ref="x/y")
+
+    assert outcome.status == WAIT
+    assert f"## {jobs_mod.AUTO_WAIT_JOB_ID}" in isolated_job_store.read_text("utf-8")
 
 
 @pytest.mark.asyncio

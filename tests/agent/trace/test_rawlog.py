@@ -183,7 +183,7 @@ def test_wire_close_prevents_late_records_without_raising():
     }
 
 
-def test_native_request_retains_full_body_and_legacy_reader_messages():
+def test_native_request_retains_full_body_and_viewer_messages():
     wire = RawLog("structured", Images("structured"))
     body = {
         "model": "fixture",

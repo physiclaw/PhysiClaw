@@ -50,17 +50,18 @@ log = logging.getLogger(__name__)
 def load_suspended(
     channel: Channel | None = None, events: EventSink | None = None
 ) -> Program | None:
-    """A suspended walk restored at its node, or None. One-shot: the file is
-    consumed on load (a crash mid-resume loses the suspension, and the next
-    wake runs as a plain session — fail-open, never a loop). The WAIT
-    job that may also fire is just the alarm clock; ANY wake resumes.
+    """Resume once on any wake. Preserve incompatible checkpoints for inspection.
     `channel` lets callers reuse a channel they already hold. Otherwise
     it loads only after the saved playbook is confirmed live."""
-    p = suspension.suspended_path()
-    if not p.exists():
+    try:
+        saved = suspension.claim_suspended()
+    except OSError:
+        log.warning("Could not reserve the saved playbook for resume", exc_info=True)
+        return None
+    if saved is None:
         return None
     try:
-        data = suspension.read_suspended()
+        data = suspension.read_suspended(saved)
         app = str(data["app"])
         name = str(data["playbook"])
         spec, pack = load_spec(app, name)
@@ -75,17 +76,18 @@ def load_suspended(
         )
     except Exception as e:
         log.warning(
-            "suspended playbook could not load (%s) — dropped: %s",
-            p,
+            "Cannot resume saved playbook (%s). Checkpoint retained at %s",
             e,
-            exc_info=True,
+            saved,
             extra={
-                "console_message": "Saved playbook could not resume — continuing without saved progress"
+                "console_message": f"Cannot resume saved playbook. Check {saved} before restarting."
             },
         )
         return None
-    finally:
-        suspension.clear_suspended()  # one-shot: consumed on ANY load outcome
+    try:
+        saved.unlink()
+    except OSError:
+        log.warning("Could not remove consumed checkpoint %s", saved, exc_info=True)
     return program
 
 
@@ -120,13 +122,11 @@ def session_setup(
     playbook on disk with its state) and one decision line — the boot
     drives and what it offers, or the plain session and the one reason.
     A playbook not running is the first thing to know about a wake."""
-    program = load_suspended(events=events)
-    if program is not None:
-        # A live program names only its own pack + the channel — the
-        # full cross-pack discovery below is the boot's need, and the
-        # boot is off while a program drives (a suspended walk
-        # navigates to the thread on its own account; it logged the
-        # resume itself).
+    if suspension.suspended_path().exists():
+        program = load_suspended(events=events)
+        if program is None:
+            # A fresh boot could repeat actions from an unreadable checkpoint.
+            return None, {}
         return program, walk_registry(program, program.channel)
     found = discover()
     log.debug("Playbooks on disk: %s", ", ".join(found.roster) or "none")

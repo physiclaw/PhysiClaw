@@ -14,66 +14,6 @@ from hypothesis import strategies as st
 from physiclaw.contract import wire
 
 
-def _wire(tmp_path, records):
-    p = tmp_path / "model.jsonl"
-    p.write_text(
-        "\n".join(json.dumps(r) for r in records) + "\nnot json\n", encoding="utf-8"
-    )
-    return p
-
-
-def test_messages_flatten_tool_results_and_skip_non_requests(tmp_path) -> None:
-    p = _wire(
-        tmp_path,
-        [
-            {"kind": "session_start"},
-            {
-                "kind": "request",
-                "messages": [
-                    {"role": "system", "content": "doctrine"},
-                    {
-                        "role": "user",
-                        "content": [
-                            {
-                                "type": "tool_result",
-                                "content": [
-                                    {
-                                        "type": "image",
-                                        "source": {
-                                            "type": "ref",
-                                            "ref": "images/a.jpg",
-                                        },
-                                    },
-                                    {"type": "text", "text": "listing"},
-                                ],
-                            },
-                            "stray string",
-                        ],
-                    },
-                ],
-            },
-            "a string record",
-        ],
-    )
-
-    out = list(wire.iter_request_messages(p))
-
-    assert out == [
-        ("system", [{"type": "text", "text": "doctrine"}]),
-        (
-            "user",
-            [
-                {"type": "image", "source": {"type": "ref", "ref": "images/a.jpg"}},
-                {"type": "text", "text": "listing"},
-            ],
-        ),
-    ]
-    assert list(wire.iter_request_texts(p)) == [
-        ("system", "doctrine"),
-        ("user", "listing"),
-    ]
-
-
 def test_image_ref_reads_both_scrubbed_shapes_only() -> None:
     assert (
         wire.image_ref({"type": "image_url", "image_url": {"url": "images/a.jpg"}})
@@ -109,38 +49,6 @@ def test_scrub_and_image_ref_round_trip() -> None:
         },
     ):
         assert wire.image_ref(wire.scrub_block(block, persisted)) == "images/x.jpg"
-
-
-@pytest.mark.parametrize(
-    "messages",
-    [None, 7, "not a list", {}, [None], [3], [{"role": [], "content": "bad"}]],
-)
-def test_request_reader_skips_malformed_messages_without_losing_later_records(
-    tmp_path, messages
-):
-    path = _wire(
-        tmp_path,
-        [
-            {"kind": "request", "messages": messages},
-            {"kind": "request", "messages": [{"role": "user", "content": "kept"}]},
-        ],
-    )
-
-    texts = list(wire.iter_request_texts(path))
-
-    assert texts == [("user", "kept")]
-
-
-def test_request_reader_recovers_after_invalid_utf8_line(tmp_path):
-    path = tmp_path / "model.jsonl"
-    valid = json.dumps(
-        {"kind": "request", "messages": [{"role": "user", "content": "牛奶"}]}
-    ).encode()
-    path.write_bytes(valid + b'\n{"kind":"request","bad":"\xff"}\n' + valid + b"\n")
-
-    texts = list(wire.iter_request_texts(path))
-
-    assert texts == [("user", "牛奶"), ("user", "牛奶")]
 
 
 @pytest.mark.parametrize("bad_text", [None, [], {}, 42, False])
@@ -245,7 +153,7 @@ def test_reply_gist_normalizes_known_wire_shapes_and_leaves_unknown_raw(raw, exp
     assert gist == expected
 
 
-def test_responses_trace_scrubs_images_reads_text_and_preserves_native_body(tmp_path):
+def test_responses_trace_scrubs_images_reads_text_and_preserves_native_body():
     from copy import deepcopy
 
     block = {
@@ -271,14 +179,16 @@ def test_responses_trace_scrubs_images_reads_text_and_preserves_native_body(tmp_
     for part in (scrubbed["input"][0]["content"][1], scrubbed["input"][1]["output"][0]):
         assert wire.image_ref(part) == "images/frame.jpg"
         assert part["detail"] == "auto"
-    path = tmp_path / "model.jsonl"
-    path.write_text(
-        json.dumps({"kind": "request", "messages": scrubbed["input"]}) + "\n",
-        encoding="utf-8",
+    assert (
+        list(wire.leaf_blocks(scrubbed["input"][0]["content"]))[0]["text"] == "listing"
     )
-    assert list(wire.iter_request_texts(path)) == [("user", "listing")]
-    blocks = list(wire.iter_request_messages(path))
-    assert wire.image_ref(blocks[1][1][0]) == "images/frame.jpg"
+
+
+def test_responses_reply_gist_includes_refusal():
+    refusal = {"type": "refusal", "refusal": "Declined"}
+    raw = {"output": [{"type": "message", "content": [refusal]}]}
+
+    assert wire.reply_gist(raw)["text"] == "Declined"
 
 
 def test_responses_reply_gist_preserves_text_calls_and_summary():

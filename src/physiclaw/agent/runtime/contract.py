@@ -22,7 +22,7 @@ class SessionOutcome:
 
     ``status`` is a ``runtime.sentinel`` status, or ``None`` when the
     session produced no clean close. ``created_job`` matters only on WAIT:
-    True when the session scheduled its own resume job, which suppresses
+    True when a session-created resume job is still pending, which suppresses
     the generic follow-up. ``restart_requested`` is the engine's one-shot
     first-run-setup restart. ``retryable=False`` marks an outcome that
     must not burn further attempts even when ``status`` is STUCK (e.g. a
@@ -69,7 +69,7 @@ async def drive(
       It doesn't consume an attempt, fires at most once, and is skipped
       when the wake carries nothing but the synthetic first-run trigger
       (no request to resume — the layout loads on the next real wake).
-    - A final WAIT with no session-created resume job auto-schedules
+    - A final WAIT with no pending session-created resume job auto-schedules
       the singleton follow-up job ``wait_default_minutes`` out, so a
       WAIT close can never strand the loop with nothing to wake it.
 
@@ -104,7 +104,7 @@ async def drive(
             )
     if outcome.status == WAIT and not outcome.created_job:
         log.info(
-            "WAIT with no create_job — auto-scheduling %d-min follow-up",
+            "WAIT with no pending resume job — auto-scheduling %d-min follow-up",
             wait_default_minutes,
         )
         _schedule_wait_followup(minutes=wait_default_minutes)
@@ -114,8 +114,8 @@ async def drive(
 def _schedule_wait_followup(*, minutes: int) -> None:
     """Upsert the singleton auto-WAIT-check job to fire in ``minutes``.
 
-    One canonical job id across sessions (``jobs.upsert_auto_wait_check``)
-    so jobs.md doesn't grow one entry per WAIT close. Best effort — a
+    Reuse the active automatic job across sessions. A numbered fallback
+    preserves custom or cancelled jobs with the same id. Best effort — a
     scheduling failure is logged, never raised: the WAIT outcome stands
     either way. Imported lazily so this module stays importable without
     pulling the engine package's dependency tree.

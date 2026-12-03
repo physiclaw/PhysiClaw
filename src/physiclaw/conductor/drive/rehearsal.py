@@ -93,6 +93,9 @@ async def walk(
     (the studio's expandable log entry). `unlock` is the one lock-screen
     preamble; a caller re-entering per node pays it once. Raises
     RuntimeError when a model call fires with no model configured."""
+    # A rehearsal can record real actions, but has no future wake. Never
+    # touch the runtime's checkpoint, even while closing or on interruption.
+    program.persist_suspension = False
     history: list = [
         SystemMessage(content="rehearsal"),
         UserMessage(content="rehearse the armed walk"),
@@ -218,12 +221,8 @@ class _Decider:
 def _closed(program: "Program") -> str:
     """The walk closed the session by its own hand, having recorded how
     it ended: a completion, a suspension for a later wake, or a stop
-    (recorded as a handover — a brief never mints end_session). Only a
-    suspension wrote a file, and a rehearsal has no later wake, so only
-    then is it dropped — a real wake's pending suspension survives a
-    rehearsal that merely completed."""
+    (recorded as a handover — a brief never mints end_session)."""
     if program.outcome is Outcome.SUSPENDED:
-        program.drop_suspension()
         return WALK_SUSPENDED
     if program.outcome is Outcome.COMPLETED:
         return WALK_COMPLETED
@@ -329,7 +328,8 @@ def micro_caller(rlog: "WireSink | None" = None) -> "MicroCaller":
     rehearsal spends the model a real wake would. `rlog` is the wire
     sink every round-trip goes to (`ModelLog`). Raises RuntimeError
     when no model is configured."""
-    from physiclaw.common.config import CONFIG, model_ref, parse_model_ref
+    from physiclaw.common.config import CONFIG
+    from physiclaw.common.model_ref import model_ref, parse_model_ref
     from physiclaw.conductor.micro.channel import MicroCaller
     from physiclaw.provider import make_chat_provider
 

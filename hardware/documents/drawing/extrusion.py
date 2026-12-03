@@ -38,8 +38,9 @@ from hardware.documents.drawing.extrusion_parts import (
 )
 from hardware.documents.drawing.extrusion_parts import SPECS as SPECS
 from hardware.documents.drawing.extrusion_parts import CutSpec as CutSpec
-from hardware.documents.pdf import find_chrome, render_pdf
+from hardware.documents.pdf import render_pdf
 from hardware.parts.standard import extrusion_spec as spec
+from hardware.port.desktop import find_browser
 from hardware.scheme import OUTPUT_DIR as _OUTPUT_ROOT
 
 # --------------------------------------------------------------------------- #
@@ -977,7 +978,7 @@ def build(langs: list[str], out_dir: Path, pdf: bool = False) -> list[Path]:
     """Write selected editions as HTML; optionally print PDFs if Chrome is available."""
     with _step("Load cut list"):
         items = cut_list()
-    chrome = find_chrome() if pdf else None
+    chrome = find_browser() if pdf else None
     if pdf and chrome is None:
         raise BuildError("PDF requested but no Chrome/Chromium found")
     out_dir.mkdir(parents=True, exist_ok=True)

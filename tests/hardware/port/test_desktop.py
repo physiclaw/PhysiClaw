@@ -18,7 +18,7 @@ def test_windows_browser_discovery_uses_install_directory(tmp_path, monkeypatch)
     monkeypatch.delenv("PROGRAMFILES(X86)", raising=False)
     monkeypatch.delenv("LOCALAPPDATA", raising=False)
 
-    found = desktop.find_chrome()
+    found = desktop.find_browser()
 
     assert found == str(browser)
 

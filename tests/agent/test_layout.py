@@ -79,12 +79,12 @@ def test_is_learned_true_when_all_fields_present() -> None:
     assert layout.is_learned() is True
 
 
-def test_load_layout_md_returns_content_or_empty() -> None:
+def test_layout_requires_captured_json() -> None:
     assert layout.load_layout_md() == ""
     d = paths.screen_layout_dir()
     d.mkdir(parents=True, exist_ok=True)
     paths.screen_layout_md().write_text("LAYOUT CARD\n", encoding="utf-8")
-    assert layout.load_layout_md() == "LAYOUT CARD"
+    assert layout.load_layout_md() == ""
 
 
 # ---------- prune_builtin_skills ----------

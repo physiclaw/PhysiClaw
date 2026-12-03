@@ -59,9 +59,55 @@ class CameraControls(Protocol):
     ) -> tuple[int, int, int] | None: ...
     def camera_focus_lockable(self) -> bool: ...
     def camera_lock_focus(self, cap: Capture, /) -> bool: ...
-    def camera_unlock_focus(self, cap: Capture, /) -> bool | None: ...
+    def camera_unlock_focus(self, cap: Capture, /) -> bool: ...
     def camera_read_focus(self, cap: Capture, /) -> float | None: ...
     def camera_apply_focus(self, cap: Capture, value: float, /) -> bool: ...
+
+
+class _CaptureOnly:
+    """Allow streaming without touching another camera's USB controls."""
+
+    def ensure_camera_permission(self) -> None:
+        platform.ensure_camera_permission()
+
+    def camera_backend(self) -> int:
+        return platform.camera_backend()
+
+    def camera_size_cap(self) -> tuple[int, int]:
+        return (1920, 1080)
+
+    def camera_reset_controls(self) -> None:
+        pass
+
+    def camera_exposure_tunable(self) -> bool:
+        return False
+
+    def camera_set_auto_exposure(self, cap: Capture, /) -> None:
+        pass
+
+    def camera_set_manual_exposure(self, cap: Capture, exposure: int, /) -> None:
+        pass
+
+    def camera_focus_search_range(self, index: int, /) -> None:
+        return None
+
+    def camera_focus_lockable(self) -> bool:
+        return False
+
+    def camera_lock_focus(self, cap: Capture, /) -> bool:
+        return False
+
+    def camera_unlock_focus(self, cap: Capture, /) -> bool:
+        return False
+
+    def camera_read_focus(self, cap: Capture, /) -> None:
+        return None
+
+    def camera_apply_focus(self, cap: Capture, value: float, /) -> bool:
+        return False
+
+
+_CAPTURE_ONLY: CameraControls = _CaptureOnly()
 
 
 def _open_capture(index: int, backend: int) -> Capture:
@@ -74,6 +120,11 @@ class CameraBackend:
 
     open_capture: Callable[[int, int], Capture]
     controls: CameraControls
+
+    def controls_for(self, index: int) -> CameraControls:
+        if self.controls is platform and not platform.camera_controls_match(index):
+            return _CAPTURE_ONLY
+        return self.controls
 
 
 NATIVE_CAMERA = CameraBackend(_open_capture, platform)
@@ -118,10 +169,9 @@ def apply_size_cap(
 
     On macOS without a UVC exposure channel, high-res modes risk a
     firmware AE that overexposes with no way to correct it, so requests
-    drop to the largest mode whose AE behaves. Called both where
-    `Camera._request_size` is seeded (so remembered state and warmup
-    logs stay honest) and inside `configure_capture` (the choke point,
-    so the fallback ladder and reconnects can't sneak past it)."""
+    drop to the largest mode whose AE behaves. Camera remembers the
+    capped size on open. Standalone probes and fallback requests also
+    enforce it in `configure_capture`."""
     size_cap = controls.camera_size_cap()
     if size_cap is None or size[0] * size[1] <= size_cap[0] * size_cap[1]:
         return size
@@ -299,8 +349,7 @@ class Camera:
         backend: CameraBackend = NATIVE_CAMERA,
     ) -> None:
         self.index = index
-        self._open_capture = backend.open_capture
-        self._controls = backend.controls
+        self._backend = backend
         self.rotation: int = -1  # no rotation until calibration step 3 sets it
         # cv2.VideoCapture is not thread-safe for concurrent read()+set():
         # this lock serializes the reader's cap.read() against exposure
@@ -328,9 +377,7 @@ class Camera:
         # The resolution request, remembered so _reopen() re-applies the
         # rung _warmup settled on instead of re-failing at the top of the
         # ladder on every reconnect.
-        self._request_size: tuple[int, int] = apply_size_cap(
-            (CONFIG.camera.width, CONFIG.camera.height), controls=self._controls
-        )
+        self._request_size = (CONFIG.camera.width, CONFIG.camera.height)
         self._reader = FrameReader(
             read_frame=self._locked_read,
             reopen=self._reopen,
@@ -376,19 +423,27 @@ class Camera:
         """Open the underlying ``cv2.VideoCapture``. Retries with macOS perm
         prompt. Caller must hold ``_cap_lock`` or run before the reader
         thread starts (``__init__``/``_warmup``)."""
-        backend = self._controls.camera_backend()
+        # A failed reconnect must not leave close() using the old USB match.
+        self._controls = _CAPTURE_ONLY
+        backend = self._backend.controls.camera_backend()
         self._focus_applied = False
         cap = None
         try:
             with silenced_stderr():
-                cap = self._open_capture(self.index, backend)
+                cap = self._backend.open_capture(self.index, backend)
                 if not cap.isOpened():
                     cap.release()
                     cap = None
-                    self._controls.ensure_camera_permission()
-                    cap = self._open_capture(self.index, backend)
+                    self._backend.controls.ensure_camera_permission()
+                    cap = self._backend.open_capture(self.index, backend)
             if not cap.isOpened():
                 raise DeviceNotFound(f"Cannot open camera index {self.index}")
+            # Probe native controls only for an open stream. Device order
+            # can change on reconnect, so match the index on every open.
+            self._controls = self._backend.controls_for(self.index)
+            self._request_size = apply_size_cap(
+                self._request_size, controls=self._controls
+            )
             # Publish only a configured handle. Failed opens leave no live
             # candidate behind and never retain a previous pin verdict.
             self._configure(cap)
@@ -435,7 +490,7 @@ class Camera:
                 return frame
             # Read returned no frame — likely macOS perm denied silently.
             self.cap.release()
-            self._controls.ensure_camera_permission()
+            self._backend.controls.ensure_camera_permission()
             self._open()
         return None
 
@@ -603,11 +658,7 @@ class Camera:
             self._require_open()
             self._focus_value = None
             self._focus_applied = False
-            # An explicit refusal needs another hand-back attempt on close.
-            # None preserves backends whose AF request remains best-effort.
-            self._focus_needs_restore = (
-                self._controls.camera_unlock_focus(self.cap) is False
-            )
+            self._focus_needs_restore = not self._controls.camera_unlock_focus(self.cap)
             record_event(
                 "camera.autofocus_requested",
                 device_id=f"Camera-{self.index}",
@@ -770,7 +821,7 @@ class Camera:
                     if self._focus_needs_restore:
                         try:
                             self._focus_needs_restore = (
-                                self._controls.camera_unlock_focus(self.cap) is False
+                                not self._controls.camera_unlock_focus(self.cap)
                             )
                         except Exception:
                             log.warning(

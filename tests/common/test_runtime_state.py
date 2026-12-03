@@ -20,6 +20,7 @@ import pytest
 from physiclaw.common import paths, runtime_state
 from physiclaw.port import processes
 from physiclaw.port.backends import posix, windows
+from physiclaw.port.locks import exclusive_file_lock
 
 # ---------- write ----------
 
@@ -269,15 +270,60 @@ def test_read_live_returns_none_when_pid_lookup_raises_oserror(
 # ---------- request_shutdown ----------
 
 
-def test_request_shutdown_signals_the_live_pid(mocker) -> None:
+def test_request_shutdown_only_addresses_the_published_launch(mocker) -> None:
     mocker.patch.object(processes, "_native", posix)
-    import signal
-
-    mocker.patch.object(runtime_state, "read_live", return_value={"pid": 4242})
     kill = mocker.patch.object(runtime_state.os, "kill")
+    runtime_state.write("localhost", 8048)
+    live = runtime_state.read_live()
 
-    assert runtime_state.request_shutdown() is True
-    kill.assert_called_once_with(4242, signal.SIGINT)
+    assert runtime_state.request_shutdown(live)
+    assert runtime_state.shutdown_requested()
+    runtime_state.write("localhost", 8048)
+
+    assert not runtime_state.shutdown_requested()
+    assert not runtime_state.request_shutdown(live)
+    assert all(call.args == (os.getpid(), 0) for call in kill.call_args_list)
+
+
+def test_reused_live_pid_with_free_service_lock_is_stale(mocker):
+    metadata = {"instance_id": "a" * 32}
+    path = paths.runtime_state_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    state = {"pid": 4242, "host": "localhost", "port": 8048, **metadata}
+    path.write_text(json.dumps(state), encoding="utf-8")
+    mocker.patch.object(processes, "_native", posix)
+    kill = mocker.patch("os.kill")
+
+    assert runtime_state.read_live() is None
+    assert not runtime_state.request_shutdown()
+    assert kill.call_args_list == [mocker.call(4242, 0), mocker.call(4242, 0)]
+
+
+@pytest.mark.parametrize("metadata", [{}, {"instance_id": "../invalid"}])
+def test_locked_service_requires_valid_instance_id(mocker, metadata):
+    path = paths.runtime_state_file()
+    state = {"pid": 4242, "host": "localhost", "port": 8048, **metadata}
+    mocker.patch.object(processes, "_native", posix)
+    kill = mocker.patch("os.kill")
+
+    with exclusive_file_lock(path.with_suffix(".lock")):
+        path.write_text(json.dumps(state), encoding="utf-8")
+        assert runtime_state.read_live() is None
+        assert not runtime_state.request_shutdown()
+
+    kill.assert_not_called()
+
+
+def test_shutdown_marker_is_removed_on_service_exit(mocker):
+    mocker.patch.object(processes, "_native", posix)
+    mocker.patch("os.kill")
+    runtime_state.write("localhost", 8048)
+    assert runtime_state.request_shutdown()
+
+    runtime_state.clear()
+
+    assert not runtime_state.shutdown_requested()
+    assert not list(paths.runtime_state_file().parent.glob("stop-*"))
 
 
 def test_request_shutdown_without_a_live_server_is_false(mocker) -> None:
@@ -376,12 +422,11 @@ def test_read_live_ignores_damaged_state_bytes(payload, mocker) -> None:
     kill.assert_not_called()
 
 
-def test_request_shutdown_failed_signal_returns_false(mocker) -> None:
+def test_request_shutdown_failed_write_returns_false(mocker) -> None:
     runtime_state.write("localhost", 8048)
     mocker.patch.object(processes, "_native", posix)
-    mocker.patch.object(
-        runtime_state.os, "kill", side_effect=[None, ProcessLookupError]
-    )
+    mocker.patch.object(runtime_state.os, "kill")
+    mocker.patch.object(Path, "touch", side_effect=PermissionError)
 
     sent = runtime_state.request_shutdown()
 

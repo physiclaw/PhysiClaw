@@ -35,7 +35,6 @@ def _run(
         micros=1,
         rescues=0,
         values={"keyword": "milk"},
-        total=None,
     )
 
 
@@ -55,7 +54,6 @@ def test_a_live_walk_writes_the_event_and_the_runs_row() -> None:
             "reason": "move did not land",
             "micros": 1,
             "rescues": 0,
-            "total": None,
         }
     ]
     assert [r["outcome"] for r in runs.load()] == ["handover"]
@@ -129,13 +127,13 @@ def test_a_reading_is_an_event_beside_its_tool_result() -> None:
 def test_record_purchase_after_a_fire_writes_one_line(mocker) -> None:
     record = Record("demo", "flow", dry=False)
     day = mocker.patch.object(record, "day")
-    record.fired(45.0)
+    record.fired("45")
 
     record.purchase("demo/buy")
     record.purchase("demo/buy")
 
     day.assert_called_once_with(
-        "conductor: demo: payment 45 fired (playbook demo/buy) — "
+        "conductor: demo: payment fired, walk total 45 (playbook demo/buy) — "
         "verify what it paid for before paying again"
     )
 
@@ -152,9 +150,9 @@ def test_record_purchase_with_nothing_fired_writes_nothing(mocker) -> None:
 def test_record_purchase_owes_again_after_a_second_fire(mocker) -> None:
     record = Record("demo", "flow", dry=False)
     day = mocker.patch.object(record, "day")
-    record.fired(45.0)
+    record.fired("45")
     record.purchase("demo/buy")
-    record.fired(12.5)
+    record.fired("12.5")
 
     record.purchase("demo/buy")
 

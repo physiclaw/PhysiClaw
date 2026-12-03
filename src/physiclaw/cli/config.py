@@ -10,6 +10,7 @@ import os
 import subprocess
 from pathlib import Path
 from typing import Annotated
+from urllib.parse import urlsplit
 
 import typer
 
@@ -28,7 +29,9 @@ config_app = typer.Typer(
 def _load_or_exit(path: Path | None = None) -> _config.Config:
     try:
         return _config.load(path)
-    except (_config.ConfigError, OSError) as e:
+    except _config.ConfigError as e:
+        exit_error(e.recovery_message())
+    except OSError as e:
         exit_error(str(e))
 
 
@@ -36,6 +39,19 @@ def _load_or_exit(path: Path | None = None) -> _config.Config:
 def _path() -> None:
     """Print the config file path (whether or not it exists)."""
     typer.echo(_config.config_path())
+
+
+def _display_endpoint(url: str) -> str:
+    """Hide userinfo, query parameters and fragments from displayed overrides."""
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return "<redacted>"
+    if not parsed.hostname or parsed.scheme not in {"http", "https"}:
+        return "<redacted>"
+    return parsed._replace(
+        netloc=parsed.netloc.rsplit("@", 1)[-1], query="", fragment=""
+    ).geturl()
 
 
 def _redact_secrets(cfg: _config.Config) -> _config.Config:
@@ -50,7 +66,11 @@ def _redact_secrets(cfg: _config.Config) -> _config.Config:
         for f in dataclasses.fields(p)
         if f.name.endswith("_api_key")
     }
-    return dataclasses.replace(cfg, provider=dataclasses.replace(p, **masked))
+    return dataclasses.replace(
+        cfg,
+        provider=dataclasses.replace(p, **masked),
+        providers={pid: _display_endpoint(url) for pid, url in cfg.providers.items()},
+    )
 
 
 @config_app.command("show")

@@ -102,7 +102,7 @@ def test_status_reports_calibration_complete(
     mocker.patch.object(
         status_mod.paths,
         "load_calibration_bundle",
-        return_value=_bundle(),
+        return_value=_bundle(validated=True, assistive_touch_verified=True),
     )
     mocker.patch.object(status_mod.paths, "jobs_file", return_value=tmp_path / "no.md")
 
@@ -116,7 +116,7 @@ def test_status_reports_calibration_complete(
 @pytest.mark.parametrize(
     "overrides, expected, severity",
     [
-        ({}, "complete", "OK"),  # Legacy complete bundle.
+        ({}, "geometry validation pending", "WARN"),
         ({"validated": True, "assistive_touch_verified": True}, "complete", "OK"),
         ({"validated": False}, "geometry validation pending", "WARN"),
         ({"validated": True}, "AssistiveTouch verification pending", "WARN"),
@@ -442,7 +442,10 @@ def test_status_marks_healthy_rows_green(label):
     jobs.write_text("", encoding="utf-8")
     bundle = status_mod.paths.calibration_bundle()
     bundle.parent.mkdir(parents=True)
-    bundle.write_text(json.dumps(_bundle()), encoding="utf-8")
+    bundle.write_text(
+        json.dumps(_bundle(validated=True, assistive_touch_verified=True)),
+        encoding="utf-8",
+    )
 
     result = CliRunner().invoke(app, ["status"], color=True)
 

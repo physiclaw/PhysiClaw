@@ -88,6 +88,7 @@ class BridgeState:
         )  # protects shared fields (text, screenshot) across threads
         self._text: str | None = None  # current text queued for the phone bridge page
         self._text_id = 0
+        self._shortcut_only = False
         self.last_seen: float = (
             0  # wall timestamp of last phone poll, retained for diagnostics
         )
@@ -162,19 +163,23 @@ class BridgeState:
             time.sleep(0.2)
         return False
 
-    def send_text(self, text: str):
-        """Set text for the phone to display and copy on tap."""
+    def _set_text_locked(
+        self, text: str | None, *, shortcut_only: bool = False
+    ) -> None:
+        self._text = text
+        self._shortcut_only = shortcut_only
+        self._text_id += 1
+        self._clipboard_copied.clear()
+
+    def send_text(self, text: str, *, shortcut_only: bool = False) -> None:
+        """Queue text. During setup only a Shortcut fetch can confirm delivery."""
         with self.lock:
-            self._text = text
-            self._text_id += 1
-            self._clipboard_copied.clear()
+            self._set_text_locked(text, shortcut_only=shortcut_only)
 
     def clear_text(self):
         """Clear any queued text so the phone bridge page goes blank."""
         with self.lock:
-            self._text = None
-            self._text_id += 1
-            self._clipboard_copied.clear()
+            self._set_text_locked(None)
 
     def current_text(self) -> str | None:
         """Thread-safe read of the queued text. Returns None if empty."""
@@ -196,6 +201,7 @@ class BridgeState:
             return {
                 "text": self._text,
                 "text_id": self._text_id,
+                "shortcut_only": self._shortcut_only,
                 "copied": self._clipboard_copied.is_set(),
             }
 
@@ -232,14 +238,13 @@ class BridgeState:
         with self.lock:
             if self._clipboard_copied.is_set():
                 return True
-            self._text = None
-            self._text_id += 1
+            self._set_text_locked(None)
             return False
 
     def mark_clipboard_copied(self, text_id: int) -> bool:
         """Confirm only the text the page actually copied, never a newer queue item."""
         with self.lock:
-            if self._text is None or text_id != self._text_id:
+            if self._shortcut_only or self._text is None or text_id != self._text_id:
                 return False
             self._clipboard_copied.set()
             return True

@@ -716,7 +716,7 @@ def test_an_uncovered_reply_revises_from_the_named_agent_and_reuses_finished_rou
     # Its own last answer, and the rounds' returns — a list one per line.
     assert "stood at milk\neggs, and" in brief
     assert "searched milk\nsearched eggs was searched" in brief
-    assert p.gate.revisions == 1 and not p.gate.awaiting
+    assert sum(p.gate.revisions_by_run.values()) == 1 and not p.gate.awaiting
     assert set(p.ledger.rounds) == {"leg[milk]", "leg[eggs]"}  # finished rounds only
     # The old list is its last answer, not a decision: a walk opening
     # here (a stepping rebuild) opens AT parse.
@@ -742,6 +742,28 @@ def test_an_uncovered_reply_revises_from_the_named_agent_and_reuses_finished_rou
     step = p.resolve(MicroOutcome(out="other", reason="again", confidence=0.9))
 
     assert "matches none of its yes/no words" in finish(p, h, step)
+
+
+def test_two_runs_each_have_their_own_revision_budget() -> None:
+    flow = REVISING.replace(
+        "  - run: leg", "  - run: leg\n    revise: parse\n    limit: {revisions: 1}"
+    )
+    p, h = _walk(flow=flow, leg=ASKING_LEG, pay=PAY, keyword="milk")
+    first = _to_confirm(p, h, "milk")
+    _reply(p, h, first, "eggs instead")
+    change = MicroOutcome(out="other", reason="a change", confidence=0.9)
+    assert p.resolve(change).node_id == "parse"
+    start = p.resolve(
+        MicroOutcome(out="done", reason="r", confidence=0.9, payload={"items": "eggs"})
+    )
+    resend = _round(p, h, start, "eggs")
+    back = _reply(p, h, resend, "好的")
+    feed(h, back, RESULTS)
+    second = p.advance(h)
+    _reply(p, h, second, "also juice")
+
+    assert p.resolve(change).node_id == "parse"
+    assert p.gate.revisions_by_run == {"leg": 1, "pay": 1}
 
 
 def test_a_no_typed_while_the_walk_re_plans_is_read_at_the_next_landing() -> None:
@@ -1424,7 +1446,7 @@ def test_a_bare_yes_or_no_typed_early_is_the_gates_word_not_a_revision() -> None
     step = p.advance(h)
 
     assert step.tool_names() == ["note", "wait"]  # asked, not revised
-    assert p.gate.revisions == 0
+    assert not p.gate.revisions_by_run
 
     p2, h2 = _walk(flow=REVISING, pay=PAY, keyword="milk")
     send2 = _to_confirm(p2, h2, "milk")

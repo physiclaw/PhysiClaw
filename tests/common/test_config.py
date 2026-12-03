@@ -27,7 +27,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from physiclaw.common import config
+from physiclaw.common import config, model_ref
 
 
 @pytest.fixture(autouse=True)
@@ -250,7 +250,7 @@ def test_load_raises_ConfigError_on_malformed_toml(tmp_path: Path) -> None:
 
 def test_load_accepts_wellformed_providers_section(tmp_path: Path) -> None:
     # `[providers.<id>]` keys are free-form (unknown ids, extra keys OK);
-    # only the SHAPE is checked. Read directly elsewhere.
+    # Only effective endpoint overrides appear in the displayed settings.
     p = tmp_path / "config.toml"
     p.write_text(
         '[providers.openai]\nbase_url = "https://proxy.example/v1"\n'
@@ -260,7 +260,13 @@ def test_load_accepts_wellformed_providers_section(tmp_path: Path) -> None:
 
     cfg = config.load(p)
 
-    assert cfg == config.Config()
+    assert cfg.providers == {
+        "openai": "https://proxy.example/v1",
+        "custom-vendor": "https://alt.example",
+    }
+    assert tomllib.loads(config.to_toml(cfg))["providers"] == {
+        pid: {"base_url": url} for pid, url in cfg.providers.items()
+    }
 
 
 def test_load_rejects_flat_providers_entry(tmp_path: Path) -> None:
@@ -1014,7 +1020,7 @@ def test_unset_dotted_refreshes_CONFIG_to_default(tmp_path: Path) -> None:
 def test_provider_base_url_override_returns_none_when_file_missing(
     physiclaw_home: Path,
 ) -> None:
-    assert config.provider_base_url_override("openai") is None
+    assert model_ref.provider_base_url_override("openai") is None
 
 
 def test_provider_base_url_override_returns_none_on_malformed_toml(
@@ -1024,7 +1030,7 @@ def test_provider_base_url_override_returns_none_on_malformed_toml(
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text("[providers.openai\nbase_url = ...\n", encoding="utf-8")  # malformed
 
-    assert config.provider_base_url_override("openai") is None
+    assert model_ref.provider_base_url_override("openai") is None
 
 
 def test_provider_base_url_override_returns_none_when_provider_absent(
@@ -1034,7 +1040,7 @@ def test_provider_base_url_override_returns_none_when_provider_absent(
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text('[providers.qwen]\nbase_url = "https://x.com"\n', encoding="utf-8")
 
-    assert config.provider_base_url_override("openai") is None
+    assert model_ref.provider_base_url_override("openai") is None
 
 
 def test_provider_base_url_override_returns_string_when_present(
@@ -1046,7 +1052,7 @@ def test_provider_base_url_override_returns_string_when_present(
         '[providers.openai]\nbase_url = "https://proxy.example/v1"\n', encoding="utf-8"
     )
 
-    assert config.provider_base_url_override("openai") == "https://proxy.example/v1"
+    assert model_ref.provider_base_url_override("openai") == "https://proxy.example/v1"
 
 
 def test_provider_base_url_override_returns_none_for_non_string_value(
@@ -1056,7 +1062,7 @@ def test_provider_base_url_override_returns_none_for_non_string_value(
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text("[providers.openai]\nbase_url = 42\n", encoding="utf-8")
 
-    assert config.provider_base_url_override("openai") is None
+    assert model_ref.provider_base_url_override("openai") is None
 
 
 def test_provider_base_url_override_returns_none_for_flat_providers_table(
@@ -1069,7 +1075,7 @@ def test_provider_base_url_override_returns_none_for_flat_providers_table(
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text('[providers]\nopenai = "https://proxy.example/v1"\n', encoding="utf-8")
 
-    assert config.provider_base_url_override("openai") is None
+    assert model_ref.provider_base_url_override("openai") is None
 
 
 # ---------- model_ref + model_ref_with_source ----------
@@ -1085,14 +1091,14 @@ def test_model_ref_raises_when_neither_env_nor_config_set() -> None:
         "    physiclaw models use <provider>/<model>"
     )
     with pytest.raises(RuntimeError) as exc_info:
-        config.model_ref()
+        model_ref.model_ref()
     assert str(exc_info.value) == expected
 
 
 def test_model_ref_uses_env_var_when_set(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv(config.MODEL_ENV_VAR, "qwen/qwen3-plus")
+    monkeypatch.setenv(model_ref.MODEL_ENV_VAR, "qwen/qwen3-plus")
 
-    assert config.model_ref() == "qwen/qwen3-plus"
+    assert model_ref.model_ref() == "qwen/qwen3-plus"
 
 
 def test_model_ref_falls_back_to_config_when_env_unset(
@@ -1100,15 +1106,15 @@ def test_model_ref_falls_back_to_config_when_env_unset(
 ) -> None:
     config.CONFIG.agent.model = "openai/gpt-5"
 
-    assert config.model_ref() == "openai/gpt-5"
+    assert model_ref.model_ref() == "openai/gpt-5"
 
 
 def test_model_ref_with_source_reports_env_origin(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv(config.MODEL_ENV_VAR, "x/y")
+    monkeypatch.setenv(model_ref.MODEL_ENV_VAR, "x/y")
 
-    ref, source = config.model_ref_with_source()
+    ref, source = model_ref.model_ref_with_source()
 
     assert ref == "x/y"
     assert source == "PHYSICLAW_MODEL env"
@@ -1117,25 +1123,25 @@ def test_model_ref_with_source_reports_env_origin(
 def test_model_ref_with_source_reports_config_origin() -> None:
     config.CONFIG.agent.model = "anthropic/claude-opus-4-7"
 
-    ref, source = config.model_ref_with_source()
+    ref, source = model_ref.model_ref_with_source()
 
     assert ref == "anthropic/claude-opus-4-7"
     assert source == "config.toml [agent] model"
 
 
 def test_model_env_var_constant_pinned() -> None:
-    assert config.MODEL_ENV_VAR == "PHYSICLAW_MODEL"
+    assert model_ref.MODEL_ENV_VAR == "PHYSICLAW_MODEL"
 
 
 # ---------- parse_model_ref ----------
 
 
 def test_parse_model_ref_splits_on_first_slash() -> None:
-    assert config.parse_model_ref("qwen/qwen3-plus") == ("qwen", "qwen3-plus")
+    assert model_ref.parse_model_ref("qwen/qwen3-plus") == ("qwen", "qwen3-plus")
 
 
 def test_parse_model_ref_keeps_extra_slashes_in_model_segment() -> None:
-    assert config.parse_model_ref("openrouter/openai/gpt-5") == (
+    assert model_ref.parse_model_ref("openrouter/openai/gpt-5") == (
         "openrouter",
         "openai/gpt-5",
     )
@@ -1144,14 +1150,14 @@ def test_parse_model_ref_keeps_extra_slashes_in_model_segment() -> None:
 def test_parse_model_ref_raises_on_no_slash() -> None:
     expected = "model ref 'qwen-only' must be 'provider/model' (e.g. 'openai/gpt-5')"
     with pytest.raises(ValueError) as exc_info:  # noqa: PT011 -- exact message is asserted below.
-        config.parse_model_ref("qwen-only")
+        model_ref.parse_model_ref("qwen-only")
     assert str(exc_info.value) == expected
 
 
 @pytest.mark.parametrize("bad", ["/model", "provider/", "/", "openai/ \t", " /model"])
 def test_parse_model_ref_raises_on_empty_segment(bad: str) -> None:
     with pytest.raises(ValueError, match=r"empty provider or model segment"):
-        config.parse_model_ref(bad)
+        model_ref.parse_model_ref(bad)
 
 
 # ---------- resolve_provider_key ----------
@@ -1163,7 +1169,7 @@ def test_resolve_provider_key_uses_first_matching_env_var(
     monkeypatch.setenv("ALT_KEY", "from-alt")
     monkeypatch.setenv("MAIN_KEY", "from-main")
 
-    key, source = config.resolve_provider_key(
+    key, source = model_ref.resolve_provider_key(
         ("MAIN_KEY", "ALT_KEY"), config_key="qwen_api_key"
     )
 
@@ -1177,7 +1183,7 @@ def test_resolve_provider_key_skips_empty_env_vars(
     monkeypatch.setenv("MAIN_KEY", "")  # empty — falsy
     monkeypatch.setenv("ALT_KEY", "from-alt")
 
-    key, source = config.resolve_provider_key(
+    key, source = model_ref.resolve_provider_key(
         ("MAIN_KEY", "ALT_KEY"), config_key="qwen_api_key"
     )
 
@@ -1190,14 +1196,18 @@ def test_resolve_provider_key_falls_back_to_config(
 ) -> None:
     config.CONFIG.provider.qwen_api_key = "from-config"
 
-    key, source = config.resolve_provider_key(("UNSET_VAR",), config_key="qwen_api_key")
+    key, source = model_ref.resolve_provider_key(
+        ("UNSET_VAR",), config_key="qwen_api_key"
+    )
 
     assert key == "from-config"
     assert source == "config.toml [provider] qwen_api_key"
 
 
 def test_resolve_provider_key_returns_none_when_nothing_set() -> None:
-    key, source = config.resolve_provider_key(("UNSET_VAR",), config_key="qwen_api_key")
+    key, source = model_ref.resolve_provider_key(
+        ("UNSET_VAR",), config_key="qwen_api_key"
+    )
 
     assert key is None
     assert source is None
@@ -1206,7 +1216,7 @@ def test_resolve_provider_key_returns_none_when_nothing_set() -> None:
 def test_resolve_provider_key_returns_none_for_unknown_config_key() -> None:
     # getattr(provider, unknown, "") returns "" (the default), so source
     # is None.
-    key, source = config.resolve_provider_key(
+    key, source = model_ref.resolve_provider_key(
         ("UNSET_VAR",), config_key="not_a_real_key"
     )
 
@@ -1307,12 +1317,3 @@ def test_load_coerces_toml_int_for_float_field(tmp_path: Path) -> None:
     cfg = config.load(p)
     assert cfg.engine.retry_backoff_seconds == 5.0
     assert isinstance(cfg.engine.retry_backoff_seconds, float)
-
-
-def test_load_accepts_removed_claude_section(tmp_path, caplog):
-    path = tmp_path / "config.toml"
-    path.write_text("[claude]\nmax_attempts = 3\n", encoding="utf-8")
-
-    assert config.load(path) == config.Config()
-    assert "claude" not in path.read_text(encoding="utf-8")
-    assert not caplog.text

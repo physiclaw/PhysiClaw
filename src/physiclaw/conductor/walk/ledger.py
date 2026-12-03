@@ -11,7 +11,7 @@ confirmation the ask got, the payment the move fired and the report the
 walk closes on are one context, spelled once.
 
 Two views of the same facts: the typed fields (`task`, `decided`,
-`said`, `paid`) for a recap, and `events` — every fact as one clause, in
+`said`, `paid_by_currency`) for a recap, and `events` — every fact as one clause, in
 the order it landed — for the session thread, which carries the
 unreported tail to the model as "what the playbook did since the last
 call". The writers (`decide`, `say`, `note`, `pay`) append to both, so a
@@ -32,7 +32,7 @@ from typing import Any
 
 from physiclaw.common.text import clip
 from physiclaw.conductor.spec.conventions import ROUND_DONE, ROUND_MISS
-from physiclaw.conductor.walk.money import plain
+from physiclaw.conductor.walk.money import plain, valid_amount
 
 
 def round_prefix(run_id: str, key: str) -> str:
@@ -59,7 +59,7 @@ class Ledger:
     said: list[str] = field(default_factory=list)  # messages sent to the user
     answers: dict[str, str] = field(default_factory=dict)  # ask id → yes/no
     refused: dict[str, int] = field(default_factory=dict)  # never_tap target → tries
-    paid: float | None = None  # the amount a payment move fired with
+    paid_by_currency: dict[str, float] = field(default_factory=dict)
     events: list[str] = field(default_factory=list)  # every fact, one clause, in order
     reported: int = 0  # how many events the thread has carried to the model
     _offered: int = 0  # how many the call in flight carried
@@ -160,11 +160,16 @@ class Ledger:
         or a route to fix, told to the reader who would fix it."""
         self.refused[target] = self.refused.get(target, 0) + 1
 
-    def pay(self, amount: float) -> None:
-        """A payment fired. Accumulated, not assigned: `paid` is what
-        this walk has spent, not what the last tap cost."""
-        self.paid = (self.paid or 0.0) + amount
-        self.events.append(f"paid {plain(amount)}")
+    @property
+    def paid_text(self) -> str:
+        return ", ".join(
+            plain(value, sign) for sign, value in self.paid_by_currency.items()
+        )
+
+    def pay(self, amount: float, currency: str) -> None:
+        total = self.paid_by_currency.get(currency, 0.0) + amount
+        self.paid_by_currency[currency] = round(total, 2)
+        self.events.append(f"paid {plain(amount, currency)}")
 
     # ---- the thread's position ----
 
@@ -213,14 +218,16 @@ class Ledger:
             )
         return parts
 
-    def recap(self, lead: str, *, consented: float | None = None) -> str:
+    def recap(
+        self, lead: str, *, consented: float | None = None, currency: str | None = None
+    ) -> str:
         """One line: how the walk ended, its account, then the money —
         the plain rendering, for an exit that is not a warning."""
         parts = [lead, *self.account()]
         if consented is not None:
-            parts.append(f"user consented to {plain(consented)}, not paid")
-        if self.paid is not None:
-            parts.append(f"paid {plain(self.paid)}")
+            parts.append(f"user consented to {plain(consented, currency)}, not paid")
+        if self.paid_by_currency:
+            parts.append(f"paid {self.paid_text}")
         return "; ".join(parts)
 
     def to_suspended(self) -> dict[str, Any]:
@@ -233,38 +240,26 @@ class Ledger:
             "said": list(self.said),
             "answers": dict(self.answers),
             "refused": dict(self.refused),
-            "paid": self.paid,
+            "paid_by_currency": dict(self.paid_by_currency),
             "events": list(self.events),
         }
 
     def restore(self, data: dict[str, Any]) -> None:
-        """Overlay a suspension's projection. The typed fields are
-        replayed through the writers that own their wording, never
-        re-spelled here; the stored event log then takes over when the
-        record has one. A record from before it was kept carries
-        `outputs` only, so its account is rebuilt grouped rather than in
-        landing order."""
-        self.decided, self.said, self.paid = {}, [], None
-        self.rounds = {
-            str(p): {str(k): str(v) for k, v in (r or {}).items()}
-            for p, r in (data.get("rounds") or {}).items()
-        }
-        self.previous = {
-            str(k): str(v) for k, v in (data.get("previous") or {}).items()
-        }
-        self.answers = {str(k): str(v) for k, v in (data.get("answers") or {}).items()}
-        self.refused = {str(k): int(v) for k, v in (data.get("refused") or {}).items()}
-        self.events, self.reported, self._offered = [], 0, 0
-        if self.task:
-            self._seed()
-        for key, value in (data.get("outputs") or {}).items():
-            self.decide(str(key), str(value))
-        for said in data.get("said") or []:
-            self.say(str(said))
-        if data.get("paid") is not None:
-            self.pay(float(data["paid"]))
-        if data.get("events") is not None:
-            self.events = [str(s) for s in data["events"]]
+        """Restore the saved account and offer its full history to the new thread."""
+        self.decided = dict(data["outputs"])
+        self.previous = dict(data["previous"])
+        self.rounds = {key: dict(record) for key, record in data["rounds"].items()}
+        self.answers = dict(data["answers"])
+        self.refused = dict(data["refused"])
+        self.said = list(data["said"])
+        totals = data["paid_by_currency"]
+        if not isinstance(totals, dict) or any(
+            not sign or not valid_amount(value) for sign, value in totals.items()
+        ):
+            raise ValueError("invalid saved payment totals")
+        self.paid_by_currency = totals.copy()
+        self.events = list(data["events"])
+        self.reported = self._offered = 0
 
 
 def _asked(task: dict[str, str]) -> str:

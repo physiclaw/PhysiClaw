@@ -10,13 +10,8 @@ def prepare_fonts() -> None:
     _native.load_system_fontconfig()
 
 
-def find_chrome() -> str | None:
-    """Keep automatic Chromium-family discovery for existing callers."""
-    return find_browser()
-
-
 def find_browser(browser: str | None = None) -> str | None:
-    """Find the selected browser, or use legacy automatic discovery."""
+    """Find an installed Chromium browser matching the selection."""
     if browser not in (None, "chrome", "edge"):
         raise ValueError(f"Unsupported browser: {browser}")
     locations = _native.browser_locations(browser)

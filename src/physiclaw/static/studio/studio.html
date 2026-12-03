@@ -884,9 +884,13 @@ function renderPlaybook() {
   pos.innerHTML = g
     ? "at <b>" + g.node + "</b>" + (pb.at ? " · next step at <b>" + pb.at + "</b>" : "")
       + (g.awaiting ? " · <b>awaiting a reply</b>" : "")
-      + (g.quoted !== null ? " · quoted ¥" + g.quoted : "") + (g.consented !== null ? " · consented ¥" + g.consented : "")
     : "fresh walk — the first step opens the route" + (pb.at ? " at <b>" + pb.at + "</b>" : "");
-  if (g && g.staged.length) pos.append(" · staged: " + g.staged.join(" / "));
+  if (g) {
+    for (const field of ["quoted", "consented"]) {
+      if (g[field] != null) pos.append(" · " + field + " " + (g.currency || "") + g[field]);
+    }
+    if (g.staged.length) pos.append(" · staged: " + g.staged.join(" / "));
+  }
 }
 
 function pbNextNode(p) {

@@ -53,3 +53,25 @@ def test_fresh_mcp_cli_reaches_listener_without_vision_setup(
     assert "Cannot start PhysiClaw: no model configured" not in result.stderr
     assert "Traceback" not in result.stdout + result.stderr
     assert not (physiclaw_home / "run" / "server.json").exists()
+
+
+def test_unsupported_config_reports_recovery_before_startup(physiclaw_home):
+    path = physiclaw_home / "config.toml"
+    original = b'[server]\nport = 9123\n[provider]\nname = "qwen"\n'
+    path.write_bytes(original)
+
+    result = subprocess.run(
+        [sys.executable, "-c", ENTRYPOINT],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+    )
+
+    assert result.returncode == 1
+    assert "unknown key(s) in [provider]" in result.stderr
+    assert "physiclaw config edit" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert path.read_bytes() == original
+    assert not (physiclaw_home / "backups").exists()

@@ -41,6 +41,7 @@ import typer
 
 from physiclaw.cli._format import exit_error, next_hint, ok, section, warn
 from physiclaw.common import config as _config
+from physiclaw.common.model_ref import model_ref_with_source
 
 # Provider package imports happen inside command bodies — pulling
 # `physiclaw.provider` at module load drags httpx (~80ms) into every
@@ -82,7 +83,7 @@ def _root(ctx: typer.Context) -> None:
         return
     typer.echo(section("Active model"))
     try:
-        ref, source = _config.model_ref_with_source()
+        ref, source = model_ref_with_source()
     except RuntimeError:
         typer.echo(
             warn(

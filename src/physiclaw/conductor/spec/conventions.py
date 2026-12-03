@@ -82,14 +82,12 @@ def owned_by(pid: str, app: str) -> bool:
 THREAD_ID = page_id(CHANNEL_APP, THREAD_PAGE)
 LOCKED_ID = page_id(IOS_APP, LOCKED_PAGE)
 
-# The one spelling of "a currency amount": `match.normalize` class-tokenizes
-# with it, `money.amount` reads its group — thousands separators
-# included ("$1,234.56"), which `money.amount` strips. At most two
-# decimals: a price has no third, and OCR glues the next word's leading
-# digit onto one ("Total $24.751st…" once quoted 24.751 to the user).
+# Capture the entire numeric token, including malformed or unsupported
+# separators. The page matcher tokenizes it, and money.amount validates it.
+# An unreadable price must still occupy its place beside the total label.
 _CURRENCY_SIGNS = "".join(
     chr(c) for c in range(0x10000) if unicodedata.category(chr(c)) == "Sc"
 )
 PRICE_RE = re.compile(
-    f"[{re.escape(_CURRENCY_SIGNS)}]" + r"\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)"
+    f"[{re.escape(_CURRENCY_SIGNS)}]" + r"\s*(\d+(?:[.,，．'’٬٫\s]+\d+)*)"
 )

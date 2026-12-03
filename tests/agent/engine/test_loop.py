@@ -778,12 +778,12 @@ async def test_loop_no_tool_calls_injects_corrective(patched_loop_deps) -> None:
     [
         [_tc("peek")],
         [
-            _tc("note", {"summary": "legacy", "scratchpad": "must not save"}),
+            _tc("note", {"summary": "unwrapped", "scratchpad": "must not save"}),
             _tc("peek"),
         ],
     ],
 )
-async def test_loop_legacy_tool_calls_are_rejected_without_execution(
+async def test_loop_direct_tool_calls_are_rejected_without_execution(
     patched_loop_deps,
     calls,
 ) -> None:

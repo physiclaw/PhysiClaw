@@ -11,8 +11,8 @@ from pathlib import Path
 
 from physiclaw.common import gesture_vocab as gv
 from physiclaw.common import paths
-from physiclaw.common.config import model_ref
 from physiclaw.common.listing import LISTING_HEADER, decode_elements
+from physiclaw.common.model_ref import model_ref
 from physiclaw.contract import wire
 from physiclaw.contract.dto import ImageBlock
 from physiclaw.contract.observation import OBSERVATION_META, view_metadata

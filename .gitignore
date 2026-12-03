@@ -54,6 +54,9 @@ coverage.xml
 .mutmut-cache
 htmlcov/
 
+# Generated output at the repository root
+/output/
+
 # Generated firmware bundles
 firmware/output/
 

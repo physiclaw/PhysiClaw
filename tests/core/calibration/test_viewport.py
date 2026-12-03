@@ -1,6 +1,6 @@
 """Tests for `physiclaw.core.calibration.viewport` — pre-cal mapping.
 
-Covers the disk-cache lookup (`_find_viewport_cache`) and the full
+Covers the full
 `measure_viewport_shift` step driven by synthetic screenshots: cache
 hit, pending-upload fast path, fresh-wait fallback, and every
 RuntimeError branch (missing dimension, timeout, decode failure, no
@@ -19,62 +19,18 @@ import pytest
 from physiclaw.core.bridge import BridgeState
 from physiclaw.core.calibration import viewport as viewport_mod
 from physiclaw.core.calibration.transforms import ViewportShift
-from physiclaw.core.calibration.viewport import (
-    _find_viewport_cache,
-    measure_viewport_shift,
-)
-
-# ---------- _find_viewport_cache ----------
+from physiclaw.core.calibration.viewport import measure_viewport_shift
 
 
-def test_find_viewport_cache_returns_none_when_absent(
-    tmp_path: Path,
-    mocker,
-) -> None:
-    mocker.patch.object(viewport_mod, "VIEWPORT_CACHE_STEM", tmp_path / "viewport")
-
-    assert _find_viewport_cache() is None
+@pytest.fixture(autouse=True)
+def _cache_dir(mocker, tmp_path):
+    mocker.patch.object(
+        viewport_mod.paths, "calibration_cache_dir", return_value=tmp_path
+    )
 
 
-def test_find_viewport_cache_returns_png_when_present(
-    tmp_path: Path,
-    mocker,
-) -> None:
-    stem = tmp_path / "viewport"
-    png = stem.with_suffix(".png")
-    png.write_bytes(b"\x89PNG")
-    mocker.patch.object(viewport_mod, "VIEWPORT_CACHE_STEM", stem)
-
-    out = _find_viewport_cache()
-
-    assert out == png
-
-
-def test_find_viewport_cache_prefers_png_over_jpg(
-    tmp_path: Path,
-    mocker,
-) -> None:
-    stem = tmp_path / "viewport"
-    stem.with_suffix(".png").write_bytes(b"png")
-    stem.with_suffix(".jpg").write_bytes(b"jpg")
-    mocker.patch.object(viewport_mod, "VIEWPORT_CACHE_STEM", stem)
-
-    assert _find_viewport_cache() == stem.with_suffix(".png")
-
-
-def test_find_viewport_cache_falls_back_to_jpg(
-    tmp_path: Path,
-    mocker,
-) -> None:
-    stem = tmp_path / "viewport"
-    jpg = stem.with_suffix(".jpg")
-    jpg.write_bytes(b"jpg")
-    mocker.patch.object(viewport_mod, "VIEWPORT_CACHE_STEM", stem)
-
-    assert _find_viewport_cache() == jpg
-
-
-# ---------- measure_viewport_shift ----------
+def _phone_dimension():
+    return {"width": 390, "height": 844, "viewport_width": 390, "viewport_height": 760}
 
 
 def _orange_square_image(
@@ -111,10 +67,14 @@ def test_measure_viewport_shift_raises_when_dim_missing(mocker) -> None:
         measure_viewport_shift(cal, MagicMock())
 
 
-def test_measure_viewport_shift_raises_when_dim_zero_width(mocker) -> None:
+@pytest.mark.parametrize(
+    "key", ["width", "height", "viewport_width", "viewport_height"]
+)
+def test_measure_viewport_shift_requires_complete_dimensions(mocker, key) -> None:
     mocker.patch.object(viewport_mod.time, "sleep")
     cal = MagicMock()
-    cal.screen_dimension = {"viewport_width": 0, "viewport_height": 100}
+    cal.screen_dimension = _phone_dimension()
+    del cal.screen_dimension[key]
 
     with pytest.raises(RuntimeError, match="Screen dimension not received"):
         measure_viewport_shift(cal, MagicMock())
@@ -128,13 +88,8 @@ def test_measure_viewport_shift_raises_when_screenshot_timeout(
     import logging
 
     mocker.patch.object(viewport_mod.time, "sleep")
-    mocker.patch.object(
-        viewport_mod,
-        "VIEWPORT_CACHE_STEM",
-        tmp_path / "viewport",
-    )
     cal = MagicMock()
-    cal.screen_dimension = {"viewport_width": 390, "viewport_height": 844}
+    cal.screen_dimension = _phone_dimension()
     bridge = MagicMock()
     bridge.take_pending_screenshot.return_value = None
     bridge.wait_screenshot.return_value = None
@@ -157,13 +112,8 @@ def test_measure_viewport_shift_timeout_carries_connectivity_hint(
     tmp_path: Path,
 ) -> None:
     mocker.patch.object(viewport_mod.time, "sleep")
-    mocker.patch.object(
-        viewport_mod,
-        "VIEWPORT_CACHE_STEM",
-        tmp_path / "viewport",
-    )
     cal = MagicMock()
-    cal.screen_dimension = {"viewport_width": 390, "viewport_height": 844}
+    cal.screen_dimension = _phone_dimension()
     bridge = MagicMock()
     bridge.take_pending_screenshot.return_value = None
     bridge.wait_screenshot.return_value = None
@@ -180,13 +130,8 @@ def test_measure_viewport_shift_raises_on_decode_failure(
     tmp_path: Path,
 ) -> None:
     mocker.patch.object(viewport_mod.time, "sleep")
-    mocker.patch.object(
-        viewport_mod,
-        "VIEWPORT_CACHE_STEM",
-        tmp_path / "viewport",
-    )
     cal = MagicMock()
-    cal.screen_dimension = {"viewport_width": 390, "viewport_height": 844}
+    cal.screen_dimension = _phone_dimension()
     bridge = MagicMock()
     bridge.take_pending_screenshot.return_value = None
     bridge.wait_screenshot.return_value = b"not an image"
@@ -204,12 +149,11 @@ def test_viewport_rejects_oversized_metadata_before_pixel_decode(
     assert ok
     monkeypatch.setattr(image, "MAX_IMAGE_PIXELS", 100)
     mocker.patch.object(viewport_mod.time, "sleep")
-    mocker.patch.object(viewport_mod, "VIEWPORT_CACHE_STEM", tmp_path / "viewport")
     decode = mocker.patch.object(
         cv2, "imdecode", side_effect=AssertionError("pixel decode")
     )
     cal, bridge = MagicMock(), MagicMock()
-    cal.screen_dimension = {"viewport_width": 390, "viewport_height": 844}
+    cal.screen_dimension = _phone_dimension()
     bridge.take_pending_screenshot.return_value = None
     bridge.wait_screenshot.return_value = encoded.tobytes()
 
@@ -231,12 +175,10 @@ def test_oversized_candidate_falls_back_to_a_fresh_screenshot(
     oversized = encoded.tobytes()
     fresh = _orange_square_image()
     mocker.patch.object(viewport_mod.time, "sleep")
-    cache_stem = tmp_path / "viewport"
-    mocker.patch.object(viewport_mod, "VIEWPORT_CACHE_STEM", cache_stem)
     if source == "cache":
-        cache_stem.with_suffix(".img").write_bytes(oversized)
+        (tmp_path / "viewport.img").write_bytes(oversized)
     cal, bridge = MagicMock(), MagicMock()
-    cal.screen_dimension = {"viewport_width": 390, "viewport_height": 844}
+    cal.screen_dimension = _phone_dimension()
     bridge.take_pending_screenshot.return_value = (
         oversized if source == "pending" else None
     )
@@ -252,7 +194,7 @@ def test_oversized_candidate_falls_back_to_a_fresh_screenshot(
     )
     decode.assert_called_once()
     assert decode.call_args.args[0].tobytes() == fresh
-    assert cache_stem.with_suffix(".img").read_bytes() == fresh
+    assert (tmp_path / "viewport.img").read_bytes() == fresh
 
 
 def test_measure_viewport_shift_raises_when_no_orange_detected(
@@ -260,13 +202,8 @@ def test_measure_viewport_shift_raises_when_no_orange_detected(
     tmp_path: Path,
 ) -> None:
     mocker.patch.object(viewport_mod.time, "sleep")
-    mocker.patch.object(
-        viewport_mod,
-        "VIEWPORT_CACHE_STEM",
-        tmp_path / "viewport",
-    )
     cal = MagicMock()
-    cal.screen_dimension = {"viewport_width": 390, "viewport_height": 844}
+    cal.screen_dimension = _phone_dimension()
     # All-black image — no orange to find.
     img = np.zeros((400, 400, 3), dtype=np.uint8)
     ok, buf = cv2.imencode(".jpg", img)
@@ -283,10 +220,8 @@ def test_measure_viewport_shift_succeeds_and_caches(
     tmp_path: Path,
 ) -> None:
     mocker.patch.object(viewport_mod.time, "sleep")
-    cache_stem = tmp_path / "viewport"
-    mocker.patch.object(viewport_mod, "VIEWPORT_CACHE_STEM", cache_stem)
     cal = MagicMock()
-    cal.screen_dimension = {"viewport_width": 390, "viewport_height": 844}
+    cal.screen_dimension = _phone_dimension()
     bridge = MagicMock()
     bridge.take_pending_screenshot.return_value = None
     bridge.wait_screenshot.return_value = _orange_square_image()
@@ -297,7 +232,7 @@ def test_measure_viewport_shift_succeeds_and_caches(
     assert transform.dpr > 0
     assert cal.viewport_shift is transform
     # Cache was written.
-    assert cache_stem.with_suffix(".img").exists()
+    assert (tmp_path / "viewport.img").exists()
     bridge.wait_screenshot.assert_called_once_with(
         timeout=30.0, received_after=cal.phase_since
     )
@@ -310,9 +245,8 @@ def test_measure_viewport_shift_uses_pending_upload_without_waiting(
     # Best-UX path: the user tapped while the square was showing,
     # before pressing Measure — that shot is used straight away.
     mocker.patch.object(viewport_mod.time, "sleep")
-    mocker.patch.object(viewport_mod, "VIEWPORT_CACHE_STEM", tmp_path / "viewport")
     cal = MagicMock()
-    cal.screen_dimension = {"viewport_width": 390, "viewport_height": 844}
+    cal.screen_dimension = _phone_dimension()
     cal.phase_since = 123.0
     bridge = MagicMock()
     bridge.take_pending_screenshot.return_value = _orange_square_image()
@@ -332,9 +266,8 @@ def test_measure_viewport_shift_falls_back_when_pending_upload_unusable(
     # A pending shot without the square (tapped mid-render) must not fail
     # the step — it falls back to waiting for a fresh upload.
     mocker.patch.object(viewport_mod.time, "sleep")
-    mocker.patch.object(viewport_mod, "VIEWPORT_CACHE_STEM", tmp_path / "viewport")
     cal = MagicMock()
-    cal.screen_dimension = {"viewport_width": 390, "viewport_height": 844}
+    cal.screen_dimension = _phone_dimension()
     bridge = MagicMock()
     bridge.take_pending_screenshot.return_value = b"not an image"
     bridge.wait_screenshot.return_value = _orange_square_image()
@@ -350,10 +283,7 @@ def test_measure_viewport_shift_falls_back_when_pending_upload_unusable(
 
 def test_upload_in_flight_when_measure_starts_is_preserved(mocker, tmp_path):
     mocker.patch.object(viewport_mod.time, "sleep")
-    mocker.patch.object(viewport_mod, "VIEWPORT_CACHE_STEM", tmp_path / "viewport")
-    cal = MagicMock(
-        phase_since=0, screen_dimension={"viewport_width": 390, "viewport_height": 844}
-    )
+    cal = MagicMock(phase_since=0, screen_dimension=_phone_dimension())
     bridge = BridgeState()
     bridge.arm_upload()
     token = bridge.screenshot_upload_token()
@@ -388,11 +318,9 @@ def test_measure_viewport_shift_uses_cache_when_not_fresh(
     tmp_path: Path,
 ) -> None:
     mocker.patch.object(viewport_mod.time, "sleep")
-    cache_stem = tmp_path / "viewport"
-    cache_stem.with_suffix(".png").write_bytes(_orange_square_image())
-    mocker.patch.object(viewport_mod, "VIEWPORT_CACHE_STEM", cache_stem)
+    (tmp_path / "viewport.img").write_bytes(_orange_square_image())
     cal = MagicMock()
-    cal.screen_dimension = {"viewport_width": 390, "viewport_height": 844}
+    cal.screen_dimension = _phone_dimension()
     bridge = MagicMock()
     bridge.take_pending_screenshot.return_value = None
 
@@ -408,35 +336,29 @@ def test_measure_viewport_shift_caches_png_without_reencoding(
     tmp_path: Path,
 ) -> None:
     mocker.patch.object(viewport_mod.time, "sleep")
-    cache_stem = tmp_path / "viewport"
-    mocker.patch.object(viewport_mod, "VIEWPORT_CACHE_STEM", cache_stem)
     cal = MagicMock()
-    cal.screen_dimension = {"viewport_width": 390, "viewport_height": 844}
+    cal.screen_dimension = _phone_dimension()
     bridge = MagicMock()
     # No pending upload → falls through to the fresh wait_screenshot path.
     bridge.take_pending_screenshot.return_value = None
-    # Build a real PNG with the orange square.
-    img = np.zeros((400, 400, 3), dtype=np.uint8)
-    cv2.rectangle(img, (75, 175), (175, 275), (0, 165, 255), -1)
-    ok, buf = cv2.imencode(".png", img)
-    bridge.wait_screenshot.return_value = buf.tobytes()
+    data = _orange_square_image(encoding=".png")
+    bridge.wait_screenshot.return_value = data
 
     measure_viewport_shift(cal, bridge, fresh=True)
 
-    assert cache_stem.with_suffix(".img").read_bytes() == buf.tobytes()
+    assert (tmp_path / "viewport.img").read_bytes() == data
 
 
 def _viewport_upload(mocker, tmp_path, data):
     mocker.patch.object(viewport_mod.time, "sleep")
-    mocker.patch.object(viewport_mod, "VIEWPORT_CACHE_STEM", tmp_path / "viewport")
-    cal = MagicMock(screen_dimension={"viewport_width": 390, "viewport_height": 844})
+    cal = MagicMock(screen_dimension=_phone_dimension())
     bridge = MagicMock()
     bridge.take_pending_screenshot.return_value = data
     return cal, bridge
 
 
-def test_regression_fresh_jpeg_supersedes_legacy_png_cache(mocker, tmp_path) -> None:
-    (tmp_path / "viewport.png").write_bytes(_orange_square_image(encoding=".png"))
+def test_fresh_jpeg_replaces_cached_png(mocker, tmp_path) -> None:
+    (tmp_path / "viewport.img").write_bytes(_orange_square_image(encoding=".png"))
     data = _orange_square_image(actual_cy=775)
     cal, bridge = _viewport_upload(mocker, tmp_path, data)
     fresh = measure_viewport_shift(cal, bridge, fresh=True)

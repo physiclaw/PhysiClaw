@@ -3,7 +3,7 @@
 import errno
 import importlib
 import sys
-from contextlib import closing
+from contextlib import closing, nullcontext
 from http.client import HTTPConnection
 
 import pytest
@@ -65,46 +65,45 @@ def test_standalone_starts_both_listeners_and_opens_page(service):
 
 def test_stops_running_server_before_reusing_its_ports(service, mocker):
     events = []
-    mocker.patch.object(
-        command.runtime_state, "read_live", return_value={"pid": 42, "port": 9123}
-    )
-    mocker.patch.object(
-        handoff.processes, "remote_shutdown_supported", return_value=True
-    )
-    mocker.patch.object(
-        handoff.processes,
+    live = {"pid": 42, "port": 9123}
+    mocker.patch.object(command.runtime_state, "read_live", return_value=live)
+    stop = mocker.patch.object(
+        handoff.runtime_state,
         "request_shutdown",
-        side_effect=lambda _: events.append("stop"),
+        side_effect=lambda _: events.append("stop") or True,
     )
-    mocker.patch.object(handoff.processes, "pid_alive", side_effect=[True, True, False])
     mocker.patch.object(
-        handoff.time, "sleep", side_effect=lambda _: events.append("wait")
+        handoff,
+        "exclusive_file_lock",
+        side_effect=lambda *a, **kw: events.append("wait") or nullcontext(),
     )
     service["listener"].side_effect = lambda *a, **kw: (
         events.append("bind") or mocker.MagicMock()
     )
     result = runner.invoke(app, ["--no-open"])
     assert result.exit_code == 0, result.output
+    stop.assert_called_once_with(live)
     assert events == ["stop", "wait", "bind", "bind"]
     assert service["listener"].call_args_list[0].args[:2] == ("127.0.0.1", 9123)
     service["browser"].assert_not_called()
 
 
-@pytest.mark.parametrize("failure", ["unsupported", "timeout", "signal"])
+@pytest.mark.parametrize("failure", ["unsupported", "timeout", "permission"])
 def test_does_not_bind_or_open_page_if_shutdown_fails(service, mocker, failure):
     mocker.patch.object(
         command.runtime_state, "read_live", return_value={"pid": 42, "port": 9123}
     )
-    mocker.patch.object(handoff.processes, "pid_alive", return_value=True)
     mocker.patch.object(
-        handoff.processes,
-        "remote_shutdown_supported",
+        handoff.runtime_state,
+        "request_shutdown",
         return_value=failure != "unsupported",
     )
     mocker.patch.object(
-        handoff.processes,
-        "request_shutdown",
-        side_effect=PermissionError() if failure == "signal" else None,
+        handoff,
+        "exclusive_file_lock",
+        side_effect=PermissionError()
+        if failure == "permission"
+        else handoff.FileLockBusy(),
     )
     mocker.patch.object(handoff, "STOP_TIMEOUT_SECONDS", 0)
     result = runner.invoke(app, [])
@@ -123,18 +122,30 @@ def test_explicit_port_still_stops_running_server(service, mocker):
     assert service["listener"].call_args_list[0].args[:2] == ("127.0.0.1", 8123)
 
 
+def test_handoff_tolerates_service_exiting_before_request(service, mocker):
+    previous = {"pid": 42, "port": 9123}
+    mocker.patch.object(
+        command.runtime_state, "read_live", side_effect=[previous, None, None]
+    )
+    kill = mocker.patch("os.kill")
+
+    result = runner.invoke(app, ["--no-open"])
+
+    assert result.exit_code == 0
+    kill.assert_not_called()
+    assert service["listener"].call_args_list[0].args[:2] == ("127.0.0.1", 9123)
+
+
 def test_handoff_notice_supports_ascii_terminals(monkeypatch, mocker):
     stream = Console("ascii", tty=False)
     monkeypatch.setattr(sys, "stdout", stream)
-    mocker.patch.object(handoff.processes, "pid_alive", side_effect=[True, False])
-    mocker.patch.object(
-        handoff.processes, "remote_shutdown_supported", return_value=True
+    shutdown = mocker.patch.object(
+        handoff.runtime_state, "request_shutdown", return_value=True
     )
-    shutdown = mocker.patch.object(handoff.processes, "request_shutdown")
 
     handoff.stop_service({"pid": 42})
 
-    shutdown.assert_called_once_with(42)
+    shutdown.assert_called_once_with({"pid": 42})
     assert "Stopping PhysiClaw server (pid 42)" in stream.getvalue()
 
 
@@ -142,6 +153,37 @@ def test_ctrl_c_cleans_up_service_record(service):
     service["serve"].side_effect = KeyboardInterrupt
     assert runner.invoke(app, ["--no-open"]).exit_code == 0
     service["clear"].assert_called_once_with()
+
+
+def test_assistive_touch_handoff_stops_both_listeners_without_a_signal(mocker):
+    servers = [mocker.Mock(), mocker.Mock()]
+    threads = [mocker.Mock(), mocker.Mock()]
+    for thread in threads:
+        thread.is_alive.side_effect = [True, False]
+    mocker.patch.object(command.threading, "Thread", side_effect=threads)
+    mocker.patch.object(command.runtime_state.processes, "pid_alive", return_value=True)
+    mocker.patch.object(
+        command.runtime_state.processes, "remote_shutdown_supported", return_value=True
+    )
+    kill = mocker.patch("os.kill")
+
+    def request_stop():
+        command.runtime_state.write(
+            "127.0.0.1", 8048, service=handoff.ASSISTIVE_TOUCH_SERVICE
+        )
+        live = command.runtime_state.read_live()
+        assert command.runtime_state.request_shutdown(live)
+
+    try:
+        command._serve(servers, request_stop)
+    finally:
+        command.runtime_state.clear()
+
+    kill.assert_not_called()
+    for server in servers:
+        server.shutdown.assert_called_once_with()
+    for thread in threads:
+        thread.join.assert_called_once_with()
 
 
 def test_second_port_failure_releases_first_and_does_not_publish(service, mocker):

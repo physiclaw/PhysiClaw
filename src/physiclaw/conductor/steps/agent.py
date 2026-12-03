@@ -92,6 +92,7 @@ class AgentStep(Step[AgentNode]):
         self.calls = 0
         self.scrolls = 0
         self.consented: float | None = None
+        self.currency: str | None = None
         self.total_label: tuple[str, ...] = ()
         self.pending_desc = ""
 
@@ -212,6 +213,7 @@ class AgentStep(Step[AgentNode]):
                     f"agent {node.id!r}: payment episode without bound consent"
                 )
             self.consented = walk.gate.consented
+            self.currency = walk.gate.currency
             self.total_label = walk.gate.total_label
             vals = {**vals, "ask.total": money.plain(self.consented)}
         brief = [self._brief(vals)]
@@ -357,6 +359,7 @@ class AgentStep(Step[AgentNode]):
                 walk.app,
                 f"payment agent {node.id!r}",
                 consented=self.consented,
+                currency=self.currency,
                 total_label=self.total_label,
             )
             if blocked is not None:

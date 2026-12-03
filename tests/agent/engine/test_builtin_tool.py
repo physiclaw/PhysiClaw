@@ -55,7 +55,7 @@ def test_session_default_state() -> None:
 
     assert s.sentinel_status is None
     assert s.sentinel_recap == ""
-    assert s.sentinel_turn_created_job is False
+    assert s.created_job_ids == set()
     assert isinstance(s.plan, Plan)
     assert s.scratchpad == ""
 
@@ -317,7 +317,7 @@ async def test_create_job_calls_jobs_create_and_marks_session(mocker) -> None:
     )
 
     assert out == "scheduled job 'user-greet'"
-    assert s.sentinel_turn_created_job is True
+    assert s.created_job_ids == {"user-greet"}
     spy.assert_called_once_with(
         id="user-greet",
         description="d",

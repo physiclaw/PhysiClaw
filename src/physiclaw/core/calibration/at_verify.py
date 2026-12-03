@@ -186,7 +186,7 @@ def verify_assistive_touch(
     # button regardless of what the web page is showing underneath.
     phone.set_mode("bridge")
     try:
-        bridge.send_text(clip_text)
+        bridge.send_text(clip_text, shortcut_only=True)
         log.info("  Long-press AT (iOS Shortcut → fetch bridge text)...")
         record_event(
             "assistive_touch.long_press_requested",

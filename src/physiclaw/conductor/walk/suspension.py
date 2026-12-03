@@ -6,8 +6,8 @@ ask ran out of patience polling for a reply. It carries the walk's
 whole position — cursor, agent outputs, the gate's consent numbers —
 so the next wake picks up mid-purchase instead of starting over.
 
-One-shot: consumed on load, whatever the outcome. A crash mid-resume
-loses the suspension and the wake runs plain, never a loop.
+A successful resume consumes the file once. An unreadable or incompatible
+checkpoint is set aside for inspection.
 
 This is the ONLY cross-wake state the conductor writes: a playbook on
 disk is the grant, so nothing else needs pre-declaring.
@@ -15,13 +15,15 @@ disk is the grant, so nothing else needs pre-declaring.
 
 import json
 from pathlib import Path
+from uuid import uuid4
 
 from physiclaw.common import paths
 from physiclaw.common.logger import write_json_atomic
 from physiclaw.common.text import read_text
+from physiclaw.conductor.spec.model import PlaybookError
 
 SUSPENDED_FILENAME = "suspended.json"
-SUSPENDED_SCHEMA = 1
+SUSPENDED_SCHEMA = 2
 
 
 def suspended_path() -> Path:
@@ -36,29 +38,49 @@ def clear_suspended() -> bool:
     return True
 
 
-def read_position(path: Path) -> dict | None:
-    """One stored walk position (`Program.state`'s shape) off `path` —
-    the suspension file, or a stepping tool's checkpoint, which share the
-    shape and the schema. None when missing, unreadable, or written by a
-    build with another schema."""
+def claim_suspended() -> Path | None:
+    """Rename the checkpoint atomically so cleanup cannot remove a later save."""
+    path = suspended_path()
+    if not path.is_file():
+        return None
+    return path.rename(path.with_name(f"suspended-{uuid4().hex}.json"))
+
+
+def read_checkpoint(path: Path) -> dict | None:
+    """Read metadata for ownership checks, including files that cannot resume."""
     try:
         data = json.loads(read_text(path))
-    except Exception:
+    except (OSError, ValueError, RecursionError):
         return None
-    if not isinstance(data, dict) or data.get("schema") != SUSPENDED_SCHEMA:
-        return None
-    return data
+    return data if isinstance(data, dict) else None
+
+
+def read_position(path: Path) -> dict | None:
+    """Only current checkpoints may resume a walk or debugger step."""
+    data = read_checkpoint(path)
+    if data and type(data.get("schema")) is int and data["schema"] == SUSPENDED_SCHEMA:
+        return data
+    return None
+
+
+def position_index(data: dict, size: int) -> int:
+    """Accept an exact node index or the end of the route."""
+    idx = data.get("idx")
+    if type(idx) is not int or not 0 <= idx <= size:
+        raise PlaybookError(f"Invalid saved playbook index {idx!r}")
+    return idx
 
 
 def suspended_ref() -> tuple[str, str] | None:
-    """The suspended walk's ``(app, playbook)`` per the file, without
-    validating anything else. None when nothing is suspended /
-    unreadable."""
-    try:
-        data = json.loads(read_text(suspended_path()))
-        return str(data["app"]), str(data["playbook"])
-    except Exception:
-        return None
+    """Return the active checkpoint's playbook without loading the pack."""
+    data = read_position(suspended_path())
+    if (
+        data
+        and isinstance(data.get("app"), str)
+        and isinstance(data.get("playbook"), str)
+    ):
+        return data["app"], data["playbook"]
+    return None
 
 
 def write_suspended(state: dict) -> None:
@@ -66,10 +88,10 @@ def write_suspended(state: dict) -> None:
     write_json_atomic(suspended_path(), state)
 
 
-def read_suspended() -> dict:
+def read_suspended(path: Path | None = None) -> dict:
     """The suspension file, schema-checked — raises when it is missing,
     unreadable, or of a schema this build does not know."""
-    data = read_position(suspended_path())
+    data = read_position(path or suspended_path())
     if data is None:
         raise ValueError("no suspension this build can read")
     return data

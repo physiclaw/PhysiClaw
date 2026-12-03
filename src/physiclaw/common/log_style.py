@@ -313,8 +313,7 @@ class TaggedFormatter(logging.Formatter):
             msg = f"{msg}\n{self.formatStack(record.stack_info)}"
         msg = plain_text(msg)
         if not self.verbose and not self.diagnostic:
-            # Legacy calibration diagnostics indent their own messages. The
-            # normal renderer owns layout; retain source indentation on disk.
+            # Console layout owns indentation. Keep source spacing in files.
             msg = msg.lstrip()
         if self.adaptive:
             msg = stream_text(msg, sys.stderr)

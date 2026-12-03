@@ -13,6 +13,7 @@ import shutil
 import sys
 import urllib.error
 from collections.abc import Iterator
+from contextlib import ExitStack
 from typing import Annotated
 
 import typer
@@ -28,6 +29,7 @@ from physiclaw.cli._update_check import maybe_print_update_banner
 from physiclaw.cli.status import pending_verification
 from physiclaw.common import paths, runtime_state
 from physiclaw.common.ready import STATUS_PATH, ready_from_status
+from physiclaw.port.locks import FileLockBusy, exclusive_file_lock
 
 
 def _opencv_import_error() -> Check | None:
@@ -208,13 +210,18 @@ def _probe_camera_frame(index: int) -> Check:
 
     from physiclaw import port as os_platform
     from physiclaw.common.config import CONFIG
-    from physiclaw.core.hardware.camera import configure_capture, silenced_stderr
+    from physiclaw.core.hardware.camera import (
+        NATIVE_CAMERA,
+        configure_capture,
+        silenced_stderr,
+    )
 
     with silenced_stderr():
         cap = cv2.VideoCapture(index, os_platform.camera_backend())
         try:
             configure_capture(
                 cap,
+                controls=NATIVE_CAMERA.controls_for(index),
                 exposure_auto=CONFIG.camera.auto_exposure,
                 exposure=CONFIG.camera.exposure,
             )
@@ -700,8 +707,24 @@ def doctor(
         if deep:
             report.check(_probe_bridge_deep(port, status))
     else:
-        for check in _offline_hardware_lines(deep):
-            report.check(check)
+        # Testdrive and servers starting up or shutting down can own the
+        # devices without a live state file. Exclude them through the last probe.
+        with ExitStack() as resources:
+            try:
+                resources.enter_context(exclusive_file_lock(paths.runtime_lock_file()))
+            except FileLockBusy:
+                status_problem = "Another PhysiClaw session is using the hardware"
+            except OSError as e:
+                status_problem = f"Cannot acquire the PhysiClaw runtime lock: {e}"
+            if status_problem:
+                report.check(
+                    _fmt_error(
+                        "Devices", status_problem, "Local hardware checks skipped."
+                    )
+                )
+            else:
+                for check in _offline_hardware_lines(deep):
+                    report.check(check)
 
     if not status_problem:
         if status is None:

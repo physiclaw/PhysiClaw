@@ -171,13 +171,13 @@ def test_record_carries_history_fields() -> None:
         node=None,
         reason="",
         values={"keyword": "milk"},
-        total=45.0,
+        paid_by_currency={"¥": 45.0},
     )
 
     (row,) = runs.load()
 
     assert row["values"] == {"keyword": "milk"}
-    assert row["total"] == 45.0
+    assert row["paid_by_currency"] == {"¥": 45.0}
 
 
 def test_escalation_sites_rank_and_carry_the_evidence() -> None:

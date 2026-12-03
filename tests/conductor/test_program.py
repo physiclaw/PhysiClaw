@@ -366,6 +366,28 @@ def test_gate_blocks_when_the_sheet_changed_after_consent() -> None:
     assert "sheet changed after consent" in summary
 
 
+@pytest.mark.parametrize(
+    "quoted, changed, sign", [("￥45", "$45", "¥"), ("€19,99", "€19,01", "€")]
+)
+def test_payment_checks_currency_and_cents_after_a_wake(quoted, changed, sign) -> None:
+    p, h, send = _at_gate(quoted, GATED.replace("¥{ask.total}", "{ask.total}"))
+    ask = _suspend_via_silence(p, h, send)
+    assert ("¥45" if sign == "¥" else "€19.99") in ask
+    resumed = setup.load_suspended()
+    assert resumed is not None and resumed.gate.currency == sign
+    h = _history()
+    _feed(h, resumed.advance(h), _thread((ask, 0.75, 0.3), ("好的", 0.25, 0.5)))
+    back = resumed.advance(h)
+    _feed(h, back, _sheet(changed))
+    assert "sheet changed after consent" in _finish(resumed, h, resumed.advance(h))
+
+
+def test_authored_ask_currency_must_agree_with_the_sheet() -> None:
+    p, h = _armed()
+    _feed(h, p.advance(h), _sheet("$45"))
+    assert "message currency differs" in _finish(p, h, p.advance(h))
+
+
 def test_gate_patience_is_the_asks_own() -> None:
     # `wait:` and `rounds:` — the poll cadence and the silent rounds
     # before the session suspends are the ask's declaration, not code.
@@ -677,20 +699,9 @@ def test_session_setup_builds_no_boot_without_an_enabled_playbook() -> None:
 
 
 def test_session_setup_prefers_a_suspended_walk_over_the_boot() -> None:
-    from physiclaw.common.logger import write_json_atomic
-
     write_channel(CHANNEL_OPEN)
     write_pack(playbooks={"flow": FLOW})
-    write_json_atomic(
-        suspension.suspended_path(),
-        {
-            "schema": suspension.SUSPENDED_SCHEMA,
-            "app": "demo",
-            "playbook": "flow",
-            "idx": 0,
-            "values": {"keyword": "milk"},
-        },
-    )
+    suspension.write_suspended(_program(keyword="milk").state())
 
     prog, hidden = setup.session_setup()
 
@@ -836,6 +847,29 @@ def test_suspension_persists_consent_across_the_wake() -> None:
     resumed = setup.load_suspended()
 
     assert resumed is not None and resumed.gate.consented == 45.0
+    assert resumed.gate.currency == "¥"
+
+
+@pytest.mark.parametrize("through", [None, 1, 2], ids=["one-step", "to-ask", "to-pay"])
+def test_stepping_a_suspended_ask_pauses_before_payment(through) -> None:
+    p, h, send = _at_gate()
+    ask = _suspend_via_silence(p, h, send)
+    spec, pack = load_spec("demo", "pay")
+    resumed = build.build_program(
+        spec, pack, p.values, p.channel, position=p.state(), dry=True
+    )
+    resumed.step_one = True
+    resumed.step_through = through
+    h = _history()
+    _feed(h, resumed.advance(h), _thread((ask, 0.75, 0.3), ("好的", 0.25, 0.5)))
+    back = resumed.advance(h)
+    assert back.tool_calls[1].arguments["name"] == "demo/open-app"
+    _feed(h, back, _sheet())
+
+    assert isinstance(resumed.advance(h), program.Paused)
+    assert resumed.course.node_id() == "pay"
+    assert resumed.gate.consented == 45 and resumed.gate.currency == "¥"
+    assert resumed.ledger.paid_by_currency == {}
 
 
 def test_suspend_status_literal_matches_the_sentinel() -> None:
@@ -873,7 +907,7 @@ def test_payment_never_fires_off_an_unverified_screen() -> None:
     summary = _finish(p, h, p.advance(h))  # blind money refused, hand over
     assert "move 'pay' expects page" in summary
     # Consent was bound but never consumed — the brief must say so.
-    assert "consented to 45" in summary and "NOT been made" in summary
+    assert "consented to ¥45" in summary and "NOT been made" in summary
 
 
 def test_pay_consumes_the_consent() -> None:
@@ -886,7 +920,26 @@ def test_pay_consumes_the_consent() -> None:
     assert p.gate.consented is None  # spent at fire — no leftovers
 
 
-def test_suspended_idx_outside_the_spec_drops_the_suspension() -> None:
+@pytest.mark.parametrize("invalid", [False, True])
+def test_resume_never_consumes_a_newer_checkpoint(mocker, invalid):
+    write_pack(playbooks={"flow": FLOW})
+    state = _program(keyword="milk").state()
+    suspension.write_suspended({**state, "idx": -1} if invalid else state)
+    newer = {**state, "values": {"keyword": "tea"}}
+    build_walk = setup.build_program
+
+    def publish_during_load(*args, **kwargs):
+        suspension.write_suspended(newer)
+        return build_walk(*args, **kwargs)
+
+    mocker.patch.object(setup, "build_program", side_effect=publish_during_load)
+    assert (setup.load_suspended() is None) == invalid
+    assert suspension.read_suspended() == newer
+    archives = list(suspension.suspended_path().parent.glob("suspended-*.json"))
+    assert len(archives) == int(invalid)
+
+
+def test_suspended_idx_outside_the_spec_archives_the_suspension() -> None:
     p, h, send = _at_gate()
     _suspend_via_silence(p, h, send)
 
@@ -895,7 +948,9 @@ def test_suspended_idx_outside_the_spec_drops_the_suspension() -> None:
     data["idx"] = 99  # spec edited shorter between wakes
     susp_file.write_text(json.dumps(data), encoding="utf-8")
 
-    assert setup.load_suspended() is None  # dropped, not a fake completion
+    assert setup.load_suspended() is None
+    (archive,) = susp_file.parent.glob("suspended-*.json")
+    assert json.loads(archive.read_text(encoding="utf-8")) == data
 
 
 def test_blocked_suspend_end_session_drops_the_suspension() -> None:
@@ -955,28 +1010,9 @@ def test_clear_suspended_drops_a_suspension_file() -> None:
     assert not suspension.suspended_path().exists()
 
 
-def _write_suspended(playbook: str, idx: int, **over) -> None:
-    """suspended.json with the boilerplate defaulted — tests pass only
-    their deltas. The production shape is `Program.state`; a
-    schema change is edited here once beside the tests that fake it."""
-    from physiclaw.common.logger import write_json_atomic
-
-    data = {
-        "schema": suspension.SUSPENDED_SCHEMA,
-        "app": "demo",
-        "playbook": playbook,
-        "idx": idx,
-        "values": {},
-        "outputs": {},
-        "ask_text": "",
-        "baseline": [],
-        "quoted": None,
-        "consented": None,
-        "total_label": [],
-        "awaiting": False,
-    }
-    data.update(over)
-    write_json_atomic(suspension.suspended_path(), data)
+def _write_suspended(playbook: str, idx: int, *, values: dict, **over) -> None:
+    state = _program(name=playbook, **values).state()
+    suspension.write_suspended({**state, "idx": idx, **over})
 
 
 def test_payment_gate_total_is_quoted_only_off_a_verified_page() -> None:
@@ -1105,11 +1141,11 @@ def test_each_fired_payment_logs_one_line_naming_the_walks_total(mocker) -> None
     write_pack(playbooks={"flow": FLOW})
     p = _program(keyword="milk")
     day = mocker.patch.object(p.record, "day")
-    p.gate.quote(45.0, ("合计",))
+    p.gate.quote(45.0, ("合计",), currency="¥")
     p.gate.consent()
     p.spend_consent()
     p.log_purchase()
-    p.gate.quote(12.5, ("合计",))
+    p.gate.quote(12.5, ("合计",), currency="¥")
     p.gate.consent()
     p.spend_consent()
 
@@ -1117,9 +1153,27 @@ def test_each_fired_payment_logs_one_line_naming_the_walks_total(mocker) -> None
     p.log_purchase()
 
     assert [c.args[0].split(" (playbook")[0] for c in day.call_args_list] == [
-        "conductor: demo: payment 45 fired",
-        "conductor: demo: payment 57.5 fired",
+        "conductor: demo: payment fired, walk total ¥45",
+        "conductor: demo: payment fired, walk total ¥57.5",
     ]
+
+
+def test_mixed_payment_totals_survive_suspension_without_a_combined_total(
+    mocker,
+) -> None:
+    write_pack(playbooks={"flow": FLOW})
+    p = _program(keyword="milk")
+    day = mocker.patch.object(p.record, "day")
+    for sign, amount in [("¥", 45.0), ("$", 12.5), ("¥", 0.5)]:
+        p.gate.quote(amount, ("合计",), currency=sign)
+        p.gate.consent()
+        p.spend_consent()
+        p.log_purchase()
+
+    p.ledger.restore(p.ledger.to_suspended())
+    assert p.ledger.paid_by_currency == {"¥": 45.5, "$": 12.5}
+    assert "paid ¥45.5, $12.5" in p.ledger.recap("done")
+    assert "payment fired, walk total ¥45.5, $12.5" in day.call_args.args[0]
 
 
 # ---------- payment gate: total edges ----------
@@ -1166,6 +1220,7 @@ def test_payment_move_without_consent_hands_over() -> None:
         pay_idx,
         values={"keyword": "milk"},
         quoted=45.0,
+        currency="¥",
         # consented stays None — the gate never opened.
     )
     p = setup.load_suspended(channel.load_channel())
@@ -1485,8 +1540,8 @@ def test_failed_payment_call_logs_the_purchase_and_briefs_it() -> None:
 
     summary = _finish(p, h, p.advance(h))
 
-    assert "A payment of 45 was FIRED" in summary
-    assert "payment 45 fired" in daylog.load_recent_entries(5)
+    assert "A payment was FIRED before this stop (walk total ¥45)" in summary
+    assert "payment fired, walk total ¥45" in daylog.load_recent_entries(5)
 
 
 def test_recovery_never_restarts_once_a_payment_fired() -> None:
@@ -1647,7 +1702,7 @@ def test_completed_payment_walk_records_history_fields() -> None:
 
     (row,) = runs.load()
     assert row["outcome"] == "completed"
-    assert row["total"] == 45.0
+    assert row["paid_by_currency"] == {"¥": 45.0}
     assert row["values"] == {"keyword": "milk"}
 
 
@@ -1665,7 +1720,9 @@ def test_payment_fire_writes_the_doctrine_purchase_log_line() -> None:
 
     entries = daylog.load_recent_entries(5)
 
-    assert "conductor: demo: payment 45 fired (playbook demo/pay)" in entries
+    assert (
+        "conductor: demo: payment fired, walk total ¥45 (playbook demo/pay)" in entries
+    )
 
 
 TRAILING_ASK = (
@@ -1696,11 +1753,11 @@ def test_a_resumed_walk_does_not_log_last_wakes_payment_again() -> None:
     rate = p.advance(h)  # the landing logs the purchase; then the trailing ask
     assert rate.tool_calls[1].arguments["name"] == "channel/send"
     _suspend_via_silence(p, h, rate)
-    line = "conductor: demo: payment 45 fired (playbook demo/pay)"
+    line = "conductor: demo: payment fired, walk total ¥45 (playbook demo/pay)"
     assert daylog.load_recent_entries(20).count(line) == 1
 
     resumed = setup.load_suspended()
-    assert resumed is not None and resumed.ledger.paid == 45.0
+    assert resumed is not None and resumed.ledger.paid_by_currency == {"¥": 45.0}
     h2 = _history()
     resumed.advance(h2)  # the wake opens on the reply check
     resumed.abandon()  # the session's teardown — one of the line's writers
@@ -1844,13 +1901,12 @@ def test_session_setup_hidden_registry_carries_inline_macros() -> None:
     assert "demo/flow.open" in hidden
 
 
-def test_suspended_walk_with_a_broken_spec_is_dropped() -> None:
-    # load_suspended is fail-open: a spec that no longer parses drops the
-    # suspension instead of taking the wake down.
+def test_suspended_walk_with_a_broken_spec_is_archived() -> None:
     _suspended_ask()
     write_pack(playbooks={"pay": "description: broken\nroute: []"})
 
     assert setup.load_suspended() is None
+    assert list(suspension.suspended_path().parent.glob("suspended-*.json"))
     with pytest.raises(PlaybookError):
         load_spec("demo", "pay")
 
@@ -2045,7 +2101,10 @@ def test_after_a_fired_payment_stop_still_stops_and_says_so() -> None:
     stop = p.advance(h)
 
     assert stop.tool_names() == ["note", "end_session"]
-    assert "a payment of 45 fired, unverified" in stop.tool_calls[1].arguments["recap"]
+    assert (
+        "payment fired, unverified (walk total ¥45)"
+        in stop.tool_calls[1].arguments["recap"]
+    )
 
 
 def test_a_suspension_carries_the_threads_think_level() -> None:
@@ -2071,8 +2130,7 @@ def test_a_suspension_carries_the_threads_think_level() -> None:
     close = resumed.thread.request(SUMMARIZE, "close", (), {}, ledger=resumed.ledger)
     assert close.thinking == "off"
 
-    # A record from before the field was kept, or one hand-edited to
-    # nonsense, reads as unset rather than reaching the provider.
+    # Only supported thinking levels may reach the provider.
     for bad in (
         {k: v for k, v in carried.items() if k != "think"},
         {**carried, "think": "banana"},

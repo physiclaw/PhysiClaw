@@ -285,9 +285,7 @@ def test_regression_recording_without_logs_reports_error(recording, command):
     result = runner.invoke(pages.pages_app, command)
 
     assert result.exit_code == 1
-    assert (
-        "ERROR [" in result.stderr and "no events.jsonl or model.jsonl" in result.output
-    )
+    assert "ERROR [" in result.stderr and "no events.jsonl" in result.output
 
 
 @pytest.mark.parametrize(

@@ -372,7 +372,12 @@ class TextClause(Clause):
         return f"{self.text!r} within [{coords}]"
 
     def substituted(self, values: dict[str, str]) -> "Clause":
-        return replace(self, text=fill(self.text, values))
+        text = fill(self.text, values).strip()
+        if not text:
+            raise MacroError(f"condition {self.text!r} resolved to empty text")
+        if self.within is None and len(text) == 1:
+            raise MacroError(f"single-character condition {self.text!r} needs a region")
+        return replace(self, text=text)
 
 
 @dataclass(frozen=True)

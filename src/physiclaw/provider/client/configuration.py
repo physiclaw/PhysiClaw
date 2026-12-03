@@ -17,7 +17,7 @@ class CredentialSpec:
     config_key: str
 
     def resolve(self) -> tuple[str | None, str | None]:
-        from physiclaw.common.config import resolve_provider_key
+        from physiclaw.common.model_ref import resolve_provider_key
 
         return resolve_provider_key(self.env_vars, self.config_key)
 
@@ -37,7 +37,7 @@ class CredentialSpec:
 
 def configured_base_url(provider_id: str, default: str | None) -> str | None:
     """An SDK may supply its own default; explicit instance URLs win upstream."""
-    from physiclaw.common.config import provider_base_url_override
+    from physiclaw.common.model_ref import provider_base_url_override
 
     return provider_base_url_override(provider_id) or default
 

@@ -385,7 +385,7 @@ body.mode-bridge #bridge-layer{
   function renderBridge(data){
     // Defaults; only the "copied" branch overrides these two.
     msgFeedbackEl.style.display = 'none';
-    msgHintEl.textContent = 'tap anywhere to copy';
+    msgHintEl.textContent = data.shortcut_only ? 'Waiting for the clipboard Shortcut…' : 'tap anywhere to copy';
     if(data.text !== null){
       msgTextEl.textContent = data.text;
       msgTextEl.className = '';
@@ -488,7 +488,7 @@ body.mode-bridge #bridge-layer{
   // for reliable transient activation — execCommand('copy') fails
   // in touchstart async callbacks)
   document.body.addEventListener('click', function(){
-    if(state.mode !== 'bridge' || state.text === null) return;
+    if(state.mode !== 'bridge' || state.text === null || state.shortcut_only) return;
     if(copyToClipboard(state.text)){
       bridgeFlash();
       notifyBridgeTap(state.text_id);
@@ -500,6 +500,8 @@ body.mode-bridge #bridge-layer{
   // ════════════════════════════════════════════════════════
   var pollErrors = 0;
   var polling = false;
+  var sendingSize = false;
+  var sizePending = false;
 
   function poll(){
     // A slow response must not arrive after a newer one and restore an
@@ -520,7 +522,7 @@ body.mode-bridge #bridge-layer{
         Object.assign(state, data);
 
         // Re-send device info if server lost it (e.g. after restart)
-        if(!data.has_device_info) sendDeviceInfo();
+        if(!sendingSize && (sizePending || !data.has_device_info)) sendDeviceInfo();
 
         // Always set mode from server
         document.body.className = 'mode-' + data.mode;
@@ -555,8 +557,18 @@ body.mode-bridge #bridge-layer{
   // DEVICE INFO (sent on load + re-sent if server lost it)
   // ════════════════════════════════════════════════════════
   function sendDeviceInfo(){
+    // Serialize resize reports. A successful poll retries a failed upload or
+    // sends the latest size if the viewport changed during the previous one.
+    if(sendingSize){ sizePending = true; return; }
+    sizePending = false;
+    sendingSize = true;
     var xhr = new XMLHttpRequest();
     xhr.open('POST', '/api/bridge/screen-dimension', true);
+    xhr.timeout = 3000;
+    xhr.onloadend = function(){
+      sendingSize = false;
+      if(xhr.status !== 200) sizePending = true;
+    };
     xhr.setRequestHeader('Content-Type', 'application/json');
     xhr.send(JSON.stringify({
       screen_width: screen.width,

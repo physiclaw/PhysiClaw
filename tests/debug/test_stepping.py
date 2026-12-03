@@ -34,6 +34,7 @@ from typer.testing import CliRunner
 from physiclaw.cli import app
 from physiclaw.common import paths
 from physiclaw.conductor.spec import model
+from physiclaw.conductor.walk.suspension import SUSPENDED_SCHEMA
 from physiclaw.debug import stepping
 
 runner = CliRunner()
@@ -247,6 +248,8 @@ def test_catalog_keeps_invalid_playbook_error_visible():
     [
         {},
         {"idx": "bad"},
+        {"idx": 1.5},
+        {"idx": True},
         {"idx": float("inf")},
         {"idx": -1},
         {"idx": 4},
@@ -257,7 +260,7 @@ def test_catalog_keeps_invalid_playbook_error_visible():
 def test_regression_catalog_isolates_invalid_saved_position(pack, saved):
     write_pack(app="other", playbooks={"flow": FLOW}, macros=("open-app", "add-cart"))
     paths.debug_dir().mkdir(parents=True, exist_ok=True)
-    state = {"schema": 1, "app": "demo", "playbook": "flow", **saved}
+    state = {"schema": SUSPENDED_SCHEMA, "app": "demo", "playbook": "flow", **saved}
     stepping.save_state(state)
     before = stepping.state_path().read_bytes()
 
@@ -276,7 +279,9 @@ def test_regression_catalog_isolates_invalid_saved_position(pack, saved):
 @pytest.mark.parametrize("idx", [0, 3])
 def test_catalog_accepts_route_boundary_positions(pack, idx):
     paths.debug_dir().mkdir(parents=True, exist_ok=True)
-    stepping.save_state({"schema": 1, "app": "demo", "playbook": "flow", "idx": idx})
+    stepping.save_state(
+        {"schema": SUSPENDED_SCHEMA, "app": "demo", "playbook": "flow", "idx": idx}
+    )
 
     (demo,) = stepping.catalog()
 
@@ -439,6 +444,7 @@ def test_position_derives_missing_label_and_copies_state(pack):
         "awaiting": True,
         "quoted": 4.5,
         "consented": 4.5,
+        "currency": "$",
     }
     staged = ["yes"]
 
@@ -452,7 +458,8 @@ def test_position_derives_missing_label_and_copies_state(pack):
     assert position.values == state["values"] == {"keyword": "milk"}
     assert position.outputs == state["outputs"] == {"parse.keyword": "milk"}
     assert position.staged == staged == ["yes"]
-    assert "awaiting=True quoted=4.5 consented=4.5" in position.describe()
+    assert "awaiting=True quoted=4.5 consented=4.5 currency=$" in position.describe()
+    assert wire["currency"] == "$"
 
 
 def test_position_wire_contract_includes_empty_default_queue():
@@ -484,9 +491,37 @@ def test_position_wire_contract_includes_empty_default_queue():
     }
 
 
+def test_reset_for_other_playbook_preserves_stored_position():
+    state = {"schema": SUSPENDED_SCHEMA, "app": "demo", "playbook": "first", "idx": 2}
+    stepping.save_state(state)
+
+    assert stepping.reset("demo", "other") == "demo/other: no stored position"
+    assert stepping.read_state() == state
+    assert "position cleared" in stepping.reset("demo", "first")
+    assert not stepping.state_path().exists()
+
+
+def test_reset_still_clears_an_unreadable_checkpoint():
+    path = stepping.state_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("incomplete JSON", encoding="utf-8")
+
+    assert "position cleared" in stepping.reset("demo", "flow")
+    assert not path.exists()
+
+
+def test_run_node_inherits_a_nested_payment_marker():
+    pay = model.DoNode("pay", "pay", {}, "checkout", "done", "payment")
+    checkout = model.Playbook("demo", "checkout", "checkout", True, (), (pay,))
+    run = model.RunNode("checkout", {}, checkout, "home", "done")
+    spec = model.Playbook("demo", "order", "order", True, (), (run,))
+
+    assert stepping.route(spec)[0].to_dict()["irreversible"] == "payment"
+
+
 def test_status_reads_existing_walk_filename_and_keeps_round_label(pack):
     state = {
-        "schema": 1,
+        "schema": SUSPENDED_SCHEMA,
         "app": "demo",
         "playbook": "flow",
         "idx": 1,
@@ -600,7 +635,7 @@ async def test_regression_invalid_step_target_preserves_script_and_position(
 
     vthread.seed("keep task", ["keep reply"])
     state = {
-        "schema": 1,
+        "schema": SUSPENDED_SCHEMA,
         "app": "demo",
         "playbook": "flow",
         "idx": 0,
@@ -695,8 +730,53 @@ async def test_step_with_empty_input_keeps_reply_staged(pack):
     )
 
 
+@pytest.mark.parametrize(
+    "damage",
+    [
+        {"paid_by_currency": {"¥": "45"}},
+        {"revisions_by_run": {"order": -1}},
+        {"outputs": None},
+        {"round": {"key": "item", "at": 1}},
+    ],
+)
+async def test_invalid_checkpoint_does_not_stage_a_reply_or_move(pack, damage):
+    from conductor_fakes import build_program
+
+    from physiclaw.debug import thread as vthread
+
+    state = {**build_program(keyword="milk").state(), **damage}
+    stepping.save_state(state)
+    mcp = _FakeMcp()
+    with pytest.raises(model.PlaybookError, match="--reset"):
+        await stepping.step("demo", "flow", mcp, reply="yes", emit=lambda _: None)
+    assert not vthread.thread_path().exists()
+    assert mcp.calls == []
+    assert stepping.read_state() == state
+
+
+async def test_incompatible_checkpoint_requires_reset_before_stepping(pack):
+    state = {
+        "schema": SUSPENDED_SCHEMA - 1,
+        "app": "demo",
+        "playbook": "flow",
+        "idx": 1,
+    }
+    stepping.save_state(state)
+    mcp = _FakeMcp()
+    with pytest.raises(model.PlaybookError, match="--reset"):
+        await stepping.step("demo", "flow", mcp, reply="yes", emit=lambda _: None)
+    assert mcp.calls == []
+    with pytest.raises(model.PlaybookError, match="--reset"):
+        stepping.status("demo", "flow")
+    error = stepping.catalog()[0]["playbooks"][0]["position_error"]
+    assert "demo/flow" in error and "--reset" in error
+    assert "no stored position" in stepping.reset("demo", "other")
+    assert json.loads(stepping.state_path().read_text(encoding="utf-8")) == state
+    assert "position cleared" in stepping.reset("demo", "flow")
+
+
 async def test_jump_to_run_discards_previous_round_offset(pack):
-    from conductor_fakes import EACH, LEG
+    from conductor_fakes import EACH, LEG, build_program
 
     write_pack(
         playbooks={"flow": EACH, "flow.leg": LEG}, macros=("open-app", "add-cart")
@@ -704,9 +784,7 @@ async def test_jump_to_run_discards_previous_round_offset(pack):
     paths.debug_dir().mkdir(parents=True, exist_ok=True)
     stepping.save_state(
         {
-            "schema": 1,
-            "app": "demo",
-            "playbook": "flow",
+            **build_program(keyword="milk").state(),
             "idx": 1,
             "round": {"key": "milk", "at": 2},
             "values": {"keyword": "milk"},
@@ -734,6 +812,47 @@ async def test_step_to_named_node_includes_that_node(pack):
     )
 
     assert result.outcome == "stopped" and result.position.idx == 2
+
+
+@pytest.mark.parametrize("at", [None, "search"])
+async def test_stop_behind_cursor_refuses_before_staging_or_moving(pack, at):
+    from physiclaw.debug import thread as vthread
+
+    state = {
+        "schema": SUSPENDED_SCHEMA,
+        "app": "demo",
+        "playbook": "flow",
+        "idx": 1,
+        "values": {"keyword": "milk"},
+    }
+    stepping.save_state(state)
+    mcp = _FakeMcp()
+
+    with pytest.raises(model.PlaybookError, match="already past 'parse'"):
+        await stepping.step(
+            "demo", "flow", mcp, at=at, to="parse", reply="yes", emit=lambda _: None
+        )
+
+    assert mcp.calls == []
+    assert stepping.read_state() == state
+    assert not vthread.thread_path().exists()
+
+
+async def test_stopping_at_a_seeded_node_skips_following_macro(pack):
+    from physiclaw.macros import runner as macro_runner
+
+    result = await stepping.step(
+        "demo",
+        "flow",
+        _FakeMcp(),
+        values={"keyword": "milk"},
+        outputs={"parse.keyword": "milk"},
+        to="parse",
+        emit=lambda _: None,
+    )
+
+    assert result.outcome == "paused" and result.position.idx == 1
+    macro_runner.run_and_record.assert_not_awaited()
 
 
 async def test_step_suspends_an_unanswered_ask_and_persists_gate(pack, mocker):

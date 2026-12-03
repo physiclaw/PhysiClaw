@@ -91,7 +91,9 @@ def _barred(
     awaiting: bool = False,
     paid: float | None = None,
 ) -> bool:
-    return recover.barred(node, consented=consented, awaiting=awaiting, paid=paid)
+    return recover.barred(
+        node, consented=consented, awaiting=awaiting, has_paid=paid is not None
+    )
 
 
 def test_barred_with_no_money_in_play_is_false() -> None:

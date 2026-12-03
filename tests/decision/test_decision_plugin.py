@@ -928,6 +928,58 @@ async def test_unverified_own_action_yields_for_recovery(
 
 
 @pytest.mark.parametrize("shadow", ["active"], indirect=True)
+async def test_unchanged_view_stays_blocked_across_bookkeeping_until_new_frame(
+    scored_provider, turn, metadata
+):
+    active = scored_provider
+    proposal = await active.plugin.advance(turn, metadata=metadata)
+    same = after_action(turn, proposal, outcome="same_image")
+
+    for number in (1, 2):
+        assert (
+            await active.plugin.advance(same, metadata=replace(metadata, turn=number))
+            is None
+        )
+    active.provider.evaluate.assert_awaited_once()
+    changed = after_action(turn, proposal, index=3)
+    assert (
+        await active.plugin.advance(changed, metadata=replace(metadata, turn=3))
+        is not None
+    )
+
+
+@pytest.mark.parametrize("shadow", ["active"], indirect=True)
+@pytest.mark.parametrize(
+    "overrides, issue",
+    [
+        ({"source": "screenshot"}, None),
+        ({"observed_after": 0.0}, None),
+        ({"quality_warning": "blurred"}, "unreliable_view"),
+        ({"quality_warning": "blurred"}, None),
+    ],
+)
+async def test_unusable_frame_cannot_release_unchanged_view_hold(
+    scored_provider, turn, metadata, overrides, issue
+):
+    plugin = scored_provider.plugin
+    proposal = await plugin.advance(turn, metadata=metadata)
+    same = after_action(turn, proposal, outcome="same_image")
+    changed = after_action(turn, proposal, index=2)
+    unusable = replace(
+        same,
+        observation=replace(changed.observation, **overrides),
+        observation_issue=issue,
+    )
+    for number, snapshot in enumerate((same, unusable, same), start=1):
+        assert (
+            await plugin.advance(snapshot, metadata=replace(metadata, turn=number))
+            is None
+        )
+    scored_provider.provider.evaluate.assert_awaited_once()
+    assert await plugin.advance(changed, metadata=replace(metadata, turn=4)) is not None
+
+
+@pytest.mark.parametrize("shadow", ["active"], indirect=True)
 async def test_action_streak_yields_then_allows_a_new_bounded_run(
     scored_provider, turn, metadata
 ):

@@ -75,15 +75,11 @@ def new_sid() -> str:
     return f"{dt.datetime.now():%Y%m%d-%H%M%S}-{secrets.token_hex(3)}"
 
 
-# Purge session dirs older than this on session
-# bootstrap: the `[retention]` window, a month by default — long enough
-# to post-mortem a run noticed late, bounded for long-running operators.
-_RETENTION_DAYS = CONFIG.retention.trace_days
-
-
-def _purge_old(*, days: int = _RETENTION_DAYS) -> None:
+def _purge_old(*, days: int | None = None, active_dir: Path | None = None) -> None:
     """Expire session dirs by their newest file's mtime. Fail-open."""
-    removed = purge_old_sessions(paths.sessions_dir(), days=days)
+    if days is None:
+        days = CONFIG.retention.trace_days
+    removed = purge_old_sessions(paths.sessions_dir(), days=days, active_dir=active_dir)
     if removed:
         log.info("purged %d session dir(s) older than %d days", removed, days)
 
@@ -252,7 +248,7 @@ in the `env` event / `summary.json.env.utc_offset`.
   runtime publishes the active session id to a marker and the server
   resolves it to this dir and tees its log there. This is where to look
   when a view came back wrong (blur, glare, bad exposure). Absent if the
-  server logged nothing, was not running, or predates this feature.
+  server logged nothing or was not running.
 
 ## Analysis tips
 
@@ -346,12 +342,7 @@ def _is_session_dir(d: Path, root: Path) -> bool:
 
 
 def recent_sessions(root: Path, n: int) -> list[dict[str, Any]]:
-    """The newest `n` sessions' summaries (a stub for a dir without one),
-    newest first. mtime, not name: dirs from before the `-` sid format
-    sort ABOVE newer `-` dirs lexicographically ('_' > '-'), which would
-    list stale sessions as most recent. Equal mtimes (two sessions
-    within one tick of a coarse-stamped filesystem) break by name, so
-    the order is the same on every run and platform."""
+    """List recent sessions by modification time, breaking ties by name."""
 
     def newest(d: Path) -> tuple[float, str]:
         try:

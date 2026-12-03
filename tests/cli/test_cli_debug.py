@@ -255,10 +255,13 @@ def test_live_server_does_not_change_debug_flags_or_start_another(mocker, monkey
 
 def test_reply_no_wake_preserves_suspended_walk_without_trigger() -> None:
     from physiclaw.common.logger import write_json_atomic
-    from physiclaw.conductor.walk.suspension import suspended_path
+    from physiclaw.conductor.walk.suspension import SUSPENDED_SCHEMA, suspended_path
 
     suspended_path().parent.mkdir(parents=True, exist_ok=True)
-    write_json_atomic(suspended_path(), {"app": "demo", "playbook": "flow"})
+    write_json_atomic(
+        suspended_path(),
+        {"schema": SUSPENDED_SCHEMA, "app": "demo", "playbook": "flow"},
+    )
 
     result = runner.invoke(app, ["debug", "--reply", "yes", "--no-wake"])
 
@@ -270,10 +273,13 @@ def test_reply_no_wake_preserves_suspended_walk_without_trigger() -> None:
 
 def test_status_reports_suspended_reference() -> None:
     from physiclaw.common.logger import write_json_atomic
-    from physiclaw.conductor.walk.suspension import suspended_path
+    from physiclaw.conductor.walk.suspension import SUSPENDED_SCHEMA, suspended_path
 
     suspended_path().parent.mkdir(parents=True, exist_ok=True)
-    write_json_atomic(suspended_path(), {"app": "demo", "playbook": "flow"})
+    write_json_atomic(
+        suspended_path(),
+        {"schema": SUSPENDED_SCHEMA, "app": "demo", "playbook": "flow"},
+    )
 
     result = runner.invoke(app, ["debug", "--status"])
 

@@ -11,7 +11,7 @@ the packages that call them.
 """
 
 import json
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from physiclaw.contract.dto import ContentBlock, ImageBlock, TextBlock
@@ -130,43 +130,6 @@ def scrub_block(b: dict, persist: PersistImage) -> dict:
     return b
 
 
-def iter_request_messages(path) -> Iterator[tuple[str, list[dict]]]:
-    """Every ``(message_role, leaf blocks)`` in a model.jsonl's request
-    records — the reader beside the writer above. A string content is
-    one text block; a ``tool_result``'s nested content is flattened so
-    a consumer sees the image and listing blocks it carries in order.
-    Streams the file; skips malformed records, messages, and UTF-8 lines.
-    A bad line must not hide the valid records that follow it."""
-    with open(path, "rb") as f:
-        for line in f:
-            try:
-                rec = json.loads(line.decode("utf-8"))
-            except ValueError:
-                continue
-            if not isinstance(rec, dict) or rec.get("kind") != "request":
-                continue
-            messages = rec.get("messages")
-            if not isinstance(messages, list):
-                continue
-            for msg in messages:
-                if not isinstance(msg, dict) or not isinstance(
-                    msg.get("role", ""), str
-                ):
-                    continue
-                yield (
-                    msg.get("role", ""),
-                    list(leaf_blocks(msg.get("content", msg.get("output")))),
-                )
-
-
-def iter_request_texts(path) -> Iterator[tuple[str, str]]:
-    """Every ``(message_role, text)`` in a model.jsonl's request records."""
-    for role, blocks in iter_request_messages(path):
-        for b in blocks:
-            if b.get("type") == "text":
-                yield role, b.get("text", "")
-
-
 def image_ref(block: dict) -> str | None:
     """The persisted image path a scrubbed block carries (relative to
     the session dir), for either wire shape — the reader half of
@@ -234,9 +197,9 @@ def reply_gist(raw: dict) -> dict[str, Any] | None:
             ]
             return {
                 "text": "".join(
-                    part.get("text", "")
+                    part.get("refusal" if part["type"] == "refusal" else "text", "")
                     for part in parts
-                    if part.get("type") == "output_text"
+                    if part.get("type") in ("output_text", "refusal")
                 ),
                 "calls": [
                     {"name": item.get("name", "?"), "args": item.get("arguments", "")}

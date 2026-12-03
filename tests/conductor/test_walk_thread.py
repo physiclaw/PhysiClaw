@@ -98,7 +98,7 @@ def test_the_ledgers_delta_rides_the_next_call_once() -> None:
     ledger.decide("pick.summary", "Milk 5kg ¥45")
     ledger.say("buy Milk 5kg for ¥45?")
     ledger.note("user confirmed pay ('好的')")
-    ledger.pay(45.0)
+    ledger.pay(45.0, "¥")
     read = thread.request(SUMMARIZE, "close", (), {}, ledger=ledger)
     block = str(user_content(read))
 
@@ -106,7 +106,7 @@ def test_the_ledgers_delta_rides_the_next_call_once() -> None:
     assert "asked user_said='buy milk'" in block
     assert "decided pick.summary='Milk 5kg ¥45'" in block
     assert "sent to the user: 'buy Milk 5kg for ¥45?'" in block
-    assert "user confirmed pay ('好的')" in block and "paid 45" in block
+    assert "user confirmed pay ('好的')" in block and "paid ¥45" in block
     thread.settle(read, MicroOutcome(out="done", reason="r", confidence=0.9), ledger)
     again = thread.request(SUMMARIZE, "close", (), {}, ledger=ledger)
     assert "since the last call" not in str(user_content(again))  # reported already
@@ -179,13 +179,13 @@ def test_a_suspension_round_trips_the_events_and_the_payment() -> None:
     ledger.say("buy?")
     ledger.answered("gate", "yes")
     ledger.refuse("Pay Now")
-    ledger.pay(45.0)
+    ledger.pay(45.0, "¥")
     ledger.reported = 2  # a thread call carried the first two
 
     fresh = _ledger()
     fresh.restore(ledger.to_suspended())
 
-    assert fresh.paid == 45.0 and fresh.events == ledger.events
+    assert fresh.paid_by_currency == {"¥": 45.0} and fresh.events == ledger.events
     # Every typed field the projection carries comes back, not just the
     # ones a reader happened to test — a write with no matching read is
     # silent until an exit renders an empty account.
@@ -196,15 +196,9 @@ def test_a_suspension_round_trips_the_events_and_the_payment() -> None:
     assert fresh.reported == 0
 
 
-def test_a_record_without_events_rebuilds_them_from_the_fields() -> None:
-    # A record from before the event log was kept carries `outputs`
-    # only, so the account is rebuilt through the writers that own the
-    # wording — grouped, not in landing order.
+def test_zero_payment_is_preserved_on_resume() -> None:
     ledger = _ledger()
-    ledger.restore({"outputs": {"pick.total": "45"}})
-
-    assert ledger.events == [
-        "asked user_said='buy milk'",
-        "decided pick.total='45'",
-    ]
-    assert ledger.paid is None
+    ledger.pay(0.0, "$")
+    restored = _ledger()
+    restored.restore(ledger.to_suspended())
+    assert restored.paid_by_currency == {"$": 0.0}

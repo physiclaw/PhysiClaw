@@ -73,9 +73,7 @@ class Row:
 def load(session_dir: Path, only: str | None = None) -> list[Recorded]:
     """Every micro record in a session's wire log, in order — or only
     those whose call or node is `only`, judged before any frame is read.
-    Malformed matching records raise ValueError.
-    A record from before the log kept the caller's reading (no
-    `allowed`) still loads — its replies can be asked, not judged."""
+    Malformed matching records raise ValueError."""
     path = session_dir / "model.jsonl"
     if not path.exists():
         raise FileNotFoundError(f"no model.jsonl for session {session_dir.name!r}")
@@ -107,20 +105,18 @@ def load(session_dir: Path, only: str | None = None) -> list[Recorded]:
             if rec.get("args") is not None and not isinstance(rec["args"], dict):
                 raise ValueError("args must be an object or null")
             allowed = rec.get("allowed")
-            if allowed is None:
-                allowed = []
-            if not isinstance(allowed, list) or not all(
-                isinstance(answer, str) for answer in allowed
+            if (
+                not isinstance(allowed, list)
+                or not allowed
+                or not all(isinstance(answer, str) for answer in allowed)
             ):
-                raise ValueError("allowed must be a list of strings")
+                raise ValueError("allowed must be a nonempty list of strings")
             records.append(
                 Recorded(
                     call=call,
                     node=rec.get("node") or "",
                     allowed=tuple(allowed),
-                    messages=tuple(
-                        _messages(rec.get("request", []), session_dir, frames)
-                    ),
+                    messages=tuple(_messages(rec.get("request"), session_dir, frames)),
                     answer=rec.get("answer"),
                     confidence=confidence,
                     thinking=rec.get("thinking"),
@@ -133,7 +129,7 @@ def load(session_dir: Path, only: str | None = None) -> list[Recorded]:
 
 
 def _messages(
-    request: list[dict], session_dir: Path, frames: dict[Path, ImageBlock | None]
+    request: object, session_dir: Path, frames: dict[Path, ImageBlock | None]
 ) -> list[Message]:
     """Recorded messages back to the shapes the provider door takes: a
     text content as is; a block list as its text and the frames its
@@ -141,15 +137,20 @@ def _messages(
     sees the screen the wake saw (a ref whose file is gone is skipped;
     the call still asks over the listing). `frames` memoizes the reads:
     an episode's records replay the whole prefix, so one frame recurs
-    across them. `leaf_blocks` also reads a record from before the log
-    kept its own shape."""
+    across them."""
     out: list[Message] = []
-    if not isinstance(request, list):
-        raise ValueError("request must be a list of messages")
+    if not isinstance(request, list) or not request:
+        raise ValueError("request must be a nonempty list of messages")
     for m in request:
-        if not isinstance(m, dict) or not isinstance(m.get("role", "user"), str):
-            raise ValueError("request messages must be objects with a string role")
-        role = m.get("role") or "user"
+        if not isinstance(m, dict) or m.get("role") not in (
+            "system",
+            "user",
+            "assistant",
+        ):
+            raise ValueError(
+                "request messages require a system, user or assistant role"
+            )
+        role = m["role"]
         content = m.get("content")
         if content is not None and not isinstance(content, (str, list)):
             raise ValueError("message content must be text, blocks, or null")
@@ -230,7 +231,7 @@ async def ask(
             Reply(
                 answer=parsed[0] if parsed else None,
                 confidence=parsed[2] if parsed else None,
-                valid=parsed is not None and bool(rec.allowed),
+                valid=parsed is not None,
                 ms=ms,
                 output=asst.usage.completion_tokens,
                 reasoning=asst.usage.reasoning_tokens,

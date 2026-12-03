@@ -1108,6 +1108,7 @@ function assistiveTouch(ctx) {
 }
 
 /* ── 10. Finish ────────────────────────────────────── */
+let finishFailure = null;
 function finish(ctx) {
   // Already done (e.g. a page refresh after setup) → show the ready state
   // straight away. Only a genuine first finish runs home + mark-ready, so a
@@ -1153,21 +1154,30 @@ function finish(ctx) {
     hero.appendChild($(`<p style="text-align:center;color:var(--faint);font-size:12.5px;margin:14px 0 0">${t("s_finish_close")}</p>`));
   }
 
-  if (alreadyReady) { showReady(""); return wrap; }
+  if (alreadyReady) { finishFailure = null; showReady(""); return wrap; }
   const active = ctx.active;
 
-  function showFailure(message) {
+  function showFailure(...reason) {
+    finishFailure = reason;
     hero.innerHTML = "";
-    hero.appendChild(note("err", message));
+    hero.appendChild(note("err", t(...reason)));
     const retry = $(`<button class="btn primary" data-enter>${t("s_finish_retry")}</button>`);
-    retry.onclick = () => ctx.go(STEPS.length - 1);
+    retry.onclick = () => { finishFailure = null; return ctx.go(STEPS.length - 1); };
     hero.appendChild(retry);
   }
 
+  // Translate the error without treating a language change as Retry.
+  _stopHooks.push(() => { if (CURRENT !== STEPS.length - 1) finishFailure = null; });
+  if (finishFailure) { showFailure(...finishFailure); return wrap; }
+
+  // Rerendering Finish would start a second Home gesture.
+  const lang = document.getElementById("langToggle");
+  lang.disabled = true;
+  _stopHooks.push(() => { lang.disabled = false; });
   (async () => {
     const home = await api("POST", "/api/phone/home");
     if (!active()) return;
-    if (!isOk(home)) { showFailure(t("s_finish_homeErr", home)); return; }
+    if (!isOk(home)) { showFailure("s_finish_homeErr", home); return; }
     await sleep(3000);
     if (!active()) return;
     const requested = await api("POST", "/api/ready");
@@ -1188,8 +1198,8 @@ function finish(ctx) {
         await sleep(1000);
       }
     }
-    if (active()) showFailure(t("s_finish_err"));
-  })();
+    if (active()) showFailure("s_finish_err");
+  })().finally(() => { if (active()) lang.disabled = false; });
   return wrap;
 }
 

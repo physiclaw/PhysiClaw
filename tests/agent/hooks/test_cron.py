@@ -7,6 +7,7 @@ results, exit codes and rearming guidance without freezing all prose.
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from textwrap import dedent
 
@@ -148,6 +149,24 @@ def test_build_trigger_description_handles_multiple_jobs() -> None:
 
 
 # ---------- cron hook ----------
+
+
+def test_tick_during_cancellation_cannot_claim_the_job(_jobs_path, monkeypatch):
+    _jobs_path.write_text(
+        _job_text(job_id="due", kind="one-time", next_fire_time="2026-04-28T07:00"),
+        encoding="utf-8",
+    )
+
+    def cancel_with_overlapping_tick(path, updates):
+        # The maintenance CLI has read the pending job and is about to save.
+        assert asyncio.run(cron_hook()) is None
+        job_store.update_fields(path, updates)
+
+    monkeypatch.setattr(engine_jobs, "update_fields", cancel_with_overlapping_tick)
+    with freeze_time("2026-04-28T07:00:00"):
+        engine_jobs.finish_job(id="due", status="cancel", recap="Canceled by operator")
+        assert asyncio.run(cron_hook()) is None
+    assert engine_jobs.get_job("due").status == "cancel"
 
 
 @pytest.mark.asyncio

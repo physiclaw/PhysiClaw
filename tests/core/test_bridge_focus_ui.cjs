@@ -91,3 +91,48 @@ test('unchanged polls reuse the target and viewport changes rebuild it', () => {
   assert.equal(renderer.svg.children.length, 3);
   assert.equal(Number(renderer.svg.children[0].children[0].attributes.width), 12);
 });
+
+test('a failed resize retries the newest viewport even when the server knows the old size', () => {
+  const html = fs.readFileSync(path.join(__dirname, '../../src/physiclaw/static/setup/bridge.html'), 'utf8');
+  const requests = [];
+  class XHR {
+    open(method) { this.method = method; }
+    setRequestHeader() {}
+    send(body) { this.body = body && JSON.parse(body); requests.push(this); }
+  }
+  const context = {
+    XMLHttpRequest: XHR, msgStatusEl: {style: {}}, document: {body: {}}, state: {},
+    window: {innerWidth: 390, innerHeight: 740}, screen: {width: 390, height: 844},
+    setInterval() {}, renderBridge() {},
+  };
+  vm.runInNewContext(html.slice(html.indexOf('var pollErrors = 0;'), html.lastIndexOf('})();')), context);
+  function respondToPoll() {
+    const poll = requests.shift();
+    assert.equal(poll.method, 'GET');
+    poll.status = 200;
+    poll.responseText = JSON.stringify({mode: 'bridge', has_device_info: true});
+    poll.onload();
+  }
+  respondToPoll();
+  const initial = requests.shift();
+  context.window.innerHeight = 720;
+  context.sendDeviceInfo();
+  assert.equal(requests.length, 0);
+  initial.status = 200;
+  initial.onloadend();
+  context.poll();
+  respondToPoll();
+  const resize = requests.shift();
+  assert.equal(resize.body.viewport_height, 720);
+  resize.status = 0;
+  resize.onloadend();
+  context.poll();
+  respondToPoll();
+  const retry = requests.shift();
+  assert.equal(retry.body.viewport_height, 720);
+  retry.status = 200;
+  retry.onloadend();
+  context.poll();
+  respondToPoll();
+  assert.equal(requests.length, 0);
+});

@@ -281,6 +281,9 @@ def test_resuming_warns_only_about_setup_it_needs_without_loading_other_packs(
     wake_log, channel_status
 ) -> None:
     write_pack(playbooks={"flow": FLOW})
+    spec, pack = setup.load_spec("demo", "flow")
+    walk = setup.build_program(spec, pack, {"keyword": "milk"}, None)
+    suspension.write_suspended(walk.state())
     if channel_status == "broken_boot":
         write_channel(CHANNEL_OPEN)
         (channel_root() / "boot" / "PLAYBOOK.yml").write_text(
@@ -289,15 +292,6 @@ def test_resuming_warns_only_about_setup_it_needs_without_loading_other_packs(
     unrelated = paths.playbooks_dir() / "unrelated"
     unrelated.mkdir()
     (unrelated / "APP.yml").write_text("app: [\n", encoding="utf-8")
-    suspension.write_suspended(
-        {
-            "schema": suspension.SUSPENDED_SCHEMA,
-            "app": "demo",
-            "playbook": "flow",
-            "idx": 0,
-            "values": {"keyword": "milk"},
-        }
-    )
 
     program, hidden = setup.session_setup()
 

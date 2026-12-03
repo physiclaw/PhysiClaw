@@ -29,29 +29,29 @@ Event lines share ``ts``/``run``/``macro``/``event``:
 
 Fail-open everywhere: a logging failure must never abort a physical run.
 Run dirs are purged on the artifact window (`retention.trace_days`, like
-engine session dirs) at RunLogger construction.
+engine session dirs) when the first run starts in each process.
 """
 
 import json
 import logging
 import secrets
 import time
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
 from physiclaw.common import paths
 from physiclaw.common.config import CONFIG
 from physiclaw.common.logger import iso_now, save_image
-from physiclaw.common.logger.retention import purge_old_sessions
+from physiclaw.common.logger.retention import protect_session, purge_old_sessions
 from physiclaw.common.text import append_text, clip
+from physiclaw.port.locks import FileLockBusy
 
 log = logging.getLogger(__name__)
 
 RUN_ID_PREFIX = "macro-run-"
-# Retention is swept once per process, like `trace.RawLog` and the engine
-# session log. It used to run per RUN, and `purge_old_sessions` stats every
-# file under every retained run dir (~23 per run) — so the cost grew with
-# usage and blocked the event loop before each macro.
+# Sweep once per process because scanning every retained file before
+# each macro blocks the event loop.
 _purged = False
 _TRUNCATE_INPUT = 120
 _TRUNCATE_SCREEN = 500
@@ -67,22 +67,36 @@ def run_dir(run_id: str) -> Path:
 
 class RunLogger:
     """One macro run's event emitter. Construction mints the run id,
-    creates the run dir, and purges old run dirs (the bootstrap-moment
-    convention of the other log writers); every method is fail-open."""
+    creates the run dir and protects it until the run ends. Logging is
+    best-effort."""
 
     def __init__(self, macro: str, caller: str):
-        self.run_id = new_run_id()
         self.macro = macro
         self.caller = caller
-        self.dir = run_dir(self.run_id)
         self._t0 = time.monotonic()
+        self._writer = ExitStack()
+        self._enabled = False
         global _purged
         try:
-            (self.dir / "images").mkdir(parents=True, exist_ok=True)
+            for _ in range(3):
+                self.run_id = new_run_id()
+                self.dir = run_dir(self.run_id)
+                try:
+                    self._writer.enter_context(protect_session(self.dir))
+                    self.dir.mkdir()
+                    break
+                except (FileLockBusy, FileExistsError):
+                    self._writer.close()
+            else:
+                raise OSError("could not reserve a unique macro run directory")
+            (self.dir / "images").mkdir()
+            self._enabled = True
             if not _purged:
                 _purged = True
                 purge_old_sessions(
-                    paths.macros_log_dir(), days=CONFIG.retention.trace_days
+                    paths.macros_log_dir(),
+                    days=CONFIG.retention.trace_days,
+                    active_dir=self.dir,
                 )
         except OSError:
             log.warning("macros run log dir unavailable", exc_info=True)
@@ -128,7 +142,7 @@ class RunLogger:
             fields["detail"] = detail
         if screen_text:
             fields["screen_text"] = clip(screen_text, _TRUNCATE_SCREEN)
-        image = self._save_view(i, view) if view else None
+        image = self._save_view(i, view) if self._enabled and view else None
         if image:
             fields["image"] = image
         self._emit("step", **fields)
@@ -141,14 +155,19 @@ class RunLogger:
         reason: str | None = None,
         detail: str = "",
     ) -> None:
-        self._emit(
-            "end",
-            ok=ok,
-            aborted_step=aborted_step,
-            reason=reason,
-            detail=detail,
-            ms=int((time.monotonic() - self._t0) * 1000),
-        )
+        with self._writer:
+            self._emit(
+                "end",
+                ok=ok,
+                aborted_step=aborted_step,
+                reason=reason,
+                detail=detail,
+                ms=int((time.monotonic() - self._t0) * 1000),
+            )
+
+    def close(self) -> None:
+        """Release retention protection even if execution was cancelled."""
+        self._writer.close()
 
     def _save_view(self, i: int, view: list[dict]) -> str | None:
         """The step's first image block → images/, named by step number.
@@ -169,6 +188,8 @@ class RunLogger:
             return None
 
     def _emit(self, event: str, **fields: Any) -> None:
+        if not self._enabled:
+            return
         line = {
             "ts": iso_now(),
             "run": self.run_id,

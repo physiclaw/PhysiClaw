@@ -37,6 +37,8 @@ def _serve(servers, on_started: Callable[[], None]) -> None:
         on_started()
         idle = threading.Event()
         while all(thread.is_alive() for thread in threads):
+            if runtime_state.shutdown_requested():
+                return
             idle.wait(0.2)
         exit_error("The AssistiveTouch test stopped unexpectedly.")
 
@@ -115,9 +117,7 @@ def test_assistive_touch(
 
     try:
         with ExitStack() as resources:
-            resources.enter_context(
-                exclusive_file_lock(paths.runtime_state_file().with_suffix(".lock"))
-            )
+            resources.enter_context(exclusive_file_lock(paths.runtime_lock_file()))
             state = TestSession()
             # Reserve both ports before publishing state or opening the page.
             desktop = resources.enter_context(

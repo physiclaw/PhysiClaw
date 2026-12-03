@@ -218,6 +218,12 @@ def server(
     live = runtime_state.read_live()
     if live and live.get("service") == ASSISTIVE_TOUCH_SERVICE:
         stop_service(live)
+    elif live:
+        exit_error(
+            f"physiclaw server already running (pid {live['pid']}, "
+            f"http://{live['host']}:{live['port']}). "
+            "Stop it first — only one server can use this data directory."
+        )
     with ExitStack() as resources:
         # Uvicorn replays termination signals after graceful shutdown. Translate them
         # into KeyboardInterrupt so Python cleanup runs before restoring it.
@@ -226,14 +232,12 @@ def server(
                 previous = signal.signal(sig, signal.default_int_handler)
                 resources.callback(signal.signal, sig, previous)
         try:
-            resources.enter_context(
-                exclusive_file_lock(paths.runtime_state_file().with_suffix(".lock"))
-            )
+            resources.enter_context(exclusive_file_lock(paths.runtime_lock_file()))
         except FileLockBusy:
             exit_error("another PhysiClaw server is running or starting")
         except OSError as e:
             exit_error(f"cannot acquire the server lock: {e}")
-        _refuse_if_already_running(host, port)
+        _check_listener_ports(host, port)
         listeners = (
             resources.enter_context(_open_listener(host, port)),
             resources.enter_context(_open_listener("0.0.0.0", bridge_port(port))),
@@ -259,6 +263,7 @@ def server(
         if not no_runtime:
             runtime = ManagedRuntime(_spawn_runtime(host, port, verbose, runtime_label))
             resources.callback(runtime.close)
+        resume_failed = threading.Event()
         try:
             _serve(
                 host,
@@ -276,10 +281,13 @@ def server(
                     cam_index=cam_index,
                     auto_calibrate=auto_calibrate,
                     no_setup_hardware=no_setup_hardware,
+                    resume_failed=resume_failed,
                 ),
             )
         except KeyboardInterrupt:
             pass
+        if resume_failed.is_set():
+            raise typer.Exit(code=1)
 
 
 def _open_listener(host: str, port: int) -> socket.socket:
@@ -326,6 +334,7 @@ def _serve(
     from sse_starlette.sse import AppStatus
 
     from physiclaw.cli._format import exit_error
+    from physiclaw.common import runtime_state
     from physiclaw.core.bridge.lan import bridge_port
 
     stopping = threading.Event()
@@ -405,16 +414,29 @@ def _serve(
         while not stopping.wait(0.01):
             if control_server.should_exit or bridge_server.should_exit:
                 return
-            if control_server.started and bridge_server.started:
-                try:
-                    on_started()
-                    if announce_ready:
-                        _announce_ready_when_up(host, port, stopping=stopping)
-                except BaseException as e:
-                    failures.append(
-                        f"hardware startup failed: {str(e) or type(e).__name__}"
-                    )
-                    control_server.should_exit = True
+            if not (control_server.started and bridge_server.started):
+                continue
+            # A handoff can arrive after publishing state but before both
+            # listeners finish startup. Avoid starting hardware in that case.
+            if runtime_state.shutdown_requested():
+                control_server.should_exit = True
+                return
+            try:
+                on_started()
+                if announce_ready:
+                    _announce_ready_when_up(host, port, stopping=stopping)
+            except BaseException as e:
+                failures.append(
+                    f"hardware startup failed: {str(e) or type(e).__name__}"
+                )
+                control_server.should_exit = True
+                return
+            break
+
+        # Keep the launch's shutdown watcher off the ASGI event loop.
+        while not stopping.wait(0.2):
+            if runtime_state.shutdown_requested():
+                control_server.should_exit = True
                 return
 
     threads = (
@@ -574,27 +596,11 @@ def _port_in_use(host: str, port: int) -> bool:
         return False
 
 
-def _refuse_if_already_running(host: str, port: int) -> None:
-    """Exit before touching runtime state when a server is already live.
-
-    Without this, a second `physiclaw server` writes runtime_state (clobbering
-    the live server's record), fails the port bind, and its cleanup
-    then erases the record entirely — doctor/setup lose the LIVE server.
-    read_live() is pid-checked, so a stale file from a crash never blocks a
-    start; the socket probe catches a live listener whose state file is gone.
-    """
+def _check_listener_ports(host: str, port: int) -> None:
+    """Catch listeners even when the runtime state file is gone."""
     from physiclaw.cli._format import exit_error
-    from physiclaw.common import runtime_state
     from physiclaw.core.bridge.lan import bridge_port
 
-    live = runtime_state.read_live()
-    if live:
-        exit_error(
-            f"physiclaw server already running (pid {live.get('pid')}, "
-            f"http://{live.get('host')}:{live.get('port')}). "
-            "Stop it first — the runtime-state record is single-slot, so "
-            "only one physiclaw server can use this data directory."
-        )
     # On macOS a wildcard SO_REUSEADDR listener can coexist with a more
     # specific listener, which would receive the loopback traffic instead.
     for bind, number in ((host, port), ("0.0.0.0", bridge_port(port))):
@@ -701,6 +707,7 @@ def _start_hardware_bringup(
     cam_index: int | None,
     auto_calibrate: bool,
     no_setup_hardware: bool,
+    resume_failed: threading.Event,
 ) -> None:
     """Dispatch hardware bring-up to one of five mutually exclusive modes. Each
     (except --no-setup-hardware, which just waits) runs in a daemon thread so
@@ -708,7 +715,9 @@ def _start_hardware_bringup(
     servers to start first. --hot-start skips warm-start verification; when
     both are passed the verifying mode wins."""
     if warm_start or hot_start:
-        _warm_start_hardware(host, port, cam_index, verify=warm_start)
+        _warm_start_hardware(
+            host, port, cam_index, verify=warm_start, failed=resume_failed
+        )
     elif auto_calibrate:
         _auto_calibrate_hardware(host, port)
     elif no_setup_hardware:
@@ -722,7 +731,12 @@ def _start_hardware_bringup(
 
 
 def _warm_start_hardware(
-    host: str, port: int, cam_index: int | None, *, verify: bool
+    host: str,
+    port: int,
+    cam_index: int | None,
+    *,
+    verify: bool,
+    failed: threading.Event,
 ) -> None:
     """--warm-start / --hot-start: resume from the saved calibration bundle in
     a background thread (`verify=False` = --hot-start, which skips the bridge
@@ -736,32 +750,29 @@ def _warm_start_hardware(
     flag = ws.resume_flag(verify)
 
     def _warm_start_thread() -> None:
-        from physiclaw.core.server.app import default_bundle
-
-        if not ws.wait_for_port(host, port):
-            log.error("%s: server never started accepting connections; exiting.", flag)
-            _thread.interrupt_main()
-            return
         try:
-            resumed = ws.try_resume(
+            from physiclaw.core.server.app import default_bundle
+
+            if not ws.wait_for_port(host, port):
+                log.error(
+                    "%s: server never started accepting connections; exiting.", flag
+                )
+            elif ws.try_resume(
                 cam_index,
                 verify=verify,
                 physiclaw=default_bundle.physiclaw,
                 calib=default_bundle.calib,
                 phone=default_bundle.phone,
-            )
+            ):
+                return
         except Exception:
             # A raise here would otherwise die with the daemon thread,
             # leaving the server up but never ready and no diagnosis.
             log.exception("%s: resume crashed", flag)
-            resumed = False
-        if not resumed:
-            # Mode-neutral: the user may have typed `physiclaw now`,
-            # `physiclaw server -H`, or `--warm-start` — try_resume already
-            # named the failing mode AND the fix (plug in the board,
-            # recalibrate, …) in its diagnosis, so prescribe nothing here.
-            log.debug("Exiting. Fix the cause above and re-run.")
-            _thread.interrupt_main()
+        # Publish the failure before invoking the same graceful shutdown as
+        # Ctrl-C, so scripts receive an unsuccessful exit status.
+        failed.set()
+        _thread.interrupt_main()
 
     threading.Thread(target=_warm_start_thread, daemon=True).start()
 

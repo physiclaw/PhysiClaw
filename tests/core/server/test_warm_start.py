@@ -7,12 +7,14 @@ re-export here.
 
 from __future__ import annotations
 
+import json
 from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
 
 from physiclaw.core.bridge import CalibrationState
+from physiclaw.core.calibration import state
 from physiclaw.core.geometry import ViewportShift
 from physiclaw.core.hardware.iphone import AssistiveTouch
 from physiclaw.core.server import net, warm_start
@@ -312,6 +314,58 @@ def test_try_resume_no_verify_still_requires_a_complete_bundle(
         "--hot-start: bundle on disk is incomplete" in r.getMessage()
         for r in caplog.records
     )
+
+
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize(
+    "field, value",
+    [
+        ("version", None),
+        ("version", 0),
+        ("cam_focus_version", None),
+        ("cam_focus_version", 0),
+        ("validated", None),
+        ("assistive_touch_verified", None),
+    ],
+)
+def test_resume_requires_current_verified_bundle_on_disk(
+    tmp_path, mocker, caplog, verify, field, value
+):
+    path = tmp_path / "bundle.json"
+    mocker.patch.object(state, "BUNDLE_PATH", path)
+    payload = state.Calibration(
+        viewport_shift=ViewportShift(0, 0, 1, 100, 200),
+        cam_rotation=-1,
+        pct_to_grbl=np.eye(2, 3),
+        pct_to_cam=np.eye(2, 3),
+        cam_size=(100, 200),
+        cam_focus=100,
+        screen_dimension={
+            "width": 100,
+            "height": 200,
+            "viewport_width": 100,
+            "viewport_height": 200,
+        },
+        validated=True,
+        assistive_touch_verified=True,
+    ).to_dict()
+    if value is None:
+        del payload[field]
+    else:
+        payload[field] = value
+    original = json.dumps(payload)
+    path.write_text(original, encoding="utf-8")
+    app = _ready_app(None)
+    calib = CalibrationState()
+
+    assert not _resume(app, verify=verify, calib=calib)
+    assert "physiclaw setup hardware" in caplog.text
+    assert app.rig.calibration is None
+    assert calib.viewport_shift is None and calib.screen_dimension is None
+    app.rig.connect_arm.assert_not_called()
+    app.rig.connect_camera.assert_not_called()
+    app.become_ready.assert_not_called()
+    assert path.read_text(encoding="utf-8") == original
 
 
 def test_unvalidated_saved_geometry_is_rejected_before_hot_start(mocker) -> None:

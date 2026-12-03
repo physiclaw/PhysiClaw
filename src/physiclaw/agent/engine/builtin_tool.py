@@ -1,7 +1,7 @@
 """Local (engine-side) tools, exposed via the same tools= API as MCP tools.
 
 Local handlers run in-process and may mutate `Session` (the engine reads
-`sentinel_status`, `sentinel_turn_created_job`, and `plan` after each
+`sentinel_status`, `created_job_ids`, and `plan` after each
 turn). Other handlers are stateless. Source of truth for the registry is
 `build_registry()` at the bottom; insertion order there determines wire
 order in `tools[]` and exploits LLM position bias.
@@ -65,7 +65,7 @@ def _maybe_halt_on_macro_failure(name: str, result) -> None:
         run_dir(result.run_id),
     )
     if not runtime_state.request_shutdown():
-        log.critical("server not signalled — stop the runtime yourself")
+        log.critical("server shutdown request failed — stop the runtime yourself")
 
 
 @dataclass(frozen=True)
@@ -160,7 +160,7 @@ async def _handle_create_job(session: Session, args: dict) -> str:
         context=args["context"],
         kind=args.get("kind", "one-time"),
     )
-    session.sentinel_turn_created_job = True
+    session.created_job_ids.add(args["id"])
     return f"scheduled job {args['id']!r}"
 
 
@@ -479,7 +479,10 @@ _CREATE_JOB = LocalTool(
     input_schema={
         "type": "object",
         "properties": {
-            "id": {"type": "string", "description": "lowercase / digits / hyphens"},
+            "id": {
+                "type": "string",
+                "description": "lowercase / digits / hyphens, excluding wait-check-auto and its numbered variants",
+            },
             "description": {"type": "string"},
             "schedule": {
                 "type": "string",

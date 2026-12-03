@@ -106,17 +106,10 @@ _STOP_REASON_MAP: dict[str, FinishReason] = {
 
 
 class AnthropicCacheMarkers(CacheMarkers):
-    """Anthropic-shape marker mechanics. Every messages-array anchor —
-    the stub and the two moving tails — lands on a `tool_result` entry,
-    and Anthropic accepts `cache_control` directly on a `tool_result`
-    block, so one mechanic serves them all: annotate the inner block. The
-    entry shape from `_encode_message(ToolResultMessage)` is
-    `{role: user, content: [tr_block]}`; we shallow-copy the wrapper
-    and the inner block so caller-held dicts aren't mutated, and the
-    marking is additive so an entry the anchor has moved off serializes
-    byte-identically minus the key. `mark_system` stays the identity —
-    Anthropic's system rides outside the messages array and is marked
-    on the top-level `system` payload field in `build_request()`."""
+    """Mark the final block of each receipt, including multipart feedback.
+
+    System content is marked separately in build_request().
+    """
 
     def mark_stub(self, entry: dict) -> dict:
         return _mark_tool_result(entry)
@@ -198,6 +191,7 @@ class AnthropicCompatibleProvider(BaseChatProvider):
                     {
                         "type": "tool_result",
                         "tool_use_id": msg.tool_call_id,
+                        **({"is_error": True} if msg.is_error else {}),
                         "content": _content_to_anthropic(msg.content),
                     }
                 ],
@@ -369,14 +363,10 @@ class AnthropicCompatibleProvider(BaseChatProvider):
 
 
 def _mark_tool_result(entry: dict) -> dict:
-    """Attach an ephemeral `cache_control` to the inner tool_result
-    block of a `{role: user, content: [tr_block]}` entry, copying both
-    layers so caller-held dicts stay untouched."""
-    tr_block = entry["content"][0]
-    return {
-        **entry,
-        "content": [{**tr_block, "cache_control": EPHEMERAL_CACHE_CONTROL}],
-    }
+    """Copy the wrapper and marked block without mutating the history."""
+    content = entry["content"].copy()
+    content[-1] = {**content[-1], "cache_control": EPHEMERAL_CACHE_CONTROL}
+    return {**entry, "content": content}
 
 
 def _extract_system_text(history: list[Message]) -> str:

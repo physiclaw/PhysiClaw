@@ -40,11 +40,11 @@ class Record:
     # The walk's recorded outcome, None while it runs — set by the
     # first terminal moment and never again.
     outcome: Outcome | None = None
-    # The amount the purchase line of a fired payment will name, while
+    # The running totals the purchase line will report, while
     # that daily-log line is not written yet. Never persisted: a
     # suspension logs before it writes (`Program.suspend`), so a
     # restored walk starts with nothing owed.
-    purchase_owed: float | None = None
+    purchase_owed: str | None = None
 
     def run(
         self,
@@ -57,7 +57,7 @@ class Record:
         micros: int = 0,
         rescues: int = 0,
         values: dict | None = None,
-        total: float | None = None,
+        paid_by_currency: dict[str, float] | None = None,
     ) -> None:
         """The walk's one runs.jsonl line — first terminal moment wins.
         The keyword fields are the walk's position and counts
@@ -77,8 +77,9 @@ class Record:
             "reason": reason,
             "micros": micros,
             "rescues": rescues,
-            "total": total,
         }
+        if paid_by_currency:
+            fields["paid_by_currency"] = dict(paid_by_currency)
         self._event("walk", fields)
         if not self.dry:
             walklog.record(**fields, values=values)
@@ -112,7 +113,7 @@ class Record:
         except Exception:
             log.warning("conductor %s event write failed", name, exc_info=True)
 
-    def fired(self, paid: float | None) -> None:
+    def fired(self, paid: str) -> None:
         """A payment fired: its purchase line is owed, naming `paid`."""
         self.purchase_owed = paid
 
@@ -125,7 +126,7 @@ class Record:
         if amount is None:
             return
         self.day(
-            f"conductor: {self.app}: payment {money.plain(amount)} fired "
+            f"conductor: {self.app}: payment fired, walk total {amount} "
             f"(playbook {ref}) — {money.VERIFY_AFTER_PAY}"
         )
 

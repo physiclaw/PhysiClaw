@@ -1087,13 +1087,34 @@ def test_close_appends_summary_line_to_durable_stats(_trace_dirs: Path) -> None:
     assert [json.loads(ln)["sid"] for ln in lines] == ["s1", "s2"]
 
 
+def test_zero_day_retention_keeps_current_trace_and_wire_log(monkeypatch):
+    monkeypatch.setattr(trace.store.CONFIG.retention, "trace_days", 0)
+    old = paths.sessions_dir() / "previous"
+    old.mkdir(parents=True)
+    _age(old, 1)
+    images = Images("current")
+    events = Trace("current", images)
+    try:
+        wire_log = RawLog("current", images)
+        wire_log.write_response(0, {"text": "ok"}, elapsed_ms=1)
+        wire_log.close()
+    finally:
+        events.close()
+
+    assert not old.exists()
+    assert (images.dir.parent / "events.jsonl").stat().st_size > 0
+    assert json.loads(wire_log.path.read_text(encoding="utf-8"))["raw"] == {
+        "text": "ok"
+    }
+
+
 def test_purge_old_removes_stale_session_dirs(_trace_dirs: Path) -> None:
     old = _trace_dirs / "sessions" / "20260101_000000"
     old.mkdir(parents=True)
     f = old / "events.jsonl"
     f.write_text("{}", encoding="utf-8")
-    _age(f, trace.store._RETENTION_DAYS + 1)
-    _age(old, trace.store._RETENTION_DAYS + 1)
+    _age(f, trace.store.CONFIG.retention.trace_days + 1)
+    _age(old, trace.store.CONFIG.retention.trace_days + 1)
     young = _trace_dirs / "sessions" / "20990101_000000"
     young.mkdir(parents=True)
     (young / "events.jsonl").write_text("{}", encoding="utf-8")
@@ -1111,9 +1132,9 @@ def test_purge_old_spares_session_dir_with_a_recent_file(_trace_dirs: Path) -> N
     d.mkdir(parents=True)
     old_f = d / "events.jsonl"
     old_f.write_text("{}", encoding="utf-8")
-    _age(old_f, trace.store._RETENTION_DAYS + 1)
+    _age(old_f, trace.store.CONFIG.retention.trace_days + 1)
     (d / "summary.json").write_text("{}", encoding="utf-8")  # fresh
-    _age(d, trace.store._RETENTION_DAYS + 1)
+    _age(d, trace.store.CONFIG.retention.trace_days + 1)
 
     trace.store._purge_old()
 

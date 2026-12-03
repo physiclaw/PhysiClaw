@@ -78,7 +78,9 @@ def test_launch_rejects_invalid_config_before_resolving_model(
         launcher.launch()
 
     assert error.value.code == 1
-    assert "portt" in capsys.readouterr().err
+    message = capsys.readouterr().err
+    assert "portt" in message
+    assert "physiclaw config edit" in message
     resolve_model.assert_not_called()
     runtime.assert_not_called()
 

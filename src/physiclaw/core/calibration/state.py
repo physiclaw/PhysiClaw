@@ -45,10 +45,7 @@ DEFAULT_ROTATION: int = cv2.ROTATE_90_COUNTERCLOCKWISE
 
 BUNDLE_PATH = paths.calibration_bundle()
 
-# Schema version of the persisted bundle. Bump when a field's meaning or
-# shape changes so an old on-disk bundle fails loudly at load instead of
-# reconstructing wrong (``from_dict`` raises on mismatch). Bundles
-# written before versioning carry no key and count as version 1.
+# Bump the schema version when persisted fields change meaning or shape.
 BUNDLE_VERSION = 1
 FOCUS_CALIBRATION_VERSION = 1
 
@@ -267,12 +264,11 @@ class Calibration:
 
         Populated fields must be usable before readiness checks or motion.
         Raises ``ValueError`` for malformed data or an incompatible schema.
-        Missing/None fields remain unset; pre-versioning bundles count as
-        version 1 and unknown top-level fields are ignored.
+        Unset measurements stay empty and verification must be explicit.
         """
         if not isinstance(payload, dict):
             raise ValueError("calibration bundle must be an object")
-        found = payload.get("version", 1)
+        found = payload.get("version")
         if type(found) is not int or found != BUNDLE_VERSION:
             raise ValueError(
                 f"calibration bundle schema version {found} != "
@@ -294,10 +290,7 @@ class Calibration:
         if focus is not None and (
             type(focus_version) is not int or focus_version != FOCUS_CALIBRATION_VERSION
         ):
-            log.info(
-                "Legacy camera focus discarded — autofocus requested until recalibration"
-            )
-            focus = None
+            raise ValueError("incompatible cam_focus_version — recalibrate")
         dimension = payload.get("screen_dimension")
         if dimension is not None:
             if not isinstance(dimension, dict):
@@ -325,9 +318,7 @@ class Calibration:
             screen_dimension=dimension,
             cam_focus=focus,
         )
-        # Older versions only saved the complete bundle after a successful
-        # tap check. Partial bundles never imply verification.
-        verified = payload.get("validated", calibration.complete)
+        verified = payload.get("validated", False)
         if type(verified) is not bool:
             raise ValueError("validated must be a boolean")
         if verified and calibration.complete:
@@ -337,12 +328,7 @@ class Calibration:
                 log.warning("Saved calibration requires recalibration: %s", exc)
             else:
                 calibration.validated = True
-        # Legacy bundles predate both flags. Resume historically trusted
-        # their AT shortcuts, which were never recorded in that format.
-        at_verified = payload.get(
-            "assistive_touch_verified",
-            "validated" not in payload and calibration.validated,
-        )
+        at_verified = payload.get("assistive_touch_verified", False)
         if type(at_verified) is not bool:
             raise ValueError("assistive_touch_verified must be a boolean")
         calibration.assistive_touch_verified = at_verified
@@ -402,7 +388,6 @@ class Calibration:
         saved = cls.load()
         if saved is None or not saved.validated:
             return
-        # Bundles predating camera selection reopen index zero on resume.
         if camera_index is not None and camera_index != (saved.cam_index or 0):
             return
         saved.validated = False

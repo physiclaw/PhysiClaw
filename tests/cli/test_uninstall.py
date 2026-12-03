@@ -263,3 +263,17 @@ def test_uninstall_config_uses_config_module_path(
 
     assert result.exit_code == 0
     assert not expected.exists()
+
+
+def test_uninstall_preserves_data_during_an_active_hardware_session(
+    populated_home, runner
+):
+    from physiclaw.common import paths
+    from physiclaw.port.locks import exclusive_file_lock
+
+    with exclusive_file_lock(paths.runtime_lock_file()):
+        result = runner.invoke(_make_app(), ["--data", "--yes"])
+        assert result.exit_code == 1
+        assert "active PhysiClaw session" in result.output
+        assert (populated_home / "config.toml").is_file()
+        assert paths.runtime_lock_file().is_file()

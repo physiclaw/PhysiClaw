@@ -114,22 +114,24 @@ def _root(
         ),
     ] = False,
 ) -> None:
-    if ctx.invoked_subcommand == "dryrun":
-        return  # The isolated worker owns its config and logs.
+    # The dryrun worker owns its logs. Uninstall must inspect the data
+    # directory before anything can create it or purge archived logs.
+    if ctx.invoked_subcommand in {"dryrun", "uninstall"}:
+        return
     # VPN clients export `all_proxy=socks://…`, a scheme httpx rejects —
     # rewrite it, and pin loopback into NO_PROXY, before any command
     # builds an HTTP client.
     normalize_proxy_env()
     # Import-time defaults only keep recovery commands reachable. Never run
     # against them when the user's config is invalid (including bare startup).
-    if ctx.invoked_subcommand not in {"config", "doctor", "update", "uninstall"}:
+    if ctx.invoked_subcommand not in {"config", "doctor", "update"}:
         from physiclaw.cli._format import exit_error
         from physiclaw.common import config
 
         try:
             config.load()
         except config.ConfigError as e:
-            exit_error(f"{e}\nFix with `physiclaw config edit`.")
+            exit_error(e.recovery_message())
     from physiclaw.common import paths
     from physiclaw.common.logger import setup_logging
 

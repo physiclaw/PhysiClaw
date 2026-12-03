@@ -17,6 +17,7 @@ pay move reads the total by again before it fires.
 """
 
 import logging
+import unicodedata
 
 from physiclaw.common import gesture_vocab
 from physiclaw.common.text import clip
@@ -32,7 +33,7 @@ from physiclaw.conductor.spec import reply
 from physiclaw.conductor.spec.conventions import page_id
 from physiclaw.conductor.spec.model import AskNode
 from physiclaw.conductor.spec.pack import qualified_macro
-from physiclaw.conductor.spec.refs import fill_refs
+from physiclaw.conductor.spec.refs import REF, TOKEN_RE, fill_refs
 from physiclaw.conductor.walk import money, speak
 from physiclaw.conductor.walk.surface import Step, Turn, Walk
 from physiclaw.contract.dto import AssistantMessage
@@ -110,6 +111,7 @@ class AskStep(Step[AskNode]):
         happened to come last — the amount beside the label its `total_label:`
         declares — and quotes it: the message IS the consent record."""
         node, walk = self.node, self.walk
+        message = node.message
         if node.pays:
             # The sheet is the waypoint before the ask — that page, not
             # any own-pack page the phone happens to show.
@@ -121,7 +123,7 @@ class AskStep(Step[AskNode]):
                     f"({wrong}) — refusing to ask blind"
                 )
             assert walk.screen is not None  # a verified verdict was read off it
-            total = money.declared_total(walk.screen, node.total_label)
+            total = money.declared_price(walk.screen, node.total_label)
             if total is None:
                 return walk.handover(
                     f"ask {node.id!r}: no amount readable beside "
@@ -129,9 +131,17 @@ class AskStep(Step[AskNode]):
                 )
             # The number the user will see is the number they consent
             # to — and, at fire time, the bound.
-            walk.gate.quote(total, tuple(node.total_label))
+            payment_message = _payment_message(message, total.currency)
+            if payment_message is None:
+                return walk.handover(
+                    f"ask {node.id!r}: message currency differs from the sheet"
+                )
+            message = payment_message
+            walk.gate.quote(
+                total.amount, tuple(node.total_label), currency=total.currency
+            )
         text = str(
-            fill_refs(node.message, self._values(), where=f"ask {node.id!r} `message`")
+            fill_refs(message, self._values(), where=f"ask {node.id!r} `message`")
         )
         return speak.send(walk, KIND_ASK_SENT, text, node.yes, node.no)
 
@@ -294,3 +304,18 @@ class AskStep(Step[AskNode]):
             {},
             channel=True,
         )
+
+
+def _payment_message(template: str, currency: str) -> str | None:
+    """Show the sheet's currency at each total, respecting authored signs."""
+    for token in reversed(list(TOKEN_RE.finditer(template))):
+        if token[REF] != "ask.total":
+            continue
+        before = template[: token.start()].rstrip()[-1:]
+        after = template[token.end() :].lstrip()[:1]
+        signs = [c for c in (before, after) if c and unicodedata.category(c) == "Sc"]
+        if any(unicodedata.normalize("NFKC", c) != currency for c in signs):
+            return None
+        if not signs:
+            template = template[: token.start()] + currency + template[token.start() :]
+    return template

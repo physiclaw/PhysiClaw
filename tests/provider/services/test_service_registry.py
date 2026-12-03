@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import pytest
 
-from physiclaw.common import config
+from physiclaw.common import model_ref
 from physiclaw.common.provider_errors import ProviderConfigurationError
 from physiclaw.contract.decision import DecisionCapabilities
 from physiclaw.provider import (
@@ -72,7 +72,9 @@ async def test_catalog_factory_uses_vendor_transport_without_inference(
 ):
     monkeypatch.setenv(f"{provider_id.upper()}_API_KEY", "fixture-only")
     monkeypatch.setattr(
-        config, "provider_base_url_override", lambda _: "https://catalog.example.test"
+        model_ref,
+        "provider_base_url_override",
+        lambda _: "https://catalog.example.test",
     )
     endpoint = "/v1/models" if provider_id == "anthropic" else "/models"
     route = respx_mock.get(f"https://catalog.example.test{endpoint}").respond(

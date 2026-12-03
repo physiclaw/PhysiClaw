@@ -30,7 +30,7 @@ from physiclaw.cli._format import exit_error, info, section, warn
 from physiclaw.common.terminal import stream_text
 from physiclaw.common.text import iter_jsonl
 
-# Stored artifacts may be truncated or have fields from an older schema.
+# Stored artifacts may be truncated or malformed.
 # A failed human rendering must not hide the neighboring sessions/events.
 _FORMAT_ERRORS = (TypeError, ValueError, AttributeError, KeyError, OverflowError)
 

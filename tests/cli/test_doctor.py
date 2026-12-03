@@ -440,7 +440,6 @@ def _patch_doctor_environment(
 ) -> None:
     """Stub everything `doctor()` touches so the command runs to completion."""
     mocker.patch.object(doctor_mod.paths, "ensure_dirs")
-    mocker.patch.object(doctor_mod.paths, "HOME", Path("/fake/home"))
     cp = MagicMock(spec=Path)
     cp.exists.return_value = True
     cp.__str__ = lambda s: "/fake/config.toml"
@@ -976,6 +975,34 @@ def doctor_io(mocker, monkeypatch):
     )
 
 
+def test_doctor_skips_busy_devices_and_releases_lock_after_probes(doctor_io):
+    from physiclaw.port.locks import FileLockBusy, exclusive_file_lock
+
+    doctor_io.api.return_value = None
+    lock = doctor_mod.paths.runtime_lock_file()
+    with exclusive_file_lock(lock):
+        result = runner.invoke(app, [])
+    assert result.exit_code == 0
+    assert "Local hardware checks skipped" in result.output
+    assert "Start the server" not in result.output
+    doctor_io.detect.assert_not_called()
+    doctor_io.camera.assert_not_called()
+
+    def check_lock(*args):
+        with pytest.raises(FileLockBusy), exclusive_file_lock(lock):
+            pytest.fail("hardware probe ran without the runtime lock")
+        return _Capture() if args else None
+
+    doctor_io.detect.side_effect = check_lock
+    doctor_io.camera.side_effect = check_lock
+    result = runner.invoke(app, [])
+    assert result.exit_code == 0
+    doctor_io.detect.assert_called_once()
+    doctor_io.camera.assert_called()
+    with exclusive_file_lock(lock):
+        pass
+
+
 class _Capture:
     def __init__(self, *, opened=False, failure=None, frame=None):
         self.opened = opened
@@ -1452,7 +1479,7 @@ def test_doctor_ignores_frames_from_failed_camera_reads(doctor_io, mocker):
 def test_doctor_partial_calibration_names_missing_values(doctor_io):
     bundle = doctor_mod.paths.calibration_bundle()
     bundle.parent.mkdir(parents=True)
-    bundle.write_text('{"pct_to_cam":null}', encoding="utf-8")
+    bundle.write_text('{"version":1,"pct_to_cam":null}', encoding="utf-8")
 
     result = runner.invoke(app, ["--deep"])
 

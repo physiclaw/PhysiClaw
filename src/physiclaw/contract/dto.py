@@ -358,13 +358,6 @@ class MicroRecord:
     args: dict[str, Any] | None = None
 
 
-# ---------- ToolResult (legacy alias for ToolResultMessage) ----------
-# Pre-DTO-refactor short name. Engine + provider code migrated to the
-# fully-qualified `ToolResultMessage`; only test fixtures still
-# construct `ToolResult(...)`. Drop when those tests are updated.
-ToolResult = ToolResultMessage
-
-
 __all__ = [
     "FinishReason",
     "TextBlock",
@@ -376,6 +369,5 @@ __all__ = [
     "UserMessage",
     "AssistantMessage",
     "ToolResultMessage",
-    "ToolResult",  # alias — see note above
     "Message",
 ]

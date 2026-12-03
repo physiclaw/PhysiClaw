@@ -84,7 +84,7 @@ def _captured_body(path: Path) -> str:
 def _provider_id() -> str:
     """The active provider id, or '' when no model is configured (the SYSTEM
     prompt uses it to select the inline action index)."""
-    from physiclaw.common.config import model_ref
+    from physiclaw.common.model_ref import model_ref
     from physiclaw.provider import validate_chat_model_ref
 
     try:

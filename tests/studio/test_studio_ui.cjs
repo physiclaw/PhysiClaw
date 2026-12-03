@@ -189,6 +189,36 @@ test('test_reset_waits_for_catalog_before_unlocking', async () => {
 });
 
 for (const button of ['pb-step', 'pb-end']) {
+  test(`test_${button}_asks_before_running_nested_payment`, async () => {
+    const confirmations = [];
+    const ui = await createUI({confirm: message => { confirmations.push(message); return false; }});
+    const entry = ui.routes.get('/api/playbooks').packs[0].playbooks[0];
+    entry.nodes[1] = {id: 'checkout', kind: 'run', irreversible: 'payment'};
+    await ui.click('pb-reset');
+    if (button === 'pb-step') ui.el('route').children[1].onclick();
+
+    await ui.click(button);
+
+    assert.equal(confirmations.length, 1);
+    assert.match(confirmations[0], /payment/);
+    assert.equal(ui.requests.filter(r => r.url === '/api/step' && r.body).length, 0);
+  });
+}
+
+for (const currency of ['$', undefined]) {
+  test(`test_gate_amounts_show_${currency || 'unrecorded'}_currency`, async () => {
+    const ui = await createUI();
+    ui.routes.get('/api/playbooks').packs[0].playbooks[0].position = {
+      idx: 0, node: 'open', quoted: 45, consented: 45, currency, staged: [],
+    };
+
+    await ui.click('pb-reset');
+
+    assert.ok(ui.el('pb-pos').textContent.includes(` · quoted ${currency || ''}45 · consented ${currency || ''}45`));
+  });
+}
+
+for (const button of ['pb-step', 'pb-end']) {
   test(`test_regression_invalid_position_blocks_${button}_until_reset`, async () => {
     const ui = await createUI();
     const entry = ui.routes.get('/api/playbooks').packs[0].playbooks[0];

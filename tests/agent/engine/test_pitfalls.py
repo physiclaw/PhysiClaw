@@ -282,7 +282,7 @@ def test_read_skips_documentation_and_empty_bullets() -> None:
     directory = paths.pitfalls_dir()
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "pitfalls.md").write_text(
-        "# Learned pitfalls\n\n- first trap\nlegacy prose\n- \n  - second trap  \n",
+        "# Learned pitfalls\n\n- first trap\nunbulleted prose\n- \n  - second trap  \n",
         encoding="utf-8",
     )
 

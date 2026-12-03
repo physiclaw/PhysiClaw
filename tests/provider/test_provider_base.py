@@ -272,9 +272,9 @@ def test_build_client_honours_system_proxy() -> None:
 def test_resolved_base_url_returns_class_default_when_no_override(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from physiclaw.common import config
+    from physiclaw.common import model_ref
 
-    monkeypatch.setattr(config, "provider_base_url_override", lambda pid: None)
+    monkeypatch.setattr(model_ref, "provider_base_url_override", lambda pid: None)
 
     assert _TestProvider._resolved_base_url() == "https://stub.example/v1"
 
@@ -282,10 +282,10 @@ def test_resolved_base_url_returns_class_default_when_no_override(
 def test_resolved_base_url_uses_config_override_when_present(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from physiclaw.common import config
+    from physiclaw.common import model_ref
 
     monkeypatch.setattr(
-        config, "provider_base_url_override", lambda pid: "https://proxy/v3"
+        model_ref, "provider_base_url_override", lambda pid: "https://proxy/v3"
     )
 
     assert _TestProvider._resolved_base_url() == "https://proxy/v3"

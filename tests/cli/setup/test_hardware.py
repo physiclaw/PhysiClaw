@@ -360,6 +360,19 @@ def test_run_returns_when_already_ready(mocker, capsys: pytest.CaptureFixture) -
     assert "already ready" in out
 
 
+def test_ready_rig_still_runs_explicit_edge_trace(mocker) -> None:
+    api = mocker.patch.object(
+        hw_mod, "api", side_effect=[{"ready": True}, {"status": "ok"}]
+    )
+
+    hw_mod.run(auto=True, trace=True)
+
+    assert api.call_args_list == [
+        mocker.call("GET", "/api/status"),
+        mocker.call("POST", "/api/calibrate/trace-edge", body=None, timeout=60),
+    ]
+
+
 def test_run_finalizes_when_already_calibrated(
     mocker,
     capsys: pytest.CaptureFixture,
@@ -518,11 +531,7 @@ def test_run_full_auto_path(mocker, tmp_path) -> None:
     """Walk every step in --auto mode with api() stubbed to always succeed."""
     mocker.patch.object(hw_mod.time, "sleep")
     mocker.patch.object(hw_mod, "_camera_aim_adjust")
-    mocker.patch.object(
-        hw_mod,
-        "_viewport_cache_candidates",
-        return_value=[],  # no cache → fresh measurement.
-    )
+    mocker.patch.object(hw_mod.paths, "calibration_cache_dir", return_value=tmp_path)
 
     # Endpoint-specific responses. bridge=True per the "always succeed"
     # contract — the phone step verifies it now, and False would spin
@@ -579,7 +588,6 @@ def test_run_full_auto_with_warn_issues(mocker) -> None:
     """The camera-calibration step surfaces issues from calibrate via _warn."""
     mocker.patch.object(hw_mod.time, "sleep")
     mocker.patch.object(hw_mod, "_camera_aim_adjust")
-    mocker.patch.object(hw_mod, "_viewport_cache_candidates", return_value=[])
 
     def fake_api(method, path, body=None, timeout=60):
         if path == "/api/status":
@@ -624,7 +632,6 @@ def test_run_full_auto_with_warn_issues(mocker) -> None:
 def test_run_arm_connect_failure_exits(mocker) -> None:
     mocker.patch.object(hw_mod.time, "sleep")
     mocker.patch.object(hw_mod, "_camera_aim_adjust")
-    mocker.patch.object(hw_mod, "_viewport_cache_candidates", return_value=[])
 
     def fake_api(method, path, body=None, timeout=60):
         if path == "/api/status":
@@ -644,7 +651,6 @@ def test_run_camera_auto_pick_falls_back_to_manual(mocker, tmp_path) -> None:
     mocker.patch.object(hw_mod.tempfile, "gettempdir", return_value=str(tmp_path))
     mocker.patch.object(hw_mod.platform, "open_image_files")
     mocker.patch.object(hw_mod, "_camera_aim_adjust")
-    mocker.patch.object(hw_mod, "_viewport_cache_candidates", return_value=[])
 
     call_count = {"connect": 0}
 
@@ -685,14 +691,12 @@ def test_run_camera_auto_pick_falls_back_to_manual(mocker, tmp_path) -> None:
     hw_mod.run(auto=True, trace=False)
 
 
-@pytest.mark.parametrize("cache_name", ["viewport.img", "viewport.png", "viewport.jpg"])
 def test_run_uses_cached_viewport_in_auto_mode(
     mocker,
     tmp_path,
     capsys: pytest.CaptureFixture,
-    cache_name,
 ) -> None:
-    cache = tmp_path / cache_name
+    cache = tmp_path / "viewport.img"
     cache.write_bytes(b"x")
     mocker.patch.object(hw_mod.paths, "calibration_cache_dir", return_value=tmp_path)
     mocker.patch.object(hw_mod.time, "sleep")
@@ -736,7 +740,6 @@ def test_run_uses_cached_viewport_in_auto_mode(
 def test_step_locate_screen_auto_fails_without_prompting(mocker) -> None:
     """Unattended --auto must fail the step like the calibrate_retry
     siblings do — never block on a stdin prompt (hangs `physiclaw auto`)."""
-    mocker.patch.object(hw_mod, "_viewport_cache_candidates", return_value=[])
     mocker.patch.object(hw_mod, "calibrate", return_value={"status": "error"})
     ask_spy = mocker.patch.object(hw_mod, "ask")
 
@@ -747,7 +750,6 @@ def test_step_locate_screen_auto_fails_without_prompting(mocker) -> None:
 
 
 def test_step_locate_screen_interactive_prompts_then_retries(mocker) -> None:
-    mocker.patch.object(hw_mod, "_viewport_cache_candidates", return_value=[])
     mocker.patch.object(
         hw_mod,
         "calibrate",

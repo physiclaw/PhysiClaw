@@ -94,3 +94,17 @@ def test_session_retention_uses_newest_file_and_strict_age_boundary(
 
     assert actual == removed
     assert newest.exists() == (removed == 0)
+
+
+def test_sweep_skips_live_writer_and_reclaims_abandoned_marker(tmp_path):
+    root = tmp_path / "runs"
+    directory = root / "session"
+    with retention.protect_session(directory):
+        _old_file(directory / "events.jsonl")
+        assert retention.purge_old_sessions(root, days=0) == 0
+        assert directory.is_dir()
+    # A crashed process leaves an unlocked marker.
+    marker = root / ".session.active"
+    marker.touch()
+    assert retention.purge_old_sessions(root, days=0) == 1
+    assert not marker.exists()

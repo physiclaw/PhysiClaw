@@ -18,7 +18,7 @@ from tests.timing_helpers import PROCESS_TIMEOUT
 
 
 def invoke(tmp_path, *args, input=None, timeout=PROCESS_TIMEOUT):
-    if args[0] == "manual":
+    if args and args[0] == "manual":
         # Supply isolated figure fixtures; this test exercises the real CLI
         # without requiring an entire generated CAD assembly tree.
         figures = tmp_path / "svg"
@@ -48,6 +48,15 @@ def invoke(tmp_path, *args, input=None, timeout=PROCESS_TIMEOUT):
         text=True,
         timeout=timeout,
     )
+
+
+def test_hardware_requires_a_subcommand_for_part_exports(tmp_path):
+    help_result = invoke(tmp_path)
+    assert help_result.returncode == 0
+    assert "hardware parts" in help_result.stdout
+    invalid = invoke(tmp_path, "--custom")
+    assert invalid.returncode == 2
+    assert "unknown command" in invalid.stderr
 
 
 @pytest.mark.parametrize(

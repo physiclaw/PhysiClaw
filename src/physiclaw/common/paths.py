@@ -428,6 +428,10 @@ def calibration_cache_dir() -> Path:
     return calibration_dir() / "cache"
 
 
+def viewport_cache() -> Path:
+    return calibration_cache_dir() / "viewport.img"
+
+
 def snapshots_dir() -> Path:
     return HOME / "snapshots"
 
@@ -573,6 +577,10 @@ def screen_layout_md() -> Path:
 
 def runtime_state_file() -> Path:
     return HOME / "run" / "server.json"
+
+
+def runtime_lock_file() -> Path:
+    return runtime_state_file().with_suffix(".lock")
 
 
 def macros_log_dir() -> Path:

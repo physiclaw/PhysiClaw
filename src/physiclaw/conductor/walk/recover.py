@@ -152,14 +152,12 @@ class Recoveries:
 
 
 def barred(
-    node: Checked, *, consented: float | None, awaiting: bool, paid: float | None
+    node: Checked, *, consented: float | None, awaiting: bool, has_paid: bool
 ) -> bool:
     """Whether money keeps the hard handover: no hand moves the phone
     beside a bound consent, a held ask, an irreversible move, or a fired
     payment."""
-    return (
-        consented is not None or awaiting or bool(node.irreversible) or paid is not None
-    )
+    return consented is not None or awaiting or bool(node.irreversible) or has_paid
 
 
 def action(

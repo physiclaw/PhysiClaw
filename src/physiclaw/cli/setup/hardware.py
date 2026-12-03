@@ -25,11 +25,6 @@ from physiclaw.common.ready import STATUS_PATH, ready_from_status
 BASE = config.server_url().rstrip("/")
 
 
-def _viewport_cache_candidates() -> list:
-    root = paths.calibration_cache_dir()
-    return [root / "viewport.img", root / "viewport.png", root / "viewport.jpg"]
-
-
 def api(method, path, body=None, timeout=60):
     """Call this wizard's server; return a JSON object or None on failure."""
     response = _http.api(BASE, method, path, body=body, timeout=timeout)
@@ -242,17 +237,15 @@ def _choose_camera() -> int:
 def _step_locate_screen(auto: bool) -> None:
     print("\n── 5. Locate the screen ──")
     print("  Lines up where PhysiClaw draws with the real screen, so taps land right.")
-    # Cache policy: interactive setup always re-measures; --auto trusts
-    # the cached screenshot at ~/.physiclaw/calibration/cache/viewport.img
-    # (or a legacy PNG/JPEG) if it exists.
-    vp_cache = next((p for p in _viewport_cache_candidates() if p.exists()), None)
-    if auto and vp_cache is not None:
+    vp_cache = paths.viewport_cache()
+    cached = vp_cache.is_file()
+    if auto and cached:
         print(
             f"  Using cached screenshot: {vp_cache} "
             "(run interactive setup to re-measure)"
         )
     else:
-        if vp_cache is not None:
+        if cached:
             print(
                 f"  Cached screenshot at {vp_cache} ignored (interactive: fresh measurement)."
             )
@@ -464,6 +457,8 @@ def run(auto: bool = False, trace: bool = False) -> None:
         sys.exit("Server not running. Start: physiclaw server")
     if ready_from_status(status):
         print("PhysiClaw is already ready.")
+        if trace:
+            _step_edge_trace(auto)
         return
     response = api("POST", "/api/setup/begin")
     if not ok(response):

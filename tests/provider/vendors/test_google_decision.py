@@ -8,7 +8,7 @@ from dataclasses import replace
 import httpx
 import pytest
 
-from physiclaw.common import config
+from physiclaw.common import config, model_ref
 from physiclaw.common.provider_errors import (
     ProviderPermanentError,
     ProviderRequestError,
@@ -275,7 +275,7 @@ async def test_config_key_and_custom_native_endpoint(
     monkeypatch.setattr(config, "CONFIG", config.Config())
     monkeypatch.setattr(config.CONFIG.provider, "google_api_key", SECRET)
     monkeypatch.setattr(
-        config,
+        model_ref,
         "provider_base_url_override",
         lambda _: "https://google.example.test/v1beta",
     )

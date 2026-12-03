@@ -154,6 +154,7 @@ def _no_real_uvc(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(darwin, "_uvc_terminal", False)
     from physiclaw import port as _platform
 
+    monkeypatch.setattr(_platform, "camera_controls_match", lambda index: True)
     monkeypatch.setattr(_platform, "camera_size_cap", lambda: None)
     monkeypatch.setattr(_platform, "camera_reset_controls", lambda: None)
     monkeypatch.setattr(_platform, "camera_focus_search_range", lambda index: None)

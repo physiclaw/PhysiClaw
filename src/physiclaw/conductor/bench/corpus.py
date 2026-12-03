@@ -1,10 +1,6 @@
 """Session-listing corpus — recorded screens for offline matching work.
 
-`events.jsonl` keeps every screen the runtime saw, whole, on its
-`tool_result` (a walk's turns included — those send no request, so
-`model.jsonl` never carries them); a session recorded before the trace
-kept them falls back to the wire log's requests. This module owns only
-"is this text a screen" and the corpus file format. A corpus file is
+Screen listings come from tool results in `events.jsonl`. A corpus file is
 JSONL, one screen per line::
 
     {"label": "taobao.results" | "other" | "?", "listing": "<text>"}
@@ -22,7 +18,6 @@ from pathlib import Path
 from physiclaw.common import paths
 from physiclaw.common.listing import Screen, is_screen
 from physiclaw.common.text import iter_jsonl, read_text, write_text
-from physiclaw.contract.wire import iter_request_texts
 
 UNLABELED = "?"
 
@@ -34,28 +29,16 @@ class CorpusItem:
 
 
 def session_listings(sid: str, *, deduplicate: bool = True) -> list[str]:
-    """A session's listings, optionally distinct, in first-seen
-    order — the tool results' own record when the session kept it, else
-    (a session recorded before the trace kept them) the wire log's
-    requests. Replay disables deduplication and requires ordered tool results:
-    request histories repeat prior context and cannot reconstruct a timeline."""
-    d = paths.sessions_dir() / sid
-    events, wire_log = d / "events.jsonl", d / "model.jsonl"
-    if events.exists():
-        found = _screens(_result_texts(events), deduplicate=deduplicate)
-        if found:
-            return found
-    if not wire_log.exists():
-        raise FileNotFoundError(f"no events.jsonl or model.jsonl for session {sid!r}")
-    if not deduplicate:
+    """Read screen listings in tool execution order."""
+    events = paths.sessions_dir() / sid / "events.jsonl"
+    if not events.is_file():
+        raise FileNotFoundError(f"no events.jsonl for session {sid!r}")
+    screens = _screens(_result_texts(events), deduplicate=deduplicate)
+    if not screens and not deduplicate:
         raise ValueError(
             "session has no ordered tool results; replay with --listing files instead"
         )
-    # The SYSTEM prompt quotes the listing header verbatim in doctrine,
-    # so system messages must not extract as screens.
-    return _screens(
-        text for role, text in iter_request_texts(wire_log) if role != "system"
-    )
+    return screens
 
 
 def _screens(texts: Iterable[str], *, deduplicate: bool = True) -> list[str]:

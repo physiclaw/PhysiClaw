@@ -320,16 +320,13 @@ def test_save_zip_embeds_format_readme(sessions: Path, tmp_path, monkeypatch) ->
     assert all("\\\\" not in n for n in z.namelist())
 
 
-def test_logs_list_orders_by_mtime_across_sid_formats(sessions: Path) -> None:
-    # '-' < '_' lexicographically, so a name sort would list a morning
-    # legacy `_` session above a newer `-` session from the same day —
-    # and [:n] could drop the genuinely newest sessions entirely.
+def test_logs_list_orders_by_mtime(sessions: Path) -> None:
     import os
     import time as time_mod
 
     from physiclaw.agent.trace.store import recent_sessions
 
-    old = _write_session(sessions, "20260717_090000_aaaaaa")
+    old = _write_session(sessions, "20260717-110000-aaaaaa")
     new = _write_session(sessions, "20260717-100000-bbbbbb")
     now = time_mod.time()
     os.utime(old, (now - 100, now - 100))
@@ -337,7 +334,7 @@ def test_logs_list_orders_by_mtime_across_sid_formats(sessions: Path) -> None:
 
     sids = [s["sid"] for s in recent_sessions(sessions, 10)]
 
-    assert sids == ["20260717-100000-bbbbbb", "20260717_090000_aaaaaa"]
+    assert sids == ["20260717-100000-bbbbbb", "20260717-110000-aaaaaa"]
 
 
 def _usage_event(turn, call, model, inp, new, read, write, out) -> str:

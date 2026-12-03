@@ -15,6 +15,7 @@ that actually ticks and fires is `physiclaw.agent.hooks.cron`.
 
 import datetime as dt
 import logging
+import re
 
 from physiclaw.agent.engine.job_store import (
     ID_RE,
@@ -29,6 +30,7 @@ from physiclaw.agent.engine.job_store import (
     TERMINAL_STATUSES,
     Job,
     format_minute,
+    jobs_lock,
     load_jobs,
     min_fire_gap,
     next_fire,
@@ -51,8 +53,19 @@ _CRON_PREFIX = "cron:"
 PERIODIC_MIN_GAP = dt.timedelta(minutes=30)
 
 AUTO_WAIT_JOB_ID = "wait-check-auto"
+_AUTO_WAIT_IDS = re.compile(rf"{AUTO_WAIT_JOB_ID}(?:-[0-9]+)?")
 _AUTO_WAIT_DESCRIPTION = "Auto follow-up after WAIT with no explicit create_job."
 _AUTO_WAIT_CONTEXT = "Previous session ended with WAIT. Re-check the user channel and the app, and continue the task."
+
+
+def _is_auto_wait(job: Job) -> bool:
+    # An ID alone does not establish ownership of a job in an editable file.
+    return (
+        _AUTO_WAIT_IDS.fullmatch(job.id) is not None
+        and job.kind == KIND_ONE_TIME
+        and job.description == _AUTO_WAIT_DESCRIPTION
+        and job.context == _AUTO_WAIT_CONTEXT
+    )
 
 
 def fired_job_ids(triggers: list[Trigger]) -> list[str]:
@@ -110,6 +123,8 @@ def create_job(
     """
     if not ID_RE.fullmatch(id):
         raise ValueError(f"invalid job id {id!r} (lowercase + digits + hyphens)")
+    if _AUTO_WAIT_IDS.fullmatch(id):
+        raise ValueError(f"job id {id!r} is reserved for automatic WAIT follow-ups")
     if kind not in (KIND_ONE_TIME, KIND_PERIODIC):
         raise ValueError(f"kind must be one-time or periodic, got {kind!r}")
     schedule = one_line(schedule)  # croniter tolerates trailing newlines
@@ -147,9 +162,16 @@ def create_job(
             "it would be parsed as that field. Rephrase it as plain text."
         )
 
-    if any(j.id == id for j in load_jobs()):
-        raise ValueError(f"job id already exists: {id!r}")
+    with jobs_lock():
+        if any(j.id == id for j in load_jobs()):
+            raise ValueError(f"job id already exists: {id!r}")
+        _append_job(id, description, schedule, context, kind)
 
+
+def _append_job(
+    id: str, description: str, schedule: str, context: str, kind: str
+) -> None:
+    """Append a validated job while holding the jobs lock."""
     now = dt.datetime.now()
     nxt = next_fire(schedule, now)
     stamp_now = format_minute(now)
@@ -181,22 +203,45 @@ def create_job(
         stamp_next,
         extra={
             "event": "task.scheduled",
-            "console": id != AUTO_WAIT_JOB_ID,
+            "console": _AUTO_WAIT_IDS.fullmatch(id) is None,
             "console_message": f"Scheduled: {clip(description, 120)} · next {stamp_next}",
         },
     )
 
 
 def upsert_auto_wait_check(at: dt.datetime) -> None:
-    """Singleton auto-follow-up after WAIT. Reuses one canonical id so
-    jobs.md doesn't grow one entry per close; resets prior fire/exec
-    history on reschedule so the row reads as a fresh pending job."""
+    """Reschedule only an active automatic follow-up."""
     schedule = f"{at.minute} {at.hour} {at.day} {at.month} *"
-    if AUTO_WAIT_JOB_ID in {j.id for j in load_jobs()}:
+    with jobs_lock():
+        existing = {j.id: j for j in load_jobs()}
+        # Reuse a numbered fallback even if the original collision has since
+        # been purged. Otherwise two scheduled follow-ups could fire.
+        job_id = next(
+            (
+                j.id
+                for j in existing.values()
+                if _is_auto_wait(j) and j.status != STATUS_CANCEL
+            ),
+            None,
+        )
+        if job_id is None:
+            job_id = AUTO_WAIT_JOB_ID
+            suffix = 1
+            while job_id in existing:
+                job_id = f"{AUTO_WAIT_JOB_ID}-{suffix}"
+                suffix += 1
+            _append_job(
+                job_id,
+                _AUTO_WAIT_DESCRIPTION,
+                schedule,
+                _AUTO_WAIT_CONTEXT,
+                KIND_ONE_TIME,
+            )
+            return
         update_fields(
             JOBS_PATH,
             {
-                AUTO_WAIT_JOB_ID: {
+                job_id: {
                     "Schedule": f"`{schedule}`",
                     "Status": STATUS_PEND,
                     "Next fire time": format_minute(at),
@@ -208,17 +253,20 @@ def upsert_auto_wait_check(at: dt.datetime) -> None:
         )
         log.info(
             "jobs: rescheduled %s (schedule=%r, next=%s)",
-            AUTO_WAIT_JOB_ID,
+            job_id,
             schedule,
             format_minute(at),
         )
-    else:
-        create_job(
-            id=AUTO_WAIT_JOB_ID,
-            description=_AUTO_WAIT_DESCRIPTION,
-            schedule=schedule,
-            context=_AUTO_WAIT_CONTEXT,
-        )
+
+
+def has_pending_job(ids: set[str]) -> bool:
+    """A job created earlier in the session may since have been canceled."""
+    try:
+        return any(j.id in ids and j.status == STATUS_PEND for j in load_jobs())
+    except Exception:
+        # Keep the WAIT outcome and let the runtime try its fallback.
+        log.exception("jobs: cannot verify pending follow-up")
+        return False
 
 
 def get_job(id: str) -> Job:
@@ -247,27 +295,25 @@ def finish_job(*, id: str, status: str, recap: str) -> str:
         raise ValueError(
             f"status must be one of {sorted(TERMINAL_STATUSES)}, got {status!r}"
         )
-    existing = {j.id: j for j in load_jobs()}
-    if id not in existing:
-        raise ValueError(f"no job with id {id!r}")
-    j = existing[id]
-    if j.status in TERMINAL_STATUSES:
-        raise ValueError(f"job {id!r} is already in terminal status {j.status!r}")
-    new_status = (
-        STATUS_PEND
-        if j.kind == KIND_PERIODIC and status in (STATUS_DONE, STATUS_FAIL)
-        else status
-    )
-    update_fields(
-        JOBS_PATH,
-        {
-            id: {
-                "Status": new_status,
-                "Execution time": format_minute(dt.datetime.now()),
-                "Execution result": recap.strip() or status,
-            }
-        },
-    )
+    with jobs_lock():
+        j = get_job(id)
+        if j.status in TERMINAL_STATUSES:
+            raise ValueError(f"job {id!r} is already in terminal status {j.status!r}")
+        new_status = (
+            STATUS_PEND
+            if j.kind == KIND_PERIODIC and status in (STATUS_DONE, STATUS_FAIL)
+            else status
+        )
+        update_fields(
+            JOBS_PATH,
+            {
+                id: {
+                    "Status": new_status,
+                    "Execution time": format_minute(dt.datetime.now()),
+                    "Execution result": recap.strip() or status,
+                }
+            },
+        )
     if new_status == STATUS_PEND:
         next_notice = f" · next {j.next_fire_time or 'scheduled run'}"
     else:
@@ -284,7 +330,7 @@ def finish_job(*, id: str, status: str, recap: str) -> str:
         status,
         extra={
             "event": "task.schedule_updated",
-            "console": id != AUTO_WAIT_JOB_ID,
+            "console": not _is_auto_wait(j),
             "console_message": f"Scheduled task {outcome}: {clip(j.description, 100)}{next_notice}",
         },
     )

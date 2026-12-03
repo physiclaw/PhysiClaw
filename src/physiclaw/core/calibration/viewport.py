@@ -8,7 +8,7 @@ bar / safe-area offset. Everything downstream (arm grid, camera grid,
 validation) converts viewport coordinates through this ViewportShift,
 so this step must run before arm calibration.
 
-The measured screenshot is cached on disk at ``VIEWPORT_CACHE_STEM`` so
+The measured screenshot is cached on disk at ``paths.viewport_cache()`` so
 non-interactive reruns skip the manual upload; interactive setup passes
 ``fresh=True`` to force a real measurement.
 """
@@ -37,27 +37,14 @@ from physiclaw.core.vision.preprocess import to_hsv
 
 log = logging.getLogger(__name__)
 
-VIEWPORT_CACHE_STEM = paths.calibration_cache_dir() / "viewport"
-
 # The pre-cal square's CSS position is single-sourced in
 # core/geometry/screen.py (imported at top): the page draws it exactly
 # where this module's screenshot mapping expects to find it.
 
 
-def _find_viewport_cache() -> Path | None:
-    """Return the first existing cached viewport screenshot, or None."""
-    # New writes use one content-neutral destination. Keep reading legacy
-    # images, but never prefer one over a newer upload in another format.
-    for ext in ("img", "png", "jpg"):
-        p = VIEWPORT_CACHE_STEM.with_suffix(f".{ext}")
-        if p.exists():
-            return p
-    return None
-
-
 def _cache_viewport(data: bytes) -> None:
     """Best-effort atomic cache; a disk failure must not undo a measurement."""
-    out = VIEWPORT_CACHE_STEM.with_suffix(".img")
+    out = paths.viewport_cache()
     tmp: Path | None = None
     try:
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -139,9 +126,7 @@ def _square_matches_screen(
     size: tuple[int, int], square: tuple[int, int, int, int], dimension: dict
 ) -> bool:
     """Compare the square's measured CSS scale with the current device."""
-    width, height = dimension.get("width"), dimension.get("height")
-    if not width or not height:
-        return True  # Older dimension reports only carry the browser viewport.
+    width, height = dimension["width"], dimension["height"]
     x, y, w, h = square
     scale = w / SQUARE_CSS_SIZE
     # Quantizing both square edges can move its detected width by two pixels.
@@ -189,7 +174,7 @@ def measure_viewport_shift(
     coordinates are correctly converted from viewport space to
     screenshot 0-1 space.
 
-    `fresh=True` bypasses the disk cache at `VIEWPORT_CACHE_STEM` and
+    `fresh=True` bypasses the disk cache at `paths.viewport_cache()` and
     always waits for a fresh screenshot — interactive setup defaults to
     this so the operator gets a real measurement, not a cached one
     from a possibly-stale rig position.
@@ -207,7 +192,10 @@ def measure_viewport_shift(
     log.info("  Goal: compute viewport CSS → screenshot pixel transform")
 
     dim = cal.screen_dimension
-    if dim is None or dim.get("viewport_width", 0) == 0:
+    if not dim or any(
+        dim.get(k, 0) <= 0
+        for k in ("width", "height", "viewport_width", "viewport_height")
+    ):
         raise RuntimeError(
             "Screen dimension not received from phone page. "
             "Make sure the phone has /bridge open."
@@ -224,7 +212,7 @@ def measure_viewport_shift(
         f"({SQUARE_CSS_X}, {SQUARE_CSS_Y})"
     )
 
-    cached = None
+    from_cache = False
     decoded: tuple[np.ndarray, tuple[int, int, int, int]] | None = None
     # A post-phase upload measures the current device and browser chrome.
     # Prefer it even when a previous screenshot remains on disk.
@@ -238,17 +226,17 @@ def measure_viewport_shift(
             log.info(f"  Pending upload unusable ({exc})")
     if decoded is None and not fresh:
         try:
-            cached = _find_viewport_cache()
-            if cached is not None:
-                data = cached.read_bytes()
+            path = paths.viewport_cache()
+            if path.is_file():
+                data = path.read_bytes()
                 record_event(
-                    "viewport.screenshot_source", source="cache", path=str(cached)
+                    "viewport.screenshot_source", source="cache", path=str(path)
                 )
                 decoded = _decode_screenshot_square(data, dim)
-                log.info(f"  Using cached screenshot: {cached} ({len(data)} bytes)")
+                from_cache = True
+                log.info(f"  Using cached screenshot: {path} ({len(data)} bytes)")
         except (OSError, RuntimeError, ImageSizeError) as exc:
             log.warning(f"  Viewport cache unusable ({exc}) — waiting for an upload")
-            cached = None
     if decoded is None:
         log.info(
             "  Waiting for phone screenshot (tap AssistiveTouch once)...",
@@ -312,7 +300,7 @@ def measure_viewport_shift(
         f"screenshot={sw}×{sh}px"
     )
 
-    if cached is None and data is not None:
+    if not from_cache and data is not None:
         _cache_viewport(data)
     cal.viewport_shift = transform
     record_event("viewport.measured", transform=transform, screen_dimension=dim)

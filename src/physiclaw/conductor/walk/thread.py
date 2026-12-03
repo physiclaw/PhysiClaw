@@ -93,7 +93,6 @@ class Thread:
         return {"think": self.thinking}
 
     def restore(self, data: dict[str, Any]) -> None:
-        """A level a record from before this field was kept lacks, or one
-        a hand-edited record garbles, reads as unset."""
+        """Restore the walk's declared thinking level."""
         think = data.get("think")
         self.thinking = think if think in THINKING_LEVELS else None

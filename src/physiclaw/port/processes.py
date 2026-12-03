@@ -28,7 +28,3 @@ def pid_alive(pid: int) -> bool:
 
 def remote_shutdown_supported() -> bool:
     return _native.REMOTE_SHUTDOWN_SUPPORTED
-
-
-def request_shutdown(pid: int) -> None:
-    _native.request_shutdown(pid)

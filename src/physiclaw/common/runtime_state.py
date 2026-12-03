@@ -5,20 +5,34 @@ Written by ``physiclaw server`` when it binds, removed on shutdown.
 is on — which can differ from ``config.toml`` when ``--port`` was passed
 at startup.
 
-Stale files (server crashed without cleanup) are detected via a pid liveness
-check in :func:`read_live`.
+A process can inherit the PID of a crashed server. Check the service lock
+and address shutdown requests to the individual launch instead of its PID.
 """
 
 import json
 import logging
 import os
+import re
 import time
+import uuid
+from pathlib import Path
 
 from physiclaw.common import paths
-from physiclaw.common.text import read_text, write_text
+from physiclaw.common.text import read_text, write_text_atomic
 from physiclaw.port import processes
+from physiclaw.port.locks import FileLockBusy, exclusive_file_lock
 
 log = logging.getLogger(__name__)
+_instance_id: str | None = None
+
+
+def _stop_path(instance_id: str) -> Path:
+    return paths.runtime_state_file().with_name(f"stop-{instance_id}")
+
+
+def shutdown_requested() -> bool:
+    """Only the service that published this launch id can consume its request."""
+    return _instance_id is not None and _stop_path(_instance_id).exists()
 
 
 def write(
@@ -41,13 +55,16 @@ def write(
     identifies an external MCP session, which needs no provider credentials.
     ``service`` identifies a standalone CLI listener for graceful handoff.
     """
+    global _instance_id
+    instance_id = uuid.uuid4().hex
     p = paths.runtime_state_file()
     p.parent.mkdir(parents=True, exist_ok=True)
-    write_text(
+    write_text_atomic(
         p,
         json.dumps(
             {
                 "pid": os.getpid(),
+                "instance_id": instance_id,
                 "host": host,
                 "port": port,
                 "model_ref": model_ref,
@@ -59,24 +76,33 @@ def write(
             }
         ),
     )
+    _instance_id = instance_id
+
+
+def _read_state(path: Path) -> dict | None:
+    try:
+        state = json.loads(read_text(path))
+    except (OSError, ValueError):
+        return None
+    return state if isinstance(state, dict) else None
 
 
 def clear() -> None:
-    """Best-effort delete of this process's state file. Refuses to remove
-    a file written by a different pid so stray debug scripts can't kill
-    a live server's recorded state (the server re-writes only on its
-    own startup, not per-request, so a mis-clear would persist until
-    restart).
-    """
+    """Remove only the state and stop request belonging to this launch."""
+    global _instance_id
+    instance_id, _instance_id = _instance_id, None
+    if instance_id is None:
+        return
     p = paths.runtime_state_file()
     try:
-        state = json.loads(read_text(p))
-    except (OSError, ValueError):  # ValueError covers JSON + UTF-8 decode errors
-        return
-    if not isinstance(state, dict) or state.get("pid") != os.getpid():
-        return
-    try:
-        p.unlink()
+        _stop_path(instance_id).unlink(missing_ok=True)
+        state = _read_state(p)
+        if (
+            state
+            and state.get("pid") == os.getpid()
+            and state.get("instance_id") == instance_id
+        ):
+            p.unlink()
     except OSError:
         pass
 
@@ -87,12 +113,8 @@ def read_live() -> dict | None:
     Returns ``None`` for missing/malformed state or a stale pid.
     Doesn't delete stale files — the next ``server`` start overwrites them.
     """
-    p = paths.runtime_state_file()
-    try:
-        state = json.loads(read_text(p))
-    except (OSError, ValueError):  # ValueError covers JSON + UTF-8 decode errors
-        return None
-    if not isinstance(state, dict):
+    state = _read_state(paths.runtime_state_file())
+    if state is None:
         return None
     pid, host, port = state.get("pid"), state.get("host"), state.get("port")
     # Zero/negative pids signal process groups on POSIX. Windows accepts
@@ -101,32 +123,43 @@ def read_live() -> dict | None:
         return None
     if not isinstance(host, str) or not host or type(port) is not int:
         return None
+    instance_id = state.get("instance_id")
+    if not isinstance(instance_id, str) or not re.fullmatch(
+        "[0-9a-f]{32}", instance_id
+    ):
+        return None
     if not 1 <= port <= 65535 or not _pid_alive(pid):
         return None
-    return state
+    if pid == os.getpid() and instance_id == _instance_id:
+        return state
+    # The service holds this lock for its entire lifetime.
+    try:
+        with exclusive_file_lock(paths.runtime_lock_file()):
+            return None
+    except FileLockBusy:
+        return state
+    except OSError:
+        log.warning("Cannot verify the running service lock", exc_info=True)
+        return None
 
 
-def request_shutdown() -> bool:
-    """Ask the recorded live server to shut down gracefully; True when
-    the signal was sent. Owns the platform signal choice the way
-    `_pid_alive` owns the liveness probe: SIGINT takes uvicorn's
-    graceful path (arm parks, atexit reaps the runtime) on POSIX, and on
-    Windows — where os.kill with SIGINT would TerminateProcess — the
-    caller just gets False and a log line instead of a hard kill."""
+def request_shutdown(expected: dict | None = None) -> bool:
+    """Ask this launch to stop gracefully."""
     state = read_live()
-    if state is None:
-        log.warning("no live server recorded — nothing to shut down")
+    if state is None or (expected is not None and state != expected):
+        log.warning("The recorded service changed or stopped")
         return False
     if not processes.remote_shutdown_supported():
         log.warning(
             "graceful remote shutdown unsupported on this platform — stop it yourself"
         )
         return False
+    instance_id = state["instance_id"]
     try:
-        processes.request_shutdown(int(state["pid"]))
+        _stop_path(instance_id).touch()
         return True
-    except Exception:
-        log.warning("could not signal server pid %s", state.get("pid"), exc_info=True)
+    except OSError:
+        log.warning("Could not request service shutdown", exc_info=True)
         return False
 
 

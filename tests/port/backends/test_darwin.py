@@ -404,7 +404,7 @@ def test_unlock_focus_delegates_and_survives_refusal(monkeypatch) -> None:
     channel = _FakeFocusTerminal(ok=False)
     _reset_probe(monkeypatch, channel)
 
-    darwin.camera_unlock_focus(MagicMock())  # refused write only logs
+    assert darwin.camera_unlock_focus(MagicMock()) is False
 
     assert channel.unlock_calls == 1
 
@@ -454,3 +454,30 @@ def test_regression_apply_invalid_focus_does_not_touch_channel(
 
     assert ok is False
     assert channel.applied == []
+
+
+@pytest.mark.parametrize(
+    ("transports", "index", "allowed"),
+    [
+        ([1, darwin._USB], 0, False),
+        ([1, darwin._USB], 1, True),
+        ([darwin._USB, darwin._USB], 0, False),
+        ([darwin._USB], -1, False),
+        ([], 0, False),
+        ([None, darwin._USB], 1, False),
+    ],
+)
+def test_only_the_sole_usb_capture_can_access_uvc(mocker, transports, index, allowed):
+    import json
+
+    mocker.patch.object(darwin.subprocess, "run").return_value.stdout = json.dumps(
+        transports
+    )
+    assert darwin.camera_controls_match(index) is allowed
+
+
+def test_uvc_disabled_when_capture_inventory_times_out(mocker):
+    mocker.patch.object(
+        darwin.subprocess, "run", side_effect=subprocess.TimeoutExpired("osascript", 3)
+    )
+    assert not darwin.camera_controls_match(0)

@@ -29,9 +29,10 @@ from hardware.build_lock import locked_main
 from hardware.documents.drawing.extrusion import LANG_FILENAME as DRAWINGS
 from hardware.documents.drawing.extrusion import PDF_FILENAME as DRAWING_PDFS
 from hardware.documents.manual.build import LANG_FILENAME as MANUALS
-from hardware.documents.pdf import find_chrome, render_pdf
+from hardware.documents.pdf import render_pdf
 from hardware.documents.sourcing.build import LANG_FILENAME as SOURCING
 from hardware.port import filesystem
+from hardware.port.desktop import find_browser
 from hardware.scheme import CACHE_DIR, REPO_ROOT
 
 # This location is deliberately independent of the subprocess output override.
@@ -321,7 +322,7 @@ def prepare(version: str) -> Path:
             "release_reused", "Reusing verified release", path=str(destination)
         )
         return destination
-    chrome = find_chrome()
+    chrome = find_browser()
     if chrome is None:
         raise ReleaseError(
             "Release preparation requires Chrome/Chromium for both PDF editions"

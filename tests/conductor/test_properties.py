@@ -121,12 +121,17 @@ def test_saved_consent_preserves_cents_and_cannot_authorize_a_cent_more(cents) -
     assert Decimal(money.plain(total)) * 100 == cents
     saved = json.loads(json.dumps(total))
     assert (
-        money.fire_block(consented=saved, total_label=("Total",), screen=screen) is None
+        money.fire_block(
+            consented=saved, currency="$", total_label=("Total",), screen=screen
+        )
+        is None
     )
 
     changed = cents + 1
     screen = make_screen((f"Total ${changed // 100}.{changed % 100:02d}", 0.5, 0.9))
-    assert money.fire_block(consented=saved, total_label=("Total",), screen=screen)
+    assert money.fire_block(
+        consented=saved, currency="$", total_label=("Total",), screen=screen
+    )
 
 
 @given(st.text(alphabet=st.characters(blacklist_categories=("Cc", "Cs")), max_size=40))

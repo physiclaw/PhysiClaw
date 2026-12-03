@@ -387,6 +387,23 @@ def test_regression_at_retry_rejects_photo_from_previous_attempt(mocker) -> None
     assert second["screenshot"] == {"passed": False, "matched": 0, "total": 64}
 
 
+def test_manual_copy_does_not_verify_clipboard_shortcut(mocker):
+    at, cal, bridge, phone = _real_at_setup(mocker)
+    at.long_press.side_effect = lambda *_: bridge.mark_clipboard_copied(
+        bridge.clipboard_state()["text_id"]
+    )
+    wait = bridge.wait_clipboard
+    mocker.patch.object(bridge, "wait_clipboard", side_effect=lambda timeout: wait(0))
+
+    result = at_verify_mod.verify_assistive_touch(
+        MagicMock(), at, bridge, cal, _identity_pct_to_grbl(), phone
+    )
+
+    assert result["screenshot"]["passed"]
+    assert not result["clipboard"]["fetched"]
+    assert not result["passed"]
+
+
 @pytest.mark.parametrize("fetched_at_timeout", [True, False])
 def test_clipboard_timeout_resolves_fetch_and_retirement_atomically(
     mocker, fetched_at_timeout
@@ -447,8 +464,8 @@ def test_regression_at_failure_retires_clipboard_payload(
     at, cal, bridge, phone = _real_at_setup(mocker)
     send = bridge.send_text
 
-    def fail_after_send(text):
-        send(text)
+    def fail_after_send(text, **kwargs):
+        send(text, **kwargs)
         raise failure
 
     targets = {

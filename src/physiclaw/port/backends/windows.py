@@ -145,6 +145,11 @@ def camera_backend() -> int:
     return cv2.CAP_DSHOW
 
 
+def camera_controls_match(index: int) -> bool:
+    """These controls operate on the capture handle itself."""
+    return True
+
+
 def camera_reset_controls() -> None:
     """No separate native control cache to clear.
 
@@ -212,7 +217,7 @@ def camera_lock_focus(cap) -> bool:
     return bool(cap.set(cv2.CAP_PROP_AUTOFOCUS, 0))
 
 
-def camera_unlock_focus(cap) -> bool | None:
+def camera_unlock_focus(cap) -> bool:
     """Request continuous autofocus; report refusal so close can retry it."""
     import cv2
 
@@ -224,7 +229,7 @@ def camera_unlock_focus(cap) -> bool | None:
             },
         )
         return False
-    return None
+    return True
 
 
 def camera_read_focus(cap) -> float | None:
@@ -360,10 +365,6 @@ def pid_alive(pid: int) -> bool:
         return status == 0x102  # WAIT_TIMEOUT: the process has not exited.
     finally:
         kernel.CloseHandle(handle)
-
-
-def request_shutdown(pid: int) -> None:
-    raise NotImplementedError("Remote graceful shutdown is unavailable on Windows")
 
 
 def native_path(path: Path) -> Path:

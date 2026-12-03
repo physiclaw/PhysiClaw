@@ -21,142 +21,17 @@ def _listing(label: str) -> str:
     return f'{LISTING_HEADER}\n1 [text] "{label}" [0.100,0.900,0.400,0.950] 0.95'
 
 
-def _request(*tool_contents) -> dict:
-    return {
-        "kind": "request",
-        "turn": 0,
-        "messages": [{"role": "tool", "content": c} for c in tool_contents],
-    }
-
-
-def _openai_view(ref: str, listing: str, action: str = "") -> list:
-    blocks = [{"type": "text", "text": action}] if action else []
-    return blocks + [
-        {"type": "image_url", "image_url": {"url": ref}},
-        {"type": "text", "text": listing},
-    ]
-
-
-def _session_dir(tmp_path: Path, records: list[dict], images: list[str]) -> Path:
+def _session_dir(tmp_path: Path, images: list[str]) -> Path:
     d = tmp_path / "20260901-000000-abc123"
     (d / "images").mkdir(parents=True)
     for name in images:
         (d / "images" / name).write_bytes(JPEG)
-    (d / "model.jsonl").write_text(
-        "\n".join(json.dumps(r) for r in records) + "\nnot json\n", encoding="utf-8"
-    )
     return d
 
 
-def test_session_frames_pairs_images_with_listings_in_order(tmp_path) -> None:
-    home, results = _listing("home"), _listing("results")
-    d = _session_dir(
-        tmp_path,
-        [
-            {"kind": "session_start"},
-            _request(_openai_view("images/a_t1.jpg", home)),
-            # The next request carries the SAME view again (a session
-            # recorded before the shared store filed a fresh copy) beside
-            # the superseded stub of the old one — one frame each.
-            _request(
-                [{"type": "text", "text": "(superseded peek) — labels only\nhome"}],
-                _openai_view("images/b_t2.jpg", home),
-            ),
-            _request(
-                _openai_view("images/c_t3.jpg", results, "Tapped | screen: changed")
-            ),
-        ],
-        ["a_t1.jpg", "b_t2.jpg", "c_t3.jpg"],
-    )
-
-    frames = mock.session_frames(d)
-
-    assert [f.image.name for f in frames] == ["a_t1.jpg", "c_t3.jpg"]
-    assert [f.listing for f in frames] == [home, results]
-
-
-def test_session_frames_reads_anthropic_tool_result_shape(tmp_path) -> None:
-    listing = _listing("home")
-    d = _session_dir(
-        tmp_path,
-        [
-            {
-                "kind": "request",
-                "messages": [
-                    {
-                        "role": "user",
-                        "content": [
-                            {
-                                "type": "tool_result",
-                                "tool_use_id": "x",
-                                "content": [
-                                    {
-                                        "type": "image",
-                                        "source": {
-                                            "type": "ref",
-                                            "ref": "images/a.jpg",
-                                        },
-                                    },
-                                    {"type": "text", "text": listing},
-                                ],
-                            }
-                        ],
-                    }
-                ],
-            }
-        ],
-        ["a.jpg"],
-    )
-
-    assert [f.image.name for f in mock.session_frames(d)] == ["a.jpg"]
-
-
-def test_wire_replay_keeps_distinct_images_with_header_only_listings(tmp_path):
-    d = _session_dir(
-        tmp_path,
-        [
-            _request(_openai_view(f"images/{name}", LISTING_HEADER))
-            for name in ("a.jpg", "b.jpg")
-        ],
-        ["a.jpg", "b.jpg"],
-    )
-    assert [(f.image.name, f.listing) for f in mock.session_frames(d)] == [
-        ("a.jpg", LISTING_HEADER),
-        ("b.jpg", LISTING_HEADER),
-    ]
-
-
-def test_session_frames_ignores_the_system_prompt(tmp_path) -> None:
-    # Doctrine quotes the listing header; a system message is never a view.
-    listing = _listing("home")
-    d = _session_dir(
-        tmp_path,
-        [
-            {
-                "kind": "request",
-                "messages": [
-                    {
-                        "role": "system",
-                        "content": _openai_view("images/a.jpg", listing),
-                    },
-                    {"role": "tool", "content": _openai_view("images/a.jpg", listing)},
-                ],
-            }
-        ],
-        ["a.jpg"],
-    )
-
-    assert len(mock.session_frames(d)) == 1
-
-
-def test_session_frames_skips_missing_images_and_refuses_no_wire(tmp_path) -> None:
-    d = _session_dir(
-        tmp_path, [_request(_openai_view("images/gone.jpg", _listing("x")))], []
-    )
-    assert mock.session_frames(d) == []
-
-    with pytest.raises(FileNotFoundError, match="model.jsonl"):
-        mock.session_frames(tmp_path / "nowhere")
+def test_session_frames_requires_events(tmp_path) -> None:
+    with pytest.raises(FileNotFoundError, match="events.jsonl"):
+        mock.session_frames(tmp_path)
 
 
 def _frames(tmp_path: Path, n: int) -> list[mock.Frame]:
@@ -209,7 +84,7 @@ def test_empty_session_refuses() -> None:
 @pytest.mark.asyncio
 async def test_replay_keeps_consecutive_raw_views_and_empty_detections(tmp_path):
     images = ["first.jpg", "second.jpg", "macro.jpg", "empty.jpg"]
-    d = _session_dir(tmp_path, [], images)
+    d = _session_dir(tmp_path, images)
     _events(
         d,
         [
@@ -230,15 +105,11 @@ async def test_replay_keeps_consecutive_raw_views_and_empty_detections(tmp_path)
     assert (await session.call_tool("tap"))[-1]["text"] == LISTING_HEADER
 
 
-def test_session_frames_prefer_the_tool_results_own_record(tmp_path) -> None:
+def test_session_frames_read_tool_results_in_order(tmp_path) -> None:
     # The trace keeps every view whole on its tool_result — a walk's
     # turns included, which the wire log never carries.
     home, results = _listing("home"), _listing("results")
-    d = _session_dir(
-        tmp_path,
-        [{"kind": "session_start"}, _request(_openai_view("images/w_t9.jpg", results))],
-        ["a_t1.jpg", "c_t3.jpg", "w_t9.jpg"],
-    )
+    d = _session_dir(tmp_path, ["a_t1.jpg", "c_t3.jpg"])
     events = [
         {"event": "env"},
         {
@@ -287,7 +158,7 @@ def _event(ref, listing, **fields):
     "refs", ["images/a.jpg", 42, {"file": "images/a.jpg"}, [None], [{}]]
 )
 def test_regression_malformed_image_fields_do_not_hide_later_frames(tmp_path, refs):
-    directory = _session_dir(tmp_path, [], ["a.jpg"])
+    directory = _session_dir(tmp_path, ["a.jpg"])
     broken = {"event": "tool_result", "text": _listing("bad"), "images": refs}
     _events(directory, [broken, _event("images/a.jpg", _listing("good"))])
 
@@ -298,7 +169,7 @@ def test_regression_malformed_image_fields_do_not_hide_later_frames(tmp_path, re
 
 @pytest.mark.parametrize("text", [None, 42, "", "ordinary tool output"])
 def test_malformed_listing_text_does_not_hide_later_frames(tmp_path, text):
-    directory = _session_dir(tmp_path, [], ["a.jpg"])
+    directory = _session_dir(tmp_path, ["a.jpg"])
     _events(
         directory,
         [_event("images/a.jpg", text), _event("images/a.jpg", _listing("good"))],
@@ -309,18 +180,12 @@ def test_malformed_listing_text_does_not_hide_later_frames(tmp_path, text):
     assert [frame.listing for frame in frames] == [_listing("good")]
 
 
-@pytest.fixture(params=["events", "wire"])
-def recorded_views(tmp_path, request):
-    directory = _session_dir(tmp_path, [], ["a.jpg", "b.jpg", "c.jpg"])
+@pytest.fixture
+def recorded_views(tmp_path):
+    directory = _session_dir(tmp_path, ["a.jpg", "b.jpg", "c.jpg"])
 
     def record(views):
-        if request.param == "events":
-            _events(directory, [_event(ref, listing) for ref, listing in views])
-        else:
-            records = [_request(_openai_view(ref, listing)) for ref, listing in views]
-            (directory / "model.jsonl").write_text(
-                "\n".join(json.dumps(rec) for rec in records), encoding="utf-8"
-            )
+        _events(directory, [_event(ref, listing) for ref, listing in views])
         return directory
 
     return record
@@ -409,24 +274,3 @@ async def test_regression_mock_serializes_manual_actions_with_driver(tmp_path):
 
     assert completed_while_driving is False
     assert session.busy is False
-
-
-@pytest.mark.parametrize("as_tool_receipt", [False, True])
-def test_responses_wire_only_session_pairs_frame_and_listing(tmp_path, as_tool_receipt):
-    listing = _listing("home")
-    content = [
-        {"type": "input_image", "image_url": "images/a.jpg"},
-        {"type": "input_text", "text": listing},
-    ]
-    message = (
-        {"type": "function_call_output", "call_id": "call-1", "output": content}
-        if as_tool_receipt
-        else {"role": "user", "content": content}
-    )
-    directory = _session_dir(
-        tmp_path, [{"kind": "request", "messages": [message]}], ["a.jpg"]
-    )
-    frames = mock.session_frames(directory)
-    assert [(frame.image.name, frame.listing) for frame in frames] == [
-        ("a.jpg", listing)
-    ]

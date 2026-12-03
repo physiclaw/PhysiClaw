@@ -92,7 +92,6 @@ ROUTES = [
     ("hw-verify", [], [[*DOC, "release", "verify"]]),
     ("hw-publish", [], [[*DOC, "release", "publish"]]),
     ("hw-release", [], [[*CAD, "release", "deploy"]]),
-    ("_hw-package", [], [[*DOC, "release", "publish"]]),
 ]
 ROUTES.extend(
     (f"test-encoding-{mode}", [], [command])

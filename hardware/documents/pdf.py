@@ -13,7 +13,6 @@ import time
 from pathlib import Path
 
 from hardware import buildlog
-from hardware.port.desktop import find_chrome as find_chrome
 from hardware.port.processes import ignore_interrupts, owned_process
 
 PDF_TIMEOUT = 90  # s per attempt — a clean print is ~40s; this is generous

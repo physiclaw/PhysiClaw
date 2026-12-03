@@ -35,7 +35,7 @@ from physiclaw.contract.dto import ToolCall
 
 async def test_rehearsal_caller_closes_the_provider_it_created(mocker) -> None:
     provider = ScriptedProvider([])
-    mocker.patch("physiclaw.common.config.model_ref", return_value="demo/model")
+    mocker.patch("physiclaw.common.model_ref.model_ref", return_value="demo/model")
     mocker.patch("physiclaw.provider.make_chat_provider", return_value=provider)
 
     caller = rehearsal.micro_caller()
@@ -461,12 +461,11 @@ route:
 """
 
 
-async def test_a_suspended_walk_reports_the_suspension_and_drops_its_file(
+@pytest.mark.parametrize("pending", [False, True])
+async def test_a_suspended_rehearsal_leaves_the_runtime_checkpoint_alone(
     mocker,
+    pending,
 ) -> None:
-    # The ask hears nothing for its rounds and suspends — the one close
-    # that writes a file. A rehearsal has no later wake, so the loop
-    # drops that file, and only that one.
     from conductor_fakes import build_program, write_channel
 
     from physiclaw.conductor.load.pack import load_pack
@@ -493,6 +492,11 @@ async def test_a_suspended_walk_reports_the_suspension_and_drops_its_file(
         ),
     )
     program = build_program(dry=False, keyword="milk")
+    if pending:
+        suspension.write_suspended(
+            {"app": "other", "schema": suspension.SUSPENDED_SCHEMA}
+        )
+    writer = mocker.spy(suspension, "write_json_atomic")
     registry = qualified_pack("demo", load_pack("demo")) | {
         "channel/send": load_pack("channel").macros["send"]
     }
@@ -503,7 +507,11 @@ async def test_a_suspended_walk_reports_the_suspension_and_drops_its_file(
 
     assert out == rehearsal.WALK_SUSPENDED
     assert program.outcome == "suspended"
-    assert not suspension.suspended_path().exists()
+    writer.assert_not_called()
+    if pending:
+        assert suspension.read_suspended()["app"] == "other"
+    else:
+        assert not suspension.suspended_path().exists()
 
 
 # ---------- _rehearse: drives, then leaves nothing behind ----------

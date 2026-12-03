@@ -275,7 +275,7 @@ def test_document_is_byte_stable():
 
 
 def test_explicit_pdf_request_fails_without_chrome(tmp_path, monkeypatch):
-    monkeypatch.setattr(bed, "find_chrome", lambda: None)
+    monkeypatch.setattr(bed, "find_browser", lambda: None)
 
     with pytest.raises(BuildError, match="no Chrome/Chromium"):
         bed.build(["en", "zh"], tmp_path, pdf=True)
@@ -292,7 +292,7 @@ def test_build_prints_the_same_sheets_as_the_selected_html(
         pdf_path.write_bytes(b"%PDF")
         return True
 
-    monkeypatch.setattr(bed, "find_chrome", lambda: "chrome")
+    monkeypatch.setattr(bed, "find_browser", lambda: "chrome")
     monkeypatch.setattr(bed, "render_pdf", fake_render)
 
     written = bed.build(langs, tmp_path, pdf=True)

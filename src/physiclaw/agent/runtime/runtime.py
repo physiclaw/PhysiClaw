@@ -18,7 +18,6 @@ import inspect
 import logging
 import math
 from collections.abc import Awaitable, Callable
-from typing import Union
 
 import httpx
 
@@ -33,10 +32,10 @@ from physiclaw.common.ready import check_ready
 
 log = logging.getLogger(__name__)
 
-# React may return the session's final outcome; None keeps the legacy
-# fire-and-forget contract (no streak bookkeeping either way).
-_ReactResult = Union["contract.SessionOutcome", None]
-React = Callable[[list[Trigger]], _ReactResult | Awaitable[_ReactResult]]
+React = Callable[
+    [list[Trigger]], contract.SessionOutcome | Awaitable[contract.SessionOutcome]
+]
+
 
 # Unproductive-streak backoff: a session that closes DONE / WAIT (or asks
 # for a restart) resets the streak; anything else — STUCK, FAIL, IDLE, no
@@ -78,9 +77,8 @@ class Runtime:
 
     Args:
         react: Called with the list of triggers whenever `check_hooks()`
-            returns a non-empty list. Sync or async. Typical wiring is
-            `physiclaw.agent.engine.engine.run`, but tests can pass
-            any callable.
+            returns a non-empty list. Returns a session outcome,
+            synchronously or asynchronously.
         interval: Finite, non-negative seconds to sleep between hook checks.
             Sleep happens after `react` returns, so a slow reaction
             naturally throttles the loop.
@@ -186,15 +184,9 @@ class Runtime:
                 "Runtime stopped", extra={"event": "runtime.stopped", "console": True}
             )
 
-    def _react_cooldown(self, outcome) -> float:
-        """Streak bookkeeping + the post-react sleep. `contract.productive`
-        owns what counts as an earned close; a legacy react that returned
-        None leaves the streak untouched."""
-        if outcome is not None:
-            if contract.productive(outcome):
-                self._streak = 0
-            else:
-                self._streak += 1
+    def _react_cooldown(self, outcome: contract.SessionOutcome) -> float:
+        """Back off after unproductive sessions and reset on progress."""
+        self._streak = 0 if contract.productive(outcome) else self._streak + 1
         cooldown = CONFIG.engine.react_cooldown_seconds
         if self._streak:
             try:
@@ -206,7 +198,7 @@ class Runtime:
             log.warning(
                 "%d unproductive session(s) in a row (last: %s) — backing off %.0fs",
                 self._streak,
-                (outcome.status if outcome else None) or "no close",
+                outcome.status or "no close",
                 cooldown,
             )
         return cooldown

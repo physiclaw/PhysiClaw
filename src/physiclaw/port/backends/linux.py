@@ -51,6 +51,7 @@ def enable_terminal_color(stream: TextIO | None) -> bool:
 # as the default in Ubuntu 24.04 / Fedora Workstation; guvcview is the common
 # non-GNOME fallback. Used only by the CLI aim step — best-effort.
 _AIM_APPS = ("snapshot", "cheese", "guvcview")
+_aim_viewer: subprocess.Popen[bytes] | None = None
 
 
 def ensure_camera_permission() -> None:
@@ -81,10 +82,13 @@ def open_camera_aim_app() -> None:
     one installed. No-ops if none is present — the CLI step prints a manual
     instruction and still waits for the user.
     """
+    global _aim_viewer
+    if _aim_viewer is not None and _aim_viewer.poll() is None:
+        return
     for app in _AIM_APPS:
         if shutil.which(app):
             try:
-                subprocess.Popen(
+                _aim_viewer = subprocess.Popen(
                     [app], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
                 )
             except OSError:
@@ -93,16 +97,15 @@ def open_camera_aim_app() -> None:
 
 
 def quit_camera_aim_app() -> None:
-    """Close the webcam viewer so V4L2 releases the device, then settle.
-
-    pkills every candidate app name (only one was launched) and waits 0.5s
-    so the device handle is free before the next ``Camera(...)`` open.
-    """
-    for app in _AIM_APPS:
+    """Close the viewer launched by this process and let V4L2 settle."""
+    global _aim_viewer
+    viewer, _aim_viewer = _aim_viewer, None
+    if viewer is not None and viewer.poll() is None:
         try:
-            subprocess.run(["pkill", "-x", app], capture_output=True)
-        except OSError:
-            break
+            viewer.terminate()
+            viewer.wait(timeout=1)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
     time.sleep(0.5)
 
 
@@ -144,6 +147,11 @@ def camera_backend() -> int:
     return cv2.CAP_V4L2
 
 
+def camera_controls_match(index: int) -> bool:
+    """These controls operate on the capture handle itself."""
+    return True
+
+
 def camera_reset_controls() -> None:
     """No separately cached control channel to clear."""
 
@@ -167,9 +175,7 @@ def camera_set_auto_exposure(cap) -> None:
 
     Modern OpenCV 4.x V4L2 passes raw menu values: 3 =
     V4L2_EXPOSURE_APERTURE_PRIORITY (the usual UVC "auto"), 1 = manual.
-    (Older builds normalized to 0.75/0.25 — not our regime, we require
-    opencv>=4.8.) Verification is measured frame brightness, never the
-    set() return value."""
+    Verify exposure using measured frame brightness."""
     import cv2
 
     cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 3)
@@ -214,7 +220,7 @@ def camera_lock_focus(cap) -> bool:
     return bool(cap.set(cv2.CAP_PROP_AUTOFOCUS, 0))
 
 
-def camera_unlock_focus(cap) -> bool | None:
+def camera_unlock_focus(cap) -> bool:
     """Request continuous AF and report whether the driver confirms it."""
     import cv2
 

@@ -4,12 +4,12 @@ One machine-written line per walk, appended at its FIRST terminal
 moment (`record.py`; wakes and rehearsals alike)::
 
     {"ts", "session", "app", "playbook", "outcome", "node", "idx",
-     "nodes", "reason", "micros", "rescues", ["values", "total"]}
+     "nodes", "reason", "micros", "rescues", ["values", "paid_by_currency"]}
 
 ``outcome`` is an `Outcome`; ``rescues`` counts recovery actions;
 ``node``/``idx`` locate where the walk ended (``node`` null past the
-last node); ``values`` and ``total`` ride a completed line. Telemetry
-only — read by `playbooks stats` and `propose`, never into a prompt
+last node). Payments are grouped by currency. The log is read by
+`playbooks stats` and `propose`, never into a prompt
 (the human-readable record is the daily log). Never fatal: a write
 failure logs, an unparseable line is skipped. Append-only, no cap.
 """
@@ -67,7 +67,7 @@ def record(
     micros: int = 0,
     rescues: int = 0,
     values: dict | None = None,
-    total: float | None = None,
+    paid_by_currency: dict[str, float] | None = None,
 ) -> None:
     """Append one walk's terminal line. Best-effort: a write failure logs
     and moves on — telemetry must never take down a session. `outcome`
@@ -77,7 +77,7 @@ def record(
         outcome = Outcome(outcome)
     except ValueError:
         raise ValueError(f"unknown walk outcome {outcome!r}") from None
-    line = {
+    line: dict[str, object] = {
         "ts": iso_now(),
         "session": paths.live_session_id(),
         "app": app,
@@ -90,8 +90,9 @@ def record(
         "micros": micros,
         "rescues": rescues,
         "values": {str(k): _clip(str(v)) for k, v in (values or {}).items()},
-        "total": total,
     }
+    if paid_by_currency:
+        line["paid_by_currency"] = paid_by_currency
     try:
         paths.playbooks_dir().mkdir(parents=True, exist_ok=True)
         append_text(runs_file(), json.dumps(line, ensure_ascii=False) + "\n")

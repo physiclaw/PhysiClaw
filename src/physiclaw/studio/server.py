@@ -213,14 +213,18 @@ class Job:
         return out
 
 
-def _launch(job: Job, session: Session, kind: str, ref: str, driver) -> JSONResponse:
-    """The one-rig gate every driver launch passes: a running job or a
-    manual call in flight answers 409; else the job starts and the
-    page is told to poll."""
+def _busy_response(job: Job, session: Session) -> JSONResponse | None:
+    """An accepted job owns the rig even before its task takes the session lock."""
     if job.running:
         return _error(409, STEPPING_MSG)
     if session.busy:
         return _error(409, BUSY_MSG)
+    return None
+
+
+def _launch(job: Job, session: Session, kind: str, ref: str, driver) -> JSONResponse:
+    if busy := _busy_response(job, session):
+        return busy
     job.start(session, kind, ref, driver)
     return JSONResponse({"status": "ok", "ref": ref})
 
@@ -316,7 +320,7 @@ async def handle_state(request: Request, session: Session) -> JSONResponse:
     )
 
 
-async def handle_act(request: Request, session: Session) -> JSONResponse:
+async def handle_act(request: Request, session: Session, job: Job) -> JSONResponse:
     """POST /api/act {tool, args} — one published tool, verbatim args.
     Arg validation is the server's job; its error text comes back in
     `message` untouched."""
@@ -328,8 +332,8 @@ async def handle_act(request: Request, session: Session) -> JSONResponse:
             args = {}
         if not isinstance(tool, str) or not isinstance(args, dict):
             return _error(400, "`tool` is a string, `args` a mapping")
-        if session.busy:
-            return _error(409, BUSY_MSG)
+        if busy := _busy_response(job, session):
+            return busy
         view = await session.act(tool, args)
     except Exception as e:
         return _refused(e)
@@ -486,7 +490,7 @@ def build_app(session: Session, *, review_dir: Path | None = None) -> Starlette:
             Route("/sessions/{sid}/", handle_session_page),
             Route("/sessions/{sid}/images/{name}", handle_session_image),
             Route("/api/state", bind(handle_state, session)),
-            Route("/api/act", bind(handle_act, session), methods=["POST"]),
+            Route("/api/act", bind(handle_act, session, job), methods=["POST"]),
             Route("/api/playbooks", handle_playbooks),
             Route("/api/step", bind(handle_step_state, job)),
             Route("/api/step", bind(handle_step, session, job), methods=["POST"]),

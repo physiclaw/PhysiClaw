@@ -1,12 +1,7 @@
 """Unified CLI for the PhysiClaw hardware pipeline — one front door for
 every generator.
 
-The legacy part-export invocation is unchanged: ``uv run --group cad python -m hardware
-[--custom] [--standard]`` still exports part STEPs exactly as before. Each stage now
-also has a named subcommand that forwards its trailing arguments to the
-corresponding generator:
-
-    uv run --group cad python -m hardware parts     [--custom] [--standard]   export part STEPs (default)
+    uv run --group cad python -m hardware parts     [--custom] [--standard]   export part STEPs
     uv run --group cad python -m hardware build     [--bom] [--bom-delta]     build assembly steps (STEP + SVG + annotations)
     uv run --group cad python -m hardware step      <stem>                    build one step via `build --bom --stems`
     uv run --group cad python -m hardware print                               3D-print package (zip)
@@ -55,9 +50,9 @@ _DELEGATED: dict[str, list[str]] = {
 
 
 def _parts(argv: list[str]) -> int:
-    """Export part STEPs — the legacy default behaviour. Imported lazily so
+    """Export part STEPs. Import lazily so
     non-geometry subcommands (manual, sourcing, drawing) don't need ``--group cad``."""
-    parser = argparse.ArgumentParser(prog="python -m hardware")
+    parser = argparse.ArgumentParser(prog="python -m hardware parts")
     parser.add_argument(
         "--custom", action="store_true", help="export custom parts (default)"
     )
@@ -118,17 +113,11 @@ def _delegate(
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
 
-    if argv and argv[0] in ("-h", "--help", "help"):
+    if not argv or argv[0] in ("-h", "--help", "help"):
         print(__doc__)
         return 0
 
-    # Pick the subcommand. A bare call or a leading option (--custom /
-    # --standard) keeps the legacy default of exporting part STEPs.
-    if argv and not argv[0].startswith("-"):
-        cmd, rest = argv[0], argv[1:]
-    else:
-        cmd, rest = "parts", argv
-
+    cmd, *rest = argv
     if cmd == "parts":
         return _parts(rest)
     if cmd == "step":

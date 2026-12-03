@@ -37,7 +37,7 @@ from physiclaw.agent.trace.store import recent_sessions
 from physiclaw.agent.trace.trace import WARNING_EVENTS, WARNING_WORDS
 from physiclaw.common.assets import STATIC_DIR
 from physiclaw.common.logger.session_artifacts import iso_now
-from physiclaw.common.text import json_object, json_span, read_text, write_text_atomic
+from physiclaw.common.text import json_object, read_text, write_text_atomic
 from physiclaw.contract.wire import image_ref, leaf_blocks, reply_gist
 
 VIEWER_FILE = "session.html"
@@ -169,10 +169,6 @@ def _stamp(r: dict[str, Any]) -> None:
         if gist is not None:
             r["gist"] = gist
         reason = rec.get("reason")
-        if reason is None and kind == "micro" and gist is not None:
-            # A record from before the reason rode along: read it off the reply.
-            obj = json_span(gist["text"], "{", "}")
-            reason = obj.get("reason") if isinstance(obj, dict) else None
         if reason:
             r["reason"] = str(reason)
 

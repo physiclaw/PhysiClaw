@@ -1871,6 +1871,23 @@ async def test_a_run_steps_when_gates_the_whole_macro() -> None:
     )
 
 
+@pytest.mark.parametrize("contact", ["", "   ", " x "])
+async def test_invalid_nested_guard_stops_before_callers_first_action(contact):
+    callee = OPEN_TEXT.replace(
+        "steps:", "inputs:\n  contact:\n    description: who\nsteps:"
+    ).replace("Chats", "{contact}")
+    caller = SEND_TEXT.replace(
+        "  - run: open",
+        '  - home_screen\n  - run: open\n    with: {contact: "{message}"}',
+    )
+    mcp = FakeCaller([])
+
+    with pytest.raises(MacroError, match="condition"):
+        await run(_send_spec(callee, caller), {"message": contact}, mcp)
+
+    assert mcp.calls == []
+
+
 async def test_with_fills_the_callees_inputs_from_the_callers() -> None:
     open_text = (
         "name: open\ndescription: d\ninputs:\n  contact:\n    description: who\n"

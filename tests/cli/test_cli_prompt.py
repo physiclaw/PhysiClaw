@@ -186,7 +186,9 @@ async def test_cli_request_matches_engine_turn0(schema_args, monkeypatch) -> Non
     monkeypatch.setattr(engine_mod, "Trace", lambda *_a, **_k: MagicMock())
     monkeypatch.setattr(engine_mod, "RawLog", lambda *_a, **_k: MagicMock())
     # CLI resolves the provider id from config; align it with the engine's.
-    monkeypatch.setattr("physiclaw.common.config.model_ref", lambda: "qwen/fake-model")
+    monkeypatch.setattr(
+        "physiclaw.common.model_ref.model_ref", lambda: "qwen/fake-model"
+    )
 
     trigger = Trigger(description="phone screen changed", source="phone")
     await engine_mod._run_session(
@@ -450,7 +452,7 @@ def test_prompt_cleanup_error_does_not_hide_write_error(schema_args, tmp_path, m
     [("openai/example", "openai"), ("qwen/nested/model", "qwen")],
 )
 def test_prompt_uses_resolved_provider_id(schema_args, mocker, model, provider):
-    mocker.patch("physiclaw.common.config.model_ref", return_value=model)
+    mocker.patch("physiclaw.common.model_ref.model_ref", return_value=model)
     build = mocker.patch.object(
         assemble_mod,
         "build_prompt_bundle",
@@ -530,7 +532,7 @@ def test_prompt_save_writes_the_allocated_temporary_file(schema_args, tmp_path, 
 def test_prompt_invalid_model_preserves_previous_dump(
     schema_args, mocker, tmp_path, command, model
 ):
-    mocker.patch("physiclaw.common.config.model_ref", return_value=model)
+    mocker.patch("physiclaw.common.model_ref.model_ref", return_value=model)
     destination = tmp_path / "prompt.txt"
     destination.write_text("previous dump", encoding="utf-8")
 

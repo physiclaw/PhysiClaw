@@ -9,9 +9,10 @@ owns tools, resources, permissions and session outcomes.
 import asyncio
 import logging
 import time
+from contextlib import ExitStack
 from dataclasses import replace
 
-from physiclaw.agent.engine import assemble, builtin_tool, curate, loop, prompt
+from physiclaw.agent.engine import assemble, builtin_tool, curate, jobs, loop, prompt
 from physiclaw.agent.engine import plugins as plugin_loader
 from physiclaw.agent.engine.mcp_tool import get_mcp, list_tools_cached
 from physiclaw.agent.engine.policy import default_policies
@@ -22,13 +23,15 @@ from physiclaw.agent.llm.context_policy import context_policy_for
 from physiclaw.agent.llm.producer import LLMProducer
 from physiclaw.agent.runtime import contract
 from physiclaw.agent.runtime.hook import Trigger
-from physiclaw.agent.runtime.sentinel import STUCK
+from physiclaw.agent.runtime.sentinel import STUCK, WAIT
 from physiclaw.agent.runtime.stopping import checkpoint
 from physiclaw.agent.trace import RawLog, Trace, new_sid
 from physiclaw.agent.trace.store import Images
 from physiclaw.common import paths
-from physiclaw.common.config import CONFIG, parse_model_ref
+from physiclaw.common.config import CONFIG
 from physiclaw.common.logger import bind_log_context, reset_log_context
+from physiclaw.common.logger.retention import protect_session
+from physiclaw.common.model_ref import parse_model_ref
 from physiclaw.common.provider_errors import ProviderConfigurationError
 from physiclaw.common.text import clip
 from physiclaw.contract.chat import ChatProvider
@@ -67,10 +70,13 @@ async def run(triggers: list[Trigger], *, model_ref: str) -> contract.SessionOut
             session=session,
             settings=settings,
         )
+        created_job = bool(session.created_job_ids)
+        if session.sentinel_status == WAIT and created_job:
+            created_job = jobs.has_pending_job(session.created_job_ids)
         return contract.SessionOutcome(
             status=session.sentinel_status,
             recap=session.sentinel_recap,
-            created_job=session.sentinel_turn_created_job,
+            created_job=created_job,
             restart_requested=session.restart_for_setup,
             retryable=not session.budget_exhausted,
         )
@@ -106,10 +112,12 @@ async def _run_session(
     plugins: tuple[PluginBinding, ...] = ()
     tr: Trace | None = None
     rlog: RawLog | None = None
+    writer = ExitStack()
     context = bind_log_context(session_id=sid)
     try:
         # Open inside the try so the finally block's close() runs even
         # if construction fails midway (disk full, perms, etc.).
+        writer.enter_context(protect_session(paths.sessions_dir() / sid))
         images = Images(sid)
         tr = Trace(sid, images=images)
         rlog = RawLog(sid, images=images)
@@ -369,3 +377,4 @@ async def _run_session(
                 raise cancelled
         finally:
             reset_log_context(context)
+            writer.close()

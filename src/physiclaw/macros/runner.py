@@ -143,12 +143,15 @@ async def run_and_record(
     except MacroError as e:
         record(ok=False, step=0, reason=REASON_BAD_INPUT, detail=str(e))
         raise
-    record(
-        ok=result.ok,
-        step=result.aborted_step,
-        reason=result.reason,
-        detail=result.detail,
-    )
+    else:
+        record(
+            ok=result.ok,
+            step=result.aborted_step,
+            reason=result.reason,
+            detail=result.detail,
+        )
+    finally:
+        rlog.close()
     # The debug seam receives raw blocks, without MacroRunResult. Carry the
     # outcome on our composed header so a failed send cannot become a virtual
     # success. Copy the header rather than modifying the replay's result.
@@ -189,13 +192,14 @@ async def run(
         raise MacroError(
             f"stop_after {stop_after!r} (step {stop}) precedes the start step {start}"
         )
+    spec = _bind_steps(spec, values, start, stop)
     ctx = RunContext(mcp=mcp, deadline=time.monotonic() + MAX_RUN_SECONDS)
     if rlog:
         rlog.start(values, start_at=start_at)
     ident = f" [{rlog.run_id}]" if rlog else ""
     log_lines = _skipped_prefix(spec, start, start_at, rlog)
 
-    walked = await _walk(spec, values, ctx, rlog, start, stop)
+    walked = await _walk(spec, ctx, rlog, start, stop)
     ctx.ran = walked.judged
     log_lines += walked.lines
     if walked.abort is not None:
@@ -203,6 +207,22 @@ async def run(
         return await _aborted(ctx, spec, ident, log_lines, i, outcome, start)
     log_lines += _unrun_suffix(spec, stop, stop_after, rlog)
     return await _completed(ctx, spec, ident, log_lines, start, stop)
+
+
+def _bind_steps(spec: Macro, values: dict[str, str], start: int, stop: int) -> Macro:
+    """Resolve conditions throughout the selected span before the first gesture."""
+    steps = list(spec.steps)
+    for index in range(start - 1, stop):
+        step = steps[index].substituted(values)
+        if isinstance(step, RunStep):
+            callee = step.macro
+            assert callee is not None
+            inputs = resolve_inputs(callee, step.values)
+            step = replace(
+                step, macro=_bind_steps(callee, inputs, 1, len(callee.steps))
+            )
+        steps[index] = step
+    return replace(spec, steps=tuple(steps))
 
 
 @dataclass(frozen=True)
@@ -218,7 +238,6 @@ class Walked:
 
 async def _walk(
     spec: Macro,
-    values: dict[str, str],
     ctx: RunContext,
     rlog: "runlog.RunLogger | None",
     start: int,
@@ -234,10 +253,7 @@ async def _walk(
     indent = "  " if prefix else ""
     i = start
     while i <= stop:
-        # Checks are templated exactly like step arguments: a macro that
-        # pastes to `{contact}` wants to VERIFY it landed in `{contact}`'s
-        # chat. See `model.TextClause.substituted`.
-        step = spec.steps[i - 1].substituted(values)
+        step = spec.steps[i - 1]
         ctx.reads = 0
         t_step = time.monotonic()
         if isinstance(step, RunStep):
@@ -298,13 +314,10 @@ async def _run_callee(
     if gate is not None:
         return gate
     callee = step.macro
-    # `with:` was judged against the callee's inputs at parse; this
-    # applies the defaults, as a top-level run does for its own.
-    values = resolve_inputs(callee, step.values)
     own_reads = (
         ctx.reads
     )  # this step's event reports its gate's reads, not the callee's
-    walked = await _walk(callee, values, ctx, rlog, 1, len(callee.steps), prefix)
+    walked = await _walk(callee, ctx, rlog, 1, len(callee.steps), prefix)
     ctx.reads = own_reads
     if walked.abort is not None:
         j, out = walked.abort

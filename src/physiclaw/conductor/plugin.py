@@ -14,7 +14,8 @@ failures are logged and release the session to the general model.
 import logging
 from functools import partial
 
-from physiclaw.common.config import CONFIG, parse_model_ref
+from physiclaw.common.config import CONFIG
+from physiclaw.common.model_ref import parse_model_ref
 from physiclaw.conductor.drive import setup as conductor_setup
 from physiclaw.conductor.drive.conductor import Conductor
 from physiclaw.conductor.micro.channel import MicroCaller

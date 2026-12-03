@@ -604,8 +604,6 @@ def _mark(r: "decisions.Reply", rec: "decisions.Recorded") -> str:
 
     if r.error:
         return "error"
-    if not rec.allowed:
-        return "unjudged"
     if not r.valid:
         return "invalid"
     return "same" if decisions.agreed(r, rec) else "differs"
@@ -724,14 +722,6 @@ def micro(
             )
         )
         return
-    unjudged = sum(1 for row in rows if not row.recorded.allowed)
-    if unjudged:
-        typer.echo(
-            warn(
-                f"{unjudged} record(s) predate the caller's reading (no allowed "
-                "answers kept) — their replies are shown, not judged"
-            )
-        )
     for row in rows:
         rec = row.recorded
         typer.echo(

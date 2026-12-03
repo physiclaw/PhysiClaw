@@ -469,6 +469,55 @@ def test_create_job_periodic_kind_records_periodic(_jobs_path: Path) -> None:
 # ---------- upsert_auto_wait_check ----------
 
 
+@pytest.mark.parametrize("job_id", [jobs.AUTO_WAIT_JOB_ID, "wait-check-auto-1"])
+def test_create_job_rejects_reserved_wait_ids(_jobs_path, job_id):
+    with pytest.raises(ValueError, match="reserved"):
+        jobs.create_job(
+            id=job_id,
+            description="Custom task",
+            context="Remember to check the reply",
+            schedule="0 7 * * *",
+        )
+    assert not _jobs_path.exists()
+
+
+@pytest.mark.parametrize("kind", ["periodic", "one-time"])
+@pytest.mark.parametrize("status", ["pend", "cancel"])
+@freeze_time("2026-04-28T14:00:00")
+def test_auto_wait_preserves_unrelated_jobs_with_reserved_ids(_jobs_path, kind, status):
+    _write_jobs(
+        _jobs_path,
+        _job_text(job_id=jobs.AUTO_WAIT_JOB_ID, kind=kind, status=status),
+        _job_text(job_id="wait-check-auto-1", status="cancel"),
+    )
+    original = job_store.load_jobs()
+
+    jobs.upsert_auto_wait_check(dt.datetime(2026, 4, 28, 14, 30))
+    jobs.upsert_auto_wait_check(dt.datetime(2026, 4, 28, 14, 45))
+
+    *custom, followup = job_store.load_jobs()
+    assert custom == original
+    assert followup.id == "wait-check-auto-2"
+    assert followup.kind == "one-time"
+    assert followup.status == "pend"
+    assert followup.next_fire_time == "2026-04-28T14:45"
+    assert followup.description == jobs._AUTO_WAIT_DESCRIPTION
+    assert followup.context == jobs._AUTO_WAIT_CONTEXT
+
+
+@freeze_time("2026-04-28T14:00:00")
+def test_auto_wait_reuses_fallback_after_collision_is_purged(_jobs_path):
+    _write_jobs(_jobs_path, _job_text(job_id=jobs.AUTO_WAIT_JOB_ID, status="cancel"))
+    jobs.upsert_auto_wait_check(dt.datetime(2026, 4, 28, 14, 30))
+    job_store.purge_stale()
+
+    jobs.upsert_auto_wait_check(dt.datetime(2026, 4, 28, 14, 45))
+
+    [followup] = job_store.load_jobs()
+    assert followup.id == "wait-check-auto-1"
+    assert followup.next_fire_time == "2026-04-28T14:45"
+
+
 def test_upsert_auto_wait_creates_when_absent(_jobs_path: Path, caplog) -> None:
     import logging
 
@@ -496,6 +545,9 @@ def test_upsert_auto_wait_updates_existing_to_pend_with_new_schedule(
         _jobs_path,
         _job_text(
             job_id=jobs.AUTO_WAIT_JOB_ID,
+            kind="one-time",
+            description=jobs._AUTO_WAIT_DESCRIPTION,
+            context=jobs._AUTO_WAIT_CONTEXT,
             status="done",
             schedule="0 0 1 1 *",
             next_fire_time=NEVER,
@@ -509,6 +561,8 @@ def test_upsert_auto_wait_updates_existing_to_pend_with_new_schedule(
     with freeze_time("2026-04-28T14:00:00"):
         jobs.upsert_auto_wait_check(target)
 
+    [followup] = job_store.load_jobs()
+    assert followup.id == jobs.AUTO_WAIT_JOB_ID
     text = _jobs_path.read_text(encoding="utf-8")
     assert "- Status: pend" in text
     assert "- Schedule: `30 14 28 4 *`" in text

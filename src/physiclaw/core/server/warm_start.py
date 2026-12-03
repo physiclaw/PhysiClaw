@@ -121,12 +121,9 @@ def _load_resume_calibration(verify: bool) -> "Calibration | None":
     from physiclaw.core.calibration.state import BUNDLE_PATH, Calibration
 
     flag = resume_flag(verify)
-    loaded = Calibration.load()
+    loaded = Calibration.load(BUNDLE_PATH)
     if loaded is None:
         if BUNDLE_PATH.exists():
-            # The file is there but didn't parse (corrupt, or an
-            # incompatible schema version) — a different fix than
-            # "run setup for the first time".
             log.error(
                 f"{flag}: calibration bundle on disk is unreadable or "
                 "incompatible — recalibrate with `physiclaw setup hardware`"
@@ -163,10 +160,16 @@ def _load_resume_calibration(verify: bool) -> "Calibration | None":
         )
         return None
     if not loaded.validated:
-        log.error("%s: saved calibration has not passed validation — run setup", flag)
+        log.error(
+            "%s: saved calibration has not passed validation — run `physiclaw setup hardware`",
+            flag,
+        )
         return None
     if not loaded.assistive_touch_verified:
-        log.error("%s: saved AssistiveTouch setup is unverified — run setup", flag)
+        log.error(
+            "%s: saved AssistiveTouch setup is unverified — run `physiclaw setup hardware`",
+            flag,
+        )
         return None
     return loaded
 

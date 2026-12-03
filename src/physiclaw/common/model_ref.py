@@ -1,12 +1,5 @@
 """Model + provider selection — the agent-side half of configuration.
 
-Split from ``common.config`` (the TOML loader) so agent-facing changes
-(model refs, credential resolution, provider endpoint overrides) stop
-colliding with loader changes in one file. ``config`` re-exports
-everything here, so existing
-``from physiclaw.common.config import model_ref`` call sites keep
-working unchanged.
-
 Order: env var > config.toml > raise (or ``None`` for credentials).
 There is no implicit default model — the user must configure one. Refs
 use ``provider/model`` shape.
@@ -15,15 +8,11 @@ use ``provider/model`` shape.
 import os
 import tomllib
 
+from physiclaw.common import config
 from physiclaw.common.text import read_text
 
-# CONFIG access is deferred into the function bodies, and always reads
-# through the module (`config.CONFIG`), never `from config import CONFIG`:
-# `set_dotted` / `unset_dotted` REBIND `config.CONFIG` after a write, and
-# these resolvers must see the fresh object. Deferring also keeps the
-# import cycle with `config` (which re-exports this module) harmless in
-# either import order.
-
+# Read config.CONFIG on each call so edits made by set_dotted and
+# unset_dotted take effect immediately.
 MODEL_ENV_VAR = "PHYSICLAW_MODEL"
 
 _NO_MODEL_MSG = (
@@ -55,8 +44,6 @@ def model_ref_with_source() -> tuple[str, str]:
     `source` is a human-readable string for log / diagnostic output
     (`"PHYSICLAW_MODEL env"` or `"config.toml [agent] model"`).
     """
-    from physiclaw.common import config
-
     if ref := os.environ.get(MODEL_ENV_VAR):
         return ref, f"{MODEL_ENV_VAR} env"
     if config.CONFIG.agent.model:
@@ -93,8 +80,6 @@ def resolve_provider_key(
     human-readable string for diagnostic output (``"OPENAI_API_KEY env"``
     or ``"config.toml [provider] openai_api_key"``).
     """
-    from physiclaw.common import config
-
     for var in env_vars:
         val = os.environ.get(var)
         if val:
@@ -110,8 +95,6 @@ def provider_base_url_override(provider_id: str) -> str | None:
     Lets users point a builtin provider at a proxy / alt endpoint
     (e.g. Moonshot's .ai vs .cn). Returns None when unset or the file
     is absent. Called once at provider construction — no caching."""
-    from physiclaw.common import config
-
     try:
         raw = read_text(config.config_path())
     except (FileNotFoundError, OSError, UnicodeDecodeError):

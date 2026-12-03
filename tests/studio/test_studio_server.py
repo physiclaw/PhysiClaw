@@ -81,7 +81,9 @@ async def test_act_calls_the_tool_with_verbatim_args() -> None:
     session = FakeSession()
 
     resp = await server.handle_act(
-        _request({"tool": "tap", "args": {"bbox": [0.1, 0.2, 0.3, 0.4]}}), session
+        _request({"tool": "tap", "args": {"bbox": [0.1, 0.2, 0.3, 0.4]}}),
+        session,
+        server.Job(),
     )
 
     assert resp.status_code == 200
@@ -100,7 +102,7 @@ async def test_act_calls_the_tool_with_verbatim_args() -> None:
 )
 @pytest.mark.asyncio
 async def test_act_rejects_malformed_bodies(body, match) -> None:
-    resp = await server.handle_act(_request(body), FakeSession())
+    resp = await server.handle_act(_request(body), FakeSession(), server.Job())
 
     assert resp.status_code == 400
     assert match in _payload(resp)["message"]
@@ -112,7 +114,9 @@ async def test_act_refuses_invalid_encoding_and_excessive_json_depth(raw):
         return raw
 
     session = FakeSession()
-    response = await server.handle_act(SimpleNamespace(body=body), session)
+    response = await server.handle_act(
+        SimpleNamespace(body=body), session, server.Job()
+    )
 
     assert response.status_code == 400
     assert _payload(response)["message"] == "body must be JSON"
@@ -123,7 +127,9 @@ async def test_act_refuses_invalid_encoding_and_excessive_json_depth(raw):
 async def test_regression_non_mapping_args_never_execute_a_tool(args):
     session = FakeSession()
 
-    response = await server.handle_act(_request({"tool": "tap", "args": args}), session)
+    response = await server.handle_act(
+        _request({"tool": "tap", "args": args}), session, server.Job()
+    )
 
     assert response.status_code == 400
     assert session.acted == []
@@ -134,7 +140,7 @@ async def test_act_null_or_empty_args_remain_valid(args):
     session = FakeSession()
 
     response = await server.handle_act(
-        _request({"tool": "peek", "args": args}), session
+        _request({"tool": "peek", "args": args}), session, server.Job()
     )
 
     assert response.status_code == 200
@@ -155,7 +161,9 @@ async def test_act_null_or_empty_args_remain_valid(args):
 )
 @pytest.mark.asyncio
 async def test_act_maps_session_errors_to_banner_codes(error, code, match) -> None:
-    resp = await server.handle_act(_request({"tool": "tap"}), FakeSession(error=error))
+    resp = await server.handle_act(
+        _request({"tool": "tap"}), FakeSession(error=error), server.Job()
+    )
 
     assert resp.status_code == code
     assert match in _payload(resp)["message"]
@@ -165,7 +173,7 @@ async def test_act_maps_session_errors_to_banner_codes(error, code, match) -> No
 async def test_busy_session_answers_409_one_rig() -> None:
     session = FakeSession(busy=True)
 
-    resp = await server.handle_act(_request({"tool": "tap"}), session)
+    resp = await server.handle_act(_request({"tool": "tap"}), session, server.Job())
 
     assert resp.status_code == 409
     assert "one rig" in _payload(resp)["message"]
@@ -221,7 +229,9 @@ async def test_studio_native_and_same_origin_clients_can_act(headers):
 async def test_unrecognized_exceptions_are_bugs_not_refusals() -> None:
     with pytest.raises(TypeError):
         await server.handle_act(
-            _request({"tool": "tap"}), FakeSession(error=TypeError("boom"))
+            _request({"tool": "tap"}),
+            FakeSession(error=TypeError("boom")),
+            server.Job(),
         )
 
 
@@ -510,8 +520,6 @@ async def test_step_rejects_malformed_requests(body, match) -> None:
 
 @pytest.mark.asyncio
 async def test_step_is_one_rig_too(monkeypatch) -> None:
-    import asyncio
-
     gate = asyncio.Event()
 
     async def slow(app, name, client, **kw):
@@ -524,13 +532,36 @@ async def test_step_is_one_rig_too(monkeypatch) -> None:
 
     again = await server.handle_step(_request({"ref": "demo/flow"}), FakeSession(), job)
     reset = await server.handle_step_reset(_request({"ref": "demo/flow"}), job)
-    busy = await server.handle_act(_request({"tool": "tap"}), FakeSession(busy=True))
     gate.set()
     await job.task
 
     assert again.status_code == 409 and "step" in _payload(again)["message"]
     assert reset.status_code == 409
-    assert busy.status_code == 409
+
+
+async def test_regression_accepted_step_reserves_rig_before_worker_acquires_it(mocker):
+    release = asyncio.Event()
+    finished = asyncio.Event()
+
+    async def step(*args, **kwargs):
+        await release.wait()
+        finished.set()
+        return _Result()
+
+    mocker.patch.object(server.stepping, "step", step)
+    session = FakeSession()
+    app = server.build_app(session)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1"
+    ) as client:
+        launch = await client.post("/api/step", json={"ref": "demo/flow"})
+        early = await client.post("/api/act", json={"tool": "tap"})
+        release.set()
+        await wait_for(finished.wait())
+        after = await client.post("/api/act", json={"tool": "peek"})
+
+    assert (launch.status_code, early.status_code, after.status_code) == (200, 409, 200)
+    assert session.acted == [("peek", {})]
 
 
 @pytest.mark.asyncio

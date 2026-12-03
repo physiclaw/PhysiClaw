@@ -72,6 +72,19 @@ def test_no_subcommand_runs_server(mocker) -> None:
     mock_server.assert_called_once_with()
 
 
+def test_uninstall_dry_run_preserves_archived_logs(physiclaw_home):
+    archive = physiclaw_home / "log" / "archive" / "cli.log.99999"
+    archive.parent.mkdir(parents=True)
+    archive.write_text("previous run", encoding="utf-8")
+    before = set(physiclaw_home.rglob("*"))
+
+    result = runner.invoke(app, ["uninstall", "--data", "--dry-run"])
+
+    assert result.exit_code == 0
+    assert set(physiclaw_home.rglob("*")) == before
+    assert archive.read_text(encoding="utf-8") == "previous run"
+
+
 @pytest.mark.parametrize("args", [[], ["server"], ["now"], ["auto"], ["mcp"]])
 def test_invalid_config_blocks_startup_instead_of_using_defaults(
     physiclaw_home, mocker, args
@@ -96,3 +109,21 @@ def test_invalid_config_keeps_recovery_commands_available(physiclaw_home, args):
         "[server]\nportt = 9000\n", encoding="utf-8"
     )
     assert runner.invoke(app, args).exit_code == 0
+
+
+def test_config_edit_can_repair_unsupported_settings(physiclaw_home, mocker):
+    path = physiclaw_home / "config.toml"
+    path.write_bytes(b"[update]\nauto = false\n")
+
+    def repair(file, *, editor):
+        assert file.read_bytes() == b"[update]\nauto = false\n"
+        file.write_bytes(b"[update]\ncheck = false\n")
+
+    mocker.patch("physiclaw.cli.config.desktop.edit_file", side_effect=repair)
+    result = runner.invoke(app, ["config", "edit"])
+
+    assert result.exit_code == 0, result.output
+    assert "config OK" in result.stdout
+    assert (
+        runner.invoke(app, ["config", "get", "update.check"]).stdout.strip() == "false"
+    )

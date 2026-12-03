@@ -31,6 +31,7 @@ from physiclaw.dryrun.scenario import (
     ModelStub,
     Phone,
     _tool_receipt,
+    _verify_image,
     calibration,
 )
 
@@ -98,6 +99,16 @@ def _view(phone, *labels):
             "image_url": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode(),
         },
     ]
+
+
+def test_back_gesture_rejects_stale_sent_image():
+    phone = Phone()
+    phone.screen = "sent"
+    phone.sent_reply = REPLY
+    image = _view(phone, "Chats")[1]["image_url"]
+
+    with pytest.raises(DryRunError, match="did not show the chats"):
+        _verify_image(image, "chats")
 
 
 async def test_provider_follows_the_lamp_workflow(provider):

@@ -206,9 +206,7 @@ def testdrive(
     # exclude one another.
     with ExitStack() as resources:
         try:
-            resources.enter_context(
-                exclusive_file_lock(paths.runtime_state_file().with_suffix(".lock"))
-            )
+            resources.enter_context(exclusive_file_lock(paths.runtime_lock_file()))
         except FileLockBusy:
             exit_error("Another PhysiClaw session is running or starting.")
         except OSError as e:

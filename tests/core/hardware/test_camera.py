@@ -380,12 +380,14 @@ def test_camera_init_retries_on_first_open_failure(mocker) -> None:
 
 
 def test_camera_init_raises_when_open_keeps_failing(mocker) -> None:
+    match = mocker.patch.object(camera_mod.platform, "camera_controls_match")
     closed = FakeVideoCapture(index=0, is_open=False)
     mocker.patch.object(cv2, "VideoCapture", return_value=closed)
     mocker.patch.object(camera_mod.platform, "ensure_camera_permission")
 
     with pytest.raises(RuntimeError, match="Cannot open camera"):
         Camera(index=0)
+    match.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -447,6 +449,35 @@ def test_reopen_rejects_zero_buffers_before_publishing_recovery(mocker):
     assert broken.released
     assert cam._reader._frame is None
     publish.assert_not_called()
+
+
+@pytest.mark.parametrize("opened", [True, False])
+def test_reopen_rechecks_usb_match_before_replaying_a_pin(mocker, opened):
+    mocker.patch.object(
+        camera_mod.platform, "camera_controls_match", side_effect=[True, False]
+    )
+    apply = mocker.patch.object(
+        camera_mod.platform, "camera_apply_focus", return_value=True
+    )
+    cam, _ = _ready_camera(mocker)
+    assert cam.apply_focus(30)
+    replacement = FakeVideoCapture(
+        index=0, is_open=opened, read_results=[(True, _frame())]
+    )
+    mocker.patch.object(cv2, "VideoCapture", return_value=replacement)
+    mocker.patch.object(camera_mod.platform, "ensure_camera_permission")
+    restore = mocker.patch.object(camera_mod.platform, "camera_unlock_focus")
+
+    cam._reopen()
+
+    if opened:
+        assert cam.cap is replacement
+    else:
+        assert replacement.released
+    assert not cam.focus_pinned
+    cam.close()
+    apply.assert_called_once()
+    restore.assert_not_called()
 
 
 def test_reopen_swallows_release_failure(mocker) -> None:
@@ -748,15 +779,12 @@ def test_linux_failed_af_restore_is_retried_on_close(mocker, capture_controls, r
     assert cap.released
 
 
-@pytest.mark.parametrize(
-    "restored", [True, None], ids=["confirmed", "legacy-best-effort"]
-)
-def test_completed_af_request_does_not_add_another_restore_on_close(mocker, restored):
+def test_completed_af_request_does_not_add_another_restore_on_close(mocker):
     cam, cap = _ready_camera(mocker)
     mocker.patch.object(camera_mod.platform, "camera_apply_focus", return_value=True)
     assert cam.apply_focus(137)
     unlock = mocker.patch.object(
-        camera_mod.platform, "camera_unlock_focus", return_value=restored
+        camera_mod.platform, "camera_unlock_focus", return_value=True
     )
 
     cam.unlock_focus()
@@ -1728,3 +1756,30 @@ def test_regression_close_restores_interrupted_focus_attempt(
     camera.close()
 
     unlock.assert_called_once_with(cap)
+
+
+def test_unmatched_preview_never_touches_usb_even_on_close(mocker):
+    match = mocker.patch.object(
+        camera_mod.platform, "camera_controls_match", return_value=False
+    )
+    calls = [
+        mocker.patch.object(camera_mod.platform, name)
+        for name in (
+            "camera_set_auto_exposure",
+            "camera_set_manual_exposure",
+            "camera_lock_focus",
+            "camera_apply_focus",
+            "camera_unlock_focus",
+            "camera_reset_controls",
+        )
+    ]
+    cam, _ = _ready_camera(mocker)
+    match.assert_called_once_with(0)
+    assert not cam.exposure_tunable
+    assert not cam.focus_lockable
+    assert cam.focus_search_range is None
+    cam.set_manual_exposure(-5)
+    assert not cam.apply_focus(30)
+    cam.close()
+    for call in calls:
+        call.assert_not_called()

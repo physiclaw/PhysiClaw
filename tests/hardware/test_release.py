@@ -71,7 +71,7 @@ def preparation(tmp_path, monkeypatch):
     monkeypatch.setattr(rel, "RELEASE_DIR", tmp_path / "release")
     monkeypatch.setattr(rel, "CACHE_DIR", tmp_path / "cache")
     monkeypatch.setattr(rel, "source_digest", lambda: "source-digest")
-    monkeypatch.setattr(rel, "find_chrome", lambda: "/fake/chrome")
+    monkeypatch.setattr(rel, "find_browser", lambda: "/fake/chrome")
     monkeypatch.setattr(rel, "render_pdf", lambda *args: True)
     monkeypatch.setattr(rel, "run_tests", lambda: None)
     monkeypatch.setattr(rel, "run", lambda *args, **kwargs: COMMIT)
@@ -222,7 +222,7 @@ def test_sources_changed_mid_build_cannot_be_sealed(preparation, monkeypatch):
 
 
 def test_missing_chrome_fails_before_build(preparation, monkeypatch):
-    monkeypatch.setattr(rel, "find_chrome", lambda: None)
+    monkeypatch.setattr(rel, "find_browser", lambda: None)
     with pytest.raises(rel.ReleaseError, match="requires Chrome"):
         rel.prepare(VERSION)
     assert preparation == []

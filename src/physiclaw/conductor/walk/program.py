@@ -64,6 +64,7 @@ from physiclaw.conductor.walk.surface import Activator, Paused, Step, Steps, Tur
 from physiclaw.conductor.walk.suspension import (
     SUSPENDED_SCHEMA,
     clear_suspended,
+    position_index,
     write_suspended,
 )
 from physiclaw.conductor.walk.thread import Thread
@@ -143,6 +144,7 @@ class Program:
         # no daily-log entry, no suspension file. Everything else runs
         # exactly as live.
         self.spec = spec
+        self.persist_suspension = not dry
         self.values = values
         # The `inputs.<name>` half of the ref-resolution dict, built once:
         # `values` never mutates after construction.
@@ -215,6 +217,7 @@ class Program:
         # move the cursor past a settled prefix first; the node opened
         # after it is the one.)
         self.step_one = False
+        self.step_through: int | None = None  # inclusive spec index for the debugger
         self._stepped: tuple[int, str | None, int] | None = None
         if suspended is not None and position is not None:
             raise ValueError("a walk resumes a suspension OR a position, not both")
@@ -270,12 +273,7 @@ class Program:
         suspension: its opening read may unlock a locked phone once. A
         stepping position keeps the fresh walk's rules, and the tool's
         own preamble wakes the phone."""
-        idx = int(data["idx"])
-        if not (0 <= idx <= len(self.spec.nodes)):
-            # The spec changed under the suspension (edited shorter) — a
-            # stale cursor must not fake a completion. Raising drops the
-            # suspension (load_suspended is fail-open).
-            raise PlaybookError(f"suspended idx {idx} is outside the playbook")
+        idx = position_index(data, len(self.spec.nodes))
         self._from_suspension = resumed
         self.ledger.restore(data)
         self.thread.restore(data)
@@ -287,21 +285,16 @@ class Program:
         self.course.skip_to(idx)
         inside = data.get("round")
         run = self.course.node
-        if inside and isinstance(run, RunNode):
-            key, at = str(inside.get("key", "")), int(inside.get("at", 0))
+        if inside is not None:
+            if not isinstance(run, RunNode) or not isinstance(inside, dict):
+                raise PlaybookError("Saved round does not match the current route")
+            key, at = inside.get("key"), inside.get("at")
+            if not isinstance(key, str) or type(at) is not int:
+                raise PlaybookError("Invalid saved round position")
             rd = next((r for r in self._expand(run) if r.key == key), None)
             if rd is None:
                 raise PlaybookError(f"suspended round {key!r} is not in the run")
             self.course.seat(rd, at)  # raises on a stale offset (fail-open)
-
-    def drop_suspension(self) -> None:
-        """Forget the walk's suspension file — a rehearsal's, once the
-        rehearsal is over. Dry-aware like `suspend` itself: a dry walk
-        never wrote one, and a stepping rehearsal (always dry) that
-        suspends at an ask must not delete a REAL wake's pending file —
-        its cursor, consent and round records — from under it."""
-        if not self.dry:
-            clear_suspended()
 
     def suspend(self) -> AssistantMessage:
         """Write the suspended state (`state()`, the cursor where it
@@ -314,16 +307,20 @@ class Program:
         # A suspension never carries an unlogged payment: the amount
         # rides to the next wake, the line saying it fired stays here.
         self.log_purchase()
-        if not self.dry:
+        if self.persist_suspension:
             write_suspended(self.state())
         recap = self.ledger.recap(
-            f"waiting for the user's reply on {self.ref}", consented=self.gate.consented
+            f"waiting for the user's reply on {self.ref}",
+            consented=self.gate.consented,
+            currency=self.gate.currency,
         )
         self._record_run(Outcome.SUSPENDED, recap)
         return self._close_session(
             "suspend",
             recap,
-            f"{self.ref} suspended — {recap}; any wake resumes it",
+            f"{self.ref} suspended — {recap}; any wake resumes it"
+            if self.persist_suspension
+            else f"{self.ref} rehearsal ended — {recap}",
         )
 
     def close_done(self, recap: str, memory: str | None) -> AssistantMessage:
@@ -433,7 +430,7 @@ class Program:
             # end_session was blocked, its result never arrived, or the
             # session simply ran on, a dead walk must not resurrect on
             # the next wake.
-            if not self.dry:
+            if self.persist_suspension:
                 clear_suspended()
             return self.handover(
                 f"{failed or 'suspend end_session returned'} — suspension dropped"
@@ -531,8 +528,9 @@ class Program:
                 return self.handover(
                     "suspended awaiting a reply, but no ask at the cursor"
                 )
-            self._step = self._steps.for_node[AskNode](self, node)
-            return self._step.open()
+            # Count the resumed ask as this debugger step before a reply
+            # can move the cursor onto an irreversible action.
+            return self.next()
         # Observe before acting: the first page check needs a screen.
         return self.peek()
 
@@ -540,12 +538,23 @@ class Program:
 
     def next(self) -> Turn:
         """Walk the node at the cursor: open its step executor, or finish.
-        Works from the stored screen/verdict — every path here observed
-        one first."""
-        if self.verdict is None:
-            return self.handover("no screen observed yet")
+        A resumed ask opens with its own peek. Every other step needs
+        the screen and verdict from the preceding action."""
         course = self.course
         node = course.node
+        if self.verdict is None and not (
+            isinstance(node, AskNode) and self.gate.awaiting
+        ):
+            return self.handover("no screen observed yet")
+        # A settled prefix or a run with no rounds left can move past the
+        # debugger's stop without opening any step. Check before dispatch.
+        if (
+            node is not None
+            and self.step_through is not None
+            and course.position()[0] > self.step_through
+        ):
+            self.phase = Phase.PAUSED
+            return Paused()
         if isinstance(node, RunNode):
             # The run's rounds take its place in the route, and the
             # cursor walks the first of them — or whatever follows when
@@ -622,17 +631,17 @@ class Program:
         rd = self.course.round
         if rd is None or rd.run.revise is None:
             return None
-        if self.gate.revisions >= rd.run.revise_limit:
+        revision = self.gate.take_revision(rd.run.id, rd.run.revise_limit)
+        if revision is None:
             return None
         target = [n.id for n in self.spec.nodes].index(rd.run.revise)
-        self.gate.revisions += 1
         self.gate.replies.append(replies)
         # The ask is left, the conversation is not: the thread as it
         # reads NOW becomes the baseline, so a reply the user types
         # while the walk re-plans is still new at the next landing.
         self.gate.rewind_ask(speak.snapshot(self))
         self.journal(
-            f"revising from {rd.run.revise!r} ({self.gate.revisions}/"
+            f"revising from {rd.run.revise!r} ({revision}/"
             f"{rd.run.revise_limit}) — the user said {replies!r}"
         )
         log.info("%s revises from %s — %r", self.ref, rd.run.revise, replies)
@@ -693,12 +702,10 @@ class Program:
         into the history line and the purchase log. A later action of
         the same payment episode finds the consent already spent and
         leaves the record alone."""
-        amount = self.gate.spend()
-        if amount is not None:
-            self.ledger.pay(amount)
-            # The line names the walk's running total (`ledger.paid`),
-            # not this one fire's amount.
-            self.record.fired(self.ledger.paid)
+        price = self.gate.spend()
+        if price is not None:
+            self.ledger.pay(price.amount, price.currency)
+            self.record.fired(self.ledger.paid_text)
 
     def log_purchase(self) -> None:
         """The fired payment's purchase line, once (`Record.purchase`)."""
@@ -797,6 +804,7 @@ class Program:
                 ledger=self.ledger,
                 where=self.course.label(),
                 consented=self.gate.consented,
+                currency=self.gate.currency,
                 advice=advice,
             ),
             gesture_vocab.PEEK,
@@ -838,7 +846,7 @@ class Program:
             node,
             consented=self.gate.consented,
             awaiting=self.gate.awaiting,
-            paid=self.ledger.paid,
+            has_paid=bool(self.ledger.paid_by_currency),
         ):
             return fail(reason)
         if not owned_by(expected_id, self.app):
@@ -942,5 +950,5 @@ class Program:
             micros=self._micros,
             rescues=self.recoveries.total,
             values=self.values,
-            total=self.ledger.paid,
+            paid_by_currency=self.ledger.paid_by_currency,
         )

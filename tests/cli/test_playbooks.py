@@ -453,7 +453,7 @@ def test_micro_json_forwards_options_and_closes_provider(micro_session, encoding
     micro_session.provider.aclose.assert_awaited_once()
 
 
-@pytest.mark.parametrize("kind", ["same", "differs", "invalid", "error", "unjudged"])
+@pytest.mark.parametrize("kind", ["same", "differs", "invalid", "error"])
 def test_micro_text_reports_reply_judgement(micro_session, kind):
     from physiclaw.conductor.bench.decisions import Row
 
@@ -466,14 +466,8 @@ def test_micro_text_reports_reply_judgement(micro_session, kind):
         "error": replace(
             micro_session.reply, error="provider unavailable", valid=False
         ),
-        "unjudged": micro_session.reply,
     }
-    recorded = {
-        "unjudged": replace(
-            micro_session.recorded, allowed=(), answer=None, node="", confidence=None
-        )
-    }.get(kind, micro_session.recorded)
-    micro_session.ask.return_value = Row(recorded, (replies[kind],))
+    micro_session.ask.return_value = Row(micro_session.recorded, (replies[kind],))
 
     result = runner.invoke(
         app,

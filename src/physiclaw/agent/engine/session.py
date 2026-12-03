@@ -29,7 +29,7 @@ class Session:
     session_id: str = field(default_factory=lambda: uuid4().hex)
     sentinel_status: str | None = None
     sentinel_recap: str = ""
-    sentinel_turn_created_job: bool = False
+    created_job_ids: set[str] = field(default_factory=set)
     # Set by report_screen_layout when it completes first-run setup: the
     # engine ends this session and re-runs the same triggers from scratch so
     # the fresh SYSTEM prompt carries the learned layout for the real task.

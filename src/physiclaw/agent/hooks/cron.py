@@ -25,6 +25,7 @@ from physiclaw.agent.engine.job_store import (
     expire_stale_fired,
     find_due,
     format_minute,
+    jobs_lock,
     load_jobs,
     next_fire,
     purge_stale,
@@ -32,6 +33,7 @@ from physiclaw.agent.engine.job_store import (
 )
 from physiclaw.agent.runtime.hook import Trigger, register
 from physiclaw.common.log_style import FailureState
+from physiclaw.port.locks import FileLockBusy
 
 log = logging.getLogger(__name__)
 _load_failure = FailureState()
@@ -66,6 +68,16 @@ def _build_trigger_description(due: list[Job]) -> str:
 
 @register
 async def cron() -> Trigger | None:
+    try:
+        # A busy writer can finish before the next tick. Never claim a job
+        # from a snapshot taken before a concurrent cancellation.
+        with jobs_lock(timeout=0):
+            return _tick()
+    except FileLockBusy:
+        return None
+
+
+def _tick() -> Trigger | None:
     try:
         jobs = load_jobs()
     except Exception as error:
@@ -261,14 +273,13 @@ def _cli() -> int:
 
     if cmd == "purge":
         try:
-            jobs = load_jobs()
-        except Exception as e:
-            report_error(f"Cannot parse jobs: {e}")
-            return 1
-        try:
-            # Background housekeeping tolerates unreadable job files. The
-            # CLI must report them instead of claiming there is nothing to do.
-            purged = purge_stale(jobs=jobs)
+            with jobs_lock():
+                try:
+                    jobs = load_jobs()
+                except Exception as e:
+                    report_error(f"Cannot parse jobs: {e}")
+                    return 1
+                purged = purge_stale(jobs=jobs)
         except Exception as e:
             report_error(f"Cannot save jobs: {e}")
             return 1

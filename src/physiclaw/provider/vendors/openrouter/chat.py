@@ -35,6 +35,7 @@ class OpenRouterChatProvider(OpenAICompatibleProvider):
     BASE_URL = "https://openrouter.ai/api/v1"
     CACHE_MARKERS = NO_CACHE_MARKERS
     _catalog: dict[str, dict] | None = None
+    _catalog_fetched = False
 
     def _select_cache_markers(self) -> CacheMarkers:
         if self.model.startswith("openai/") and supports_explicit_cache(
@@ -128,7 +129,11 @@ class OpenRouterChatProvider(OpenAICompatibleProvider):
         output_spec: OutputSpec | None = None,
         on_request: Callable[[dict], None] | None = None,
     ) -> AssistantMessage:
-        if thinking is not None and self.model not in (self._catalog or {}):
+        if (
+            thinking is not None
+            and not self._catalog_fetched
+            and self.model not in (self._catalog or {})
+        ):
             cached = {m["id"]: m for m in discovery.load(self.PROVIDER_ID)}
             if self.model in cached:
                 self._catalog = cached
@@ -152,6 +157,8 @@ class OpenRouterChatProvider(OpenAICompatibleProvider):
             and model["architecture"].get("output_modalities") == ["text"]
         ]
         self._catalog = {model["id"]: model for model in models}
+        # Some routable aliases are absent even in a fresh catalog.
+        self._catalog_fetched = True
         return models
 
     def _parse_response(self, raw: dict) -> AssistantMessage:

@@ -101,7 +101,7 @@ function documentFrom(html) {
   return root;
 }
 
-async function createUI() {
+async function createUI({confirm = () => true} = {}) {
   const filename = path.join(__dirname, '../../src/physiclaw/static/studio/studio.html');
   const html = fs.readFileSync(filename, 'utf8');
   const catalog = JSON.parse(fs.readFileSync(path.join(__dirname, '../data/studio_ui.json'), 'utf8'));
@@ -137,7 +137,7 @@ async function createUI() {
     setInterval: callback => { const id = Symbol(); timers.set(id, callback); return id; },
     clearInterval: id => timers.delete(id),
     requestAnimationFrame: callback => callback(),
-    confirm: () => true,
+    confirm,
   });
   const script = html.match(/<script>([\s\S]*?)<\/script>/);
   const padding = '\n'.repeat(html.slice(0, script.index).split('\n').length - 1);

@@ -20,6 +20,7 @@ UTC offsets are converted to local time for validation and comparisons.
 import datetime as dt
 import logging
 import re
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -28,6 +29,7 @@ from croniter import CroniterError, croniter
 from physiclaw.common import paths
 from physiclaw.common.config import CONFIG
 from physiclaw.common.text import read_text, write_text_atomic
+from physiclaw.port.locks import exclusive_file_lock
 
 log = logging.getLogger(__name__)
 
@@ -66,6 +68,14 @@ _VALID_STATUS = {STATUS_PEND, STATUS_FIRED, STATUS_CANCEL, STATUS_DONE, STATUS_F
 
 _PURGE_AFTER = dt.timedelta(days=CONFIG.retention.trace_days)
 TERMINAL_STATUSES = frozenset({STATUS_CANCEL, STATUS_DONE, STATUS_FAIL})
+
+
+def jobs_lock(*, timeout: float = 5) -> AbstractContextManager[None]:
+    """Serialize the full read/modify/write across the engine and maintenance CLI.
+
+    Lock a stable sibling because atomic saves replace jobs.md itself.
+    """
+    return exclusive_file_lock(JOBS_PATH.with_suffix(".lock"), timeout=timeout)
 
 
 @dataclass(frozen=True)

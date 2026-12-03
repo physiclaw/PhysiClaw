@@ -27,7 +27,7 @@ class RawLog:
         # The session's frame store, the trace's too: a frame filed at
         # its tool result is what a request's scrub references.
         self._images = images
-        store._purge_old()
+        store._purge_old(active_dir=d)
         self.session_id = session_id
         self.path = d / "model.jsonl"
         # Owned by this session; close() releases it after the final event.

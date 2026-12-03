@@ -13,6 +13,8 @@ change only through the gate's own methods (`quote`, `consent`,
 
 from dataclasses import dataclass, field
 
+from physiclaw.conductor.walk.money import Price, valid_amount
+
 
 @dataclass
 class Gate:
@@ -20,6 +22,7 @@ class Gate:
     baseline: set[str] = field(default_factory=set)
     quoted: float | None = None
     consented: float | None = None
+    currency: str | None = None
     # The ask's `total_label:` readings — the fire-time check reads the
     # total by them, exactly as the ask quoted it.
     total_label: tuple[str, ...] = ()
@@ -37,7 +40,15 @@ class Gate:
     # `{ask.replies}` slot a prompt may quote (a revision re-reads the
     # request with them) — and how many revisions the walk has taken.
     replies: list[str] = field(default_factory=list)
-    revisions: int = 0
+    revisions_by_run: dict[str, int] = field(default_factory=dict)
+
+    def take_revision(self, run_id: str, limit: int) -> int | None:
+        """Spend one revision of this run and return its new count."""
+        count = self.revisions_by_run.get(run_id, 0) + 1
+        if count > limit:
+            return None
+        self.revisions_by_run[run_id] = count
+        return count
 
     def opened(self, text: str, yes: tuple[str, ...], no: tuple[str, ...]) -> None:
         """An ask goes out: the question, and the words its reply will
@@ -75,10 +86,12 @@ class Gate:
 
     # ---- consent: quote, hold, bind, spend — the gate's own moves ----
 
-    def quote(self, total: float, labels: tuple[str, ...]) -> None:
+    def quote(self, total: float, labels: tuple[str, ...], *, currency: str) -> None:
         """A payment ask read its sheet: the amount the message quotes,
         and the label readings the fire-time check reads it by again."""
         self.quoted = total
+        self.consented = None
+        self.currency = currency
         self.total_label = labels
 
     def hold(self) -> None:
@@ -92,13 +105,19 @@ class Gate:
         self.consented = self.quoted
         self.awaiting = False
 
-    def spend(self) -> float | None:
+    def spend(self) -> Price | None:
         """Consent is CONSUMED by firing: a later payment needs its own
         gate's fresh confirm, never this one's leftovers. Returns the
-        amount that fired."""
-        amount, self.consented, self.quoted = self.consented, None, None
+        price that fired, including the original currency."""
+        if self.consented is None:
+            return None
+        if not self.currency:
+            raise ValueError("payment requires a currency")
+        price = Price(self.currency, self.consented)
+        self.consented = self.quoted = None
         self.total_label = ()
-        return amount
+        self.currency = None
+        return price
 
     def to_suspended(self) -> dict:
         """The persisted projection — the one field list, beside the
@@ -110,25 +129,42 @@ class Gate:
             "baseline": sorted(self.baseline),
             "quoted": self.quoted,
             "consented": self.consented,
+            "currency": self.currency,
             "total_label": list(self.total_label),
             "awaiting": self.awaiting,
             "yes": list(self.yes),
             "no": list(self.no),
             "replies": list(self.replies),
-            "revisions": self.revisions,
+            "revisions_by_run": self.revisions_by_run.copy(),
         }
 
     @classmethod
     def from_suspended(cls, data: dict) -> "Gate":
+        quoted, consented = data.get("quoted"), data.get("consented")
+        currency = data.get("currency")
+        if quoted is not None and (
+            not valid_amount(quoted) or not isinstance(currency, str) or not currency
+        ):
+            raise ValueError("invalid saved payment quote")
+        if consented is not None and (
+            not valid_amount(consented) or consented != quoted
+        ):
+            raise ValueError("saved consent does not match the quote")
+        counts = data.get("revisions_by_run")
+        if not isinstance(counts, dict) or any(
+            type(count) is not int or count < 0 for count in counts.values()
+        ):
+            raise ValueError("invalid suspended revision counts")
         return cls(
             ask=str(data.get("ask_text") or ""),
             baseline=set(data.get("baseline") or []),
-            quoted=data.get("quoted"),
-            consented=data.get("consented"),
+            quoted=quoted,
+            consented=consented,
+            currency=currency,
             total_label=tuple(str(r) for r in (data.get("total_label") or [])),
             awaiting=bool(data.get("awaiting")),
             yes=tuple(str(w) for w in (data.get("yes") or [])),
             no=tuple(str(w) for w in (data.get("no") or [])),
             replies=[str(r) for r in (data.get("replies") or [])],
-            revisions=int(data.get("revisions") or 0),
+            revisions_by_run=counts.copy(),
         )

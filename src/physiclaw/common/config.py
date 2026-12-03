@@ -3,7 +3,6 @@
 Defaults live on the ``@dataclass`` sections. The file stores only explicit
 overrides; ``to_toml()`` renders the full effective configuration for inspection.
 
-Known legacy settings are upgraded automatically, with an original backup.
 Unknown sections/keys, wrong-typed values (a quoted number or a bool for an int),
 and non-finite floats raise ``ConfigError`` on load. The CLI points users at
 ``physiclaw config edit``.
@@ -20,7 +19,7 @@ import os
 import tempfile
 import time
 import tomllib
-from collections.abc import Iterator, MutableMapping
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field, fields
 from datetime import datetime
@@ -28,13 +27,15 @@ from pathlib import Path
 from typing import Any, get_type_hints
 
 from physiclaw.common import paths
-from physiclaw.common.config_compat import apply_compatibility
 from physiclaw.common.text import write_text_atomic
 from physiclaw.port.locks import FileLockBusy, exclusive_file_lock
 
 
 class ConfigError(ValueError):
     """Malformed ``config.toml`` — unknown section/key, or type mismatch."""
+
+    def recovery_message(self) -> str:
+        return f"{self}\nFix with `physiclaw config edit`."
 
 
 @dataclass
@@ -179,9 +180,8 @@ class EngineConfig:
     same_target_block: int = 5
     # Plan step watchdog (agent.engine.plan): one in_progress step running
     # this many turns raises the stuck tip (warn), then the forced re-plan
-    # rejection (urgent — policy.StuckReflection). A real 11-turn flail sat
-    # under the old warn=12; steps are sized at ~5+ calls (CONVENTION) and
-    # the counter resets on every tick, so 8 stays quiet on healthy steps.
+    # rejection (urgent — policy.StuckReflection). The counter resets
+    # on every progress tick.
     step_stuck_warn: int = 8
     step_stuck_urgent: int = 12
     # Plan gate (agent.engine.dispatch, via policy.PlanGate): after this many turns a
@@ -389,6 +389,7 @@ class Config:
     pitfalls: PitfallsConfig = field(default_factory=PitfallsConfig)
     skills: SkillsConfig = field(default_factory=SkillsConfig)
     macros: MacrosConfig = field(default_factory=MacrosConfig)
+    providers: dict[str, str] = field(default_factory=dict, repr=False)
 
 
 def _section_types() -> dict[str, type]:
@@ -397,27 +398,23 @@ def _section_types() -> dict[str, type]:
     declaration, not a hand-kept mirror edit. Field order is declaration
     order, which ``to_toml`` relies on for section ordering."""
     hints = get_type_hints(Config)
-    return {f.name: hints[f.name] for f in fields(Config)}
+    return {
+        f.name: hints[f.name]
+        for f in fields(Config)
+        if f.name not in _FREEFORM_SECTIONS
+    }
 
 
-_SECTION_TYPES: dict[str, type] = _section_types()
-
-
-# Top-level sections parsed elsewhere — skipped by the dataclass
-# validator (their KEYS are free-form), but shape-checked on load.
-# `providers` holds per-provider overrides like
-# `[providers.<id>] base_url = "..."` (read directly via
-# `model_ref.provider_base_url_override`).
+# Provider ids are free-form. Keep only base URLs, the override used by
+# model_ref.provider_base_url_override, when rendering effective settings.
 _FREEFORM_SECTIONS: frozenset[str] = frozenset({"providers"})
+_SECTION_TYPES: dict[str, type] = _section_types()
 
 
 def _validate_providers(providers: Any) -> None:
     """Shape-check the free-form ``[providers]`` section: unknown
     provider ids and extra keys are fine, but each entry must be a
-    sub-table (``[providers.<id>]``) and ``base_url`` a string. The flat
-    spelling (``moonshot = "url"`` under ``[providers]``) used to load
-    silently and AttributeError at provider construction. The runtime
-    reader stays fail-soft (``model_ref.provider_base_url_override``)."""
+    sub-table (``[providers.<id>]``) and ``base_url`` a string."""
     if not isinstance(providers, dict):
         raise ConfigError(
             f"[providers] must be a table, got {type(providers).__name__}"
@@ -671,10 +668,6 @@ def _parse_config(data: bytes, path: Path) -> dict[str, Any]:
     try:
         return tomllib.loads(data.decode("utf-8"))
     except UnicodeDecodeError as e:
-        # TOML mandates UTF-8. On non-UTF-8 Windows codepages (cp936, cp1252)
-        # an editor or an old physiclaw build that called write_text without
-        # an explicit encoding could leave the file in the system codepage.
-        # Surface a friendly recovery hint instead of a stack trace.
         raise ConfigError(
             f"{path} is not valid UTF-8 (got byte 0x{e.object[e.start]:02x} at "
             f"position {e.start}). TOML requires UTF-8.\n"
@@ -703,72 +696,24 @@ def _build_config(raw: dict[str, Any], path: Path) -> Config:
             )
         built[key] = _build_section(key, cls, overrides)
 
-    return Config(**built)
+    return Config(
+        **built,
+        providers={
+            pid: entry["base_url"]
+            for pid, entry in raw.get("providers", {}).items()
+            if entry.get("base_url")
+        },
+    )
 
 
-_UPGRADE_WARNINGS: set[Path] = set()
 _BACKUP_LIMIT = 5
 
 
-def _prune_defaults(raw: MutableMapping[str, Any]) -> bool:
-    """One-time compaction of generated legacy files, after strict validation.
-
-    Never apply this to an overrides file: a CLI-set value equal to the
-    current default is still an explicit choice. Free-form provider tables stay.
-    """
-    changed = False
-    defaults = Config()
-    for name in _SECTION_TYPES:
-        table = raw.get(name)
-        if not isinstance(table, MutableMapping):
-            continue
-        section = getattr(defaults, name)
-        for key in list(table):
-            if table[key] == getattr(section, key):
-                del table[key]
-                changed = True
-    return changed
-
-
-def _is_legacy_template(data: bytes) -> bool:
-    # Only the old generator's header identifies a full template;
-    # handwritten overrides stay explicit.
-    return data.startswith(_FILE_HEADER.splitlines()[0].encode("utf-8"))
-
-
-def load(path: Path | None = None, *, auto_migrate: bool = True) -> Config:
-    """Read compatible settings and quietly persist safe upgrades.
-
-    Import-time loading uses ``auto_migrate=False``. If persistence
-    fails, validated settings still work in memory; never fall back to defaults.
-    """
+def load(path: Path | None = None) -> Config:
+    """Read and validate overrides without writing to disk."""
     path = path or config_path()
     data = _read_config(path)
-    if data is None:
-        return Config()
-    raw = _parse_config(data, path)
-    changes = apply_compatibility(raw)
-    cfg = _build_config(raw, path)
-    if not auto_migrate:
-        return cfg
-    try:
-        compact = _is_legacy_template(data)
-        resolved_path = path.resolve()
-        with _config_lock(resolved_path):
-            # Another writer may have finished while we waited. Never
-            # persist our earlier snapshot over its newer settings.
-            if _read_config(resolved_path) == data:
-                _relocate_backups(resolved_path)
-                _migrate_loaded(resolved_path, data, changes, compact=compact)
-    except (OSError, ConfigError) as e:
-        if path not in _UPGRADE_WARNINGS:
-            logging.getLogger(__name__).warning(
-                "Config upgrade could not be saved: %s. "
-                "Your settings are applied for this run; will retry next time.",
-                e,
-            )
-            _UPGRADE_WARNINGS.add(path)
-    return cfg
+    return Config() if data is None else _build_config(_parse_config(data, path), path)
 
 
 def _backup_dir(path: Path) -> Path:
@@ -788,46 +733,12 @@ def _config_lock(path: Path) -> Iterator[None]:
         ) from e
 
 
-def _relocate_backups(path: Path) -> None:
-    """Bring backups from the earlier sibling-file layout into one folder."""
-    directory = _backup_dir(path)
-    for source in path.parent.glob(f"{path.name}.*.bak"):
-        target = directory / source.name
-        if source.is_file() and not source.is_symlink() and not target.exists():
-            source.rename(target)
-
-
-def _migrate_loaded(
-    path: Path, original: bytes, changes: bool, *, compact: bool
-) -> None:
-    if not changes and not compact:
-        _prune_backups(path)
-        return
-
-    doc = _config_document(original, path)
-    text = doc.as_string()
-    if compact:
-        text = _OVERRIDES_HEADER + "\n" + text.removeprefix(_FILE_HEADER)
-    _commit_config(path, original, text.encode("utf-8"))
-
-
 def _config_document(original: bytes, path: Path) -> Any:
-    """Validate before normalizing a comment-preserving document for a write."""
+    """Validate before editing a comment-preserving TOML document."""
     import tomlkit
 
-    raw = _parse_config(original, path)
-    apply_compatibility(raw)
-    _build_config(raw, path)
-    doc = tomlkit.parse(original.decode("utf-8"))
-    changes = apply_compatibility(doc)
-    if _is_legacy_template(original):
-        changes = _prune_defaults(doc) or changes
-    if changes:
-        for name in _SECTION_TYPES:
-            table = doc.get(name)
-            if isinstance(table, MutableMapping) and not table:
-                del doc[name]
-    return doc
+    _build_config(_parse_config(original, path), path)
+    return tomlkit.parse(original.decode("utf-8"))
 
 
 def _backup_order(backup: Path) -> int:
@@ -945,6 +856,10 @@ def to_toml(cfg: Config, *, with_comments: bool = False) -> str:
                 line = f"{line:<32} # {inline}"
             parts.append(line)
         parts.append("")
+    for pid, base_url in cfg.providers.items():
+        parts.append(f"[providers.{_toml_scalar(pid)}]")
+        parts.append(f"base_url = {_toml_scalar(base_url)}")
+        parts.append("")
     return "\n".join(parts).rstrip() + "\n"
 
 
@@ -977,7 +892,6 @@ def _edit_override(path: Path, section: str, key: str, value: Any) -> bool:
         text = doc.as_string().removeprefix(_FILE_HEADER)
         if not text.startswith(_OVERRIDES_HEADER):
             text = _OVERRIDES_HEADER + "\n" + text
-        _relocate_backups(path)
         global CONFIG
         CONFIG = _commit_config(path, original, text.encode("utf-8"))
     return True
@@ -1133,25 +1047,10 @@ def unset_dotted(dotted: str, path: Path | None = None) -> bool:
 # defaults only to finish imports; CLI/runtime entry points validate before
 # running. Recovery commands remain available without running on defaults.
 try:
-    CONFIG: Config = load(auto_migrate=False)
+    CONFIG: Config = load()
 except ConfigError:
     CONFIG = Config()
 
-
-# --- Model + provider selection lives in `common.model_ref` (see its
-# docstring for the split rationale and the CONFIG-rebind subtlety).
-# Re-exported for existing call sites — this list is frozen compat; new
-# call sites import from `physiclaw.common.model_ref`. Position at the
-# bottom is cosmetic: model_ref defers all CONFIG access into function
-# bodies, so import order doesn't matter.
-from physiclaw.common.model_ref import (  # noqa: E402
-    MODEL_ENV_VAR,
-    model_ref,
-    model_ref_with_source,
-    parse_model_ref,
-    provider_base_url_override,
-    resolve_provider_key,
-)
 
 __all__ = [
     "CONFIG",
@@ -1159,16 +1058,10 @@ __all__ = [
     "ConfigError",
     "DEBUG_ENV_VAR",
     "MACRO_FAILURE_ENV_VAR",
-    "MODEL_ENV_VAR",
     "SERVER_ENV_VAR",
     "config_path",
     "get",
     "load",
-    "model_ref",
-    "model_ref_with_source",
-    "parse_model_ref",
-    "provider_base_url_override",
-    "resolve_provider_key",
     "server_url",
     "url_host",
     "set_dotted",

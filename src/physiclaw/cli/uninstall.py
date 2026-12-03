@@ -21,6 +21,7 @@ from physiclaw.cli._format import exit_error
 from physiclaw.common import config as _config
 from physiclaw.common import paths
 from physiclaw.port.filesystem import remove_tree
+from physiclaw.port.locks import FileLockBusy, exclusive_file_lock
 
 
 def _delete(target: Path) -> None:
@@ -97,7 +98,16 @@ def uninstall(
             # CLI error instead of a bare traceback, and skip the "success"
             # echo and the manual-step reminder below.
             try:
+                if target == home:
+                    # A running service may own the lock before publishing
+                    # status. Windows requires closing the probe before removal.
+                    with exclusive_file_lock(paths.runtime_lock_file()):
+                        pass
                 _delete(target)
+            except FileLockBusy:
+                exit_error(
+                    "Stop the active PhysiClaw session before removing its data."
+                )
             except OSError as e:
                 exit_error(f"could not remove {target}: {e}")
             typer.echo(f"Removed: {target}")

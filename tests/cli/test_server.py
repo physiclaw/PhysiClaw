@@ -196,6 +196,7 @@ def _patch_server_runtime_deps(
     fake_warm.try_resume.return_value = True
     fake_state = MagicMock()
     fake_state.read_live.return_value = None  # no live server recorded
+    fake_state.shutdown_requested.return_value = False
     # No real socket probe in tests — the already-running guard's branches
     # have their own tests below.
     mocker.patch.object(server_mod, "_port_in_use", return_value=False)
@@ -829,6 +830,28 @@ def test_server_runtime_stop_kills_after_timeout(mocker) -> None:
     fake_proc.kill.assert_called_once()
 
 
+@pytest.mark.parametrize("mode", ["warm_start", "hot_start"])
+def test_failed_resume_exits_nonzero_after_graceful_interruption(mocker, mode):
+    deps = _patch_server_runtime_deps(mocker)
+    deps["warm_start"].try_resume.return_value = False
+    interrupt = mocker.patch.object(server_mod._thread, "interrupt_main")
+
+    def serve(*args, on_started, **kwargs):
+        on_started()
+        server_mod.threading.Thread.call_args.kwargs["target"]()
+        raise KeyboardInterrupt
+
+    deps["serve"].side_effect = serve
+
+    with pytest.raises(typer.Exit) as exc:
+        server_mod.server(port=8048, no_runtime=True, **{mode: True})
+
+    assert exc.value.exit_code == 1
+    interrupt.assert_called_once_with()
+    deps["state"].clear.assert_called_once_with()
+    deps["shutdown"].assert_called_once_with()
+
+
 def test_warm_start_thread_exits_on_port_timeout(mocker) -> None:
     deps = _patch_server_runtime_deps(mocker)
     deps["warm_start"].wait_for_port.return_value = False
@@ -1271,7 +1294,7 @@ def _serving_pair(mocker, mode="normal"):
                 assert deps["bringup_completed"].wait(WAIT_TIMEOUT), (
                     "bringup was never started"
                 )
-            if mode.startswith("bridge-") or mode == "startup-error":
+            if mode.startswith("bridge-") or mode in {"startup-error", "handoff"}:
                 assert self.stopped.wait(WAIT_TIMEOUT), (
                     "control never learned the bridge failed"
                 )
@@ -1297,6 +1320,32 @@ def test_server_serves_reserved_sockets_and_stops_bridge_on_return(mocker):
     deps["listeners"][0].__exit__.assert_called_once()
     deps["listeners"][1].__exit__.assert_called_once()
     deps["state"].clear.assert_called_once()
+
+
+def test_server_accepts_launch_scoped_handoff_and_closes_both_listeners(mocker):
+    deps, servers = _serving_pair(mocker, "handoff")
+    deps["state"].shutdown_requested.side_effect = [False, True]
+
+    server_mod.server(port=8048, no_setup_hardware=True)
+
+    assert all(server.should_exit for server in servers)
+    deps["state"].clear.assert_called_once_with()
+    deps["shutdown"].assert_called_once_with()
+
+
+def test_server_handoff_during_startup_skips_hardware_and_readiness(mocker):
+    deps, servers = _serving_pair(mocker, "handoff")
+    deps["state"].shutdown_requested.return_value = True
+    bringup = mocker.patch.object(server_mod, "_start_hardware_bringup")
+    ready = mocker.patch.object(server_mod, "_announce_ready_when_up")
+
+    server_mod.server(port=8048, no_runtime=True, warm_start=True)
+
+    assert all(server.started and server.should_exit for server in servers)
+    bringup.assert_not_called()
+    ready.assert_not_called()
+    deps["state"].clear.assert_called_once_with()
+    deps["shutdown"].assert_called_once_with()
 
 
 @pytest.mark.parametrize("mode", ["bridge-error", "bridge-return", "control-startup"])

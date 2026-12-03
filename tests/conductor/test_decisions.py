@@ -172,8 +172,13 @@ def test_load_without_a_wire_log_raises() -> None:
 @pytest.mark.parametrize(
     "fields",
     [
+        {"request": []},
+        {"request": [{}]},
+        {"request": [{"role": "unknown", "content": "text"}]},
         {"request": [None]},
         {"request": {"role": "user"}},
+        {"allowed": None},
+        {"allowed": []},
         {"allowed": 123},
         {"allowed": [None]},
         {"request": [{"role": []}]},
@@ -206,14 +211,6 @@ def test_regression_invalid_micro_record_reports_path_before_provider_call(
     assert isinstance(result.exception, SystemExit)
     assert "model.jsonl" in result.output and "micro record 1" in result.output
     factory.assert_not_called()
-
-
-def test_regression_legacy_micro_record_without_allowed_answers_still_loads():
-    directory = _session([_micro_record(allowed=None)])
-
-    (recorded,) = decisions.load(directory)
-
-    assert recorded.allowed == ()
 
 
 def test_regression_micro_record_number_ignores_other_wire_events():
@@ -305,16 +302,6 @@ async def test_ask_can_override_the_think_level_and_survives_an_error() -> None:
     assert row.replies[0].error.startswith("RuntimeError") and not row.replies[0].valid
     assert row.replies[1].valid
     assert provider.asks[1]["thinking"] == "high"
-
-
-@pytest.mark.asyncio
-async def test_a_record_without_allowed_answers_is_asked_not_judged() -> None:
-    d = _session([_micro_record(allowed=[])])
-    (rec,) = decisions.load(d)
-
-    row = await decisions.ask(ScriptedProvider([_ok("done")]), rec)
-
-    assert row.replies[0].answer is None and not row.replies[0].valid
 
 
 def test_summarize_folds_every_ask() -> None:

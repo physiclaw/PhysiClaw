@@ -1033,7 +1033,7 @@ def test_payment_episode_second_tap_keeps_the_paid_record() -> None:
     assert isinstance(p.advance(h), MicroRequest)
     summary = _finish(p, h, p.resolve(_done_outcome()))
 
-    assert "completed" in summary and p.ledger.paid == 45.0
+    assert "completed" in summary and p.ledger.paid_by_currency == {"¥": 45.0}
 
 
 @pytest.mark.parametrize(
@@ -1134,12 +1134,13 @@ def test_payment_episode_fires_only_off_a_verified_page_like_the_move() -> None:
 
     summary = _finish(p, h, step)
     assert "not a verified demo page" in summary
-    assert "consented to 45; the payment has NOT been made" in summary
-    assert p.ledger.paid is None
+    assert "consented to ¥45; the payment has NOT been made" in summary
+    assert p.ledger.paid_by_currency == {}
 
 
-def test_payment_episode_blocks_a_tap_when_the_sheet_changed() -> None:
-    p, h, req = _at_pay_episode(resume_screen=SHEET_CHANGED)
+@pytest.mark.parametrize("changed", [SHEET_CHANGED, SHEET.replace("¥45", "$45")])
+def test_payment_episode_blocks_a_tap_when_the_sheet_changed(changed) -> None:
+    p, h, req = _at_pay_episode(resume_screen=changed)
     assert isinstance(req, MicroRequest)
 
     row = Tap(label="anything", bbox=req.elements[0].bbox)

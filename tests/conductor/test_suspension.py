@@ -37,8 +37,22 @@ def test_ref_is_none_when_nothing_is_suspended() -> None:
 def test_ref_reads_the_pair_without_validating_the_rest() -> None:
     # `suspended_ref` is the cheap peek (jobs/CLI); it must not demand
     # the full walk-state schema the loader validates.
-    _write(json.dumps({"app": "demo", "playbook": "buy"}))
+    _write(
+        json.dumps(
+            {"schema": suspension.SUSPENDED_SCHEMA, "app": "demo", "playbook": "buy"}
+        )
+    )
     assert suspension.suspended_ref() == ("demo", "buy")
+
+
+def test_incompatible_saved_walk_does_not_start_a_fresh_boot(mocker):
+    discover = mocker.patch.object(setup, "discover")
+    _write(json.dumps({"schema": 1, "app": "demo", "playbook": "buy", "paid": 45}))
+    assert suspension.suspended_ref() is None
+    assert setup.session_setup() == (None, {})
+    discover.assert_not_called()
+    (archive,) = suspension.suspended_path().parent.glob("suspended-*.json")
+    assert json.loads(archive.read_text(encoding="utf-8"))["paid"] == 45
 
 
 def test_ref_swallows_garbage_and_half_written_files() -> None:
@@ -58,15 +72,13 @@ def test_ref_swallows_garbage_and_half_written_files() -> None:
         "scalar",
         1,
         {},
-        {"schema": 0, "app": "demo", "playbook": "buy"},
-        {"schema": 2, "app": "demo", "playbook": "buy"},
+        {"schema": suspension.SUSPENDED_SCHEMA - 1, "app": "demo", "playbook": "buy"},
+        {"schema": suspension.SUSPENDED_SCHEMA + 1, "app": "demo", "playbook": "buy"},
         {"schema": "1", "app": "demo", "playbook": "buy"},
     ],
     ids=["null", "list", "string", "number", "missing-schema", "old", "new", "text"],
 )
-def test_invalid_position_root_or_schema_is_consumed_without_building_a_walk(
-    mocker, document
-) -> None:
+def test_invalid_position_is_archived_without_building_a_walk(mocker, document) -> None:
     _write(json.dumps(document))
     path = suspension.suspended_path()
     load_spec = mocker.patch.object(setup, "load_spec")
@@ -79,5 +91,7 @@ def test_invalid_position_root_or_schema_is_consumed_without_building_a_walk(
 
     assert resumed is None
     assert not path.exists()
+    (archive,) = path.parent.glob("suspended-*.json")
+    assert json.loads(archive.read_text(encoding="utf-8")) == document
     load_spec.assert_not_called()
     build.assert_not_called()

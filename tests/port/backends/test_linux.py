@@ -15,6 +15,11 @@ import pytest
 from physiclaw.port.backends import linux
 
 
+@pytest.fixture(autouse=True)
+def isolated_aim_viewer(monkeypatch):
+    monkeypatch.setattr(linux, "_aim_viewer", None)
+
+
 def test_regression_aim_viewer_tries_next_after_launch_failure(mocker) -> None:
     mocker.patch.object(linux.shutil, "which", side_effect=lambda name: "/bin/" + name)
     launch = mocker.patch.object(
@@ -29,13 +34,16 @@ def test_regression_aim_viewer_tries_next_after_launch_failure(mocker) -> None:
     ]
 
 
-def test_regression_aim_cleanup_tolerates_missing_pkill(mocker) -> None:
-    run = mocker.patch.object(linux.subprocess, "run", side_effect=FileNotFoundError)
+def test_aim_cleanup_tolerates_viewer_exiting_during_shutdown(mocker) -> None:
+    viewer = MagicMock()
+    viewer.poll.return_value = None
+    viewer.terminate.side_effect = ProcessLookupError
+    mocker.patch.object(linux, "_aim_viewer", viewer)
     sleep = mocker.patch.object(linux.time, "sleep")
 
     linux.quit_camera_aim_app()
 
-    assert run.called
+    viewer.terminate.assert_called_once()
     sleep.assert_called_once_with(0.5)
 
 
@@ -126,13 +134,20 @@ def test_open_camera_aim_app_noop_when_none_installed(monkeypatch) -> None:
     popen.assert_not_called()
 
 
-def test_quit_camera_aim_app_pkills_candidates(monkeypatch) -> None:
+def test_quit_camera_aim_app_closes_only_the_launched_viewer(monkeypatch) -> None:
+    monkeypatch.setattr(linux.shutil, "which", lambda app: app)
+    viewer = MagicMock()
+    viewer.poll.return_value = None
+    monkeypatch.setattr(linux.subprocess, "Popen", MagicMock(return_value=viewer))
     run = MagicMock()
     monkeypatch.setattr(linux.subprocess, "run", run)
     monkeypatch.setattr(linux.time, "sleep", lambda _s: None)
+    linux.open_camera_aim_app()
     linux.quit_camera_aim_app()
-    killed = {call.args[0][-1] for call in run.call_args_list}
-    assert killed == set(linux._AIM_APPS)
+    linux.quit_camera_aim_app()
+    viewer.terminate.assert_called_once()
+    viewer.wait.assert_called_once()
+    run.assert_not_called()
 
 
 def test_open_image_files_uses_xdg_open(monkeypatch) -> None:
@@ -199,8 +214,7 @@ def test_camera_backend_is_v4l2() -> None:
 
 
 def test_set_auto_exposure_v4l2_encoding() -> None:
-    # Modern OpenCV 4.x V4L2 takes raw menu values: 3 = aperture-priority
-    # auto (the usual UVC "auto"), not the legacy normalized 0.75.
+    # V4L2 menu value 3 selects aperture-priority auto exposure.
     import cv2
 
     cap = MagicMock()

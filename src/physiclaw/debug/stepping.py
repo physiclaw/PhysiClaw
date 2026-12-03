@@ -41,11 +41,16 @@ from physiclaw.conductor.spec.pack import macro_app, qualified_macro
 from physiclaw.conductor.spec.specfile import SpecError
 from physiclaw.conductor.walk.course import Course
 from physiclaw.conductor.walk.gate import Gate
-from physiclaw.conductor.walk.suspension import read_position
+from physiclaw.conductor.walk.suspension import (
+    position_index,
+    read_checkpoint,
+    read_position,
+)
 from physiclaw.contract.dto import ToolCall
 from physiclaw.debug import thread as vthread
 from physiclaw.macros.model import Macro, MacroError, MacroInput
 from physiclaw.macros.steps import Step as MacroStep
+from physiclaw.port.locks import exclusive_file_lock
 
 STATE_FILENAME = "walk.json"
 
@@ -114,7 +119,15 @@ def node_info(app: str, node: Node) -> NodeInfo:
     if isinstance(node, SelectNode):
         return NodeInfo(node.id, KIND_SELECT, node.enter)
     if isinstance(node, RunNode):
-        return NodeInfo(node.id, KIND_RUN, node.enter, node.verify)
+        irreversible = next(
+            (
+                child.irreversible
+                for child in node.sub.nodes
+                if isinstance(child, (DoNode, AgentNode)) and child.irreversible
+            ),
+            None,
+        )
+        return NodeInfo(node.id, KIND_RUN, node.enter, node.verify, irreversible)
     assert isinstance(node, TellNode)
     return NodeInfo(node.id, KIND_TELL)
 
@@ -158,6 +171,7 @@ class Position:
     quoted: float | None
     consented: float | None
     staged: list[str] = field(default_factory=list)
+    currency: str | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -170,6 +184,7 @@ class Position:
             "awaiting": self.awaiting,
             "quoted": self.quoted,
             "consented": self.consented,
+            **({"currency": self.currency} if self.currency else {}),
             "staged": list(self.staged),
         }
 
@@ -180,7 +195,8 @@ class Position:
                 f"  inputs: {self.values}",
                 f"  outputs: {self.outputs}",
                 f"  gate: awaiting={self.awaiting} quoted={self.quoted} "
-                f"consented={self.consented}",
+                f"consented={self.consented}"
+                + (f" currency={self.currency}" if self.currency else ""),
                 f"  staged replies: {self.staged}",
             ]
         )
@@ -198,31 +214,53 @@ def _owned(state: dict | None, app: str, name: str) -> dict | None:
     return state
 
 
+def _checkpoint_error() -> str:
+    data = read_checkpoint(state_path()) or {}
+    app, name = data.get("app"), data.get("playbook")
+    owner = f" for {app}/{name}" if app and name else ""
+    return f"Cannot read the saved position{owner}. Use --reset to start over."
+
+
 def load_state(app: str, name: str) -> dict | None:
-    """The stored position for THIS playbook, or None (missing,
-    unreadable, or another playbook's — a new ref starts a new walk)."""
-    return _owned(read_state(), app, name)
+    """Require an explicit reset before replacing an unreadable checkpoint."""
+    saved = read_state()
+    if saved is None and state_path().exists():
+        raise PlaybookError(_checkpoint_error())
+    return _owned(saved, app, name)
 
 
 def save_state(state: dict) -> None:
-    write_json_atomic(state_path(), state)
+    p = state_path()
+    with exclusive_file_lock(p.with_suffix(".lock"), timeout=5):
+        write_json_atomic(p, state)
 
 
 def reset(app: str, name: str) -> str:
-    """Forget the stored position. Returns the line to print."""
+    """Forget this playbook's position. An unreadable checkpoint can be reset too."""
     p = state_path()
-    if p.exists():
-        p.unlink()
-        return f"{app}/{name}: position cleared — the next step starts the route over"
-    return f"{app}/{name}: no stored position"
+    missing = f"{app}/{name}: no stored position"
+    if not p.exists():
+        return missing
+    with exclusive_file_lock(p.with_suffix(".lock"), timeout=5):
+        state = read_checkpoint(p)
+        if (
+            state
+            and state.get("app")
+            and state.get("playbook")
+            and not _owned(state, app, name)
+        ):
+            return missing
+        try:
+            p.unlink()
+        except FileNotFoundError:
+            return missing
+    return f"{app}/{name}: position cleared — the next step starts the route over"
 
 
 def position(spec: Playbook, state: dict, staged: list[str] | None = None) -> Position:
     """`staged` is the virtual thread's queue; read here when the caller
     has not already."""
-    idx = int(state["idx"])
-    if not 0 <= idx <= len(spec.nodes):
-        raise PlaybookError(f"saved idx {idx} is outside the playbook")
+    idx = position_index(state, len(spec.nodes))
     return Position(
         app=spec.app,
         name=spec.name,
@@ -233,6 +271,7 @@ def position(spec: Playbook, state: dict, staged: list[str] | None = None) -> Po
         awaiting=bool(state.get("awaiting")),
         quoted=state.get("quoted"),
         consented=state.get("consented"),
+        currency=state.get("currency"),
         staged=list(vthread.load().staged if staged is None else staged),
     )
 
@@ -244,7 +283,12 @@ def status(app: str, name: str) -> Position | None:
     if state is None:
         return None
     spec, _pack = load_spec(app, name)
-    return position(spec, state)
+    try:
+        return position(spec, state)
+    except (KeyError, TypeError, ValueError, OverflowError) as e:
+        raise PlaybookError(
+            f"Invalid saved position. Use --reset to start over. {e}"
+        ) from e
 
 
 def catalog() -> list[dict]:
@@ -255,6 +299,7 @@ def catalog() -> list[dict]:
     from physiclaw.conductor.load.pack import list_apps, load_pack, scan_playbooks
 
     stored = read_state()
+    error = _checkpoint_error() if stored is None and state_path().exists() else None
     staged = list(vthread.load().staged)
     packs: list[dict] = []
     for app in list_apps():
@@ -277,7 +322,9 @@ def catalog() -> list[dict]:
                 item["nodes"] = [n.to_dict() for n in route(spec)]
                 state = _owned(stored, app, entry.name)
                 item["position"] = None
-                if state:
+                if error:
+                    item["position_error"] = error
+                elif state:
                     try:
                         item["position"] = position(spec, state, staged).to_dict()
                     except (KeyError, TypeError, ValueError, OverflowError) as e:
@@ -373,6 +420,11 @@ async def step(
     # once per invocation rather than per node built.
     menu = activation.activation_for(channel) if spec.activates else None
     state = load_state(app, name)
+    start_idx = position_index(state, len(spec.nodes)) if state else 0
+    if at_idx is not None:
+        start_idx = at_idx
+    if to_idx is not None and start_idx > to_idx:
+        raise PlaybookError(f"the starting position is already past {to!r}")
     if state is None:
         # A new walk's position at the route top — `Program.state`, the
         # one projection, off a program that never advanced.
@@ -405,7 +457,11 @@ async def step(
         raise PlaybookError(
             "inputs are fixed for a walk in progress — reset to start over"
         )
-    state["outputs"] = {**state.get("outputs", {}), **(outputs or {})}
+    if not isinstance(state.get("outputs"), dict) or not isinstance(
+        state.get("values"), dict
+    ):
+        raise PlaybookError("Invalid saved playbook data. Use --reset to start over.")
+    state["outputs"].update(outputs or {})
     if at_idx is not None:
         # A jump abandons whatever the cursor was holding — an ask left
         # awaiting its reply (`Gate.abandon_ask` says what goes and what
@@ -419,26 +475,38 @@ async def step(
         # a jump backwards onto `run: checkout` would reopen its
         # payment move, with the consent an abandoned ask keeps.
         state["round"] = None
-        state.update(Gate.from_suspended(state).abandon_ask().to_suspended())
+        try:
+            gate = Gate.from_suspended(state)
+        except (TypeError, ValueError) as e:
+            raise PlaybookError(
+                f"Invalid saved gate. Use --reset to start over. {e}"
+            ) from e
+        state.update(gate.abandon_ask().to_suspended())
         state["outputs"] = {
             k: v for k, v in state["outputs"].items() if not k.startswith(f"{at}.")
         }
-    if reply is not None:
-        vthread.stage([reply])
     fake = FakeChannel()
     opts = {k: v for k, v in (("start_at", start_at), ("stop_after", stop_after)) if v}
     first = True
     while True:
-        program = build.build_program(
-            spec,
-            pack,
-            state["values"],
-            channel,
-            position=state,
-            dry=True,
-            activation=menu,
-        )
+        try:
+            program = build.build_program(
+                spec,
+                pack,
+                state["values"],
+                channel,
+                position=state,
+                dry=True,
+                activation=menu,
+            )
+        except (KeyError, TypeError, ValueError, OverflowError) as e:
+            raise PlaybookError(
+                f"Invalid saved position. Use --reset to start over. {e}"
+            ) from e
+        if first and reply is not None:
+            vthread.stage([reply])
         program.step_one = True
+        program.step_through = to_idx
         registry = conductor_setup.walk_registry(program, channel)
         emit(f"node {program.course.label()}")
         outcome = await rehearsal.walk(

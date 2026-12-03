@@ -223,12 +223,7 @@ def test_failed_json_publish_keeps_the_previous_layout_card(learned_layout, mock
     assert _saved()["send"] == learned_layout["send"]
 
 
-@pytest.mark.parametrize("legacy_card", [None, "Previously captured legacy card"])
-def test_failed_first_json_save_never_publishes_a_new_markdown_card(
-    legacy_card, mocker
-):
-    _seed_legacy_card(legacy_card)
-    before = layout.load_layout_md()
+def test_failed_first_json_save_never_publishes_a_new_markdown_card(mocker):
     mocker.patch.object(
         store, "write_json_atomic", side_effect=OSError("rename denied")
     )
@@ -236,15 +231,9 @@ def test_failed_first_json_save_never_publishes_a_new_markdown_card(
     with pytest.raises(OSError, match="rename denied"):
         layout.record("chat-keyboard", "send", [0.85, 0.586, 0.95, 0.634], "wechat")
 
-    assert layout.load_layout_md() == before
+    assert layout.load_layout_md() == ""
     assert not paths.screen_layout_json().exists()
-
-
-def _seed_legacy_card(contents):
-    if contents is not None:
-        path = paths.screen_layout_md()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(contents, encoding="utf-8")
+    assert not paths.screen_layout_md().exists()
 
 
 def test_unreadable_saved_layout_fails_open(learned_layout, mocker):
@@ -254,26 +243,6 @@ def test_unreadable_saved_layout_fails_open(learned_layout, mocker):
     card = layout.load_layout_md()
 
     assert not complete and card == ""
-
-
-def test_legacy_markdown_without_json_remains_readable(tmp_path):
-    path = paths.screen_layout_md()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("Legacy layout card\n", encoding="utf-8")
-
-    card = layout.load_layout_md()
-
-    assert card == "Legacy layout card"
-
-
-def test_invalid_utf8_legacy_card_fails_open():
-    path = paths.screen_layout_md()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(b"\xff")
-
-    card = layout.load_layout_md()
-
-    assert card == ""
 
 
 def test_oversized_coordinate_is_a_validation_error():

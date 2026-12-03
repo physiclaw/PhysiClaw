@@ -133,19 +133,9 @@ def repeatable_key_boxes() -> list[list[float]]:
 
 
 def load_layout_md() -> str:
-    """Render the JSON source of truth; accept legacy Markdown-only layouts.
-
-    The on-disk Markdown card is a convenience copy. It may be stale or
-    missing after a failed write, so it must not override captured JSON.
-    """
-    try:
-        if paths.screen_layout_json().exists():
-            data = _load()
-            return _render_md(data) if any(f in data for f in ALL_FIELDS) else ""
-        p = paths.screen_layout_md()
-        return read_text(p).strip() if p.exists() else ""
-    except (OSError, UnicodeError):
-        return ""
+    """Render the captured fields from the saved layout."""
+    data = _load()
+    return _render_md(data) if any(f in data for f in ALL_FIELDS) else ""
 
 
 # ─── First-run tail reminder ──────────────────────────────────
