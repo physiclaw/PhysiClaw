@@ -28,6 +28,10 @@ from pcb.tools.routing_labels import LABEL_BASELINE, area, bounds, routing_label
 
 UI = Path(__file__).resolve().parent / "explorer"
 COMPONENT_KINDS = ("Resistor", "Capacitor", "LED")
+BOM_PRIORITY = {
+    prefix: rank
+    for rank, prefix in enumerate(("U", "Q", "J", "L", "D", "SW", "F", "R", "C"))
+}
 VIA_RAILS = {"V3V3": "3.3 V", "V12": "12 V"}
 
 
@@ -469,6 +473,11 @@ def schematic_html(schematic, folder, parts):
     )
 
 
+def bom_sort_key(row):
+    prefix, number = ref_key(row["Designators"].partition(",")[0])
+    return BOM_PRIORITY.get(prefix, len(BOM_PRIORITY)), prefix, number
+
+
 def bom_html(rows, fitted_count, *, zh=False):
     if zh:
         headings = ("元器件", "位号", "数量", "型号与封装", "嘉立创")
@@ -531,10 +540,7 @@ def write_board_pages(output, board, schematic, plots, capped_drills):
     with (output / "assembly/purchase.csv").open(
         encoding="utf-8", newline=""
     ) as stream:
-        rows = sorted(
-            csv.DictReader(stream),
-            key=lambda row: ref_key(row["Designators"].split(",")[0]),
-        )
+        rows = sorted(csv.DictReader(stream), key=bom_sort_key)
     parts = {
         ref: row["Component"] for row in rows for ref in row["Designators"].split(",")
     }

@@ -5,6 +5,14 @@ from xml.etree import ElementTree as ET
 from pcb.tools import board_explorer
 
 
+def test_bom_order():
+    order = ["U1", "U2,U12", "U10", "Q1", "J4", "L1", "D6", "SW1", "F1", "R1", "C1"]
+    order += ["BT2", "BT10", "Y1"]  # Unlisted prefixes follow all ranked types.
+    rows = [{"Designators": ref} for ref in reversed(order)]
+    rows.sort(key=board_explorer.bom_sort_key)
+    assert [row["Designators"] for row in rows] == order
+
+
 def test_routing_pages(tmp_path, monkeypatch, pcb_board):
     (tmp_path / "assembly").mkdir()
     (tmp_path / "assembly/purchase.csv").write_text(
