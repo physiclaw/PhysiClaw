@@ -1135,7 +1135,7 @@ async def test_invalid_calibration_is_replaced_only_after_successful_setup(
     rig, cal, bridge, phone = _active_setup(mocker)
     path = tmp_path / "bundle.json"
     legacy = rig.calibration.to_dict()
-    legacy.update(version=1, pct_to_cam=np.eye(2, 3).tolist())
+    legacy["pct_to_cam"] = np.eye(2, 3).tolist()
     original = json.dumps(legacy).encode() if invalid_file == "legacy" else b"{broken"
     path.write_bytes(original)
     rig.calibration.validated = False
@@ -1159,7 +1159,7 @@ async def test_invalid_calibration_is_replaced_only_after_successful_setup(
     validate.return_value = [{"passed": True}] * 3 + [{"passed": False}] * 2
     response = await _invoke_setup("validate", rig, cal, bridge, phone)
     assert _read_json(response)["calibrated"]
-    assert json.loads(path.read_bytes())["version"] == 2
+    assert json.loads(path.read_bytes())["version"] == 1
     restored = load_saved_calibration()
     assert restored.validated
     np.testing.assert_array_equal(restored.pct_to_cam, np.eye(3))

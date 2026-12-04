@@ -1477,9 +1477,12 @@ def test_doctor_ignores_frames_from_failed_camera_reads(doctor_io, mocker):
 
 
 def test_doctor_partial_calibration_names_missing_values(doctor_io):
+    from physiclaw.core.calibration.state import BUNDLE_VERSION
+
     bundle = doctor_mod.paths.calibration_bundle()
     bundle.parent.mkdir(parents=True)
-    bundle.write_text('{"version":2,"pct_to_cam":null}', encoding="utf-8")
+    payload = {"version": BUNDLE_VERSION, "pct_to_cam": None}
+    bundle.write_text(json.dumps(payload), encoding="utf-8")
 
     result = runner.invoke(app, ["--deep"])
 

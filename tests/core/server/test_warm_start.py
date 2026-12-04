@@ -316,13 +316,49 @@ def test_try_resume_no_verify_still_requires_a_complete_bundle(
     )
 
 
+def _verified_calibration() -> state.Calibration:
+    return state.Calibration(
+        viewport_shift=ViewportShift(0, 0, 1, 100, 200),
+        cam_rotation=-1,
+        pct_to_grbl=np.eye(2, 3),
+        pct_to_cam=np.array([[0.5, 0.02, 0.2], [-0.01, 0.6, 0.2], [-0.02, 0.03, 1]]),
+        cam_size=(100, 200),
+        cam_focus=100,
+        screen_dimension={
+            "width": 100,
+            "height": 200,
+            "viewport_width": 100,
+            "viewport_height": 200,
+        },
+        validated=True,
+        assistive_touch_verified=True,
+    )
+
+
+@pytest.mark.parametrize("verify", [True, False])
+def test_resume_accepts_verified_v1_homography(tmp_path, mocker, verify):
+    path = tmp_path / "bundle.json"
+    mocker.patch.object(state, "BUNDLE_PATH", path)
+    calibration = _verified_calibration()
+    calibration.save(path)
+    original = path.read_bytes()
+    assert json.loads(original)["version"] == 1
+
+    restored = warm_start._load_resume_calibration(verify)
+
+    assert restored is not None
+    np.testing.assert_array_equal(restored.pct_to_cam, calibration.pct_to_cam)
+    np.testing.assert_array_equal(restored.pct_to_grbl, calibration.pct_to_grbl)
+    assert path.read_bytes() == original
+
+
 @pytest.mark.parametrize("verify", [True, False])
 @pytest.mark.parametrize(
     "field, value",
     [
         ("version", None),
         ("version", 0),
-        ("version", 1),
+        ("version", 99),
         ("pct_to_cam", np.eye(2, 3).tolist()),
         ("pct_to_cam", [[True, 0, 0], [0, 1, 0], [0, 0, 1]]),
         ("pct_to_grbl", [["1", 0, 0], [0, 1, 0]]),
@@ -337,28 +373,11 @@ def test_resume_requires_current_verified_bundle_on_disk(
 ):
     path = tmp_path / "bundle.json"
     mocker.patch.object(state, "BUNDLE_PATH", path)
-    payload = state.Calibration(
-        viewport_shift=ViewportShift(0, 0, 1, 100, 200),
-        cam_rotation=-1,
-        pct_to_grbl=np.eye(2, 3),
-        pct_to_cam=np.eye(3),
-        cam_size=(100, 200),
-        cam_focus=100,
-        screen_dimension={
-            "width": 100,
-            "height": 200,
-            "viewport_width": 100,
-            "viewport_height": 200,
-        },
-        validated=True,
-        assistive_touch_verified=True,
-    ).to_dict()
+    payload = _verified_calibration().to_dict()
     if value is None:
         del payload[field]
     else:
         payload[field] = value
-    if field == "version" and value == 1:
-        payload["pct_to_cam"] = np.eye(2, 3).tolist()
     original = json.dumps(payload)
     path.write_text(original, encoding="utf-8")
     app = _ready_app(None)

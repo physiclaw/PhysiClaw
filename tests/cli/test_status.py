@@ -17,16 +17,16 @@ from symlink_helpers import symlink_to
 from typer.testing import CliRunner
 
 from physiclaw.cli import app
+from physiclaw.core.calibration.state import BUNDLE_VERSION
 
 status_mod = importlib.import_module("physiclaw.cli.status")
 status = status_mod.status
 
 
 def _bundle(**overrides) -> dict:
-    """A complete v2 bundle shaped like Calibration.to_dict() writes it —
-    `complete` is a @property there, so no such key exists on disk."""
+    """Mirror Calibration.to_dict(). The computed `complete` property is omitted."""
     base = {
-        "version": 2,
+        "version": BUNDLE_VERSION,
         "viewport_shift": {
             "offset_x": 0.0,
             "offset_y": 120.0,
@@ -148,7 +148,6 @@ def test_legacy_bundle_prompts_for_setup_without_changing_config_or_calibration(
     path.parent.mkdir(parents=True)
     legacy = json.dumps(
         _bundle(
-            version=1,
             pct_to_cam=[[1, 0, 0], [0, 1, 0]],
             validated=True,
             assistive_touch_verified=True,

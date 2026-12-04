@@ -48,8 +48,8 @@ BUNDLE_PATH = paths.calibration_bundle()
 # Setup steps reread bundles. Remember only the last failure per file, never the fit.
 _load_failures: dict[Path, tuple[str, int]] = {}
 
-# Version 2 stores a 3×3 camera homography. Version 1 used a 2×3 affine.
-BUNDLE_VERSION = 2
+# Both camera formats use v1.
+BUNDLE_VERSION = 1
 FOCUS_CALIBRATION_VERSION = 1
 
 
@@ -98,6 +98,8 @@ def _load_mapping(payload: dict, field: str) -> np.ndarray | None:
             raise ValueError("matrix entries must be numbers")
         mapping = raw.astype(np.float64)
         if field == "pct_to_cam":
+            if mapping.shape == (2, 3):
+                raise ValueError("legacy affine camera mapping — recalibrate")
             validate_screen_mapping(mapping)
         else:
             validate_affine(mapping)
