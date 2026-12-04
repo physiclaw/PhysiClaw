@@ -1,4 +1,4 @@
-.PHONY: test-bootstrap test test-cov test-all-cov test-fast test-encoding test-encoding-0 test-encoding-1 test-slow test-integration test-all testall test-studio-ui mutate lint fmt typecheck loc help firmware pcb-build pcb-check bump build publish release release-check release-start release-status release-approve release-watch docs-deploy check-site-assets \
+.PHONY: test-bootstrap test test-cov test-all-cov test-fast test-encoding test-encoding-0 test-encoding-1 test-slow test-integration test-all testall test-ui mutate lint fmt typecheck loc help firmware pcb-build pcb-check bump build publish release release-check release-start release-status release-approve release-watch docs-deploy check-site-assets \
         manual hw-help hw-parts hw-build hw-check hw-step hw-print hw-manual hw-manual-pdf hw-sourcing hw-url hw-drawing hw-rebuild hw-preflight hw-prepare hw-verify hw-publish hw-release
 
 PY ?= uv run
@@ -38,20 +38,20 @@ help:
 	@echo "  test-bootstrap        - prepare the locked dev + CAD test environment"
 	@echo "  test                  - fast unit suite (excludes slow + integration)"
 	@echo "  test-cov              - fast suite with coverage report (term + html)"
-	@echo "  test-all-cov          - all suites with subprocess and branch coverage"
+	@echo "  test-all-cov          - all Python tests with subprocess and branch coverage"
 	@echo "  test-fast             - alias for test"
 	@echo "  test-encoding         - strict encoding regressions with UTF-8 mode off and on"
 	@echo "  test-slow             - only @pytest.mark.slow"
 	@echo "  test-integration      - only @pytest.mark.integration"
-	@echo "  test-all              - every test, including slow and integration"
+	@echo "  test-all              - all Python tests, including slow and integration"
 	@echo "  testall               - alias for test-all"
-	@echo "  test-studio-ui        - JavaScript UI regressions (Node 22+)"
+	@echo "  test-ui               - JavaScript UI tests (Node.js 22+)"
 	@echo "  mutate MOD=path       - mutmut on a path (e.g. MOD=src/physiclaw/agent/engine/validator.py)"
 	@echo "  lint                  - ruff check + format check (repository Python files)"
 	@echo "  fmt                   - ruff format (repository Python files)"
 	@echo "  typecheck             - mypy on application and hardware port (scope in [tool.mypy])"
 	@echo "  loc                   - Total = Code + Test + Text (NO_COLOR=1 for plain output)"
-	@echo "  pcb-check             - run controller PCB geometry and routing viewer tests"
+	@echo "  pcb-check             - run the PCB Python tests without KiCad"
 	@echo "  pcb-build             - check PCB and generate JLC files and 3D views (ARGS=--no-3d to skip rendering)"
 	@echo "  firmware [ARGS=...]    - rebuild fluidnc.zip, preserve output/.cache; ARGS=--help for options"
 	@echo "  bump [VERSION=X.Y.Z]   - increment a stable version's patch number by default."
@@ -105,8 +105,12 @@ test-all:
 
 testall: test-all
 
-test-studio-ui:
-	node --test tests/studio/test_studio_ui.cjs tests/agent/test_viewer_ui.cjs tests/core/test_setup_hardware_ui.cjs tests/core/test_bridge_focus_ui.cjs tests/cli/test_assistive_touch_ui.cjs tests/pcb/test_schematic_ui.cjs
+# Node.js 22 can report success for an empty test glob. Keep expansion in Node
+# so the same recursive pattern works across shells.
+UI_TEST_GLOB := tests/**/test_*_ui.cjs
+test-ui:
+	@node -e "if (!require('node:fs').globSync(process.argv[1]).length) throw Error('No UI test files found')" "$(UI_TEST_GLOB)"
+	node --test "$(UI_TEST_GLOB)"
 
 mutate:
 	$(if $(strip $(MOD)),,$(error usage: make mutate MOD=src/physiclaw/<path>))

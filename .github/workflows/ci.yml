@@ -142,9 +142,9 @@ jobs:
           node-version: "22"
           package-manager-cache: false
 
-      - name: JavaScript UI regressions
+      - name: JavaScript UI tests
         if: ${{ !cancelled() && steps.node.outcome == 'success' }}
-        run: make test-studio-ui
+        run: make test-ui
 
       - name: Lint
         if: ${{ !cancelled() && steps.bootstrap.outcome == 'success' && matrix.python == '3.12' }}

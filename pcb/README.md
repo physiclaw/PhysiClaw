@@ -26,7 +26,7 @@ Run from the repository root with Make and [uv](https://docs.astral.sh/uv/).
 | Command | Result |
 | --- | --- |
 | `make pcb-check` | Runs the [Python tests for the PCB](../tests/pcb/) without KiCad. |
-| `make test-studio-ui` | Tests the schematic viewer and other web interfaces. Requires Node.js 22 or later. |
+| `make test-ui` | Tests the schematic viewer and other web interfaces. Requires Node.js 22 or later. |
 | `make pcb-build` | Runs ERC, DRC and schematic parity checks, then generates order files, review drawings and 3D views. |
 | `make pcb-build ARGS=--no-3d` | Skips 3D rendering and removes previous renders. |
 

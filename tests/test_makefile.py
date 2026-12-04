@@ -1,4 +1,4 @@
-"""Execute Make recipes with a recording runner, never their external effects."""
+"""Test Make recipes in isolated checkouts with recording runners and local fixtures."""
 
 import json
 import os
@@ -402,17 +402,37 @@ def test_make_help_and_default_do_not_run_a_worker(make_project, target):
     assert records == []
 
 
-def test_make_studio_ui_routes_all_browser_regression_files(make_project):
-    _, invoke = make_project
+def test_make_ui_discovers_only_ui_suites(make_project):
+    project, invoke = make_project
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is not installed")
+    version = subprocess.check_output([node, "--version"], timeout=PROCESS_TIMEOUT)
+    if int(version.removeprefix(b"v").split(b".")[0]) < 22:
+        pytest.skip("UI tests require Node.js 22 or later")
 
-    result, records = invoke("-n", "test-studio-ui")
+    tests = project / "tests"
+    nested = tests / "web" / "nested"
+    nested.mkdir(parents=True)
+    for excluded in (tests / "ui_fixture.cjs", nested / "test_other.cjs"):
+        excluded.write_text('throw Error("unexpected file")', encoding="utf-8")
+    result, _ = invoke("test-ui")
+    assert result.returncode != 0
+    assert "No UI test files found" in result.stderr
 
+    suites = [tests / "test_root_ui.cjs", nested / "test_nested_ui.cjs"]
+    for suite in suites:
+        suite.write_text(f'console.log("{suite.name} ran")', encoding="utf-8")
+    result, _ = invoke("test-ui")
     assert result.returncode == 0, result.stdout + result.stderr
-    assert (
-        result.stdout.strip()
-        == "node --test tests/studio/test_studio_ui.cjs tests/agent/test_viewer_ui.cjs tests/core/test_setup_hardware_ui.cjs tests/core/test_bridge_focus_ui.cjs tests/cli/test_assistive_touch_ui.cjs"
+    for suite in suites:
+        assert f"{suite.name} ran" in result.stdout
+
+    (nested / "test_failure_ui.cjs").write_text(
+        'throw Error("failed")', encoding="utf-8"
     )
-    assert records == []
+    result, _ = invoke("test-ui")
+    assert result.returncode != 0
 
 
 def test_every_make_target_has_a_routing_or_help_check():
@@ -438,7 +458,7 @@ def test_every_make_target_has_a_routing_or_help_check():
         "lint",
         "help",
         "hw-help",
-        "test-studio-ui",
+        "test-ui",
     }
 
     assert declared == covered
