@@ -79,7 +79,7 @@ def test_unusable_arm_travel_cannot_be_saved_or_restored_as_verified(
         viewport_shift=ViewportShift(0, 0, 1, 390, 844),
         cam_rotation=-1,
         pct_to_grbl=np.array(mapping),
-        pct_to_cam=np.eye(2, 3),
+        pct_to_cam=np.eye(3),
         cam_size=(100, 200),
         screen_dimension={"viewport_width": 390, "viewport_height": 844},
     )
@@ -126,14 +126,16 @@ def test_transforms_ready_false_when_any_mapping_field_missing() -> None:
     cam = (1920, 1080)
 
     # All three required: pct_to_grbl, pct_to_cam, cam_size.
-    assert Calibration(pct_to_grbl=affine, pct_to_cam=affine).transforms_ready is False
+    assert (
+        Calibration(pct_to_grbl=affine, pct_to_cam=np.eye(3)).transforms_ready is False
+    )
     assert Calibration(pct_to_grbl=affine, cam_size=cam).transforms_ready is False
-    assert Calibration(pct_to_cam=affine, cam_size=cam).transforms_ready is False
+    assert Calibration(pct_to_cam=np.eye(3), cam_size=cam).transforms_ready is False
 
 
 def test_transforms_ready_true_when_all_three_mapping_fields_set() -> None:
     affine = np.eye(2, 3)
-    c = Calibration(pct_to_grbl=affine, pct_to_cam=affine, cam_size=(1920, 1080))
+    c = Calibration(pct_to_grbl=affine, pct_to_cam=np.eye(3), cam_size=(1920, 1080))
 
     assert c.transforms_ready is True
 
@@ -152,7 +154,7 @@ def test_complete_property_is_false_until_every_required_field_set() -> None:
     # cam_rotation, screen_dimension on top.
     c = Calibration(
         pct_to_grbl=affine,
-        pct_to_cam=affine,
+        pct_to_cam=np.eye(3),
         cam_size=(1920, 1080),
     )
     assert c.complete is False
@@ -179,7 +181,7 @@ def test_transforms_returns_none_when_not_ready() -> None:
 
 def test_transforms_returns_screen_transforms_with_passed_through_fields() -> None:
     pct_to_grbl = np.array([[100.0, 0.0, 5.0], [0.0, 200.0, 10.0]])
-    pct_to_cam = np.eye(2, 3)
+    pct_to_cam = np.eye(3)
     c = Calibration(
         pct_to_grbl=pct_to_grbl,
         pct_to_cam=pct_to_cam,
@@ -230,7 +232,7 @@ def test_summary_includes_filled_fields_with_per_field_formatting() -> None:
         viewport_shift=vs,
         cam_rotation=cv2.ROTATE_180,
         pct_to_grbl=np.eye(2, 3),
-        pct_to_cam=np.eye(2, 3),
+        pct_to_cam=np.eye(3),
         cam_size=(1920, 1080),
     )
 
@@ -282,7 +284,7 @@ def test_to_dict_with_empty_calibration_yields_all_nones() -> None:
     payload = Calibration().to_dict()
 
     assert payload == {
-        "version": 1,
+        "version": 2,
         "viewport_shift": None,
         "cam_rotation": None,
         "pct_to_grbl": None,
@@ -312,7 +314,7 @@ def test_to_dict_serializes_numpy_arrays_and_tuple_cam_size() -> None:
 
 def test_from_dict_round_trips_a_full_bundle() -> None:
     pct_to_grbl = np.array([[100.0, 0.0, 5.0], [0.0, 200.0, 10.0]])
-    pct_to_cam = np.eye(2, 3)
+    pct_to_cam = np.eye(3)
     vs = ViewportShift(
         offset_x=10,
         offset_y=20,
@@ -344,9 +346,7 @@ def test_from_dict_round_trips_a_full_bundle() -> None:
 
 
 def test_from_dict_without_cam_focus_key_loads_as_none() -> None:
-    # Pre-cam_focus bundles keep loading (alpha: no forced
-    # recalibration) — the lens just stays on live AF.
-    restored = Calibration.from_dict({"version": 1})
+    restored = Calibration.from_dict({"version": 2})
 
     assert restored.cam_focus is None
 
@@ -356,7 +356,7 @@ def test_validation_status_requires_explicit_verification():
         viewport_shift=ViewportShift(0, 0, 1, 100, 200),
         cam_rotation=-1,
         pct_to_grbl=np.eye(2, 3),
-        pct_to_cam=np.eye(2, 3),
+        pct_to_cam=np.eye(3),
         cam_size=(100, 200),
         screen_dimension={"viewport_width": 100, "viewport_height": 200},
     )
@@ -394,7 +394,7 @@ def test_from_dict_requires_schema_version():
 def test_from_dict_with_all_nones_returns_empty_calibration() -> None:
     restored = Calibration.from_dict(
         {
-            "version": 1,
+            "version": 2,
             "viewport_shift": None,
             "cam_rotation": None,
             "pct_to_grbl": None,
@@ -417,10 +417,24 @@ def test_from_dict_rejects_schema_version_mismatch() -> None:
         Calibration.from_dict({"version": 99})
 
 
+def test_legacy_affine_bundle_requires_recalibration(tmp_path, caplog):
+    path = tmp_path / "bundle.json"
+    legacy = {"version": 1, "pct_to_cam": np.eye(2, 3).tolist(), "validated": True}
+    path.write_text(json.dumps(legacy), encoding="utf-8")
+    assert Calibration.load(path) is None
+    assert "schema version 1" in caplog.text
+    assert "recalibrate" in caplog.text
+    with pytest.raises(ValueError, match="3-by-3 homography"):
+        Calibration(pct_to_cam=np.eye(2, 3)).save(path)
+    assert json.loads(path.read_text(encoding="utf-8")) == legacy
+    Calibration(pct_to_cam=np.eye(3)).save(path)
+    assert Calibration.load(path).to_dict()["version"] == 2
+
+
 def test_roundtrip_carries_schema_version() -> None:
     payload = Calibration().to_dict()
 
-    assert payload["version"] == 1
+    assert payload["version"] == 2
     assert Calibration.from_dict(payload) == Calibration()
 
 
@@ -435,7 +449,7 @@ def test_load_returns_none_on_version_mismatch(tmp_path) -> None:
 
 def test_from_dict_ignores_unknown_keys() -> None:
     restored = Calibration.from_dict(
-        {"version": 1, "cam_index": 1, "some_future_field": 42}
+        {"version": 2, "cam_index": 1, "some_future_field": 42}
     )
 
     assert restored.cam_index == 1
@@ -444,7 +458,7 @@ def test_from_dict_ignores_unknown_keys() -> None:
 
 def test_from_dict_reconstructs_pct_to_grbl_as_float64_ndarray() -> None:
     payload = {
-        "version": 1,
+        "version": 2,
         "viewport_shift": None,
         "cam_rotation": None,
         "pct_to_grbl": [[1, 0, 0], [0, 1, 0]],
@@ -464,12 +478,17 @@ def test_from_dict_reconstructs_pct_to_grbl_as_float64_ndarray() -> None:
 
 
 @pytest.mark.parametrize(
-    ("live_size", "saved_still_valid"),
-    [((1280, 720), False), ((1280, 960), True)],
-    ids=["same-aspect", "different-aspect"],
+    ("live_size", "camera_mapping", "saved_still_valid"),
+    [
+        ((1280, 720), np.eye(3), False),
+        ((1280, 720), -3 * np.eye(3), False),
+        ((1280, 720), np.diag([0.9, 1, 1]), True),
+        ((1280, 960), np.eye(3), True),
+    ],
+    ids=["same-aspect", "equivalent-scale", "different-fit", "different-aspect"],
 )
 def test_revalidation_only_retires_saved_proof_for_compatible_camera_modes(
-    tmp_path, monkeypatch, live_size, saved_still_valid
+    tmp_path, monkeypatch, live_size, camera_mapping, saved_still_valid
 ):
     path = tmp_path / "bundle.json"
     load, save = Calibration.load, Calibration.save
@@ -479,13 +498,14 @@ def test_revalidation_only_retires_saved_proof_for_compatible_camera_modes(
         viewport_shift=ViewportShift(0, 0, 1, 100, 200),
         cam_rotation=-1,
         pct_to_grbl=np.eye(2, 3),
-        pct_to_cam=np.eye(2, 3),
+        pct_to_cam=np.eye(3),
         cam_size=(1920, 1080),
         screen_dimension={"viewport_width": 100, "viewport_height": 200},
         validated=True,
     )
     candidate.save()
     candidate.cam_size = live_size
+    candidate.pct_to_cam = camera_mapping
 
     candidate.begin_validation()
 
@@ -701,8 +721,8 @@ def test_regression_load_rejects_non_object_json(tmp_path, payload) -> None:
         [[10**400, 0, 0], [0, 1, 0]],
     ],
 )
-def test_regression_from_dict_rejects_unusable_affines(field, value) -> None:
-    payload = {"version": 1, field: value}
+def test_regression_from_dict_rejects_unusable_mappings(field, value) -> None:
+    payload = {"version": 2, field: value}
 
     with pytest.raises(ValueError, match=f"invalid {field}"):
         Calibration.from_dict(payload)
@@ -712,7 +732,7 @@ def test_regression_from_dict_rejects_unusable_affines(field, value) -> None:
     "value", [[], [1], [1, 2, 3], "12", {}, [0, 1], [-1, 1], [1.5, 2], [True, 2]]
 )
 def test_regression_from_dict_rejects_invalid_camera_dimensions(value) -> None:
-    payload = {"version": 1, "cam_size": value}
+    payload = {"version": 2, "cam_size": value}
 
     with pytest.raises(ValueError, match="cam_size"):
         Calibration.from_dict(payload)
@@ -728,7 +748,7 @@ def test_from_dict_rejects_non_integer_schema_versions(value) -> None:
 
 @pytest.mark.parametrize("value", [True, 1.0, "1", -2, 3, [], {}])
 def test_from_dict_rejects_invalid_rotation_codes(value) -> None:
-    payload = {"version": 1, "cam_rotation": value}
+    payload = {"version": 2, "cam_rotation": value}
 
     with pytest.raises(ValueError, match="cam_rotation"):
         Calibration.from_dict(payload)
@@ -736,7 +756,7 @@ def test_from_dict_rejects_invalid_rotation_codes(value) -> None:
 
 @pytest.mark.parametrize("value", [True, 1.0, "1", -1])
 def test_from_dict_rejects_invalid_camera_indices(value) -> None:
-    payload = {"version": 1, "cam_index": value}
+    payload = {"version": 2, "cam_index": value}
 
     with pytest.raises(ValueError, match="cam_index"):
         Calibration.from_dict(payload)
@@ -744,7 +764,7 @@ def test_from_dict_rejects_invalid_camera_indices(value) -> None:
 
 @pytest.mark.parametrize("value", [True, "1", -1, float("nan"), float("inf"), 10**400])
 def test_from_dict_rejects_invalid_focus_values(value) -> None:
-    payload = {"version": 1, "cam_focus": value}
+    payload = {"version": 2, "cam_focus": value}
 
     with pytest.raises(ValueError, match="cam_focus"):
         Calibration.from_dict(payload)
@@ -752,7 +772,7 @@ def test_from_dict_rejects_invalid_focus_values(value) -> None:
 
 @pytest.mark.parametrize("value", [[], {"offset_x": 0}])
 def test_from_dict_rejects_malformed_viewport_shift(value) -> None:
-    payload = {"version": 1, "viewport_shift": value}
+    payload = {"version": 2, "viewport_shift": value}
 
     with pytest.raises(ValueError, match="viewport_shift"):
         Calibration.from_dict(payload)
@@ -781,12 +801,12 @@ def test_from_dict_rejects_unusable_viewport_shift(field, value) -> None:
     shift[field] = value
 
     with pytest.raises(ValueError, match="viewport_shift"):
-        Calibration.from_dict({"version": 1, "viewport_shift": shift})
+        Calibration.from_dict({"version": 2, "viewport_shift": shift})
 
 
 @pytest.mark.parametrize("value", [[], 0, "100x200"])
 def test_from_dict_rejects_non_object_screen_dimension(value) -> None:
-    payload = {"version": 1, "screen_dimension": value}
+    payload = {"version": 2, "screen_dimension": value}
 
     with pytest.raises(ValueError, match="screen_dimension"):
         Calibration.from_dict(payload)
@@ -797,7 +817,7 @@ def test_from_dict_rejects_non_object_screen_dimension(value) -> None:
 )
 @pytest.mark.parametrize("value", [0, -1, True, "100", float("nan"), float("inf")])
 def test_from_dict_rejects_unusable_screen_dimensions(field, value) -> None:
-    payload = {"version": 1, "screen_dimension": {field: value}}
+    payload = {"version": 2, "screen_dimension": {field: value}}
 
     with pytest.raises(ValueError, match=f"screen_dimension.{field}"):
         Calibration.from_dict(payload)
@@ -862,7 +882,7 @@ def test_regression_partial_screen_dimensions_load_but_cannot_resume(dimension) 
         viewport_shift=ViewportShift(0, 0, 1, 100, 200),
         cam_rotation=-1,
         pct_to_grbl=np.eye(2, 3),
-        pct_to_cam=np.eye(2, 3),
+        pct_to_cam=np.eye(3),
         cam_size=(100, 200),
         screen_dimension=dimension,
     )
@@ -888,7 +908,7 @@ def test_regression_load_rejects_dimensions_that_overflow_coordinate_math(
         },
     }
     path = tmp_path / "bundle.json"
-    path.write_text(json.dumps({"version": 1, field: values[field]}), encoding="utf-8")
+    path.write_text(json.dumps({"version": 2, field: values[field]}), encoding="utf-8")
 
     result = Calibration.load(path)
 
@@ -896,8 +916,45 @@ def test_regression_load_rejects_dimensions_that_overflow_coordinate_math(
 
 
 @pytest.mark.parametrize("field", ["pct_to_grbl", "pct_to_cam"])
-def test_regression_from_dict_rejects_affine_with_unusable_inverse(field) -> None:
-    payload = {"version": 1, field: [[1e-320, 0, 0], [0, 1e-320, 0]]}
+def test_regression_from_dict_rejects_mapping_with_unusable_inverse(field) -> None:
+    rows = 3 if field == "pct_to_cam" else 2
+    payload = {"version": 2, field: (np.eye(rows, 3) * 1e-320).tolist()}
 
     with pytest.raises(ValueError, match="inverse must be finite"):
         Calibration.from_dict(payload)
+
+
+def test_projective_camera_roundtrip_keeps_arm_affine(tmp_path):
+    camera = np.array([[0.5, 0.02, 0.2], [-0.01, 0.6, 0.2], [-0.02, 0.03, 1]])
+    arm = np.array([[70.0, 1.0, -35.0], [-1.0, 150.0, -75.0]])
+    cal = Calibration(pct_to_cam=camera, pct_to_grbl=arm, cam_size=(2160, 3840))
+    path = tmp_path / "bundle.json"
+    cal.save(path)
+    assert cal.to_dict()["version"] == 2
+    restored = Calibration.load(path)
+    assert restored is not None
+    transforms = restored.transforms()
+    assert transforms is not None
+    np.testing.assert_array_equal(transforms.pct_to_cam, camera)
+    for x in np.linspace(0, 1, 11):
+        for y in np.linspace(0, 1, 11):
+            pixel = transforms.pct_to_cam_pixel(x, y)
+            assert transforms.pixel_to_pct(*pixel) == pytest.approx((x, y), abs=0.0011)
+            assert transforms.pct_to_grbl_mm(x, y) == cal.pct_to_grbl_mm(x, y)
+    with pytest.raises(ValueError, match="invalid pct_to_grbl"):
+        Calibration.from_dict({**cal.to_dict(), "pct_to_grbl": camera.tolist()})
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        np.eye(2, 3),
+        np.zeros((3, 3)),
+        np.diag([1, 1, np.nan]),
+        [[-0.5, 0, 0.2], [-0.5, 0.1, 0.2], [-2, 0, 1]],
+        [[1, 0, 0.1], [0, 1, 0], [0, 0, 1]],
+    ],
+)
+def test_bad_perspective_bundle_is_rejected(bad):
+    with pytest.raises(ValueError, match="invalid pct_to_cam"):
+        Calibration.from_dict({"version": 2, "pct_to_cam": bad})

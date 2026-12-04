@@ -37,6 +37,7 @@ from physiclaw.core.calibration.calibrate import (
 )
 from physiclaw.core.calibration.state import Calibration
 from physiclaw.core.calibration.transforms import ViewportShift
+from physiclaw.core.calibration.validate import summarize_validation
 from physiclaw.core.setup.errors import ManualPositionRequired
 from physiclaw.core.setup.hardware_handlers import (
     capture_setup_view,
@@ -403,7 +404,7 @@ async def handle_calibrate_camera_frame(
     return await _run_locked_step(rig, _do, step="camera.frame", precheck=_precheck)
 
 
-# ─── Camera mapping: screen → camera affine (Mapping B) ─────
+# ─── Camera mapping: screen → camera (Mapping B) ─────
 
 
 def _require_camera_rotation(rig: "HardwareRig") -> None:
@@ -416,7 +417,7 @@ def _require_camera_rotation(rig: "HardwareRig") -> None:
 async def handle_compute_camera_mapping(
     request: Request, rig: "HardwareRig", phone: PageState
 ) -> JSONResponse:
-    """POST /api/calibrate/camera-mapping — compute screen 0-1 → camera 0-1 affine."""
+    """POST /api/calibrate/camera-mapping — fit screen 0-1 → camera 0-1."""
 
     def _precheck() -> None:
         if rig.cam is None:
@@ -482,7 +483,7 @@ async def handle_validate_calibration(
 
     def _do() -> dict:
         cal_state = rig.calibration
-        # Prechecked; the re-reads narrow arm/camera/affines and
+        # Prechecked; the re-reads narrow arm/camera/mappings and
         # re-verify the state under the lock.
         arm, cam = rig.arm, rig.cam
         if arm is None:
@@ -507,19 +508,17 @@ async def handle_validate_calibration(
             cal_state.pct_to_cam,
             cam_size=cal_state.cam_size,
         )
-        passed = sum(1 for r in results if r["passed"])
-        minimum_passed = 2
-        calibrated = passed >= minimum_passed
+        summary = summarize_validation(results)
         record_event(
             "validation.acceptance",
-            passed=passed,
-            total=len(results),
-            minimum_passed=minimum_passed,
-            calibrated=calibrated,
+            passed=summary.passed,
+            total=summary.total,
+            minimum_passed=summary.minimum_passed,
+            calibrated=summary.accepted,
         )
         # The next step assumes the tip has returned to its resting position.
         rig.park()
-        if calibrated:
+        if summary.accepted:
             phone.set_mode("bridge")
             # Capture the phone's current screen_dimension so warm-start
             # doesn't have to wait for a fresh /bridge page load.
@@ -529,9 +528,9 @@ async def handle_validate_calibration(
             )
         return {
             "results": results,
-            "passed": passed,
-            "total": len(results),
-            "calibrated": calibrated,
+            "passed": summary.passed,
+            "total": summary.total,
+            "calibrated": summary.accepted,
         }
 
     return await _run_locked_step(rig, _do, step="validate", precheck=_precheck)

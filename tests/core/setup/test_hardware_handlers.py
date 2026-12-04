@@ -263,7 +263,7 @@ async def test_switching_camera_discards_rotation_focus_and_verified_fit_before_
 )
 async def test_reconnecting_same_camera_checks_live_geometry(size, compatible):
     rig = _fake_rig_cam_index(2)
-    mapping = np.eye(2, 3)
+    mapping = np.eye(3)
     cal = rig.calibration = Calibration(
         cam_index=2, cam_size=(20, 40), pct_to_cam=mapping, validated=True
     )
@@ -286,7 +286,7 @@ async def test_releasing_camera_for_aim_retires_fit_before_same_index_reconnect(
     cal = rig.calibration = Calibration(
         cam_index=2,
         cam_size=(20, 40),
-        pct_to_cam=np.eye(2, 3),
+        pct_to_cam=np.eye(3),
         cam_rotation=0,
         validated=True,
     )

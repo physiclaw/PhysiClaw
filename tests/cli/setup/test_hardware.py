@@ -910,7 +910,7 @@ class WizardServer:
         if path == "/api/calibrate/camera":
             return {"status": "ok", "rotation_name": "0°", "coverage": 0.95}
         if path == "/api/calibrate/validate":
-            return {"status": "ok", "calibrated": True, "passed": 9, "total": 9}
+            return {"status": "ok", "calibrated": True, "passed": 3, "total": 5}
         if path == "/api/calibrate/assistive-touch/verify":
             return {"status": "ok", "passed": True, "clipboard": {"fetched": False}}
         return {"status": "ok"}
@@ -1170,7 +1170,10 @@ def test_setup_interactive_happy_path_uses_verified_steps(
     assert "Use the OS camera preview." in result.output
     assert "Clipboard text: match" in result.output
     assert "Arm calibrated — mapped 18 points" in result.output
-    assert "Validated — 9/9 taps on target" in result.output
+    assert (
+        "at least 3 of 5 targets pass both the camera and tap checks" in result.output
+    )
+    assert "Validated — 3/5 targets passed both camera and tap checks" in result.output
     assert "Camera calibrated — found all 15 dots" in result.output
     assert "PhysiClaw is ready" in result.output
     hw_mod.platform.quit_camera_aim_app.assert_called_once()
@@ -1222,6 +1225,22 @@ def test_setup_requires_boolean_confirmation(path, field, wizard_server):
 
     assert result.exit_code == 1
     assert "/api/ready" not in wizard_server.paths()
+
+
+def test_setup_reports_failed_joint_validation(wizard_server):
+    wizard_server.overrides["/api/calibrate/validate"] = {
+        "status": "ok",
+        "calibrated": False,
+        "passed": 2,
+        "total": 5,
+    }
+    result = runner.invoke(app, ["--auto"])
+    assert result.exit_code == 1
+    assert (
+        "Validation failed — 2/5 targets passed both camera and tap checks"
+        in result.output
+    )
+    assert "/api/calibrate/assistive-touch/show" not in wizard_server.paths()
 
 
 def test_setup_stops_if_camera_cannot_reopen(wizard_server):

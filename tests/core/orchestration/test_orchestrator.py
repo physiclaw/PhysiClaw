@@ -52,7 +52,7 @@ def pc(at_double) -> PhysiClaw:
 def tilted_arm(pc: PhysiClaw, wire_rig):
     transforms = ScreenTransforms(
         np.array([[70.0, -8.0, 10.0], [4.0, 150.0, 20.0]]),
-        np.array([[0.4, 0.0, 0.3], [0.0, 0.8, 0.1]]),
+        np.array([[0.4, 0.0, 0.3], [0.0, 0.8, 0.1], [0, 0, 1]]),
         (640, 480),
     )
     wire_rig(pc.rig, transforms=transforms)
@@ -386,7 +386,7 @@ def test_tilted_camera_raw_pixels_and_listed_box_reach_the_same_tap(
 
     # Camera mapping from the Books/Files report in PR #13.
     mapping = np.array(
-        [[0.445945, 0.305164, 0.095740], [-0.080201, 0.546014, 0.268400]]
+        [[0.445945, 0.305164, 0.095740], [-0.080201, 0.546014, 0.268400], [0, 0, 1]]
     )
     transforms = ScreenTransforms(
         np.array([[60.0, 0.0, 0.0], [0.0, 150.0, 0.0]]), mapping, (1080, 1920)

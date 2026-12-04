@@ -1,39 +1,44 @@
-"""Shared screen-geometry contract — the render↔measure constants.
+"""Screen geometry shared by the phone page and calibration.
 
-The phone page (``core/bridge``) RENDERS visual targets and the
-calibration steps (``core/calibration``) MEASURE them; both sides must
-agree on where each target sits, so the geometry lives in this leaf
-package. This is what keeps bridge and calibration free of a mutual
-dependency: bridge draws from this contract, calibration measures
-against it.
+The page draws targets in viewport coordinates. ViewportShift converts
+CSS pixels to normalized screenshot coordinates. The camera homography
+then maps the screenshot into the rotated camera frame.
 
-Contents:
-- ``ViewportShift`` — viewport CSS px → screenshot 0-1 mapping, the one
-  hop from phone units into the canonical screenshot space;
-- the pre-cal orange square, the calibration dot grid, the
-  AssistiveTouch button, and the nonce-grid layout.
-
-The affine point-math primitives live in the sibling ``affine`` module.
+Keeping the target layout here lets the bridge and calibration use the
+same positions without importing each other.
 """
 
 import dataclasses
 
 import numpy as np
 
-from physiclaw.core.geometry.affine import validate_affine
+from physiclaw.core.geometry.homography import scaled_homography, validate_homography
 
+# Homogeneous columns (x, y, 1), clockwise from the top left.
 _SCREEN_CORNERS = np.array([[0, 1, 1, 0], [0, 0, 1, 1], [1, 1, 1, 1]])
+
+
+def screen_corners(pct_to_cam: np.ndarray) -> np.ndarray:
+    """Return normalized camera coordinates as a 2×4 array in clockwise order."""
+    matrix, _ = scaled_homography(pct_to_cam)
+    corners = matrix @ _SCREEN_CORNERS
+    depth = corners[2]
+    # Depth varies linearly across the screen. If the corners have different
+    # signs, depth reaches zero somewhere inside and projection is undefined.
+    if not (np.all(depth > 0) or np.all(depth < 0)):
+        raise ValueError("Projective horizon crosses the phone screen")
+    return corners[:2] / depth
 
 
 def screen_in_camera_frame(pct_to_cam: np.ndarray) -> bool:
     """Whether the full normalized screenshot maps inside the camera frame."""
-    corners = pct_to_cam @ _SCREEN_CORNERS
+    corners = screen_corners(pct_to_cam)
     return bool(np.all((corners >= -1e-9) & (corners <= 1 + 1e-9)))
 
 
 def validate_screen_mapping(pct_to_cam: np.ndarray) -> None:
     """Require an invertible mapping that keeps the entire phone in view."""
-    validate_affine(pct_to_cam)
+    validate_homography(pct_to_cam)
     if not screen_in_camera_frame(pct_to_cam):
         raise ValueError("Calibrated phone screen extends outside the camera frame")
 

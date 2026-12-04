@@ -184,7 +184,7 @@ def test_ema_update_blends_frames() -> None:
 
 def _transforms(w=100, h=200):
     identity = np.eye(2, 3)
-    return ScreenTransforms(identity, identity, (w, h))
+    return ScreenTransforms(identity, np.eye(3), (w, h))
 
 
 def test_crop_zones_returns_three_crops() -> None:
@@ -420,10 +420,10 @@ def test_poll_resolution_change_resets_baseline_without_wake(clock):
     watch = Watchdog()
     watch.poll(
         np.zeros((200, 100, 3), dtype=np.uint8),
-        ScreenTransforms(identity, identity, (100, 200)),
+        ScreenTransforms(identity, np.eye(3), (100, 200)),
     )
     clock.tick(1)
-    transforms = ScreenTransforms(identity, identity, (101, 202))
+    transforms = ScreenTransforms(identity, np.eye(3), (101, 202))
     brighter = np.full((202, 101, 3), 255, dtype=np.uint8)
 
     result = watch.poll(brighter, transforms)
@@ -433,7 +433,7 @@ def test_poll_resolution_change_resets_baseline_without_wake(clock):
 
 def test_poll_reflected_calibration_detects_banner(clock):
     identity = np.array([[1.0, 0, 0], [0, 1.0, 0]])
-    reflected = np.array([[-1.0, 0, 1], [0, 1.0, 0]])
+    reflected = np.array([[-1.0, 0, 1], [0, 1.0, 0], [0, 0, 1]])
     transforms = ScreenTransforms(identity, reflected, (100, 200))
     frame = np.zeros((200, 100, 3), dtype=np.uint8)
     watch = Watchdog()
@@ -449,7 +449,9 @@ def test_poll_reflected_calibration_detects_banner(clock):
 
 def test_tilted_banner_ignores_desk_inside_its_camera_bounding_box(clock):
     t = ScreenTransforms(
-        np.eye(2, 3), np.array([[0.5, -0.2, 0.4], [0.2, 0.5, 0.1]]), (200, 200)
+        np.eye(2, 3),
+        np.array([[0.5, -0.2, 0.4], [0.2, 0.5, 0.1], [0, 0, 1]]),
+        (200, 200),
     )
     frame = np.zeros((200, 200, 3), dtype=np.uint8)
     watch = Watchdog()

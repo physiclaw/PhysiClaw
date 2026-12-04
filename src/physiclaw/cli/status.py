@@ -38,13 +38,20 @@ def _file_info(path: Path) -> tuple[stat_result | None, str | None]:
     return info, None
 
 
+_INVALID_CALIBRATION = "invalid — run `physiclaw` to recalibrate"
+
+
 def _calibration_status() -> str:
     try:
         data = paths.load_calibration_bundle()
+        if data is None:
+            return (
+                _INVALID_CALIBRATION
+                if paths.calibration_bundle().is_file()
+                else "missing"
+            )
     except OSError as e:
         return f"unavailable ({e})"
-    if data is None:
-        return "missing"
 
     # `complete` is computed, never serialized. Import lazily: calibration
     # pulls cv2/numpy, too heavy for this module's import time.
@@ -53,7 +60,7 @@ def _calibration_status() -> str:
     try:
         cal = Calibration.from_dict(data)
     except (TypeError, ValueError, KeyError):
-        return "partial"  # doctor carries the deeper diagnosis
+        return _INVALID_CALIBRATION
     if not cal.complete:
         return "partial"
     return pending_verification(cal) or "complete"

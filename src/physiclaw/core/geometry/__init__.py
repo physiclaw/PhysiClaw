@@ -1,12 +1,16 @@
-"""Coordinate geometry — the leaf package below bridge/calibration/hardware.
+"""Coordinate geometry shared by the bridge, calibration and hardware.
 
-Two modules, one public surface (re-exported here):
-- ``affine`` — domain-free point math (`apply_affine`, `invert_affine`);
-- ``screen`` — the render↔measure contract (`ViewportShift` + the
-  page-target constants both bridge and calibration must agree on).
+- ``affine`` maps points with a 2×3 matrix (screen to arm).
+- ``homography`` maps points with a 3×3 matrix (screen to camera).
+- ``screen`` defines target positions, viewport conversion and visibility checks.
 """
 
 from physiclaw.core.geometry.affine import apply_affine, invert_affine, validate_affine
+from physiclaw.core.geometry.homography import (
+    apply_homography,
+    invert_homography,
+    validate_homography,
+)
 from physiclaw.core.geometry.screen import (
     AT_CSS_X,
     AT_CSS_Y,
@@ -47,7 +51,10 @@ __all__ = [
     "SQUARE_CSS_Y",
     "ViewportShift",
     "apply_affine",
+    "apply_homography",
     "invert_affine",
+    "invert_homography",
     "nonce_css_x",
     "validate_affine",
+    "validate_homography",
 ]

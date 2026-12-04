@@ -159,7 +159,7 @@ def test_phone_screen_crop_box_from_projected_corners(first, second, expected):
 
 def test_crop_box_uses_live_resolution_before_rounding():
     frame = np.zeros((160, 80, 3), dtype=np.uint8)
-    mapping = np.array([[0.51, 0, 0.24], [0, 0.5, 0.25]])
+    mapping = np.array([[0.51, 0, 0.24], [0, 0.5, 0.25], [0, 0, 1]])
     transforms = ScreenTransforms(np.eye(2, 3), mapping, (40, 80))
 
     box = phone_screen_crop_box(frame, transforms)
@@ -169,7 +169,7 @@ def test_crop_box_uses_live_resolution_before_rounding():
 
 def test_crop_box_rejects_changed_camera_aspect():
     frame = np.zeros((160, 80, 3), dtype=np.uint8)
-    transforms = ScreenTransforms(np.eye(2, 3), np.eye(2, 3), (160, 80))
+    transforms = ScreenTransforms(np.eye(2, 3), np.eye(3), (160, 80))
 
     with pytest.raises(ValueError, match="Camera aspect changed"):
         phone_screen_crop_box(frame, transforms)
@@ -253,9 +253,9 @@ def test_crop_to_phone_screen_off_frame_calibration_rejects_desk_pixels():
 @pytest.mark.parametrize(
     ("mapping", "camera_size", "message"),
     [
-        ([[1, 0, 0.1], [0, 1, 0]], (80, 160), "outside"),
-        ([[0, 0, 0], [0, 1, 0]], (80, 160), "invertible"),
-        ([[1, 0, 0], [0, 1, 0]], (160, 80), "aspect"),
+        ([[1, 0, 0.1], [0, 1, 0], [0, 0, 1]], (80, 160), "outside"),
+        ([[0, 0, 0], [0, 1, 0], [0, 0, 1]], (80, 160), "invertible"),
+        ([[1, 0, 0], [0, 1, 0], [0, 0, 1]], (160, 80), "aspect"),
     ],
 )
 def test_rectified_view_rejects_unusable_calibration(mapping, camera_size, message):
@@ -266,7 +266,7 @@ def test_rectified_view_rejects_unusable_calibration(mapping, camera_size, messa
 
 def test_rectified_view_preserves_upright_pixels_after_same_aspect_mode_change():
     camera = np.arange(160 * 80, dtype=np.uint8).reshape((160, 80))
-    mapping = np.array([[0.5, 0, 0.25], [0, 0.5, 0.25]])
+    mapping = np.array([[0.5, 0, 0.25], [0, 0.5, 0.25], [0, 0, 1]])
     view = rectify_phone_screen(camera, mapping, (40, 80), screen_size=None)
     np.testing.assert_array_equal(view, camera[40:120, 20:60])
 
@@ -283,7 +283,9 @@ def test_rectified_pixels_sample_the_calibrated_camera_point_at_any_rotation(deg
     origin = np.array([w, h]) / 2 - axes @ [0.5, 0.5]
     mapping = np.column_stack([axes, origin]) / np.array([[w], [h]])
 
-    view = rectify_phone_screen(camera, mapping, (w, h), (36, 80))
+    view = rectify_phone_screen(
+        camera, np.vstack([mapping, [0, 0, 1]]), (w, h), (36, 80)
+    )
 
     y, x = np.indices(view.shape[:2])
     expected = origin + np.stack([x / 36, y / 80], axis=-1) @ axes.T
@@ -294,7 +296,7 @@ def test_rectified_pixels_sample_the_calibrated_camera_point_at_any_rotation(deg
 def test_rectified_view_rejects_zero_calibration_dimensions(camera, screen):
     frame = np.zeros((160, 80), dtype=np.uint8)
     with pytest.raises(ValueError, match="dimensions must be positive"):
-        rectify_phone_screen(frame, np.eye(2, 3), camera, screen)
+        rectify_phone_screen(frame, np.eye(3), camera, screen)
 
 
 @pytest.mark.parametrize("limit", [0, -1])
@@ -304,3 +306,13 @@ def test_resize_nonpositive_limit_raises(resize, limit):
 
     with pytest.raises(ValueError, match="must be positive"):
         resize(frame, limit)
+
+
+@pytest.mark.parametrize("factor", [1e307, 1e-307, -3.0])
+def test_projective_scale_cannot_change_sampled_pixels(factor):
+    frame = np.arange(160 * 80, dtype=np.uint8).reshape(160, 80)
+    matrix = np.eye(3) * factor
+    with np.errstate(over="raise", invalid="raise"):
+        view = rectify_phone_screen(frame, matrix, (80, 160), (80, 160))
+    np.testing.assert_array_equal(view, frame)
+    np.testing.assert_array_equal(matrix, np.eye(3) * factor)

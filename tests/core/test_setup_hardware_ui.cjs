@@ -324,10 +324,39 @@ test('a slow status refresh cannot repeat a completed arm action', async () => {
   assert.equal(ui.status.ready, true);
 });
 
+test('three joint checks out of five allow setup to continue', async () => {
+  const ui = await createSetup();
+  ui.overrides.set('/api/calibrate/validate', () => {
+    ui.status.steps.validated = true;
+    return {status: 'ok', calibrated: true, passed: 3, total: 5};
+  });
+  await ui.startAuto();
+  assert.equal(ui.status.ready, true);
+});
+
+for (const [language, threshold, message] of [
+  ['en', /at least 3 of 5 targets/, /2 of 5 targets passed both camera and tap checks/],
+  ['zh', /5 个目标中，至少 3 个/, /5 个目标中，2 个通过了摄像头定位和点击验证/],
+]) {
+  test(`failed joint validation blocks setup and reports target counts (${language})`, async () => {
+    const ui = await createSetup({language});
+    ui.overrides.set('/api/calibrate/validate', () => ({
+      status: 'ok', calibrated: false, passed: 2, total: 5,
+    }));
+    await ui.startAuto();
+
+    assert.equal(ui.state().current, 7);
+    assert.equal(ui.state().auto, false);
+    assert.match(ui.el('panel').textContent, threshold);
+    assert.match(ui.el('panel').querySelector('.note.err').textContent, message);
+    assert.equal(calls(ui, '/api/ready').length, 0);
+  });
+}
+
 for (const [url, step, body, downstream] of [
+  ['/api/calibrate/validate', 7, {status: 'ok', calibrated: 'false'}, '/api/calibrate/assistive-touch/show'],
   ['/api/bridge/switch', 4, {error: 'Target unavailable'}, '/api/calibrate/viewport-shift'],
   ['/api/calibrate/assistive-touch/show', 8, {status: 'error', message: 'Target unavailable'}, '/api/calibrate/assistive-touch/verify'],
-  ['/api/calibrate/validate', 7, {status: 'ok', calibrated: false, passed: 2, total: 5}, '/api/ready'],
   ['/api/calibrate/assistive-touch/verify', 8, {status: 'ok', passed: false}, '/api/ready'],
 ]) {
   test(`unsuccessful result at ${url} blocks downstream actions`, async () => {

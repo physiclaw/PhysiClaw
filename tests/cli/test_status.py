@@ -23,10 +23,10 @@ status = status_mod.status
 
 
 def _bundle(**overrides) -> dict:
-    """A complete v1 bundle shaped like Calibration.to_dict() writes it —
+    """A complete v2 bundle shaped like Calibration.to_dict() writes it —
     `complete` is a @property there, so no such key exists on disk."""
     base = {
-        "version": 1,
+        "version": 2,
         "viewport_shift": {
             "offset_x": 0.0,
             "offset_y": 120.0,
@@ -36,7 +36,7 @@ def _bundle(**overrides) -> dict:
         },
         "cam_rotation": 2,
         "pct_to_grbl": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
-        "pct_to_cam": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        "pct_to_cam": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0, 0, 1]],
         "cam_size": [1920, 1080],
         "cam_index": 0,
         "screen_dimension": {
@@ -120,11 +120,6 @@ def test_status_reports_calibration_complete(
         ({"validated": True, "assistive_touch_verified": True}, "complete", "OK"),
         ({"validated": False}, "geometry validation pending", "WARN"),
         ({"validated": True}, "AssistiveTouch verification pending", "WARN"),
-        (
-            {"pct_to_cam": [[1.0, 0.0, 0.2], [0.0, 1.0, 0.0]]},
-            "geometry validation pending",
-            "WARN",
-        ),
     ],
 )
 def test_status_and_doctor_report_saved_verification(
@@ -140,6 +135,49 @@ def test_status_and_doctor_report_saved_verification(
     check = _probe_calibration_deep()
     assert check.status == severity
     assert check.message.lower() == expected.lower()
+
+
+def test_legacy_bundle_prompts_for_setup_without_changing_config_or_calibration():
+    from physiclaw.cli.doctor import _probe_calibration_deep
+    from physiclaw.common import config
+
+    settings = config.config_path()
+    original = b"[camera]\nwidth = 1920\nheight = 1080\n[warm_start]\nbridge_wait_timeout_seconds = 90\n"
+    settings.write_bytes(original)
+    path = status_mod.paths.calibration_bundle()
+    path.parent.mkdir(parents=True)
+    legacy = json.dumps(
+        _bundle(
+            version=1,
+            pct_to_cam=[[1, 0, 0], [0, 1, 0]],
+            validated=True,
+            assistive_touch_verified=True,
+        )
+    ).encode()
+    path.write_bytes(legacy)
+
+    result = CliRunner().invoke(app, ["status"])
+
+    assert result.exit_code == 0, result.output
+    assert "invalid — run `physiclaw` to recalibrate" in result.output
+    assert _probe_calibration_deep().status == "ERROR"
+    assert config.load().camera.width == 1920
+    assert settings.read_bytes() == original
+    assert path.read_bytes() == legacy
+
+
+def test_status_and_doctor_reject_unusable_camera_bundle(mocker):
+    from physiclaw.cli.doctor import _probe_calibration_deep
+
+    mocker.patch.object(
+        status_mod.paths,
+        "load_calibration_bundle",
+        return_value=_bundle(
+            validated=True, pct_to_cam=[[1, 0, 0.2], [0, 1, 0], [0, 0, 1]]
+        ),
+    )
+    assert status_mod._calibration_status().startswith("invalid")
+    assert _probe_calibration_deep().status == "ERROR"
 
 
 @pytest.mark.parametrize(
@@ -165,31 +203,6 @@ def test_status_reports_calibration_partial(
         status_mod.paths,
         "load_calibration_bundle",
         return_value=_bundle(**overrides),
-    )
-    mocker.patch.object(status_mod.paths, "jobs_file", return_value=tmp_path / "no.md")
-
-    status()
-    out = capsys.readouterr().out
-
-    assert "partial" in out
-
-
-def test_status_reports_unreadable_bundle_as_partial(
-    tmp_path: Path,
-    mocker,
-    capsys: pytest.CaptureFixture,
-) -> None:
-    # from_dict raises on a schema-version mismatch — status degrades to
-    # "partial" rather than crashing (doctor carries the deep diagnosis).
-    mocker.patch.object(
-        status_mod.paths,
-        "omniparser_onnx",
-        return_value=tmp_path / "missing.onnx",
-    )
-    mocker.patch.object(
-        status_mod.paths,
-        "load_calibration_bundle",
-        return_value=_bundle(version=99),
     )
     mocker.patch.object(status_mod.paths, "jobs_file", return_value=tmp_path / "no.md")
 
@@ -419,8 +432,7 @@ def test_status_reports_malformed_calibration_without_aborting(contents, capsys)
     status()
 
     output = capsys.readouterr().out
-    assert "calibration" in output
-    assert "complete" not in output
+    assert "invalid — run `physiclaw` to recalibrate" in output
     assert "jobs file" in output
 
 
@@ -453,8 +465,11 @@ def test_status_marks_healthy_rows_green(label):
     assert f"\x1b[32m  {label:<14}\x1b[0m" in result.output
 
 
-@pytest.mark.parametrize("bundle", [_bundle(pct_to_cam=None), _bundle(version=99)])
-def test_status_marks_partial_calibration_yellow(bundle):
+@pytest.mark.parametrize(
+    ("bundle", "label"),
+    [(_bundle(pct_to_cam=None), "partial"), (_bundle(version=99), "invalid")],
+)
+def test_status_marks_unusable_calibration_yellow(bundle, label):
     path = status_mod.paths.calibration_bundle()
     path.parent.mkdir(parents=True)
     path.write_text(json.dumps(bundle), encoding="utf-8")
@@ -462,4 +477,4 @@ def test_status_marks_partial_calibration_yellow(bundle):
     result = CliRunner().invoke(app, ["status"], color=True)
 
     assert result.exit_code == 0
-    assert "\x1b[33m  calibration   \x1b[0mpartial" in result.output
+    assert f"\x1b[33m  calibration   \x1b[0m{label}" in result.output

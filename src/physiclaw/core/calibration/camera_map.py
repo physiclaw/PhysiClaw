@@ -1,12 +1,8 @@
-"""Camera ↔ screen mapping (Mapping B) — 15 red dots → affine.
+"""Camera ↔ screen mapping (Mapping B) from a 15-dot grid.
 
-The phone shows 15 red dots at the same canonical grid positions the
-arm tapped; detecting them in a rotated camera frame and fitting an
-affine gives screen 0-1 → camera 0-1. Two robustness layers turn a
-silently-wrong fit into a loud retry: the screen is first fenced off
-via the RGBM corner blocks (an off-screen reflection can't masquerade
-as a dot), and every candidate affine must agree with the dot positions
-and with the fitted homography at the screen corners.
+RGBM corner blocks fence off reflections outside the screen. RANSAC fits
+camera → screen in normalized screen units. Its inverse must keep the
+whole phone in view and reproject every dot close to its detection.
 """
 
 import logging
@@ -26,10 +22,10 @@ from physiclaw.core.calibration._common import (
     screen_target,
 )
 from physiclaw.core.calibration.state import ROTATION_NAMES
-from physiclaw.core.geometry import validate_affine
+from physiclaw.core.geometry import apply_homography, invert_homography
 from physiclaw.core.geometry.screen import (
     require_same_camera_aspect,
-    screen_in_camera_frame,
+    validate_screen_mapping,
 )
 from physiclaw.core.hardware import exposure, focus
 from physiclaw.core.hardware.camera import Camera
@@ -44,16 +40,10 @@ from physiclaw.core.vision.quality import NORMALIZED_WIDTH, assess, laplacian_va
 
 log = logging.getLogger(__name__)
 
-# Mapping B acceptance gates — turn a silently-wrong fit into a loud retry.
-# A correct grid reprojects every dot to within a few px; a mis-corresponded
-# one lands a full row/column away, so these cleanly separate good from bad
-# while tolerating lens distortion and the mild perspective an affine can't
-# model.
-GRID_FIT_MIN_INLIERS = 14  # of 15; RANSAC homography @ 0.01 screen-0-1
-GRID_FIT_MAX_RESIDUAL = 0.04  # max affine reprojection error, camera 0-1
-# The dots cover the middle of the viewport. At the extrapolated screenshot
-# corners allow twice the 0.015 screen-space tap tolerance for centroid noise.
-GRID_FIT_MAX_CORNER_ERROR = 0.03
+GRID_FIT_MIN_INLIERS = 14  # of 15
+GRID_SCREEN_TOLERANCE = 0.01  # normalized screen units
+# Bound even the one dot RANSAC may discard to catch a swapped grid point.
+GRID_MAX_CAMERA_ERROR = 0.04  # normalized camera units
 # Outward margin on the corner-bounded screen polygon, as a fraction of the
 # shorter frame side — generous enough never to clip a real grid dot.
 SCREEN_POLY_MARGIN_FRAC = 0.05
@@ -257,59 +247,40 @@ def _pin_focus(
 
 
 def _fit_grid_mapping(
-    screen_pcts: np.ndarray, camera_01: np.ndarray
+    screen_pcts: np.ndarray, camera_pcts: np.ndarray
 ) -> tuple[np.ndarray | None, int, float]:
-    """Fit screen 0-1 → camera 0-1 affine and score the correspondence.
-
-    Returns (pct_to_cam, inliers, max_residual). ``pct_to_cam`` is None when the
-    fit fails or its full-screen corners disagree with the homography.
-    ``inliers`` counts RANSAC-homography agreements (a
-    wrong correspondence falls out as an outlier); ``max_residual`` is the
-    largest affine reprojection error in camera 0-1 — it catches a fit too
-    skewed for an affine, or a swapped dot the homography still tolerated.
-    """
-    cam_to_screen, mask = cv2.findHomography(camera_01, screen_pcts, cv2.RANSAC, 0.01)
-    inliers = int(mask.sum()) if mask is not None else 0
-    pct_to_cam, _ = cv2.estimateAffine2D(screen_pcts, camera_01)
-    if pct_to_cam is None:
-        return None, inliers, float("inf")
+    """Return screen → camera homography, inlier count and worst camera error."""
+    inliers = 0
     try:
-        validate_affine(pct_to_cam)
-    except (ValueError, np.linalg.LinAlgError):
+        # Fit in screen space so the RANSAC tolerance measures screen error.
+        cam_to_pct, mask = cv2.findHomography(
+            camera_pcts, screen_pcts, cv2.RANSAC, GRID_SCREEN_TOLERANCE
+        )
+        inliers = int(mask.sum()) if mask is not None else 0
+        if cam_to_pct is None or inliers < GRID_FIT_MIN_INLIERS:
+            return None, inliers, float("inf")
+        pct_to_cam = invert_homography(cam_to_pct)
+        validate_screen_mapping(pct_to_cam)
+        # Reproject all 15 targets, including any dot RANSAC excluded.
+        projected = np.array(
+            [apply_homography(pct_to_cam, x, y) for x, y in screen_pcts]
+        )
+        max_camera_error = float(
+            np.max(np.linalg.norm(projected - camera_pcts, axis=1))
+        )
+    except (ValueError, np.linalg.LinAlgError, cv2.error) as exc:
+        log.warning("Invalid camera homography: %s", exc)
         return None, inliers, float("inf")
-    proj = (pct_to_cam @ np.c_[screen_pcts, np.ones(len(screen_pcts))].T).T
-    max_res = float(np.max(np.linalg.norm(proj - camera_01, axis=1)))
-    if cam_to_screen is None or inliers < GRID_FIT_MIN_INLIERS:
-        return None, inliers, max_res
-
-    # A tilted phone's grid can fit both models well in the middle, yet the
-    # affine can place a control near the bezel several icon widths away.
-    corners = np.array([[0, 0], [1, 0], [1, 1], [0, 1]], dtype=np.float64)
-    cam_corners = corners @ pct_to_cam[:, :2].T + pct_to_cam[:, 2]
-    projected = np.c_[cam_corners, np.ones(4)] @ cam_to_screen.T
-    depth = projected[:, 2:]
-    corner_error = float("inf")
-    if np.all(depth > 0) or np.all(depth < 0):
-        corner_error = float(
-            np.max(np.linalg.norm(projected[:, :2] / depth - corners, axis=1))
-        )
-    if not corner_error <= GRID_FIT_MAX_CORNER_ERROR:
-        log.warning(
-            "    Affine corner error %.4f exceeds %.3f in screenshot coordinates",
-            corner_error,
-            GRID_FIT_MAX_CORNER_ERROR,
-        )
-        return None, inliers, max_res
-    return pct_to_cam, inliers, max_res
+    return pct_to_cam, inliers, max_camera_error
 
 
 def compute_camera_mapping(
     cam: Camera, cal: CalibrationState, rotation: int
 ) -> tuple[np.ndarray, tuple[int, int], float | None]:
-    """Detect 15 red dots, compute screen 0-1 → camera 0-1 affine.
+    """Detect 15 red dots, compute screen 0-1 → camera 0-1 mapping.
 
-    Returns (pct_to_cam affine (2,3), cam_size (w, h), cam_focus).
-    Affine sides are 0-1 normalized; ``cam_focus`` is the absolute lens
+    Returns (pct_to_cam homography (3,3), cam_size (w, h), cam_focus).
+    Both coordinate spaces are normalized to 0-1. ``cam_focus`` is the absolute lens
     position pinned on the calibration page (None when the rig can't
     lock or the pin didn't verify — see `_pin_focus`).
 
@@ -326,7 +297,7 @@ def compute_camera_mapping(
             "console_message": "Calibration: mapping the camera to the screen",
         },
     )
-    log.info("  Goal: compute affine transform from screen 0-1 → camera 0-1")
+    log.info("  Goal: compute mapping from screen 0-1 → camera 0-1")
     expected = len(cal.GRID_COLS_PCT) * len(cal.GRID_ROWS_PCT)
 
     require_viewport_shift(cal)
@@ -401,7 +372,6 @@ def _detect_grid_mapping(
         f"  Phase: grid — phone shows {expected} red dots at known viewport positions"
     )
 
-    best: tuple[np.ndarray, tuple[int, int]] | None = None
     frame = None
     last_dots = 0
     exposure_recovery_attempted = False
@@ -444,72 +414,60 @@ def _detect_grid_mapping(
         camera_pixels = sort_dots_to_grid(
             dots, rows=len(cal.GRID_ROWS_PCT), cols=len(cal.GRID_COLS_PCT)
         )
-        camera_01 = camera_pixels.astype(np.float64)
-        camera_01[:, 0] /= frame_w
-        camera_01[:, 1] /= frame_h
+        camera_pcts = camera_pixels / (frame_w, frame_h)
 
-        pct_to_cam, inliers, max_res = _fit_grid_mapping(screen_pcts, camera_01)
-        screen_visible = (
-            screen_in_camera_frame(pct_to_cam) if pct_to_cam is not None else None
+        pct_to_cam, inliers, max_camera_error = _fit_grid_mapping(
+            screen_pcts, camera_pcts
         )
         record_event(
             "camera.grid_fit",
             capture_attempt=attempt + 1,
             screen_points=screen_pcts,
             camera_pixels=camera_pixels,
-            camera_normalized=camera_01,
-            affine=pct_to_cam,
+            camera_normalized=camera_pcts,
+            homography=pct_to_cam,
             inliers=inliers,
             min_inliers=GRID_FIT_MIN_INLIERS,
-            max_residual=max_res,
-            max_allowed_residual=GRID_FIT_MAX_RESIDUAL,
-            full_screen_in_frame=screen_visible,
+            max_residual=max_camera_error,
+            max_allowed_residual=GRID_MAX_CAMERA_ERROR,
+            full_screen_in_frame=True if pct_to_cam is not None else None,
             coordinate_space="camera_normalized_0_1",
         )
         log.info(
             f"    fit: {inliers}/{expected} homography inliers, "
-            f"max reprojection {max_res:.4f} (camera 0-1)"
+            f"max homography reprojection {max_camera_error:.4f} (camera 0-1)"
         )
-        if (
-            pct_to_cam is not None
-            and screen_visible
-            and inliers >= GRID_FIT_MIN_INLIERS
-            and max_res <= GRID_FIT_MAX_RESIDUAL
-        ):
+        if pct_to_cam is not None and max_camera_error <= GRID_MAX_CAMERA_ERROR:
             log.info(
                 f"  Camera frame: {frame_w}×{frame_h}px "
                 f"(rotation={ROTATION_NAMES.get(rotation, str(rotation))}); "
                 f"mapping screenshot 0-1 ↔ camera 0-1"
             )
-            best = (pct_to_cam, (frame_w, frame_h))
-            break
+            cam_size = (frame_w, frame_h)
+            log.info(
+                f"  ✓ Camera mapping done: Mapping B ready (screen 0-1 → camera 0-1) "
+                f"from {expected} dot pairs, frame {cam_size[0]}×{cam_size[1]}px",
+                extra={
+                    "event": "calibration.completed",
+                    "console": True,
+                    "console_message": "Camera calibration complete",
+                },
+            )
+            return pct_to_cam, cam_size
         log.warning(
-            f"    fit rejected (full screen in frame: {screen_visible if screen_visible is not None else 'unverified'}, "
-            f"need ≥{GRID_FIT_MIN_INLIERS} inliers and residual ≤{GRID_FIT_MAX_RESIDUAL}) — retrying"
+            "    fit rejected (need full screen in frame, "
+            f"≥{GRID_FIT_MIN_INLIERS} inliers and residual ≤{GRID_MAX_CAMERA_ERROR}) — retrying"
         )
         time.sleep(0.7)
 
     if frame is None:
         raise RuntimeError("Camera mapping FAILED — camera read failed")
-    if best is None:
-        raise RuntimeError(
-            f"Camera mapping FAILED — no frame produced a clean {expected}-dot "
-            f"grid passing the fit gate (last saw {last_dots} dots inside the "
-            "screen). Check lighting, focus, the grid page, and that the camera "
-            "sees the whole screen straight on."
-        )
-
-    pct_to_cam, cam_size = best
-    log.info(
-        f"  ✓ Camera mapping done: Mapping B ready (screen 0-1 → camera 0-1) "
-        f"from {expected} dot pairs, frame {cam_size[0]}×{cam_size[1]}px",
-        extra={
-            "event": "calibration.completed",
-            "console": True,
-            "console_message": "Camera calibration complete",
-        },
+    raise RuntimeError(
+        f"Camera mapping FAILED — no frame produced a clean {expected}-dot "
+        f"grid passing the fit gate (last saw {last_dots} dots inside the "
+        "screen). Check lighting, focus, the grid page, and that the camera "
+        "sees the whole screen straight on."
     )
-    return pct_to_cam, cam_size
 
 
 def _recover_grid_exposure(

@@ -1,25 +1,14 @@
-"""Warm-start: resume from the saved Calibration bundle.
+"""Restore the saved calibration and reconnect the hardware.
 
-``try_resume`` (called only when ``physiclaw server --warm-start`` or
-``--hot-start`` is passed) loads the bundle from disk into
-``rig.calibration``, reconnects hardware, runs an end-to-end sanity tap,
-and flips the ready flag only if every test passes. ``--hot-start``
-(``verify=False``) is the same resume minus every step that touches the
-phone: no bridge wait, no sanity tap, no home-screen swipe — the user
-vouches that nothing moved. A plain ``physiclaw server`` boot ignores
-the bundle entirely — see ``core/server/app.py``.
+Warm start checks two targets. The camera must locate both and the arm
+must tap both within tolerance. Hot start trusts the saved calibration
+and skips phone interaction. Plain startup opens setup with an empty
+calibration.
 
-The resting-position invariant is what makes warm-start work at all. The
-arm parks at the off-screen spot (``PARK_PCT``) between every operation
-and on clean shutdown, so on reconnect the tip is sitting there — not at
-the calibrated origin. ``arm.setup()``'s ``G92 X0 Y0`` would wrongly
-declare the park spot to be ``(0, 0)`` and shift the whole frame, so
-``restore_park_origin`` re-pins the origin from the park coordinate to
-keep ``pct_to_grbl`` valid. The sanity tap is the only mechanism that
-catches violations of this invariant (crash mid-move, power cut, arm
-bumped — anything that leaves the tip somewhere other than the park
-spot). Under ``--hot-start`` nothing catches them: the first symptom of
-a violated invariant is a gesture landing off-target.
+The arm parks at ``PARK_PCT`` between operations and on clean shutdown.
+After reconnecting, ``restore_park_origin`` uses that known position to
+restore the coordinate frame for ``pct_to_grbl``. If the arm moved while
+disconnected, the warm-start targets can reveal the resulting offset.
 """
 
 import logging
@@ -63,6 +52,10 @@ def _sanity(
     target was observed by the camera and its tap landed within tolerance.
     """
     from physiclaw.core.calibration.calibrate import validate_calibration
+    from physiclaw.core.calibration.validate import (
+        WARM_START_TARGET_COUNT,
+        summarize_validation,
+    )
 
     rig = physiclaw.rig
     cal = rig.calibration
@@ -71,6 +64,7 @@ def _sanity(
         # try_resume gates on `loaded.complete` before calling — reaching
         # here with a partial bundle is a programming error.
         raise RuntimeError("_sanity called without a complete calibration bundle")
+    num_tests = WARM_START_TARGET_COUNT
     phone.set_mode("calibrate")
     try:
         results = validate_calibration(
@@ -81,17 +75,16 @@ def _sanity(
             pct_to_grbl,
             pct_to_cam,
             cam_size=cam_size,
-            num_tests=2,
+            num_tests=num_tests,
         )
     finally:
         phone.set_mode("bridge")
 
-    total = len(results)
-    received = sum(1 for r in results if r.get("error", 999) < 999)
-    passed = sum(1 for r in results if r["passed"])
-    if total and passed == total:
-        log.info(f"--warm-start: sanity passed ({passed}/{total} taps)")
+    summary = summarize_validation(results, expected=num_tests)
+    if summary.accepted:
+        log.info(f"--warm-start: sanity passed ({summary.passed}/{num_tests} targets)")
         return True
+    received = sum(1 for r in results if r.get("error", 999) < 999)
     if received == 0:
         log.error(
             "--warm-start: sanity — no taps registered. "
@@ -100,17 +93,17 @@ def _sanity(
     elif any(r.get("camera_observed") is False for r in results):
         log.error(
             f"--warm-start: camera could not locate all calibration dots "
-            f"({passed}/{total} checks passed, {received}/{total} touches received). "
+            f"({summary.passed}/{num_tests} targets passed, {received}/{num_tests} touches received). "
             "Check the bridge page, camera exposure and framing.",
             extra={"console": True},
         )
     else:
         log.error(
-            f"--warm-start: sanity — {passed}/{total} checks passed "
-            f"({received}/{total} touches received). Calibration looks stale "
+            f"--warm-start: sanity — {summary.passed}/{num_tests} targets passed "
+            f"({received}/{num_tests} touches received). Calibration looks stale "
             f"(arm, phone, or camera likely moved since last setup).",
             extra={
-                "console_message": f"Calibration check failed ({passed}/{total} taps) — run `physiclaw setup hardware`"
+                "console_message": f"Calibration check failed ({summary.passed}/{num_tests} targets) — run `physiclaw setup hardware`"
             },
         )
     return False
@@ -126,7 +119,12 @@ def _load_resume_calibration(verify: bool) -> "Calibration | None":
         if BUNDLE_PATH.exists():
             log.error(
                 f"{flag}: calibration bundle on disk is unreadable or "
-                "incompatible — recalibrate with `physiclaw setup hardware`"
+                "incompatible — run `physiclaw` to open the setup wizard "
+                "or `physiclaw setup hardware` with a running server",
+                extra={
+                    "console_message": "Saved calibration is invalid. "
+                    "Run `physiclaw` without startup flags to recalibrate."
+                },
             )
         else:
             log.error(
@@ -203,7 +201,7 @@ def try_resume(
     ``bundle.cam_index``, else 0.
 
     ``verify=False`` (``--hot-start``) trusts the resting-position
-    invariant outright: the bridge wait, the sanity tap, and the final
+    invariant outright: the bridge wait, the target checks, and the final
     home-screen swipe are all skipped, so the phone is never touched and
     the server is ready as soon as hardware reconnects.
 
@@ -213,8 +211,7 @@ def try_resume(
 
     Returns True on success; False (with a logged reason) if the bundle
     is incomplete, hardware reconnect fails, or sanity doesn't pass.
-    The caller exits non-zero so the user can fall back to plain
-    ``uv run physiclaw`` + ``setup.py``.
+    The caller exits non-zero. Plain ``physiclaw`` opens the setup wizard.
     """
     flag = resume_flag(verify)
     rig = physiclaw.rig
@@ -289,7 +286,7 @@ def try_resume(
 
             # The tip rests at the park spot, not the calibrated origin that
             # arm.setup() just assumed — re-pin the frame from it (see
-            # restore_park_origin). The sanity tap below catches the cases where
+            # restore_park_origin). The warm-start check below catches the cases where
             # the tip didn't hold that spot (killed mid-move, power yank, arm
             # bumped).
             rig.restore_park_origin()
@@ -323,7 +320,7 @@ def try_resume(
             else:
                 log.info(
                     f"{flag}: trusting the parked arm — skipping bridge wait, "
-                    "sanity tap, and home-screen swipe"
+                    "target checks, and home-screen swipe"
                 )
         finally:
             # Mirror engaged()'s exit: auto-park restores the resting spot on

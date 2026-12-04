@@ -48,8 +48,8 @@ BUNDLE_PATH = paths.calibration_bundle()
 # Setup steps reread bundles. Remember only the last failure per file, never the fit.
 _load_failures: dict[Path, tuple[str, int]] = {}
 
-# Bump the schema version when persisted fields change meaning or shape.
-BUNDLE_VERSION = 1
+# Version 2 stores a 3×3 camera homography. Version 1 used a 2×3 affine.
+BUNDLE_VERSION = 2
 FOCUS_CALIBRATION_VERSION = 1
 
 
@@ -77,15 +77,33 @@ def _positive_size(value: object, field: str) -> tuple[int, int]:
     return (value[0], value[1])
 
 
-def _load_affine(value: object, field: str) -> np.ndarray | None:
+def _same_camera_mapping(current: np.ndarray, saved: np.ndarray) -> bool:
+    """Compare homographies up to scale using the depth at the screen origin."""
+    if current.shape != (3, 3) or current[2, 2] == 0:
+        return False
+    # The saved mapping already passed the screen horizon check.
+    current_normalized = current / current[2, 2]
+    saved_normalized = saved / saved[2, 2]
+    return bool(np.allclose(current_normalized, saved_normalized, rtol=1e-14, atol=0))
+
+
+def _load_mapping(payload: dict, field: str) -> np.ndarray | None:
+    value = payload.get(field)
     if value is None:
         return None
     try:
-        affine = np.array(value, dtype=np.float64)
-        validate_affine(affine)
+        # Preserve JSON types until checked. A float cast accepts true and "1".
+        raw = np.asarray(value, dtype=object)
+        if any(type(item) not in (int, float) for item in raw.flat):
+            raise ValueError("matrix entries must be numbers")
+        mapping = raw.astype(np.float64)
+        if field == "pct_to_cam":
+            validate_screen_mapping(mapping)
+        else:
+            validate_affine(mapping)
     except (TypeError, ValueError, OverflowError, np.linalg.LinAlgError) as exc:
         raise ValueError(f"invalid {field}: {exc}") from exc
-    return affine
+    return mapping
 
 
 def _load_viewport_shift(value: object) -> ViewportShift | None:
@@ -112,7 +130,7 @@ class Calibration:
     viewport_shift: ViewportShift | None = None
     cam_rotation: int | None = None  # cv2 rotation code: -1, 0, 1, 2
     pct_to_grbl: np.ndarray | None = None  # 2×3 affine: screen 0-1 → arm mm
-    pct_to_cam: np.ndarray | None = None  # 2×3 affine: screen 0-1 → camera 0-1
+    pct_to_cam: np.ndarray | None = None  # 3×3 homography, normalized
     cam_size: tuple[int, int] | None = None  # (width, height) in camera pixels
     cam_index: int | None = None  # USB camera index (for warm-restart)
     screen_dimension: dict | None = None  # width, height, viewport_w/h in CSS pt
@@ -173,8 +191,8 @@ class Calibration:
         ``pct_to_cam`` maps screen 0-1 to camera 0-1, so it holds across
         any same-FOV mode switch; only ``cam_size`` (the pixel boundary)
         needs updating. A camera that crops its FOV at some modes breaks
-        the 0-1 mapping despite matching aspect — warm-start's sanity tap
-        is the end-to-end check that catches that case.
+        the 0-1 mapping despite matching aspect. The warm-start target
+        checks can detect that change.
 
         Returns True when compatible (updated in place, or already
         equal); False on an aspect mismatch — the mapping can't be
@@ -238,6 +256,8 @@ class Calibration:
 
     def to_dict(self) -> dict:
         """JSON-safe snapshot of this bundle. numpy arrays become nested lists."""
+        if self.pct_to_cam is not None and self.pct_to_cam.shape != (3, 3):
+            raise ValueError("pct_to_cam must be a 3-by-3 homography")
         return {
             "version": BUNDLE_VERSION,
             "viewport_shift": (
@@ -314,8 +334,8 @@ class Calibration:
         calibration = cls(
             viewport_shift=_load_viewport_shift(payload.get("viewport_shift")),
             cam_rotation=rotation,
-            pct_to_grbl=_load_affine(payload.get("pct_to_grbl"), "pct_to_grbl"),
-            pct_to_cam=_load_affine(payload.get("pct_to_cam"), "pct_to_cam"),
+            pct_to_grbl=_load_mapping(payload, "pct_to_grbl"),
+            pct_to_cam=_load_mapping(payload, "pct_to_cam"),
             cam_size=_positive_size(cs, "cam_size") if cs is not None else None,
             cam_index=index,
             screen_dimension=dimension,
@@ -350,25 +370,21 @@ class Calibration:
         """Retire the previous verdict before testing these mappings again."""
         self.validated = False
         saved = Calibration.load()
-        if (
-            saved is None
-            or not saved.validated
-            or saved.cam_size is None
-            or self.cam_size is None
-            or not same_camera_aspect(saved.cam_size, self.cam_size)
-        ):
+        if saved is None or not saved.validated:
             return
-        # The normalized affines survive a same-aspect resolution change or USB
-        # re-enumeration. Keep a distinct last-good fit while testing a candidate.
-        current, previous = self.to_dict(), saved.to_dict()
-        geometry = (
-            "viewport_shift",
-            "cam_rotation",
-            "cam_focus",
-            "pct_to_cam",
-            "pct_to_grbl",
-        )
-        if all(current[key] == previous[key] for key in geometry):
+
+        # Resolution and USB index may change without changing the geometry.
+        current, previous = self.transforms(), saved.transforms()
+        if current is None or previous is None:
+            return
+        if (
+            self.viewport_shift == saved.viewport_shift
+            and self.cam_rotation == saved.cam_rotation
+            and self.cam_focus == saved.cam_focus
+            and same_camera_aspect(current.cam_size, previous.cam_size)
+            and np.array_equal(current.pct_to_grbl, previous.pct_to_grbl)
+            and _same_camera_mapping(current.pct_to_cam, previous.pct_to_cam)
+        ):
             saved.validated = False
             saved.save()
 

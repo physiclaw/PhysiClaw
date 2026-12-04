@@ -31,7 +31,7 @@ class PreconditionError(RuntimeError):
 
 
 def require_viewport_shift(cal) -> None:
-    """Hard precondition shared by the affine fits and validation:
+    """Hard precondition shared by the arm and camera fits and validation:
     without the shift, a fit would silently land in raw viewport 0-1
     instead of the canonical screenshot 0-1 space — numerically valid
     and wrong."""

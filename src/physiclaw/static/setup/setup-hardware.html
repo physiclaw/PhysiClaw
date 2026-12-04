@@ -483,26 +483,26 @@ const STR = {
   s_camcal_ok: { en: (dots) => `Camera calibrated. Detected all ${dots} dots.`, zh: (dots) => `摄像头校准完成，已识别全部 ${dots} 个圆点。` },
   s_validate_title: { en: "Check the calibration", zh: "验证校准结果" },
   s_validate_lede: {
-    en: "The arm will tap a few targets to check its accuracy. The calibration is saved if the check passes.",
-    zh: "机械臂会点击几个目标，检查落点是否准确。通过后会自动保存校准结果。",
+    en: "Calibration is saved when at least 3 of 5 targets pass both the camera and tap checks.",
+    zh: "5 个目标中，至少 3 个同时通过摄像头定位和机械臂点击验证，系统就会保存校准结果。",
   },
   s_validate_li1: {
     en: `<b>Leave the equipment in place and avoid screen glare.</b><small>The arm will tap several targets during this check.</small>`,
     zh: `<b>不要挪动设备，屏幕上不要有反光。</b><small>机械臂会依次点击几个目标。</small>`,
   },
   s_validate_li2: {
-    en: `<b>Click Check calibration.</b> PhysiClaw will locate each target with the camera, tap it with the arm, and check how close the tap lands to the target.`,
-    zh: `<b>点击「验证校准结果」。</b>PhysiClaw 会用摄像头找到每个目标，再让机械臂点击，并检查落点是否准确。`,
+    en: `<b>Click Check calibration.</b> PhysiClaw compares the camera's reading and the arm's tap with each target's position.`,
+    zh: `<b>点击「验证校准结果」。</b>PhysiClaw 会分别检查摄像头识别的位置和机械臂的实际落点是否准确。`,
   },
   s_validate_btn: { en: "Check calibration", zh: "验证校准结果" },
-  s_validate_busy: { en: "Checking tap accuracy…", zh: "正在检查点击精度…" },
+  s_validate_busy: { en: "Checking camera and tap accuracy…", zh: "正在检查摄像头定位和点击精度…" },
   s_validate_ok: {
-    en: (r) => `Calibration check passed. ${r.body.passed} of ${r.body.total} taps were on target. Calibration saved.`,
-    zh: (r) => `验证通过。共点击 ${r.body.total} 次，${r.body.passed} 次命中目标。校准结果已保存。`,
+    en: (r) => `Calibration check passed. ${r.body.passed} of ${r.body.total} targets passed both camera and tap checks. Calibration saved.`,
+    zh: (r) => `验证通过。${r.body.total} 个目标中，${r.body.passed} 个通过了摄像头定位和点击验证。校准结果已保存。`,
   },
   s_validate_err: {
-    en: (r) => { const p = r.body || {}; return `Calibration check failed${p.passed != null ? ` (${p.passed} of ${p.total} taps on target)` : ""}. Check for glare and uneven lighting, then try again. If it still fails, go back and recalibrate the arm or camera.`; },
-    zh: (r) => { const p = r.body || {}; return `验证未通过${p.passed != null ? `（共点击 ${p.total} 次，${p.passed} 次命中目标）` : ""}。请调整光线，避开屏幕反光后重试。如果还是不通过，请返回前面的步骤，重新校准机械臂或摄像头。`; },
+    en: (r) => { const p = r.body || {}; return `Calibration check failed${p.passed != null ? ` (${p.passed} of ${p.total} targets passed both camera and tap checks)` : ""}. Check for glare and uneven lighting, then try again. If it still fails, go back and recalibrate the arm or camera.`; },
+    zh: (r) => { const p = r.body || {}; return `验证未通过${p.passed != null ? `（${p.total} 个目标中，${p.passed} 个通过了摄像头定位和点击验证）` : ""}。请调整光线，避开屏幕反光后重试。如果还是不通过，请返回前面的步骤，重新校准机械臂或摄像头。`; },
   },
   s_at_title: { en: "Verify AssistiveTouch", zh: "验证辅助触控" },
   s_at_lede: {
@@ -1076,7 +1076,7 @@ function validate(ctx) {
   runAction(ctx, actions.querySelector("#go"), st, {
     busy: t("s_validate_busy"),
     call: () => api("POST", "/api/calibrate/validate", null, 70000),
-    ok: r => r.ok && r.body && r.body.calibrated,
+    ok: r => r.ok && r.body?.status === "ok" && r.body.calibrated === true,
     onOk: r => st.appendChild(note("ok", t("s_validate_ok", r))),
     err: r => t("s_validate_err", r),
   });

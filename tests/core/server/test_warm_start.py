@@ -276,7 +276,7 @@ def test_try_resume_no_verify_skips_everything_that_touches_the_phone(
     mocker,
 ) -> None:
     # --hot-start: even on an interactive tty there is no bridge wait, no
-    # sanity tap, and no home-screen swipe — hardware reconnects, the origin
+    # target checks, and no home-screen swipe — hardware reconnects, the origin
     # is re-pinned from the park spot, and ready flips immediately.
     cal = _ready_bundle()
     app = _ready_app(cal)
@@ -322,6 +322,10 @@ def test_try_resume_no_verify_still_requires_a_complete_bundle(
     [
         ("version", None),
         ("version", 0),
+        ("version", 1),
+        ("pct_to_cam", np.eye(2, 3).tolist()),
+        ("pct_to_cam", [[True, 0, 0], [0, 1, 0], [0, 0, 1]]),
+        ("pct_to_grbl", [["1", 0, 0], [0, 1, 0]]),
         ("cam_focus_version", None),
         ("cam_focus_version", 0),
         ("validated", None),
@@ -337,7 +341,7 @@ def test_resume_requires_current_verified_bundle_on_disk(
         viewport_shift=ViewportShift(0, 0, 1, 100, 200),
         cam_rotation=-1,
         pct_to_grbl=np.eye(2, 3),
-        pct_to_cam=np.eye(2, 3),
+        pct_to_cam=np.eye(3),
         cam_size=(100, 200),
         cam_focus=100,
         screen_dimension={
@@ -353,6 +357,8 @@ def test_resume_requires_current_verified_bundle_on_disk(
         del payload[field]
     else:
         payload[field] = value
+    if field == "version" and value == 1:
+        payload["pct_to_cam"] = np.eye(2, 3).tolist()
     original = json.dumps(payload)
     path.write_text(original, encoding="utf-8")
     app = _ready_app(None)
@@ -360,6 +366,11 @@ def test_resume_requires_current_verified_bundle_on_disk(
 
     assert not _resume(app, verify=verify, calib=calib)
     assert "physiclaw setup hardware" in caplog.text
+    if field in {"version", "pct_to_cam", "pct_to_grbl"}:
+        assert any(
+            "Run `physiclaw` without startup flags" in getattr(r, "console_message", "")
+            for r in caplog.records
+        )
     assert app.rig.calibration is None
     assert calib.viewport_shift is None and calib.screen_dimension is None
     app.rig.connect_arm.assert_not_called()
@@ -594,8 +605,8 @@ def test_sanity_passes_when_all_taps_within_tolerance(mocker) -> None:
     fake_validate = mocker.patch(
         "physiclaw.core.calibration.calibrate.validate_calibration",
         return_value=[
-            {"passed": True, "error": 0.5},
-            {"passed": True, "error": 0.6},
+            {"passed": True, "error": 0.005},
+            {"passed": True, "error": 0.006},
         ],
     )
     pl = MagicMock()
@@ -606,6 +617,7 @@ def test_sanity_passes_when_all_taps_within_tolerance(mocker) -> None:
 
     assert out is True
     fake_validate.assert_called_once()
+    assert fake_validate.call_args.kwargs["num_tests"] == 2
     # Bridge mode restored on success.
     assert phone.set_mode.call_args_list[-1].args == ("bridge",)
 
@@ -620,6 +632,16 @@ def test_regression_resume_does_not_report_success_when_readiness_skips(mocker, 
 
     assert result is False
     assert "MCP tools ready" not in caplog.text
+
+
+def test_sanity_rejects_incomplete_results(mocker):
+    mocker.patch(
+        "physiclaw.core.calibration.calibrate.validate_calibration",
+        return_value=[{"passed": True, "error": 0.003}],
+    )
+    pl = MagicMock()
+    pl.rig.calibration = _ready_bundle()
+    assert not warm_start._sanity(pl, MagicMock(), MagicMock())
 
 
 def test_sanity_fails_when_no_taps_received(
@@ -654,8 +676,8 @@ def test_sanity_fails_when_taps_received_but_off(
     mocker.patch(
         "physiclaw.core.calibration.calibrate.validate_calibration",
         return_value=[
-            {"passed": False, "error": 12.5},
-            {"passed": True, "error": 1.0},
+            {"passed": False, "error": 0.025},
+            {"passed": True, "error": 0.010},
         ],
     )
     pl = MagicMock()
@@ -671,7 +693,10 @@ def test_sanity_fails_when_taps_received_but_off(
 def test_sanity_reports_a_camera_miss_when_the_touch_landed(mocker, caplog):
     mocker.patch(
         "physiclaw.core.calibration.calibrate.validate_calibration",
-        return_value=[{"passed": False, "error": 0.003, "camera_observed": False}],
+        return_value=[
+            {"passed": False, "error": 0.003, "camera_observed": False},
+            {"passed": True, "error": 0.003, "camera_observed": True},
+        ],
     )
     pl = MagicMock()
     pl.rig.calibration = _ready_bundle()

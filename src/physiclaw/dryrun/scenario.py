@@ -97,6 +97,7 @@ def calibration() -> Calibration:
             [
                 [width / cam_width, 0, left / cam_width],
                 [0, height / cam_height, top / cam_height],
+                [0, 0, 1],
             ]
         ),
         cam_size=CAMERA_SIZE,

@@ -20,6 +20,7 @@ import numpy as np
 from physiclaw.common.config import CONFIG
 from physiclaw.core.geometry.screen import (
     require_same_camera_aspect,
+    screen_corners,
     validate_screen_mapping,
 )
 
@@ -128,8 +129,8 @@ def rectify_phone_screen(
     """Warp the calibrated screen to an upright image with normalized tap coordinates.
 
     The camera mapping is normalized, so a same-aspect capture can use a
-    different resolution. Older calibrations without a screenshot size use
-    the lengths of the projected screen axes to estimate the aspect ratio.
+    different resolution. When the screenshot size is unknown, estimate
+    its aspect ratio from the projected screen edges.
     Views use the configured long-edge cap. A width-calibrated consumer
     such as the badge detector can supply its own working width instead.
     """
@@ -141,19 +142,24 @@ def rectify_phone_screen(
     require_same_camera_aspect(camera_size, (w, h))
     validate_screen_mapping(pct_to_cam)
 
-    # Columns are the two screen axes in camera pixels. Use their lengths
-    # for the available resolution, and the phone's screenshot for the aspect.
-    matrix = pct_to_cam * np.array([[w], [h]], dtype=np.float64)
-    native_w, native_h = np.linalg.norm(matrix[:, :2], axis=0)
+    # Average opposite edges so a foreshortened side cannot dictate the
+    # resolution. A homography's raw columns are not pixel displacements.
+    corners = screen_corners(pct_to_cam).T * (w, h)
+    edges = np.linalg.norm(np.roll(corners, -1, axis=0) - corners, axis=1)
+    native_w, native_h = (edges[:2] + edges[2:]) / 2
     screen_w, screen_h = screen_size or (native_w, native_h)
     scale = min(native_w / screen_w, native_h / screen_h)
     out_w = max(1, round(screen_w * scale))
     out_h = max(1, round(screen_h * scale))
     # WARP_INVERSE_MAP takes destination pixels to source pixels. Dividing
     # by the output size matches the x / width, y / height bbox convention.
-    matrix[:, 0] /= out_w
-    matrix[:, 1] /= out_h
-    screen = cv2.warpAffine(
+    matrix = pct_to_cam.astype(np.float64, copy=True)
+    # Projectively equivalent scales must produce the same pixels. The
+    # screen horizon check guarantees nonzero depth at the origin.
+    matrix /= matrix[2, 2]
+    matrix[:2] *= [[w], [h]]
+    matrix[:, :2] /= (out_w, out_h)
+    screen = cv2.warpPerspective(
         frame,
         matrix,
         (out_w, out_h),

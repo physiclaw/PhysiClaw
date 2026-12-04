@@ -17,8 +17,9 @@ import pytest
 
 from physiclaw.core.bridge.calib import CalibrationState
 from physiclaw.core.calibration import camera_map as camera_map_mod
-from physiclaw.core.calibration._common import PreconditionError
+from physiclaw.core.calibration._common import PreconditionError, grid_positions
 from physiclaw.core.calibration.transforms import ViewportShift
+from physiclaw.core.geometry.screen import screen_corners
 from physiclaw.core.vision.preprocess import rectify_phone_screen
 from tests.core.calibration.conftest import make_cal as _make_cal
 
@@ -49,7 +50,7 @@ def test_compute_camera_mapping_succeeds(mocker) -> None:
         cam, cal, rotation=-1
     )
 
-    assert pct_to_cam.shape == (2, 3)
+    assert pct_to_cam.shape == (3, 3)
     assert cam_size == (600, 900)
 
 
@@ -95,7 +96,7 @@ def test_compute_camera_mapping_applies_rotation(mocker) -> None:
     )
 
     assert rotate_spy.called
-    assert pct_to_cam.shape == (2, 3)
+    assert pct_to_cam.shape == (3, 3)
 
 
 def _draw_corner_cluster(frame: np.ndarray, cx: int, cy: int, d: int = 20) -> None:
@@ -127,7 +128,7 @@ def test_compute_camera_mapping_masks_off_screen_reflection(mocker) -> None:
         cam, cal, rotation=-1
     )
 
-    assert pct_to_cam.shape == (2, 3)
+    assert pct_to_cam.shape == (3, 3)
     assert cam_size == (600, 900)
 
 
@@ -198,7 +199,7 @@ def test_visible_dot_grid_cannot_certify_a_clipped_phone_screen(mocker) -> None:
 @pytest.mark.parametrize(
     "tilt", [0.04, 0.30], ids=["mild-perspective", "steep-perspective"]
 )
-def test_perspective_fit_must_still_rectify_screen_edges(mocker, tilt, caplog) -> None:
+def test_perspective_fit_must_still_rectify_screen_edges(mocker, tilt) -> None:
     mocker.patch.object(camera_map_mod.time, "sleep")
     cal = _real_cal()
 
@@ -213,24 +214,15 @@ def test_perspective_fit_must_still_rectify_screen_edges(mocker, tilt, caplog) -
             cv2.circle(grid, camera_pixel(col, row), 10, (0, 0, 255), -1)
     cam = MagicMock(focus_lockable=False)
     cam.raw_frame.return_value = grid
-    if tilt == 0.30:
-        # All 15 dots agree with a homography and their maximum affine
-        # residual is only 0.015 in camera coordinates. The old fit shifted
-        # the control at (0.12, 0.07) to (0.066, 0.022) after rectification.
-        with pytest.raises(RuntimeError, match="straight on"):
-            camera_map_mod.compute_camera_mapping(cam, cal, -1)
-        assert "Affine corner error" in caplog.text
-        assert "full screen in frame: False" not in caplog.text
-        return
-
-    affine, size, _ = camera_map_mod.compute_camera_mapping(cam, cal, -1)
+    mapping, size, _ = camera_map_mod.compute_camera_mapping(cam, cal, -1)
+    assert mapping.shape == (3, 3)
     target = (0.12, 0.07)
     marker = np.zeros_like(grid)
     cv2.circle(marker, camera_pixel(*target), 5, (255, 0, 0), -1)
-    screen = rectify_phone_screen(marker, affine, size, (600, 900))
+    screen = rectify_phone_screen(marker, mapping, size, (600, 900))
     ys, xs = np.nonzero(screen[:, :, 0] > 128)
     assert (xs.mean() / screen.shape[1], ys.mean() / screen.shape[0]) == pytest.approx(
-        target, abs=0.015
+        target, abs=0.005
     )
 
 
@@ -267,7 +259,7 @@ def test_calibrated_viewport_rectifies_to_screenshot_coordinates(mocker) -> None
             cv2.circle(grid, camera_pixel(point), 7, (0, 0, 255), -1)
     cam = MagicMock(focus_lockable=False)
     cam.raw_frame.return_value = cv2.rotate(grid, cv2.ROTATE_90_COUNTERCLOCKWISE)
-    affine, size, _ = camera_map_mod.compute_camera_mapping(
+    mapping, size, _ = camera_map_mod.compute_camera_mapping(
         cam, cal, cv2.ROTATE_90_CLOCKWISE
     )
 
@@ -276,7 +268,7 @@ def test_calibrated_viewport_rectifies_to_screenshot_coordinates(mocker) -> None
     live_frame = np.zeros((450, 300, 3), np.uint8)
     target = (0.17, 0.82)
     cv2.circle(live_frame, camera_pixel(target, scale=0.5), 5, (255, 0, 0), -1)
-    screen = rectify_phone_screen(live_frame, affine, size, (1170, 2532))
+    screen = rectify_phone_screen(live_frame, mapping, size, (1170, 2532))
     ys, xs = np.nonzero(screen[:, :, 0] > 128)
     assert (xs.mean() / screen.shape[1], ys.mean() / screen.shape[0]) == pytest.approx(
         target, abs=0.01
@@ -623,9 +615,9 @@ def test_mapping_recovers_washed_out_grid_without_changing_verified_focus(
     cal = _real_cal()
     cam = _WashedGridCamera(cal, rotation=rotation)
 
-    affine, size, focus = camera_map_mod.compute_camera_mapping(cam, cal, rotation)
+    mapping, size, focus = camera_map_mod.compute_camera_mapping(cam, cal, rotation)
 
-    assert np.allclose(affine, np.eye(2, 3), atol=1e-6)
+    assert np.allclose(mapping, np.eye(3), atol=1e-6)
     assert size == (600, 900)
     assert focus == 42
     assert cam.applied and cam.frozen
@@ -643,9 +635,9 @@ def test_mapping_rescales_corner_fence_for_focus_grid_and_exposure(mocker):
     cam.recovered[np.all(cam.recovered == 0, axis=2)] = 215
     crop = mocker.spy(camera_map_mod, "_focus_region")
 
-    affine, size, focus = camera_map_mod.compute_camera_mapping(cam, cal, -1)
+    mapping, size, focus = camera_map_mod.compute_camera_mapping(cam, cal, -1)
 
-    assert np.allclose(affine, np.eye(2, 3), atol=1e-6)
+    assert np.allclose(mapping, np.eye(3), atol=1e-6)
     assert size == (1200, 1800) and focus == 42
     assert cam.manual_exposures
     regions = {}
@@ -700,9 +692,9 @@ def test_grid_checks_recovered_exposure_even_after_earlier_missing_frames(
 
     mocker.patch.object(cam, "raw_frame", side_effect=read)
 
-    affine, size, focus = camera_map_mod.compute_camera_mapping(cam, cal, -1)
+    mapping, size, focus = camera_map_mod.compute_camera_mapping(cam, cal, -1)
 
-    assert np.allclose(affine, np.eye(2, 3), atol=1e-6)
+    assert np.allclose(mapping, np.eye(3), atol=1e-6)
     assert size == (600, 900) and focus == 42
     assert cam.applied and cam.frozen
     assert cam.manual_exposures == [camera_map_mod.CONFIG.camera.exposure]
@@ -729,9 +721,9 @@ def test_grid_exposure_recovery_remains_available_after_an_incomplete_good_frame
 
     mocker.patch.object(cam, "raw_frame", side_effect=read)
 
-    affine, size, focus = camera_map_mod.compute_camera_mapping(cam, cal, -1)
+    mapping, size, focus = camera_map_mod.compute_camera_mapping(cam, cal, -1)
 
-    assert np.allclose(affine, np.eye(2, 3), atol=1e-6)
+    assert np.allclose(mapping, np.eye(3), atol=1e-6)
     assert size == (600, 900) and focus == 42
     assert cam.manual_exposures == [camera_map_mod.CONFIG.camera.exposure]
 
@@ -745,9 +737,9 @@ def test_grid_exposure_recovery_handles_clipping_despite_sharp_bezel_texture(moc
     assert not quality.blown
     assert quality.clip_pct > camera_map_mod.exposure.TUNE_CLIP_PCT
 
-    affine, size, focus = camera_map_mod.compute_camera_mapping(cam, cal, -1)
+    mapping, size, focus = camera_map_mod.compute_camera_mapping(cam, cal, -1)
 
-    assert np.allclose(affine, np.eye(2, 3), atol=1e-6)
+    assert np.allclose(mapping, np.eye(3), atol=1e-6)
     assert size == (600, 900) and focus == 42
     assert cam.manual_exposures == [camera_map_mod.CONFIG.camera.exposure]
 
@@ -838,9 +830,9 @@ def test_regression_partial_corners_do_not_clip_complete_grid(
     cal = _real_cal()
     cam = _PhaseCamera(cal, corners=_corner_frame(positions))
 
-    affine, size, focus = camera_map_mod.compute_camera_mapping(cam, cal, -1)
+    mapping, size, focus = camera_map_mod.compute_camera_mapping(cam, cal, -1)
 
-    assert np.allclose(affine, np.eye(2, 3), atol=1e-6)
+    assert np.allclose(mapping, np.eye(3), atol=1e-6)
     assert size == (600, 900)
     assert focus == 42.0
     assert cam.frozen and cam.applied
@@ -876,9 +868,9 @@ def test_camera_mapping_ignores_degenerate_four_corner_fence(mocker, positions) 
     cal = _real_cal()
     cam = _PhaseCamera(cal)
 
-    affine, size, focus = camera_map_mod.compute_camera_mapping(cam, cal, -1)
+    mapping, size, focus = camera_map_mod.compute_camera_mapping(cam, cal, -1)
 
-    assert np.allclose(affine, np.eye(2, 3), atol=1e-6)
+    assert np.allclose(mapping, np.eye(3), atol=1e-6)
     assert size == (600, 900)
     assert focus == 42
 
@@ -967,9 +959,9 @@ def test_mapping_does_not_save_focus_lost_during_reconnect(mocker, stage):
 
     mocker.patch.object(cam, "raw_frame", side_effect=reconnected_frame)
 
-    affine, size, position = camera_map_mod.compute_camera_mapping(cam, cal, -1)
+    mapping, size, position = camera_map_mod.compute_camera_mapping(cam, cal, -1)
 
-    assert affine is not None and size == (600, 900)
+    assert mapping is not None and size == (600, 900)
     assert position is None
     assert not cam.frozen and not cam.applied
     assert cam.unlocks >= 2
@@ -1033,17 +1025,17 @@ def test_mapping_failure_before_focus_step_releases_previous_pin(mocker, stage):
 
 
 @pytest.mark.parametrize(
-    "affine",
+    "mapping",
     [
-        np.full((2, 3), np.nan),
-        np.zeros((2, 3)),
-        np.array([[1e-320, 0, 0], [0, 1e-320, 0]]),
+        np.full((3, 3), np.nan),
+        np.zeros((3, 3)),
+        np.eye(3) * 1e-320,
     ],
 )
-def test_camera_mapping_rejects_unusable_fit_and_releases_lens(mocker, affine) -> None:
+def test_camera_mapping_rejects_unusable_fit_and_releases_lens(mocker, mapping) -> None:
     mocker.patch.object(camera_map_mod.time, "sleep")
     mocker.patch.object(
-        camera_map_mod.cv2, "estimateAffine2D", return_value=(affine, np.ones((15, 1)))
+        camera_map_mod.cv2, "findHomography", return_value=(mapping, np.ones((15, 1)))
     )
     cal = _real_cal()
     cam = _PhaseCamera(cal)
@@ -1069,8 +1061,8 @@ def test_camera_mapping_rejects_singular_fit_despite_small_residual(mocker) -> N
     # collapses one axis completely. Such a mapping cannot be inverted.
     mocker.patch.object(
         camera_map_mod.cv2,
-        "estimateAffine2D",
-        return_value=(np.array([[1.0, 0, 0], [0, 0, 0.5]]), np.ones((15, 1))),
+        "findHomography",
+        return_value=(np.diag([1.0, 0.0, 1.0]), np.ones((15, 1))),
     )
     cal = _real_cal()
     cam = _PhaseCamera(cal, grid=_compressed_grid())
@@ -1079,3 +1071,60 @@ def test_camera_mapping_rejects_singular_fit_despite_small_residual(mocker) -> N
         camera_map_mod.compute_camera_mapping(cam, cal, -1)
 
     assert cam.frozen is False
+
+
+def test_noisy_flat_grid_uses_homography():
+    screen = np.array(list(grid_positions(_make_cal())))
+    camera = screen * [0.46, 0.67] + [0.23, 0.15]
+    camera += np.random.default_rng(41).normal(0, 0.0004, camera.shape)
+    mapping, count, _ = camera_map_mod._fit_grid_mapping(screen, camera)
+    assert count == 15
+    assert mapping is not None and mapping.shape == (3, 3)
+    np.testing.assert_allclose(
+        screen_corners(mapping),
+        [[0.23, 0.69, 0.69, 0.23], [0.15, 0.15, 0.82, 0.82]],
+        atol=0.002,
+    )
+
+
+def test_perspective_render_tracks_normalized_targets_after_resolution_change():
+    mapping = np.array([[0.51, 0.03, 0.19], [-0.02, 0.6, 0.22], [-0.02, 0.035, 1.0]])
+    original = mapping.copy()
+    for width, height in [(800, 1200), (1600, 2400)]:
+        for x, y in [
+            (0.06, 0.07),
+            (0.92, 0.92),
+            (0.88, 0.08),
+            (0.08, 0.91),
+            (0.5, 0.5),
+        ]:
+            frame = np.zeros((height, width), np.uint8)
+            u, v, d = mapping @ [x, y, 1.0]
+            cv2.circle(frame, (round(width * u / d), round(height * v / d)), 5, 255, -1)
+            image = rectify_phone_screen(frame, mapping, (800, 1200), (430, 932))
+            yy, xx = np.nonzero(image > 128)
+            assert (
+                xx.mean() / image.shape[1],
+                yy.mean() / image.shape[0],
+            ) == pytest.approx((x, y), abs=0.002)
+    np.testing.assert_array_equal(mapping, original)
+
+
+@pytest.mark.parametrize("offset, accepted", [(0.02, True), (0.06, False)])
+def test_single_outlier_must_still_meet_reprojection_limit(mocker, offset, accepted):
+    mocker.patch.object(camera_map_mod.time, "sleep")
+    cal = _real_cal()
+    screen = np.array(list(grid_positions(cal)))
+    camera = 0.2 + 0.55 * screen / (1 + 0.035 * screen[:, 1:])
+    camera[0, 0] += offset
+    grid = np.zeros((900, 600, 3), np.uint8)
+    for pixel in np.rint(camera * [600, 900]).astype(int):
+        cv2.circle(grid, tuple(pixel), 10, (0, 0, 255), -1)
+    cam = MagicMock(focus_lockable=False)
+    cam.raw_frame.return_value = grid
+    if accepted:
+        mapping, _, _ = camera_map_mod.compute_camera_mapping(cam, cal, -1)
+        assert mapping.shape == (3, 3)
+    else:
+        with pytest.raises(RuntimeError, match="clean 15-dot grid"):
+            camera_map_mod.compute_camera_mapping(cam, cal, -1)

@@ -2,8 +2,7 @@
 Grid + dot detection — pure CV helpers used during calibration.
 
 Detects red calibration dots (3×5 grid) and orange validation dots in
-camera frames. Also provides the affine transform helper that maps screen
-percentages to GRBL mm and camera pixels.
+camera frames. Setup fits the screen-to-camera homography in `camera_map`.
 
 Pure functions: frame in → results out. No hardware dependency.
 """
@@ -160,7 +159,10 @@ def compute_affine_transforms(
     grbl_positions: np.ndarray,
     camera_pixels: np.ndarray,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Compute affine transforms using RANSAC for robustness.
+    """Fit standalone affine maps to arm coordinates and raw pixel coordinates.
+
+    The pixel map is not a normalized camera calibration and cannot be
+    stored as Mapping B.
 
     Args:
         screen_pcts: (N, 2) screen coordinates as 0-1 decimals (x, y)

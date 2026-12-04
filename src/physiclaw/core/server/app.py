@@ -67,13 +67,9 @@ def build_server(
     assembly reuse the ``core.server.mcp`` singleton; omitted, a fresh
     MCPServer is built (registering twice on one instance would collide).
 
-    Calibration starts empty. The on-disk bundle at
-    `~/.physiclaw/calibration/bundle.json` is loaded ONLY by
-    `--warm-start` (in `core/server/warm_start.py:try_resume`). A plain
-    `physiclaw server` boot ignores the bundle so a stale calibration
-    can't silently leak into a fresh setup. `cli/status.py` and
-    `cli/doctor.py` still read the bundle directly from disk for
-    display purposes.
+    Calibration starts empty. Only explicit warm or hot starts restore
+    saved geometry. Plain startup leaves the wizard available even when
+    an older calibration file needs replacing.
     """
     mcp_ = mcp_instance if mcp_instance is not None else build_mcp()
     pl = PhysiClaw(rig=rig)

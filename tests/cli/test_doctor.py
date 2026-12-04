@@ -1268,7 +1268,7 @@ def test_doctor_frame_quality_respects_calibrated_geometry(
     cal = Calibration(
         cam_size=cam_size,
         cam_rotation=rotation,
-        pct_to_cam=np.array([[1.0, 0, 0], [0, 1.0, 0]]),
+        pct_to_cam=np.array([[1.0, 0, 0], [0, 1.0, 0], [0, 0, 1]]),
         pct_to_grbl=np.array([[1.0, 0, 0], [0, 1.0, 0]]),
     )
     mocker.patch.object(Calibration, "load", return_value=cal)
@@ -1304,7 +1304,7 @@ def test_doctor_can_measure_camera_with_unusable_or_unrelated_mapping(
         cam_index=cam_index,
         cam_size=(64, 48),
         cam_rotation=-1,
-        pct_to_cam=np.array([[1.0, 0, 0.2], [0, 1.0, 0]]),
+        pct_to_cam=np.array([[1.0, 0, 0.2], [0, 1.0, 0], [0, 0, 1]]),
         pct_to_grbl=np.eye(2, 3),
     )
     mocker.patch.object(Calibration, "load", return_value=cal)
@@ -1479,7 +1479,7 @@ def test_doctor_ignores_frames_from_failed_camera_reads(doctor_io, mocker):
 def test_doctor_partial_calibration_names_missing_values(doctor_io):
     bundle = doctor_mod.paths.calibration_bundle()
     bundle.parent.mkdir(parents=True)
-    bundle.write_text('{"version":1,"pct_to_cam":null}', encoding="utf-8")
+    bundle.write_text('{"version":2,"pct_to_cam":null}', encoding="utf-8")
 
     result = runner.invoke(app, ["--deep"])
 

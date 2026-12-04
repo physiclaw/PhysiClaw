@@ -1,7 +1,7 @@
 """
 Calibration results — `ScreenTransforms` (and the `ViewportShift` re-export).
 
-- `ScreenTransforms` holds the final affine matrices produced by the
+- `ScreenTransforms` holds the final mappings produced by the
   calibration plan: screen 0-1 → GRBL mm and screen 0-1 →
   camera 0-1. These enable coordinate-based tapping.
 
@@ -24,7 +24,7 @@ import numpy as np
 # importers — `from ...transforms import ViewportShift` — keep working.
 # The redundant alias marks it an intentional re-export.
 from physiclaw.core.geometry import ViewportShift as ViewportShift
-from physiclaw.core.geometry import apply_affine, invert_affine
+from physiclaw.core.geometry import apply_affine, apply_homography, invert_homography
 from physiclaw.core.geometry.screen import require_same_camera_aspect
 from physiclaw.core.hardware.arm import X_TRAVEL, Y_TRAVEL
 
@@ -58,17 +58,17 @@ def arm_span_reachable(points) -> bool:
 
 @dataclasses.dataclass
 class ScreenTransforms:
-    """Stores and applies grid calibration affine transforms.
+    """Stores and applies grid calibration transforms.
 
-    All coordinates use 0-1 decimals (0=left/top, 1=right/bottom).
-    Both mappings work in normalized space:
-      - pct_to_grbl:  screen 0-1 → GRBL mm
-      - pct_to_cam:   screen 0-1 → camera 0-1
+    Both mappings start in normalized screenshot coordinates, from
+    (0, 0) at the top left to (1, 1) at the bottom right.
+      - pct_to_grbl:  2×3 affine → arm position in millimeters
+      - pct_to_cam:   3×3 homography → normalized camera coordinates
     Camera pixel conversion happens at the boundary via cam_size.
     """
 
     pct_to_grbl: np.ndarray  # (2, 3) screen 0-1 → GRBL mm
-    pct_to_cam: np.ndarray  # (2, 3) screen 0-1 → camera 0-1
+    pct_to_cam: np.ndarray  # 3×3 homography, screen 0-1 → camera 0-1
     cam_size: tuple[int, int]  # (width, height) of camera frame in pixels
 
     def __init__(
@@ -114,22 +114,21 @@ class ScreenTransforms:
 
     def pct_to_cam_pixel(self, x: float, y: float) -> tuple[int, int]:
         """Convert screen coordinate (0-1) to camera pixel."""
-        cx, cy = apply_affine(self.pct_to_cam, x, y)
+        cx, cy = apply_homography(self.pct_to_cam, x, y)
         w, h = self.cam_size
         return (int(cx * w), int(cy * h))
 
     def cam_to_pct(self) -> np.ndarray:
-        """The (2, 3) inverse of Mapping B: camera 0-1 → screen 0-1.
-        Cached — the mappings are fixed at construction, and OCR calls
-        `pixel_to_pct` twice per detected text element."""
+        """The inverse of Mapping B: camera 0-1 → screen 0-1.
+        Cache the inverse across all four corners of every OCR box."""
         if self._cam_to_pct is None:
-            self._cam_to_pct = invert_affine(self.pct_to_cam)
+            self._cam_to_pct = invert_homography(self.pct_to_cam)
         return self._cam_to_pct
 
     def pixel_to_pct(self, px_x: int, px_y: int) -> tuple[float, float]:
         """Convert camera pixel to screen coordinate (0-1)."""
         w, h = self.cam_size
-        return apply_affine(self.cam_to_pct(), px_x / w, px_y / h)
+        return apply_homography(self.cam_to_pct(), px_x / w, px_y / h)
 
     def bbox_to_pixel_rect(
         self, bbox: list[float], *, frame_size: tuple[int, int] | None = None
@@ -142,7 +141,7 @@ class ScreenTransforms:
         """
         left, top, right, bottom = bbox
         corners = [
-            apply_affine(self.pct_to_cam, x, y)
+            apply_homography(self.pct_to_cam, x, y)
             for x, y in ((left, top), (right, top), (right, bottom), (left, bottom))
         ]
         xs, ys = zip(*corners, strict=True)

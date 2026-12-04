@@ -223,7 +223,7 @@ def test_keypad_ocr_normalizes_boxes_on_the_rectified_image(rig, per: Perception
     # Screen (0.4, 0.3) appears at camera pixel (28, 8) before rectification.
     transforms = rig.require_transforms()
     transforms.cam_size = (40, 20)
-    transforms.pct_to_cam = np.array([[0, -1, 1], [1, 0, 0]], dtype=float)
+    transforms.pct_to_cam = np.array([[0, -1, 1], [1, 0, 0], [0, 0, 1]], dtype=float)
     rig.calibration.screenshot_size = (20, 40)
     frame = np.zeros((20, 40, 3), dtype=np.uint8)
     frame[8, 28] = 255
@@ -397,7 +397,7 @@ def test_tune_exposure_meter_measures_the_same_tilted_screen_as_peek(
 ) -> None:
     # The lit screen occupies less than half its axis-aligned bounding box.
     corners = np.array([[142, 46], [174, 78], [78, 174], [46, 142]], dtype=np.int32)
-    mapping = np.array([[32, -96, 142], [32, 96, 46]]) / 220
+    mapping = np.array([[32, -96, 142], [32, 96, 46], [0, 0, 220]]) / 220
     rig.calibration = Calibration(
         pct_to_grbl=np.eye(2, 3), pct_to_cam=mapping, cam_size=(220, 220)
     )
@@ -628,7 +628,7 @@ def test_regression_tune_now_waits_for_buffered_exposure_before_judging_ceiling(
     rig._cam = cam
     rig.calibration = Calibration(
         pct_to_grbl=np.eye(2, 3),
-        pct_to_cam=np.array([[0.5, 0, 0.25], [0, 0.5, 0.25]]),
+        pct_to_cam=np.array([[0.5, 0, 0.25], [0, 0.5, 0.25], [0, 0, 1]]),
         cam_size=(80, 80),
     )
     monkeypatch.setattr(perception_mod.CONFIG.camera, "auto_exposure", False)
@@ -738,7 +738,7 @@ def test_regression_retune_thread_failure_does_not_disable_future_retunes(
 def _keypad_ocr(mocker, rig, results):
     identity = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
     rig.calibration = Calibration(
-        pct_to_cam=identity, pct_to_grbl=identity, cam_size=(100, 100), cam_rotation=-1
+        pct_to_cam=np.eye(3), pct_to_grbl=identity, cam_size=(100, 100), cam_rotation=-1
     )
     rig.cam.snapshot.return_value = np.zeros((100, 100, 3), np.uint8)
     reader = MagicMock()

@@ -4,7 +4,7 @@ Coordinate math used everywhere downstream (gestures, calibration,
 screen-match). Two dataclasses:
 
   - `ViewportShift` — frozen; `css_to_pct` only.
-  - `ScreenTransforms` — affine matrix container with helpers.
+  - `ScreenTransforms` — mapping container with helpers.
 
 Hypothesis is used for the `pct → cam_pixel → pct` round-trip; tolerance
 is 1/cam_width because `pct_to_cam_pixel` truncates with `int()`.
@@ -25,7 +25,11 @@ from physiclaw.core.calibration.transforms import (
     ViewportShift,
 )
 
-IDENTITY_AFFINE = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+
+def _identity_transforms(cam_size: tuple[int, int] | None = None) -> ScreenTransforms:
+    if cam_size is None:
+        return ScreenTransforms(np.eye(2, 3), np.eye(3))
+    return ScreenTransforms(np.eye(2, 3), np.eye(3), cam_size)
 
 
 # ---------- ViewportShift — class-level contract ----------
@@ -41,7 +45,7 @@ def test_viewport_shift_is_frozen() -> None:
 
 
 def test_screen_transforms_is_dataclass() -> None:
-    st_obj = ScreenTransforms(IDENTITY_AFFINE.copy(), IDENTITY_AFFINE.copy())
+    st_obj = _identity_transforms()
 
     assert dataclasses.is_dataclass(st_obj)
 
@@ -102,15 +106,13 @@ def test_viewport_shift_css_to_pct_keeps_in_unit_square_when_css_in_range(
 
 
 def test_screen_transforms_default_cam_size_is_1920_1080() -> None:
-    st_obj = ScreenTransforms(IDENTITY_AFFINE.copy(), IDENTITY_AFFINE.copy())
+    st_obj = _identity_transforms()
 
     assert st_obj.cam_size == (1920, 1080)
 
 
 def test_screen_transforms_custom_cam_size_stored() -> None:
-    st_obj = ScreenTransforms(
-        IDENTITY_AFFINE.copy(), IDENTITY_AFFINE.copy(), cam_size=(800, 600)
-    )
+    st_obj = _identity_transforms((800, 600))
 
     assert st_obj.cam_size == (800, 600)
 
@@ -129,7 +131,7 @@ def test_screen_transforms_custom_cam_size_stored() -> None:
 def test_bbox_center_pct_returns_midpoint(
     bbox: list[float], expected: tuple[float, float]
 ) -> None:
-    st_obj = ScreenTransforms(IDENTITY_AFFINE.copy(), IDENTITY_AFFINE.copy())
+    st_obj = _identity_transforms()
 
     assert st_obj.bbox_center_pct(bbox) == pytest.approx(expected)
 
@@ -149,7 +151,7 @@ def test_bbox_center_pct_returns_midpoint(
 def test_swipe_end_pct_moves_in_direction(
     direction: str, dist: float, expected: tuple[float, float]
 ) -> None:
-    st_obj = ScreenTransforms(IDENTITY_AFFINE.copy(), IDENTITY_AFFINE.copy())
+    st_obj = _identity_transforms()
 
     end = st_obj.swipe_end_pct([0.4, 0.4, 0.6, 0.6], direction, dist)
 
@@ -168,7 +170,7 @@ def test_swipe_end_pct_moves_in_direction(
 def test_swipe_end_pct_clamps_to_unit_square(
     direction: str, expected: tuple[float, float]
 ) -> None:
-    st_obj = ScreenTransforms(IDENTITY_AFFINE.copy(), IDENTITY_AFFINE.copy())
+    st_obj = _identity_transforms()
 
     end = st_obj.swipe_end_pct([0.4, 0.4, 0.6, 0.6], direction, 5.0)
 
@@ -176,7 +178,7 @@ def test_swipe_end_pct_clamps_to_unit_square(
 
 
 def test_swipe_end_pct_invalid_direction_raises_value_error() -> None:
-    st_obj = ScreenTransforms(IDENTITY_AFFINE.copy(), IDENTITY_AFFINE.copy())
+    st_obj = _identity_transforms()
 
     # Anchored ^ — mutmut wrapping the message in `XX…XX` would otherwise
     # still match a substring search.
@@ -190,7 +192,7 @@ def test_swipe_end_pct_invalid_direction_raises_value_error() -> None:
 
 
 def test_pct_to_grbl_mm_identity_returns_input() -> None:
-    st_obj = ScreenTransforms(IDENTITY_AFFINE.copy(), IDENTITY_AFFINE.copy())
+    st_obj = _identity_transforms()
 
     assert st_obj.pct_to_grbl_mm(0.3, 0.7) == pytest.approx((0.3, 0.7))
 
@@ -198,7 +200,7 @@ def test_pct_to_grbl_mm_identity_returns_input() -> None:
 def test_pct_to_grbl_mm_applies_scale_and_translation() -> None:
     # screen 0-1 → mm: x scaled ×100 + offset 5; y scaled ×200 + offset 10
     pct_to_grbl = np.array([[100.0, 0.0, 5.0], [0.0, 200.0, 10.0]])
-    st_obj = ScreenTransforms(pct_to_grbl, IDENTITY_AFFINE.copy())
+    st_obj = ScreenTransforms(pct_to_grbl, np.eye(3))
 
     x_mm, y_mm = st_obj.pct_to_grbl_mm(0.5, 0.25)
 
@@ -209,24 +211,20 @@ def test_pct_to_grbl_mm_applies_scale_and_translation() -> None:
 
 
 def test_pct_to_cam_pixel_uses_default_cam_size() -> None:
-    st_obj = ScreenTransforms(IDENTITY_AFFINE.copy(), IDENTITY_AFFINE.copy())
+    st_obj = _identity_transforms()
 
     assert st_obj.pct_to_cam_pixel(0.5, 0.5) == (960, 540)
 
 
 def test_pct_to_cam_pixel_uses_custom_cam_size() -> None:
-    st_obj = ScreenTransforms(
-        IDENTITY_AFFINE.copy(), IDENTITY_AFFINE.copy(), cam_size=(1000, 500)
-    )
+    st_obj = _identity_transforms((1000, 500))
 
     assert st_obj.pct_to_cam_pixel(0.4, 0.8) == (400, 400)
 
 
 def test_pct_to_cam_pixel_truncates_to_int() -> None:
     # cam_size 1000×1000, pct 0.1234 → cam_01 0.1234 → px int(123.4) = 123
-    st_obj = ScreenTransforms(
-        IDENTITY_AFFINE.copy(), IDENTITY_AFFINE.copy(), cam_size=(1000, 1000)
-    )
+    st_obj = _identity_transforms((1000, 1000))
 
     px, py = st_obj.pct_to_cam_pixel(0.1234, 0.5678)
 
@@ -236,8 +234,8 @@ def test_pct_to_cam_pixel_truncates_to_int() -> None:
 def test_pct_to_cam_pixel_applies_translation() -> None:
     # Non-zero translation — proves the homogeneous `1.0` coord is used as
     # the third element (mutating it to `2.0` would double the offset).
-    pct_to_cam = np.array([[1.0, 0.0, 0.1], [0.0, 1.0, 0.2]])
-    st_obj = ScreenTransforms(IDENTITY_AFFINE.copy(), pct_to_cam, cam_size=(1000, 1000))
+    pct_to_cam = np.array([[1.0, 0.0, 0.1], [0.0, 1.0, 0.2], [0, 0, 1]])
+    st_obj = ScreenTransforms(np.eye(2, 3), pct_to_cam, cam_size=(1000, 1000))
 
     # cam_01 = (x + 0.1, y + 0.2) ; px = (int((x+0.1)*1000), int((y+0.2)*1000))
     assert st_obj.pct_to_cam_pixel(0.0, 0.0) == (100, 200)
@@ -248,9 +246,7 @@ def test_pct_to_cam_pixel_applies_translation() -> None:
 
 
 def test_pixel_to_pct_identity_round_trip_at_grid_points() -> None:
-    st_obj = ScreenTransforms(
-        IDENTITY_AFFINE.copy(), IDENTITY_AFFINE.copy(), cam_size=(1000, 1000)
-    )
+    st_obj = _identity_transforms((1000, 1000))
 
     # exact pixel → pct: integer pixels round-trip cleanly
     assert st_obj.pixel_to_pct(500, 250) == pytest.approx((0.5, 0.25))
@@ -259,8 +255,8 @@ def test_pixel_to_pct_identity_round_trip_at_grid_points() -> None:
 def test_pixel_to_pct_subtracts_translation() -> None:
     # With translation b in pct_to_cam, the inverse must subtract it.
     # Mutating `cam_01 - b` to `cam_01 + b` would double-displace the result.
-    pct_to_cam = np.array([[1.0, 0.0, 0.1], [0.0, 1.0, 0.2]])
-    st_obj = ScreenTransforms(IDENTITY_AFFINE.copy(), pct_to_cam, cam_size=(1000, 1000))
+    pct_to_cam = np.array([[1.0, 0.0, 0.1], [0.0, 1.0, 0.2], [0, 0, 1]])
+    st_obj = ScreenTransforms(np.eye(2, 3), pct_to_cam, cam_size=(1000, 1000))
 
     # pct_to_cam_pixel(0.4, 0.3) = (500, 500); inverse should return (0.4, 0.3).
     assert st_obj.pixel_to_pct(500, 500) == pytest.approx((0.4, 0.3))
@@ -274,11 +270,7 @@ def test_pct_to_cam_pixel_then_pixel_to_pct_loses_at_most_one_pixel(
     px: float, py: float
 ) -> None:
     cam_w, cam_h = 1000, 1000
-    st_obj = ScreenTransforms(
-        IDENTITY_AFFINE.copy(),
-        IDENTITY_AFFINE.copy(),
-        cam_size=(cam_w, cam_h),
-    )
+    st_obj = _identity_transforms((cam_w, cam_h))
 
     cam_px = st_obj.pct_to_cam_pixel(px, py)
     rx, ry = st_obj.pixel_to_pct(*cam_px)
@@ -292,9 +284,7 @@ def test_pct_to_cam_pixel_then_pixel_to_pct_loses_at_most_one_pixel(
 
 
 def test_bbox_to_pixel_rect_returns_top_left_and_bottom_right() -> None:
-    st_obj = ScreenTransforms(
-        IDENTITY_AFFINE.copy(), IDENTITY_AFFINE.copy(), cam_size=(1000, 500)
-    )
+    st_obj = _identity_transforms((1000, 500))
 
     tl, br = st_obj.bbox_to_pixel_rect([0.1, 0.2, 0.9, 0.8])
 
@@ -313,7 +303,9 @@ def test_bbox_to_pixel_rect_returns_top_left_and_bottom_right() -> None:
 def test_regression_bbox_encloses_rotated_sheared_and_reflected_screens(
     affine, expected
 ) -> None:
-    transforms = ScreenTransforms(IDENTITY_AFFINE, np.array(affine), (1000, 1000))
+    transforms = ScreenTransforms(
+        np.eye(2, 3), np.vstack([affine, [0, 0, 1]]), (1000, 1000)
+    )
 
     rectangle = transforms.bbox_to_pixel_rect([0, 0, 1, 1])
 
@@ -321,7 +313,7 @@ def test_regression_bbox_encloses_rotated_sheared_and_reflected_screens(
 
 
 def test_bbox_to_pixel_rect_rounds_outward_without_clamping_to_frame() -> None:
-    transforms = ScreenTransforms(IDENTITY_AFFINE, IDENTITY_AFFINE, (100, 200))
+    transforms = _identity_transforms((100, 200))
 
     rectangle = transforms.bbox_to_pixel_rect([-0.125, -0.0625, 0.125, 1.0625])
 
@@ -348,7 +340,9 @@ def test_bbox_to_pixel_rect_encloses_every_corner_with_subpixel_padding(
         ]
     )
     expected_pixels = (corners @ affine.T) * [width, height]
-    transforms = ScreenTransforms(IDENTITY_AFFINE, affine, (width, height))
+    transforms = ScreenTransforms(
+        np.eye(2, 3), np.vstack([affine, [0, 0, 1]]), (width, height)
+    )
 
     lower, upper = transforms.bbox_to_pixel_rect(bounds.tolist())
 

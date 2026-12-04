@@ -339,20 +339,25 @@ def _step_calibrate_camera(auto: bool, cam: int) -> None:
 
 def _step_validate(auto: bool) -> None:
     print("\n── 8. Validate ──")
-    print("  For each dot: find it with the camera, tap it with the arm, and compare")
-    print("  the tap to where the dot was drawn. Passing saves the calibration.")
+    print("  The camera locates each target and the arm taps it.")
+    print(
+        "  Calibration is saved when at least 3 of 5 targets pass both "
+        "the camera and tap checks."
+    )
     ask("Ready?", auto)
     r = calibrate("validate", 60)
-    if not (r and r.get("calibrated") is True):
+    counts = ""
+    if r and r.get("passed") is not None and r.get("total") is not None:
+        counts = (
+            f" — {r['passed']}/{r['total']} targets passed both camera and tap checks"
+        )
+    if not (ok(r) and r.get("calibrated") is True):
         _fail(
-            "Validation failed — check the lighting, or redo the camera or arm "
-            "calibration"
+            f"Validation failed{counts}. Check for glare and uneven lighting, "
+            "then retry or recalibrate the camera or arm."
         )
         sys.exit(1)
-    _done(
-        f"Validated — {r.get('passed')}/{r.get('total')} taps on target. "
-        "Calibration saved."
-    )
+    _done(f"Validated{counts}. Calibration saved.")
 
 
 def _step_verify_assistive_touch(auto: bool) -> None:

@@ -584,7 +584,7 @@ async def test_handle_compute_camera_mapping_happy_path(mocker) -> None:
     rig = _rig_mock()
     rig.cam = MagicMock()
     rig.calibration = SimpleNamespace(cam_rotation=0)
-    pct_to_cam = np.eye(2, 3)
+    pct_to_cam = np.eye(3)
     mocker.patch.object(
         handler,
         "compute_camera_mapping",
@@ -648,21 +648,34 @@ async def test_handle_compute_camera_mapping_releases_on_failure(mocker) -> None
 
 
 @pytest.mark.asyncio
-async def test_handle_validate_calibration_happy_path_and_persists(mocker) -> None:
+@pytest.mark.parametrize(
+    "hits,misses,accepted",
+    [
+        (3, 2, True),
+        (4, 1, True),
+        (5, 0, True),
+        (2, 3, False),
+        (4, 0, False),
+        (5, 1, False),
+    ],
+)
+async def test_validation_saves_only_a_complete_round_with_three_or_more_hits(
+    mocker, hits, misses, accepted
+) -> None:
     rig = _rig_mock()
     rig.arm = MagicMock()
-    cal = handler.Calibration()
-    cal.pct_to_grbl = _identity_pct_to_grbl()
-    cal.pct_to_cam = np.eye(2, 3)
-    cal.cam_size = (1920, 1080)
-    cal.cam_rotation = 0
-    rig.calibration = cal
+    cal = rig.calibration = handler.Calibration(
+        pct_to_grbl=_identity_pct_to_grbl(),
+        pct_to_cam=np.eye(3),
+        cam_size=(1920, 1080),
+        cam_rotation=0,
+    )
     calib = MagicMock()
     calib.viewport_shift = cal.viewport_shift = ViewportShift(0, 0, 1, 390, 844)
     calib.screen_dimension = {"viewport_width": 390, "viewport_height": 844}
     phone = MagicMock()
 
-    results = [{"passed": True}, {"passed": True}, {"passed": False}]
+    results = [{"passed": True}] * hits + [{"passed": False}] * misses
     mocker.patch.object(handler, "validate_calibration", return_value=results)
 
     def check_saved(saved):
@@ -673,55 +686,20 @@ async def test_handle_validate_calibration_happy_path_and_persists(mocker) -> No
         handler.Calibration, "save", autospec=True, side_effect=check_saved
     )
 
-    resp = await handle_validate_calibration(
-        _fake_request(),
-        rig,
-        calib,
-        phone,
-    )
+    resp = await handle_validate_calibration(_fake_request(), rig, calib, phone)
 
     body = _read_json(resp)
-    assert body["passed"] == 2
-    assert body["total"] == 3
-    assert body["calibrated"] is True
-    assert phone.set_mode.call_args_list == [call("calibrate"), call("bridge")]
-    save.assert_called_once()
-    assert cal.validated is True
-    assert cal.screen_dimension == calib.screen_dimension
-
-
-@pytest.mark.asyncio
-async def test_handle_validate_calibration_does_not_save_when_not_calibrated(
-    mocker,
-) -> None:
-    rig = _rig_mock()
-    rig.arm = MagicMock()
-    cal = handler.Calibration()
-    cal.pct_to_grbl = _identity_pct_to_grbl()
-    cal.pct_to_cam = np.eye(3)
-    cal.cam_size = (1920, 1080)
-    cal.cam_rotation = 0
-    rig.calibration = cal
-    save = mocker.patch.object(handler.Calibration, "save")
-    phone = MagicMock()
-    mocker.patch.object(
-        handler,
-        "validate_calibration",
-        return_value=[{"passed": False}, {"passed": True}],
-    )
-
-    resp = await handle_validate_calibration(
-        _fake_request(),
-        rig,
-        MagicMock(),
-        phone,
-    )
-
-    body = _read_json(resp)
-    assert body["calibrated"] is False
-    assert cal.validated is False
-    save.assert_not_called()
-    phone.set_mode.assert_called_once_with("calibrate")
+    assert body["passed"] == hits
+    assert body["total"] == hits + misses
+    assert body["calibrated"] is accepted
+    assert cal.validated is accepted
+    if accepted:
+        save.assert_called_once()
+        assert phone.set_mode.call_args_list == [call("calibrate"), call("bridge")]
+        assert cal.screen_dimension == calib.screen_dimension
+    else:
+        save.assert_not_called()
+        phone.set_mode.assert_called_once_with("calibrate")
 
 
 @pytest.mark.asyncio
@@ -971,7 +949,7 @@ def _real_ready_rig(mocker):
     rig.connect_arm()
     rig.connect_camera(0)
     rig.install_arm_calibration(np.eye(2, 3))
-    rig.calibration.pct_to_cam = np.eye(2, 3)
+    rig.calibration.pct_to_cam = np.eye(3)
     rig.calibration.cam_size = (100, 100)
     rig.calibration.cam_focus = 42
     rig.calibration.cam_rotation = -1
@@ -1118,10 +1096,14 @@ async def test_regression_accurate_fallback_taps_do_not_save_calibration(
     mocker,
 ) -> None:
     mocker.patch.object(validate_mod.time, "sleep")
-    mocker.patch.object(validate_mod.random, "random", return_value=0.5)
     rig, calib = _real_ready_rig(mocker)
     rig.cam.raw_frame.return_value = None
-    rig.arm.tap.side_effect = lambda **_: calib.report_touch({"x": 0.5, "y": 0.5})
+
+    def hit_target(**_):
+        x, y = calib.dot_position
+        calib.report_touch({"x": x, "y": y})
+
+    rig.arm.tap.side_effect = hit_target
     phone = PageState(BridgeState(), calib)
     save = mocker.patch.object(rig.calibration, "save")
 
@@ -1144,6 +1126,43 @@ def load_saved_calibration(tmp_path, mocker):
     mocker.patch.object(handler.Calibration, "save", lambda self: save(self, path))
     mocker.patch.object(handler.Calibration, "load", side_effect=load)
     return load
+
+
+@pytest.mark.parametrize("invalid_file", ["legacy", "corrupt"])
+async def test_invalid_calibration_is_replaced_only_after_successful_setup(
+    tmp_path, mocker, load_saved_calibration, invalid_file
+):
+    rig, cal, bridge, phone = _active_setup(mocker)
+    path = tmp_path / "bundle.json"
+    legacy = rig.calibration.to_dict()
+    legacy.update(version=1, pct_to_cam=np.eye(2, 3).tolist())
+    original = json.dumps(legacy).encode() if invalid_file == "legacy" else b"{broken"
+    path.write_bytes(original)
+    rig.calibration.validated = False
+    rig.uninstall_arm_calibration()
+
+    response = await _invoke_setup("arm", rig, cal, bridge, phone, {"from_park": True})
+    assert _read_json(response)["status"] == "needs_input"
+    rig.arm.rapid_to.assert_not_called()
+    rig.arm.set_work_position.assert_not_called()
+    assert path.read_bytes() == original
+
+    # Simulate the fresh fits made after manual positioning.
+    rig.install_arm_calibration(np.eye(2, 3))
+    rig.calibration.pct_to_cam = np.eye(3)
+    validate = mocker.patch.object(handler, "validate_calibration")
+    validate.return_value = [{"passed": True}] * 2 + [{"passed": False}] * 3
+    response = await _invoke_setup("validate", rig, cal, bridge, phone)
+    assert not _read_json(response)["calibrated"]
+    assert path.read_bytes() == original
+
+    validate.return_value = [{"passed": True}] * 3 + [{"passed": False}] * 2
+    response = await _invoke_setup("validate", rig, cal, bridge, phone)
+    assert _read_json(response)["calibrated"]
+    assert json.loads(path.read_bytes())["version"] == 2
+    restored = load_saved_calibration()
+    assert restored.validated
+    np.testing.assert_array_equal(restored.pct_to_cam, np.eye(3))
 
 
 @pytest.mark.parametrize("same_mapping", [True, False])
