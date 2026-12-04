@@ -1,4 +1,4 @@
-"""Standalone routing pages share board references and use regional catalogs."""
+"""Standalone schematic and routing pages share controls and board references."""
 
 from xml.etree import ElementTree as ET
 
@@ -22,6 +22,16 @@ def test_routing_pages(tmp_path, monkeypatch, pcb_board):
 
     en = (tmp_path / "pcb-routing.en.html").read_text(encoding="utf-8")
     zh = (tmp_path / "pcb-routing.zh.html").read_text(encoding="utf-8")
+    schematic = (tmp_path / "schematic.html").read_text(encoding="utf-8")
+    shared = (board_explorer.UI / "fullscreen.js").read_text(encoding="utf-8")
+    for page, script in (
+        (schematic, "schematic.js"),
+        (en, "routing.js"),
+        (zh, "routing.js"),
+    ):
+        viewer = (board_explorer.UI / script).read_text(encoding="utf-8")
+        assert page.count(f"<script>{shared}\n{viewer}</script>") == 1
+
     for page in (en, zh):
         assert '<main class="pcb-routing">' in page
         assert 'id="bom-J4" href="#J4"' in page
@@ -40,3 +50,33 @@ def test_routing_pages(tmp_path, monkeypatch, pcb_board):
     assert "插件, P=2.5mm · 波峰焊" in zh
     assert 'href="https://www.jlc-smt.com/lcsc/detail/C566013.html"' in zh
     assert "jlcpcb.com" not in zh
+
+
+def test_schematic_sheet_controls_and_links(tmp_path):
+    schematic = tmp_path / "board.kicad_sch"
+    schematic.write_text(
+        '(kicad_sch (sheet (at 10 20) (size 30 40) (instances (project "board" '
+        '(path "/" (page "2"))))))',
+        encoding="utf-8",
+    )
+    for page, name in [(2, "Power &amp; controls"), (1, "")]:
+        (tmp_path / f"{page}.svg").write_text(
+            '<svg xmlns="http://www.w3.org/2000/svg">'
+            f"<text>Id: {page}/2</text><text>Sheet: /{name}</text>"
+            "<g><text>J4</text></g></svg>",
+            encoding="utf-8",
+        )
+
+    html = board_explorer.schematic_html(schematic, tmp_path, {"J4": "Header"})
+    assert html.count('tabindex="-1"') == 2
+    assert html.count('class="open-sheet" hidden') == 2
+    assert (
+        'title="Full screen" aria-label="Full screen: System overview"></button>'
+        in html
+    )
+    assert ">Full screen</button>" not in html
+    assert html.count('aria-label="Exit full screen"') == 1
+    assert "<header>" not in html
+    assert html.index("System overview") < html.index("Power &amp; controls")
+    assert 'href="#sheet-2"' in html
+    assert 'href="pcb-routing.en.html#J4"' in html

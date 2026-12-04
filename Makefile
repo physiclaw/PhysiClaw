@@ -106,7 +106,7 @@ test-all:
 testall: test-all
 
 test-studio-ui:
-	node --test tests/studio/test_studio_ui.cjs tests/agent/test_viewer_ui.cjs tests/core/test_setup_hardware_ui.cjs tests/core/test_bridge_focus_ui.cjs tests/cli/test_assistive_touch_ui.cjs
+	node --test tests/studio/test_studio_ui.cjs tests/agent/test_viewer_ui.cjs tests/core/test_setup_hardware_ui.cjs tests/core/test_bridge_focus_ui.cjs tests/cli/test_assistive_touch_ui.cjs tests/pcb/test_schematic_ui.cjs
 
 mutate:
 	$(if $(strip $(MOD)),,$(error usage: make mutate MOD=src/physiclaw/<path>))

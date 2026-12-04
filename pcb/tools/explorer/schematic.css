@@ -1,10 +1,45 @@
 @page {size:A4 landscape;margin:0}
 
 .schematic {width:min(100%,297mm)}
-@media not print {
-  .sheet + .sheet {margin-top:8mm}
-}
 .sheet svg {display:block;width:100%;height:auto}
+.close-sheet,.open-sheet {display:none}
+
+@media screen {
+  .sheet {position:relative}
+  .sheet + .sheet {margin-top:8mm}
+  .current svg {cursor:zoom-in}
+  .current a {cursor:pointer}
+  .schematic button {
+    position:absolute;top:8px;right:8px;z-index:1;padding:0;
+    width:36px;height:36px;border:1px solid #c9d4da;border-radius:9px;
+    background:#fff;color:var(--link);box-shadow:0 1px 4px #19394c1f;cursor:pointer
+  }
+  .schematic button:hover {background:#f1f7fa;border-color:#90afc1}
+  .schematic button:active {background:#e2eef4;color:#214d68}
+  @media (any-pointer:coarse) {
+    .schematic button {width:44px;height:44px}
+  }
+  .schematic:not(.expanded) .open-sheet:not([hidden]) {display:block}
+  .open-sheet {opacity:0;pointer-events:none}
+  .open-sheet::before {display:block;width:18px;height:18px;margin:auto}
+  .open-sheet:is(:focus-visible,.revealed) {
+    opacity:1;pointer-events:auto
+  }
+  .open-sheet.revealed {inset:var(--action-y) auto auto var(--action-x)}
+  .schematic button:focus-visible {outline:2px solid var(--link);outline-offset:2px}
+  .schematic.expanded {width:100%;grid-template:minmax(0,1fr) / minmax(0,1fr)}
+  .expanded .close-sheet {display:block;font:24px/1 var(--sans)}
+  .expanded .sheet {display:none}
+  .expanded .sheet.current {
+    display:flex;margin:0;overflow:auto;container-type:size;background:#eaeaea
+  }
+  .current svg {
+    flex:none;margin:auto;background:white;
+    width:calc(min(100cqw,100cqh * 297 / 210) * var(--zoom,1))
+  }
+  .current.zoomed svg {cursor:zoom-out}
+  .current.zoomed:active svg {cursor:grabbing}
+}
 
 @media print {
   .schematic {width:100%}

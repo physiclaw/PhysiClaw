@@ -459,8 +459,11 @@ def schematic_html(schematic, folder, parts):
             stroke="none",
         )
 
-    return "\n".join(
-        f'<section class="sheet" id="sheet-{page}" aria-label="{escape(name)}">'
+    close = '<button class="close-sheet" type="button" aria-label="Exit full screen">×</button>'
+    return close + "\n".join(
+        f'<section class="sheet" id="sheet-{page}" tabindex="-1" aria-label="{escape(name)}">'
+        '<button type="button" class="open-sheet" hidden '
+        f'title="Full screen" aria-label="Full screen: {escape(name)}"></button>'
         f"{ET.tostring(art, encoding='unicode')}</section>"
         for page, (name, art) in sorted(sheets.items())
     )
@@ -540,8 +543,9 @@ def write_board_pages(output, board, schematic, plots, capped_drills):
     board_name = escape(values(title_block, "title")[0])
     revision = escape(board.revision.removeprefix("v"))
     css = (UI / "explorer.css").read_text(encoding="utf-8")
+    fullscreen = (UI / "fullscreen.js").read_text(encoding="utf-8")
 
-    def write_page(view, title, content, script="", *, extra_css="", zh=False):
+    def write_page(view, title, content, script, *, extra_css="", zh=False):
         html = template.format(
             lang="zh-CN" if zh else "en",
             docs="文档" if zh else "Docs",
@@ -549,7 +553,7 @@ def write_board_pages(output, board, schematic, plots, capped_drills):
             title=title,
             css=css + extra_css,
             content=content,
-            script=script,
+            script=f"<script>{fullscreen}\n{script}</script>",
         )
         suffix = (".zh" if zh else ".en") if view == "pcb-routing" else ""
         (output / f"{view}{suffix}.html").write_text(
@@ -560,6 +564,7 @@ def write_board_pages(output, board, schematic, plots, capped_drills):
         "schematic",
         "Motion controller schematic",
         schematic_html(schematic, plots, parts),
+        (UI / "schematic.js").read_text(encoding="utf-8"),
         extra_css="\n" + (UI / "schematic.css").read_text(encoding="utf-8"),
     )
 
@@ -570,7 +575,7 @@ def write_board_pages(output, board, schematic, plots, capped_drills):
         f'<span><i class="via-key" data-net="{net}"></i>{voltage}</span>'
         for net, voltage in VIA_RAILS.items()
     )
-    script = "<script>" + (UI / "routing.js").read_text(encoding="utf-8") + "</script>"
+    script = (UI / "routing.js").read_text(encoding="utf-8")
     for zh in (False, True):
         title = "PCB 布线图" if zh else "PCB routing"
         board_label = f"{board_name} · {'版本' if zh else 'Rev'} {revision}"

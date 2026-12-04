@@ -25,7 +25,8 @@ Run from the repository root with Make and [uv](https://docs.astral.sh/uv/).
 
 | Command | Result |
 | --- | --- |
-| `make pcb-check` | Runs the [PCB tests](../tests/pcb/) without KiCad. |
+| `make pcb-check` | Runs the [Python tests for the PCB](../tests/pcb/) without KiCad. |
+| `make test-studio-ui` | Tests the schematic viewer and other web interfaces. Requires Node.js 22 or later. |
 | `make pcb-build` | Runs ERC, DRC and schematic parity checks, then generates order files, review drawings and 3D views. |
 | `make pcb-build ARGS=--no-3d` | Skips 3D rendering and removes previous renders. |
 
@@ -39,15 +40,11 @@ models in `pcb/output/models/`. On headless Linux, use `xvfb-run -a make pcb-bui
 
 ## Review the design
 
-In `pcb/output/review/`, open `schematic.html` and select a component
-reference to locate it in `pcb-routing.en.html`. Keep these files together.
-For Simplified Chinese and links to the Chinese assembly catalog, open
-`pcb-routing.zh.html`.
+Keep the HTML files in `pcb/output/review/` together. Component references
+in `schematic.html` link to `pcb-routing.en.html`. The Simplified Chinese
+viewer, `pcb-routing.zh.html`, links to the Chinese assembly catalog.
 
-In either viewer, select a trace or via to highlight its connections, U1 to
-trace its input supply, or a test point to show its reference. To find a
-fitted part in the bill of materials (BOM), select its footprint and follow
-**Bill of materials** or **物料清单**.
+In either routing viewer, select U1 to trace its input supply.
 
 | File under `pcb/output/review/` | Contents |
 | --- | --- |

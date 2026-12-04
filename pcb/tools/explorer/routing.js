@@ -9,33 +9,12 @@ const figure = board.closest('.routing-figure');
 const fullscreen = figure.querySelector('.fullscreen-toggle');
 const enterLabel = fullscreen.textContent;
 const exitLabel = zh ? '退出全屏' : 'Exit full screen';
-let scrollBeforeFullscreen;
-
-function setExpanded(expanded) {
-  if (expanded === figure.classList.contains('expanded')) return;
-  if (expanded) scrollBeforeFullscreen = window.scrollY;
-  figure.classList.toggle('expanded', expanded);
+const toggleFullscreen = setupFullscreen(figure, expanded => {
   fullscreen.textContent = expanded ? exitLabel : enterLabel;
   fullscreen.focus({preventScroll: true});
-  if (!expanded) window.scrollTo(0, scrollBeforeFullscreen);
-}
-
+});
 fullscreen.hidden = false;
-fullscreen.addEventListener('click', async () => {
-  if (document.fullscreenElement === figure) return document.exitFullscreen();
-  if (figure.classList.contains('expanded')) return setExpanded(false);
-
-  setExpanded(true);
-  if (!document.fullscreenEnabled) return;
-  try {
-    await figure.requestFullscreen();
-  } catch {
-    // Keep the window-sized view when the browser denies full screen.
-  }
-});
-document.addEventListener('fullscreenchange', () => {
-  setExpanded(document.fullscreenElement === figure);
-});
+fullscreen.addEventListener('click', toggleFullscreen);
 
 for (const part of document.querySelectorAll('.part-number')) {
   const value = part.textContent;
@@ -338,9 +317,9 @@ board.addEventListener('keydown', event => {
 document.addEventListener('pointerdown', () => board.classList.remove('tab-navigation'));
 document.addEventListener('keydown', event => {
   if (event.key === 'Tab') board.classList.add('tab-navigation');
-  if (event.key !== 'Escape') return;
+  if (event.key !== 'Escape' || !isViewerShortcut(event)) return;
   if (figure.classList.contains('expanded')) {
-    if (!document.fullscreenElement) setExpanded(false);
+    if (!document.fullscreenElement) toggleFullscreen();
     return;
   }
   if (selected) selectInPlace(null);

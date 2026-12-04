@@ -2,6 +2,7 @@
   color-scheme: only light;
   --ink: #211d1a;
   --accent: #a24228;
+  --link: #32688a;
   --mono: ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
   --sans: system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
 }
@@ -11,7 +12,6 @@
   --muted: #64605b;
   --line: #d8d8d8;
   --accent: #b5481c;
-  --link: #32688a;
   --drawing-paper: #fffefa;
   --board-surface: #f8f8f5;
   --drawing-outline: #87908c;
@@ -54,7 +54,7 @@ h1,h2,p,figure{margin:0}
 }
 :is(.fullscreen-toggle,.copy-part):is(:hover,:focus-visible){color:var(--selection-ink)}
 .fullscreen-toggle{margin-left:auto;padding:7px 4px;font:600 .82rem/1.5 var(--sans)}
-.fullscreen-toggle::before{
+.fullscreen-toggle::before,.open-sheet::before{
   content:"";display:inline-block;width:14px;height:14px;margin-right:7px;vertical-align:-2px;
   border:2px solid;box-sizing:border-box;
   mask:linear-gradient(90deg,#000 35%,transparent 35% 65%,#000 65%) intersect,
@@ -65,11 +65,12 @@ h1,h2,p,figure{margin:0}
 }
 .legend{display:flex;align-items:center;flex-wrap:wrap;gap:6px 20px;font:.78rem/1.5 var(--sans);color:var(--text)}
 @media screen {
-  body:has(.routing-figure.expanded){overflow:hidden}
-  .routing-figure.expanded{
+  body:has(.routing-figure.expanded,.schematic.expanded){overflow:hidden}
+  :is(.routing-figure,.schematic).expanded{
     position:fixed;inset:0;z-index:1;max-width:none;margin:0;border:0;background:white;
-    display:grid;grid-template-rows:auto minmax(0,1fr)
+    display:grid
   }
+  .routing-figure.expanded{grid-template-rows:auto minmax(0,1fr)}
   .expanded .drawing-frame{
     container-type:size;display:grid;place-items:center;background:var(--drawing-paper);padding:8px
   }
