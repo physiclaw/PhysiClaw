@@ -130,7 +130,7 @@ h1,h2,p,figure{margin:0}
 .ref-label{font-size:1px;font-weight:600;fill:var(--selection-ink);paint-order:stroke;stroke:var(--board-surface);stroke-width:.16;stroke-linejoin:round}
 .part-hit{cursor:pointer;scroll-margin:12px 20px}
 .part-hit rect{fill:transparent;pointer-events:fill;stroke-width:0}
-.part-hit:focus-visible rect{stroke:var(--selection-ink);stroke-width:.16}
+.board.tab-navigation .part-hit:focus-visible rect{stroke:var(--selection-ink);stroke-width:.16}
 .footprint.selected .body-art{stroke:var(--selection-ink);stroke-width:.16}
 .board:not(.net-active) .footprint.selected .land{fill:var(--selection-fill);stroke:var(--selection-ink);stroke-width:.12}
 .net-active :is(.trace,.via):not(.on-net,.wire-hover,:focus-visible){opacity:.2}

@@ -69,7 +69,7 @@
     {
       "local_symbol": "Driver_Motor_TMC2209_LA",
       "source": "Driver_Motor:TMC2209-LA",
-      "note": "Flattened installed KiCad 10.0.8 symbol; grouped pins expanded without changing connectivity"
+      "note": "Flattened KiCad 10.0.8 symbol with grouped pins expanded. Ratings follow TMC2209 Rev. 1.09 §20.1 for the internal regulator."
     },
     {
       "local_symbol": "Regulator_Switching_TPS54302",
@@ -134,6 +134,7 @@
     "Physiclaw:Package_DFN_QFN_VQFN-28-1EP_5x5mm_P0.5mm_EP3.7x3.7mm_ThermalVias": "Package_DFN_QFN:VQFN-28-1EP_5x5mm_P0.5mm_EP3.7x3.7mm_ThermalVias",
     "Physiclaw:Connector_JST_JST_XH_B4B-XH-A_1x04_P2.50mm_Vertical": "Connector_JST:JST_XH_B4B-XH-A_1x04_P2.50mm_Vertical",
     "Physiclaw:Resistor_SMD_R_1206_3216Metric": "Resistor_SMD:R_1206_3216Metric",
+    "Physiclaw:FOJAN_FRM_1206_3216Metric": "Resistor_SMD:R_1206_3216Metric",
     "Physiclaw:Diode_SMD_D_SMA": "Diode_SMD:D_SMA",
     "Physiclaw:MountingHole_3.2mm_M3_Pad": "MountingHole:MountingHole_3.2mm_M3_Pad",
     "Physiclaw:TestPoint_Pad_D1.0mm": "TestPoint:TestPoint_Pad_D1.0mm",
@@ -143,13 +144,14 @@
     "Physiclaw:Capacitor_SMD_C_1210_3225Metric": "Capacitor_SMD:C_1210_3225Metric",
     "Physiclaw:Cjiang_FXL0630": "Cjiang FXL0630 recommended layout, https://datasheet.lcsc.com/datasheet/pdf/cdeaf11c37761d852f97ebb5746bffdf.pdf?productCode=C167221",
     "Physiclaw:Capacitor_SMD_C_0402_1005Metric": "Capacitor_SMD:C_0402_1005Metric",
-    "Physiclaw:SiliconLabs_CP2102N_QFN24": "Silicon Labs CP2102N Rev. 1.5, §7.2, figure and table 7.2. Body and courtyard from KiCad Package_DFN_QFN_QFN-24-1EP_4x4mm_P0.5mm_EP2.6x2.6mm",
+    "Physiclaw:SiliconLabs_CP2102N_QFN24": "Silicon Labs CP2102N Rev. 1.5, §7.2, figure and table 7.2. Solder mask expansion is reduced from the specified 0.06 mm minimum to 0.02 mm per side to widen the solder mask bridges. Body and courtyard from KiCad Package_DFN_QFN_QFN-24-1EP_4x4mm_P0.5mm_EP2.6x2.6mm",
     "Physiclaw:Texas_DQA0010_USON-10": "TI SLVSBO7O, DQA0010A land and stencil examples, pages 29–30. Body and outlines from KiCad Package_SON:USON-10_2.5x1.0mm_P0.5mm. https://www.ti.com/lit/ds/symlink/tpd4e05u06.pdf",
     "Physiclaw:BarrelJack_HRO_DC-053D-25A": "HRO DC-053D drawing and C2686352 catalog pad identification. https://www.lcsc.com/datasheet/C2686352.pdf",
     "Physiclaw:TerminalBlock_KEFA_KF301-5.0-2P": "KEFA KF301-5.0 drawing, rev A. Two 1.20 mm finished holes on a 5 mm pitch. Housing 10 × 7.6 × 10 mm with a 0.67 mm side key. https://datasheet.lcsc.com/datasheet/pdf/dbe48a1bef5e997cc12dba31bc0ac67e.pdf"
   },
   "modifications": {
-    "Physiclaw:Connector_USB_USB_C_Receptacle_HRO_TYPE-C-31-M-12": "The 12 SMT lands follow the official EasyEDA C165948 footprint USB-C_SMD-TYPE-C-31-M-12_1. The lands are 1.30 mm long and centered 1.269 mm behind the locating holes. The eight signal lands are 0.30 mm wide. The four shared VBUS and ground lands are 0.60 mm wide, with opposing centers 4.80 mm apart for VBUS and 6.40 mm for ground. Copper, mask and paste use the project's rounded corners (KiCad roundrect ratio 0.25). https://easyeda.com/api/products/C165948/components?version=6.5.1 . The HRO drawing dated 2020-12-08 locates the PCB edge 5.79 mm from the locating holes, shown on Dwgs.User. Front shield drills are 0.60 × 1.40 mm with a 0.20 mm copper annulus. https://datasheet.lcsc.com/datasheet/pdf/9e56b777c022540fcce7c7f67825f55e.pdf",
+    "Physiclaw:FOJAN_FRM_1206_3216Metric": "FOJAN FRM series FJ-JS-3004-V1.0, page 2, standard 1206. The 1.70 × 1.80 mm lands have a 1.60 mm gap and 0.25 mm corner radii. Silk and courtyard resized for the lands. https://datasheet.lcsc.com/datasheet/pdf/2fd0a7bce5a0a321d1630fcddc447cb3.pdf?productCode=C7467250",
+    "Physiclaw:Connector_USB_USB_C_Receptacle_HRO_TYPE-C-31-M-12": "HRO TYPE-C-31-M-12 drawing dated 2020-12-08, component side. The 0.60 mm locating holes are 5.78 mm apart and 5.79 mm from the board edge. Signal lands extend 0.50–1.64 mm behind the hole centreline. Shared VBUS and GND lands extend 0.54–1.64 mm to maintain 0.25 mm hole-to-copper clearance within the drawing's ±0.05 mm tolerance. Copper, mask and paste use a 0.25 roundrect ratio. Shield slots have 0.15 mm copper rings on 8.65 × 4.18 mm centres. https://datasheet.lcsc.com/datasheet/pdf/9e56b777c022540fcce7c7f67825f55e.pdf",
     "Physiclaw:TestPoint_Pad_D1.0mm_Compact": "Derived from the vendored KiCad TestPoint:TestPoint_Pad_D1.0mm. The courtyard diameter is reduced to 1.5 mm. The 1.0 mm copper and mask pad is retained.",
     "Physiclaw:RF_Module_ESP32-WROOM-32UE": "KiCad 10 ESP32-WROOM-32UE manufacturer land pattern. The 12 exposed-pad holes use 0.32 mm drills and 0.62 mm lands. Official Espressif STEP with verified offset. The shield finish, family marking and antenna contact plating in the project-authored appearance model follow Espressif’s module illustration. https://documentation.espressif.com/esp32-wroom-32e_esp32-wroom-32ue_datasheet_en.html",
     "Physiclaw:Package_DFN_QFN_VQFN-28-1EP_5x5mm_P0.5mm_EP3.7x3.7mm_ThermalVias": "The 16 exposed-pad holes use 0.32 mm drills and 0.62 mm lands.",

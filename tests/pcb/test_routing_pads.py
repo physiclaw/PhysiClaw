@@ -68,18 +68,19 @@ def test_rulers_measure_from_the_board_edge_inside_a_padded_view(axis):
 class TestRoutingPad:
     art: ET.Element
     footprints: dict[str, Footprint]
+    fitted: dict[str, str]
     by_id: dict[str, ET.Element]
 
     @pytest.fixture(scope="class", autouse=True)
-    def setup_artwork(self, pcb_board):
+    def setup_artwork(self, pcb_board, pcb_catalog):
         cls = type(self)
         cls.footprints = {fp.ref: fp for fp in pcb_board.footprints}
-        fitted = {
-            fp.ref: fp.fields["Value"]
+        cls.fitted = {
+            fp.ref: pcb_catalog[fp.fields["LCSC"]]["Component"]
             for fp in pcb_board.footprints
             if not fp.attributes.intersection({"board_only", "dnp"})
         }
-        cls.art = routing_art(pcb_board, fitted, set())
+        cls.art = routing_art(pcb_board, cls.fitted, set())
         cls.by_id = {el.attrib["id"]: el for el in cls.art.iter() if el.get("id")}
 
     def runs(self, net):
@@ -118,7 +119,7 @@ class TestRoutingPad:
         ground = [contacts(trace) for trace in self.runs("GND")]
         assert {("C20", "2"), ("Via", 127.45, 75.98)} in ground
         assert {("C8", "2"), ("Junction",)} in ground
-        assert {("R37", "2"), ("Via", 141.29, 81.1)} in ground
+        assert {("R37", "2"), ("Via", 140.9, 81.1)} in ground
         motor = {trace.get("class"): trace for trace in self.runs("X_A1")}
         motor_via = ("Via", 123, 82.92)
         assert contacts(motor["trace top"]) == {("U9", "24"), motor_via}
@@ -144,12 +145,24 @@ class TestRoutingPad:
             assert (drill.get("cx"), drill.get("cy")) == (via.get("cx"), via.get("cy"))
         assert {"V3V3", "V12", "GND", "X_A1"} <= nets
 
+    def test_test_points_have_selectable_pads_and_reference_labels(self):
+        for ref, fp in self.footprints.items():
+            if not ref.startswith("TP"):
+                continue
+            hit = self.by_id[ref]
+            assert hit.get("class") == "part-hit" and hit.get("href") == f"#{ref}"
+            assert hit.get("aria-label") == f"{ref}, Test point"
+            assert f"fill-{ref}" not in self.by_id
+            (label,) = self.by_id[f"caption-{ref}"]
+            assert label.get("class") == "ref-label" and label.text == ref
+            assert abs(float(label.get("y")) - fp.xy[1]) <= 2
+
     def test_package_bodies_follow_the_fabrication_outline(self, subtests):
         polygon = SVG + 'polygon[@class="package-body"]'
         for group in self.art.findall(SVG + 'g[@class="footprint"]'):
-            if group.find(SVG + 'a[@class="part-hit"]') is None:
-                continue
             ref = group.get("data-ref")
+            if ref not in self.fitted:
+                continue
             with subtests.test(ref=ref):
                 fab = group.find(SVG + 'g[@class="body-art"]')
                 face = self.by_id[f"fill-{ref}"].find(polygon)
@@ -189,6 +202,7 @@ class TestRoutingPad:
 
         for ref, kind in (
             ("R13", "resistor"),
+            ("R32", "resistor"),
             ("C5", "capacitor"),
             ("C22", "capacitor"),
             ("D1", "led"),
@@ -204,7 +218,6 @@ class TestRoutingPad:
             )
         for ref in ("D6", "D7", "D2", "F1"):
             assert center_of(ref) is None
-        assert "fill-TP5" not in self.by_id
 
     def test_routing_labels_stay_close_to_their_footprints(self, subtests):
         for ref in ("R2", "C2"):

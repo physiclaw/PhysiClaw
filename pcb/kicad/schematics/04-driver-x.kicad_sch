@@ -744,7 +744,7 @@
           )
         )
       )
-      (property "Description" "2-phase stepper motor driver, 256 µSteps, 2.8A peak, 2.0A RMS, VS = 4.75..29V, STEP/DIR and UART interface, VQFN-28"
+      (property "Description" "2-phase stepper motor driver, 256 µSteps, 1.4 A RMS per coil (2.0 A RMS duty-limited), 2.8 A peak, VS = 5.5..29 V with internal regulator, STEP/DIR and UART interface, VQFN-28"
         (at 0 -32.004 0)
         (show_name no)
         (do_not_autoplace no)
@@ -3516,7 +3516,7 @@
         (justify left)
       )
     )
-    (property "Footprint" "Physiclaw:Resistor_SMD_R_1206_3216Metric"
+    (property "Footprint" "Physiclaw:FOJAN_FRM_1206_3216Metric"
       (at 148.59 132.08 0)
       (effects
         (font
@@ -3552,7 +3552,7 @@
         (hide yes)
       )
     )
-    (property "Datasheet" "https://wmsc.lcsc.com/wmsc/upload/file/pdf/v2/lcsc/2407091734_FOJAN-FRM121WFR100TM_C7467250.pdf"
+    (property "Datasheet" "https://datasheet.lcsc.com/datasheet/pdf/2fd0a7bce5a0a321d1630fcddc447cb3.pdf?productCode=C7467250"
       (at 148.59 132.08 0)
       (effects
         (font
@@ -3669,7 +3669,7 @@
         (justify left)
       )
     )
-    (property "Footprint" "Physiclaw:Resistor_SMD_R_1206_3216Metric"
+    (property "Footprint" "Physiclaw:FOJAN_FRM_1206_3216Metric"
       (at 189.23 132.08 0)
       (effects
         (font
@@ -3705,7 +3705,7 @@
         (hide yes)
       )
     )
-    (property "Datasheet" "https://wmsc.lcsc.com/wmsc/upload/file/pdf/v2/lcsc/2407091734_FOJAN-FRM121WFR100TM_C7467250.pdf"
+    (property "Datasheet" "https://datasheet.lcsc.com/datasheet/pdf/2fd0a7bce5a0a321d1630fcddc447cb3.pdf?productCode=C7467250"
       (at 189.23 132.08 0)
       (effects
         (font

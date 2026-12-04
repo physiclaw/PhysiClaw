@@ -486,5 +486,5 @@
       (xyz 0 0 0)
     )
   )
-  (solder_mask_margin 0.06)
+  (solder_mask_margin 0.02)
 )

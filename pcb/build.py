@@ -51,7 +51,7 @@ from pcb.tools.inspection_views import (
     usb_review,
 )
 from pcb.tools.kicad_board import Board
-from pcb.tools.kicad_cli import export_board_step, find_cli, kicad_environment
+from pcb.tools.kicad_cli import find_cli, kicad_environment
 
 ROOT = Path(__file__).resolve().parent
 OUTPUT = ROOT / "output"
@@ -719,9 +719,6 @@ def build(work, *, render_3d=True, verbose=False):
     plots = work / "schematic-svg"
     for kind, dest in (("pdf", review / "schematic.pdf"), ("svg", plots)):
         run("sch", "export", kind, "--theme", "_builtin_default", "-o", dest, sch)
-    step = review / f"{BOARD}-bare-board.step"
-    export_board_step(pcb, step, run)
-    require(step.stat().st_size > 0, "KiCad wrote an empty STEP model")
     assembly_drawing(board, work, assy / "top-assembly.pdf", run)
     capped_drills = read_capped_drills(fill_and_cap)
     pcb_views(

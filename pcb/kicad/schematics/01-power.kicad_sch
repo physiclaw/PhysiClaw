@@ -5079,7 +5079,7 @@
         (justify right)
       )
     )
-    (property "Value" "18k"
+    (property "Value" "22k"
       (at 143.51 142.24 0)
       (effects
         (font
@@ -5097,7 +5097,7 @@
         (hide yes)
       )
     )
-    (property "MPN" "RT0603BRD0718KL"
+    (property "MPN" "RT0603BRD0722KL"
       (at 147.32 140.97 0)
       (effects
         (font
@@ -5115,7 +5115,7 @@
         (hide yes)
       )
     )
-    (property "LCSC" "C309650"
+    (property "LCSC" "C469656"
       (at 147.32 140.97 0)
       (effects
         (font
@@ -5124,7 +5124,7 @@
         (hide yes)
       )
     )
-    (property "Datasheet" "https://yageogroup.com/component-documentation/download/specsheet/RT0603BRD0718KL"
+    (property "Datasheet" "https://yageogroup.com/component-documentation/download/specsheet/RT0603BRD0722KL"
       (at 147.32 140.97 0)
       (effects
         (font
@@ -5165,7 +5165,7 @@
         (justify right)
       )
     )
-    (property "Value" "3.9k"
+    (property "Value" "4.7k"
       (at 143.51 154.94 0)
       (effects
         (font
@@ -5183,7 +5183,7 @@
         (hide yes)
       )
     )
-    (property "MPN" "RT0603BRD073K9L"
+    (property "MPN" "RT0603BRD074K7L"
       (at 147.32 153.67 0)
       (effects
         (font
@@ -5201,7 +5201,7 @@
         (hide yes)
       )
     )
-    (property "LCSC" "C728592"
+    (property "LCSC" "C513565"
       (at 147.32 153.67 0)
       (effects
         (font
@@ -5210,7 +5210,7 @@
         (hide yes)
       )
     )
-    (property "Datasheet" "https://yageogroup.com/component-documentation/download/specsheet/RT0603BRD073K9L"
+    (property "Datasheet" "https://yageogroup.com/component-documentation/download/specsheet/RT0603BRD074K7L"
       (at 147.32 153.67 0)
       (effects
         (font
@@ -5251,7 +5251,7 @@
         (justify right)
       )
     )
-    (property "Value" "270p / 50V"
+    (property "Value" "220p / 50V"
       (at 161.29 142.24 0)
       (effects
         (font
@@ -5269,7 +5269,7 @@
         (hide yes)
       )
     )
-    (property "MPN" "CC0603FRNPO9BN271"
+    (property "MPN" "CC0603FRNPO9BN221"
       (at 165.1 140.97 0)
       (effects
         (font
@@ -5287,7 +5287,7 @@
         (hide yes)
       )
     )
-    (property "LCSC" "C519561"
+    (property "LCSC" "C519500"
       (at 165.1 140.97 0)
       (effects
         (font
@@ -5296,7 +5296,7 @@
         (hide yes)
       )
     )
-    (property "Datasheet" "https://wmsc.lcsc.com/wmsc/upload/file/pdf/v2/lcsc/2005141203_YAGEO-CC0603FRNPO9BN271_C519561.pdf"
+    (property "Datasheet" "https://yageogroup.com/component-documentation/download/specsheet/CC0603FRNPO9BN221"
       (at 165.1 140.97 0)
       (effects
         (font
@@ -5756,7 +5756,7 @@
     )
     (uuid "1bedb200-1145-582f-85fc-c012301d0787")
   )
-  (text "${30ab5e6f-f489-5fd4-a068-dc24d17bbab3:REFERENCE} opens on sustained overcurrent."
+  (text "${30ab5e6f-f489-5fd4-a068-dc24d17bbab3:REFERENCE} is a 5 A backup fuse."
     (at 205.74 71.12 0)
     (effects
       (font (size 1.48 1.48) (color 38 62 81 1))
@@ -5812,7 +5812,7 @@
     )
     (uuid "508d0cab-bcc2-53f2-9929-255dd0389940")
   )
-  (text "Use a 12 V, 3 A adapter with short-circuit protection and a 2.5 mm center-positive pin."
+  (text "Use a 12 V, 3 A adapter with short-circuit protection and a 2.5 mm center-positive plug."
     (at 20.32 175.26 0)
     (effects
       (font (size 1.48 1.48) (color 38 62 81 1))
@@ -5820,7 +5820,7 @@
     )
     (uuid "ff5be7d1-d947-5861-8c57-c12db2d2ba67")
   )
-  (text "The steady load target is 2.5 A. ${30ab5e6f-f489-5fd4-a068-dc24d17bbab3:REFERENCE} provides backup protection and does not regulate current."
+  (text "The steady load target is 2.5 A. ${30ab5e6f-f489-5fd4-a068-dc24d17bbab3:REFERENCE} may stay intact if the adapter limits current to 3 A."
     (at 20.32 180.975 0)
     (effects
       (font (size 1.48 1.48) (color 38 62 81 1))

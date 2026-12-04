@@ -49,12 +49,3 @@ def kicad_environment(cli, work):
         ET.ElementTree(config).write(fonts, encoding="utf-8", xml_declaration=True)
         env["FONTCONFIG_FILE"] = str(fonts)
     return env
-
-
-def export_board_step(pcb, target, run):
-    options: tuple[str, ...] = ()
-    if platform.system() == "Darwin":
-        # KiCad's macOS STEP exporter reads destination attributes before writing.
-        target.touch()
-        options = ("--force",)
-    run("pcb", "export", "step", "--board-only", *options, "-o", target, pcb)

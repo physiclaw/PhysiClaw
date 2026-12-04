@@ -621,7 +621,7 @@
     )
     (uuid "ba8b44d3-1bb8-53ac-9c5b-6881975b7af8")
   )
-  (text "12 V, 3 A adapter with a 2.5 mm center-positive pin."
+  (text "12 V, 3 A adapter with a 2.5 mm center-positive plug."
     (at 35.56 165.1 0)
     (effects
       (font (size 1.48 1.48) (color 38 62 81 1))

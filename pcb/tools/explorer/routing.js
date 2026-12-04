@@ -91,7 +91,7 @@ let tappedVia;
 function endpointName(el) {
   if (el.matches('.land')) {
     const ref = el.closest('.footprint').dataset.ref;
-    if (ref.startsWith('TP') && !captionOf(ref)) return ref + (zh ? ' 测试点' : ' test point');
+    if (ref.startsWith('TP')) return ref + (zh ? ' 测试点' : ' test point');
     const {pin} = el.dataset;
     if (!pin) return ref;
     return zh ? `${ref} 引脚 ${pin}` : `${ref} pin ${pin}`;
@@ -124,7 +124,7 @@ function setSelection(target) {
   }
   selected?.removeAttribute('aria-current');
   if (selected?.matches('.part-hit')) {
-    document.getElementById('bom-' + selected.id).removeAttribute('aria-current');
+    document.getElementById('bom-' + selected.id)?.removeAttribute('aria-current');
   }
   selected = target;
   board.classList.remove('net-active');
@@ -132,12 +132,14 @@ function setSelection(target) {
   if (!target) return;
   if (target.matches('.part-hit')) {
     target.parentElement.classList.add('selected');
-    document.getElementById('fill-' + target.id).classList.add('selected');
+    document.getElementById('fill-' + target.id)?.classList.add('selected');
     captionOf(target.id).classList.add('selected');
     target.setAttribute('aria-current', 'location');
     const reference = document.getElementById('bom-' + target.id);
-    reference.setAttribute('aria-current', 'location');
-    partsLink.setAttribute('href', '#' + reference.id);
+    if (reference) {
+      reference.setAttribute('aria-current', 'location');
+      partsLink.setAttribute('href', '#' + reference.id);
+    }
     // Selecting the regulator also shows its input supply path.
     if (target.id === 'U1') {
       highlightConnection(target.parentElement.querySelector('.land[data-pin="3"]'));
@@ -332,7 +334,10 @@ board.addEventListener('keydown', event => {
     selectInPlace(event.target);
   }
 });
+// Loading a #reference can focus its SVG link without any keyboard navigation.
+document.addEventListener('pointerdown', () => board.classList.remove('tab-navigation'));
 document.addEventListener('keydown', event => {
+  if (event.key === 'Tab') board.classList.add('tab-navigation');
   if (event.key !== 'Escape') return;
   if (figure.classList.contains('expanded')) {
     if (!document.fullscreenElement) setExpanded(false);

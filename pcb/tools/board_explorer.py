@@ -89,8 +89,7 @@ def contour_area(points):
     return abs(sum(x * v - y * u for (x, y), (u, v) in edges)) / 2
 
 
-def draw_component_center(group, fp):
-    family = fp.land.rsplit(":", 1)[-1].partition("_")[0]
+def draw_component_center(group, fp, family):
     if family not in COMPONENT_KINDS or len(fp.pads) != 2:
         return
     first, second = fp.pads
@@ -106,7 +105,7 @@ def draw_component_center(group, fp):
     )
 
 
-def package_art(node, fp, group, fill):
+def package_art(node, fp, group, fills, component):
     """Use actual fabrication outlines, including rotated, off-centre connectors."""
     side = fp.layer[0]
     art = draw(
@@ -144,10 +143,11 @@ def package_art(node, fp, group, fill):
         corners = [rotate(x, y, fp.angle) for x, y in points]
         board_points = [(fp.xy[0] + u, fp.xy[1] + v) for u, v in corners]
         strokes.extend(stroke_boxes(board_points, 0.14))
-    if fill is None:
+    if component is None:
         return strokes
 
-    draw_component_center(fill, fp)
+    fill = draw(fills, "g", id=f"fill-{fp.ref}")
+    draw_component_center(fill, fp, component)
     # Internal markings, screw heads and polarity symbols are smaller than the housing.
     contours.extend(fab_line_contours(lines))
     body = max(contours, key=contour_area, default=None)
@@ -297,15 +297,16 @@ def routing_art(board, parts, capped_drills):
         children(board.tree, "footprint"), board.footprints, strict=True
     ):
         g = ET.Element(SVG + "g", {"data-ref": fp.ref, "class": "footprint"})
-        fill = draw(fills, "g", id=f"fill-{fp.ref}") if fp.ref in parts else None
-        strokes = package_art(node, fp, g, fill)
+        component = parts.get(fp.ref)
+        strokes = package_art(node, fp, g, fills, component)
         artwork.extend(strokes)
         lands = footprint_pads(g, fp.pads, capped_drills)
         artwork.extend(lands)
         physical_contacts.extend(lands)
         if strokes or lands:
             bodies[fp.ref] = bounds(strokes or lands)
-        if fill is None:
+        # Test points have selectable copper but no package or BOM entry.
+        if component is None and not fp.ref.startswith("TP"):
             art.append(g)
             continue
         footprints[fp.ref] = g
@@ -332,7 +333,7 @@ def routing_art(board, parts, capped_drills):
             "a",
             id=ref,
             href=f"#{ref}",
-            aria_label=f"{ref}, {parts[ref]}",
+            aria_label=f"{ref}, {parts.get(ref, 'Test point')}",
             **{"class": "part-hit"},
         )
         width, height = max(c - a, 1.9), max(d - b, 1.9)
@@ -493,9 +494,7 @@ def bom_html(rows, fitted_count, *, zh=False):
         component = row["Component"]
         spec = row["Specification"]
         process = row["Process"]
-        package = (
-            row["Package"].replace("Plugin", through_hole).replace("插件", through_hole)
-        )
+        package = row["Package"].replace("Plugin", through_hole)
         if zh:
             component = routing_zh.COMPONENTS.get(component, component)
             spec = routing_zh.specification(spec)
@@ -586,7 +585,7 @@ def write_board_pages(output, board, schematic, plots, capped_drills):
                 via.set("aria-label", f"{VIA_RAILS.get(net, net)} 过孔")
             for hit in art.findall('.//*[@class="part-hit"]'):
                 ref = hit.get("id")
-                name = parts[ref]
+                name = parts.get(ref, "Test point")
                 hit.set("aria-label", f"{ref}，{routing_zh.COMPONENTS.get(name, name)}")
         component_keys = "".join(
             f'<span><i class="chip-key" data-kind="{kind.lower()}"></i>{routing_zh.COMPONENTS[kind] if zh else kind}</span>'

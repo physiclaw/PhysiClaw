@@ -1,6 +1,5 @@
 """Geometry regressions for footprint placement and USB-C routing."""
 
-import csv
 import heapq
 import json
 import math
@@ -240,6 +239,7 @@ class TestPlacementGeometry:
     board: Board
     project: dict
     footprints: dict[str, Footprint]
+    footprint_nodes: dict[str, list]
     vias: dict[Point, list]
     ground_fills: dict[str, list[CopperRegion]]
     power_planes: dict[str, list[CopperRegion]]
@@ -254,6 +254,9 @@ class TestPlacementGeometry:
             (PCB / "kicad/PCW-MC-01.kicad_pro").read_text(encoding="utf-8")
         )
         cls.footprints = {f.ref: f for f in cls.board.footprints}
+        cls.footprint_nodes = dict(
+            zip(cls.footprints, children(cls.board.tree, "footprint"), strict=True)
+        )
         cls.vias = {tuple(values(v, "at")): v for v in children(cls.board.tree, "via")}
         cls.through_vias = defaultdict(set)
         for at, via in cls.vias.items():
@@ -374,16 +377,17 @@ class TestPlacementGeometry:
                     assert ax * bx + ay * by < 0, (layer, net, point)
 
     def test_rotated_usb_pad_positions(self):
-        assert self.pad_xy("J1", "B8") == (162.941, 64.75)
+        assert self.pad_xy("J1", "B8") == (163.14, 64.75)
         assert self.pad_xy("U4", "1") == (152.42, 60.97)
 
-    def test_usb_c_contact_lands_match_jlc_catalog(self, subtests):
-        land = self.footprints["J1"].land
-        library, name = land.split(":")
-        library_dir = PCB / "kicad/libraries" / f"{library}.pretty"
-        library_footprint = read_kicad(library_dir / f"{name}.kicad_mod")
-        (placed,) = (f for f in children(self.board.tree, "footprint") if f[1] == land)
-        # JLC C165948, viewed from the component side. Each pair shares one land.
+    def library_footprint(self, ref):
+        library, name = self.footprints[ref].land.split(":")
+        return read_kicad(
+            PCB / "kicad/libraries" / f"{library}.pretty" / f"{name}.kicad_mod"
+        )
+
+    def test_usb_c_contact_lands_match_hro_drawing(self, subtests):
+        # HRO TYPE-C-31-M-12, component side. Each pair shares one land.
         row = (
             (-3.20, ("A1", "B12")),
             (-2.40, ("A4", "B9")),
@@ -399,13 +403,13 @@ class TestPlacementGeometry:
             (3.20, ("A12", "B1")),
         )
         for source, footprint, angle in (
-            ("board", placed, self.footprints["J1"].angle),
-            ("library", library_footprint, 0),
+            ("board", self.footprint_nodes["J1"], self.footprints["J1"].angle),
+            ("library", self.library_footprint("J1"), 0),
         ):
             pads = children(footprint, "pad")
-            left, right = sorted(
-                values(p, "at")[:2] for p in pads if str(p[2]) == "np_thru_hole"
-            )
+            pegs = [p for p in pads if str(p[2]) == "np_thru_hole"]
+            assert all(values(p, "drill") == [0.60] for p in pegs)
+            left, right = sorted(values(p, "at")[:2] for p in pegs)
             assert right[0] - left[0] == pytest.approx(5.78)
             assert left[1] == right[1]
             mid_x = (left[0] + right[0]) / 2
@@ -415,15 +419,18 @@ class TestPlacementGeometry:
             )
             by_pin = {p[1]: p for p in contacts}
             for offset_x, pins in row:
-                width = 0.60 if len(pins) == 2 else 0.30
+                # The shared lands use 0.04 mm of HRO's ±0.05 mm tolerance
+                # at the peg side to maintain the 0.25 mm hole clearance.
+                width, near = (0.60, 0.54) if len(pins) == 2 else (0.30, 0.50)
                 for pin in pins:
                     with subtests.test(source=source, pin=pin):
                         pad = by_pin[pin]
                         x, y, *rotation = values(pad, "at")
-                        assert (x - mid_x, y - left[1]) == pytest.approx(
-                            (offset_x, -1.269)
-                        )
-                        assert values(pad, "size") == [width, 1.30]
+                        w, length = values(pad, "size")
+                        assert x - mid_x == pytest.approx(offset_x)
+                        assert w == width
+                        assert left[1] - y - length / 2 == pytest.approx(near)
+                        assert left[1] - y + length / 2 == pytest.approx(1.64)
                         assert (rotation[0] if rotation else 0) % 180 == angle % 180
                         assert str(pad[3]) == "roundrect"
                         assert values(pad, "roundrect_rratio") == [0.25]
@@ -444,14 +451,16 @@ class TestPlacementGeometry:
         assert all(right - peg.xy[0] == pytest.approx(5.79) for peg in pegs)
         slots = sorted((p for p in usb.pads if p.number == "SH"), key=lambda p: p.xy)
         assert [p.drill for p in slots] == [(0.60, 1.70)] * 2 + [(0.60, 1.40)] * 2
+        for upper, lower in (slots[:2], slots[2:]):
+            assert lower.xy[1] - upper.xy[1] == pytest.approx(8.65)
         for pad in slots:
+            offset = -0.50 if pad.drill[1] == 1.70 else 3.68
+            assert pad.xy[0] - pegs[0].xy[0] == pytest.approx(offset)
             assert pad.angle % 180 == 90
             for land, hole in zip(pad.size, pad.drill, strict=True):
-                assert (land - hole) / 2 == pytest.approx(0.20)
+                assert (land - hole) / 2 == pytest.approx(0.15)
 
-    def test_wave_solder_placements_align_with_the_catalog(self):
-        with (PCB / "jlc-parts.csv").open(encoding="utf-8") as stream:
-            catalog = {row["LCSC"]: row for row in csv.DictReader(stream)}
+    def test_wave_solder_placements_align_with_the_catalog(self, pcb_catalog):
         # Catalog placement origins relative to pin 1, in board coordinates.
         for ref, code, dx, dy, rotation in (
             ("C22", "C107639", 0, -1.75, 90),
@@ -464,9 +473,11 @@ class TestPlacementGeometry:
         ):
             footprint = self.footprints[ref]
             assert footprint.fields["LCSC"] == code
+            part = pcb_catalog[code]
+            assert part["Package"].partition(",")[0] == "Plugin"
             x, y = footprint.xy
             native = {"Side": "top", "PosX": x, "PosY": -y, "Rot": footprint.angle}
-            (_, mid_x, mid_y, _, angle), _ = placement(footprint, catalog[code], native)
+            (_, mid_x, mid_y, _, angle), _ = placement(footprint, part, native)
             pin_x, pin_y = self.pad_xy(ref, "1")
             assert (float(mid_x), -float(mid_y)) == pytest.approx(
                 (pin_x + dx, pin_y + dy)
@@ -817,15 +828,11 @@ class TestPlacementGeometry:
         tie = self.multilayer_trace_length(minus, ("F.Cu", a7), ("F.Cu", b7))
         assert round(tie, 2) <= 4.15
         upper, lower = sorted(vias, key=lambda xy: xy[1])
-        bottom = self.segments["B.Cu", minus]
-        assert len(bottom) == 2
-        for segment in bottom:
-            assert values(segment, "width") == [0.364]
-        crossing_length = planar_trace_length(bottom, ("B.Cu", upper), ("B.Cu", lower))
-        assert crossing_length == pytest.approx(
-            shortest_45_length(upper, lower), abs=5e-08
-        )
-        assert crossing_length <= 1.5
+        assert upper[0] == lower[0]
+        (crossing,) = self.segments["B.Cu", minus]
+        assert set(segment_ends(crossing)) == {upper, lower}
+        assert values(crossing, "width") == [0.364]
+        assert lower[1] - upper[1] <= 1.5
 
         # A7 reaches its via by branching perpendicularly off the straight pair.
         tap = (upper[0], row_y)
@@ -881,6 +888,15 @@ class TestPlacementGeometry:
             start = self.pad_xy("J1", pin)
             with subtests.test(pin=pin):
                 assert self.top_trace_length(net, start, clamp) < limit
+
+    @pytest.mark.parametrize("ref", ["R32", "R33", "R37", "R38"])
+    def test_shunt_lands_match_fojan_frm_1206(self, ref):
+        # FOJAN FJ-JS-3004-V1.0 p. 2, standard 1206 (a, b, L).
+        sense, ground = (self.single_pad(ref, pin) for pin in ("1", "2"))
+        for pad in (sense, ground):
+            assert pad.size == (1.7, 1.8)
+            assert {"F.Cu", "F.Mask", "F.Paste"} <= set(pad.layers)
+        assert math.dist(sense.xy, ground.xy) - sense.size[0] == pytest.approx(1.6)
 
     def test_x_driver_shunt_paths_match_at_each_track_width(self):
         paths = []
@@ -1833,10 +1849,13 @@ class TestPlacementGeometry:
         for point in points:
             assert in_fill(point, self.ground_fills["In2.Cu"]), point
 
-    def test_l3_supply_passages_into_u10(self):
-        # Check the 12 V approach to C30 and the 3.3 V passage beside Y_DIR.
+    def test_l3_supply_passages_into_motor_drivers(self):
         for net, start, end, width in (
+            # Keep the 12 V approaches to C23 and C30 clear of the 3.3 V pour.
+            ("V12", (120.50, 79.75), (122.60, 79.75), 1.0),
             ("V12", (141.30, 78.90), (141.55, 78.90), 3.0),
+            # R36's ground via must clear the diagonal feed below Y_DIR.
+            ("V3V3", (146.80, 78.79), (147.95, 79.94), 0.80),
             ("V3V3", (149.42, 80.756), (149.58, 80.756), 1.05),
         ):
             supply = self.power_planes[net]
@@ -1920,7 +1939,7 @@ class TestPlacementGeometry:
         self.assert_straight_top_trace("BUCK_BST", cap_boot, pin_boot)
         assert math.dist(cap_boot, pin_boot) < 2.5
 
-    def test_buck_feedback_preserves_setpoint_and_feedforward_timing(self):
+    def test_buck_feedback_setpoint_voltage_margins_and_feedforward_zero(self):
         upper, lower, cap = (
             self.footprints[ref].fields["Value"] for ref in ("R2", "R1", "C2")
         )
@@ -1928,8 +1947,16 @@ class TestPlacementGeometry:
         assert cap.endswith("p / 50V")
         upper_k, lower_k = float(upper[:-1]), float(lower[:-1])
         cap_pf = float(cap.removesuffix("p / 50V"))
-        assert upper_k / lower_k == pytest.approx(102 / 22.1, rel=1e-10)
-        assert upper_k * cap_pf == pytest.approx(102 * 47, rel=0.02)
+        ratio = upper_k / lower_k
+        assert 0.596 * (1 + ratio) == pytest.approx(3.386, abs=0.001)
+        # TPS54302 feedback limits and independent ±0.1% divider tolerances.
+        v_min = 0.581 * (1 + ratio * 0.999 / 1.001)
+        v_max = 0.611 * (1 + ratio * 1.001 / 0.999)
+        reset_release_max = 3.08 * 1.02 * 1.015
+        assert v_min - reset_release_max > 0.100
+        assert 3.6 - v_max > 0.100
+        zero_khz = 1e6 / (2 * math.pi * upper_k * cap_pf)
+        assert zero_khz == pytest.approx(32.9, abs=0.05)
 
     def test_buck_feedback_senses_c4_and_returns_at_u1_on_top(self, subtests):
         inductor = self.footprints["L1"]
@@ -1964,10 +1991,7 @@ class TestPlacementGeometry:
 
     def test_buck_ddc_lands_keep_mask_clear_of_via_drills(self):
         regulator = self.footprints["U1"]
-        footprint = next(
-            n for n in children(self.board.tree, "footprint") if n[1] == regulator.land
-        )
-        (margin,) = values(footprint, "solder_mask_margin")
+        (margin,) = values(self.footprint_nodes["U1"], "solder_mask_margin")
         assert margin == pytest.approx(0.05, abs=5e-08)
         assert len(regulator.pads) == 6
         for pad in regulator.pads:
@@ -2024,12 +2048,13 @@ class TestPlacementGeometry:
             for at in self.through_via_positions(net)
         )
 
-    def test_cp2102n_qfn24_matches_silabs_table_7_2(self):
+    def test_cp2102n_qfn24_land_pattern_and_mask_expansion(self):
         chip = self.footprints["U4"]
-        footprint = next(
-            n for n in children(self.board.tree, "footprint") if n[1] == chip.land
-        )
-        assert values(footprint, "solder_mask_margin") == [0.06]
+        for node in (self.footprint_nodes["U4"], self.library_footprint("U4")):
+            assert values(node, "solder_mask_margin") == [0.02]
+            assert not any(
+                children(pad, "solder_mask_margin") for pad in children(node, "pad")
+            )
         leads = [p for p in chip.pads if p.number and p.number != "25"]
         assert len(leads) == 24
         for pad in leads:

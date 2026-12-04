@@ -3163,7 +3163,7 @@
         )
       )
     )
-    (property "Description" "2-phase stepper motor driver, 256 µSteps, 2.8A peak, 2.0A RMS, VS = 4.75..29V, STEP/DIR and UART interface, VQFN-28"
+    (property "Description" "2-phase stepper motor driver, 256 µSteps, 1.4 A RMS per coil (2.0 A RMS duty-limited), 2.8 A peak, VS = 5.5..29 V with internal regulator, STEP/DIR and UART interface, VQFN-28"
       (at 0 -32.004 0)
       (show_name no)
       (do_not_autoplace no)

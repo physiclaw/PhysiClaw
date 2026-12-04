@@ -3,6 +3,7 @@
 PROCESSES = {"Wave": "波峰焊", "SMT": "贴片"}
 
 COMPONENTS = {
+    "Test point": "测试点",
     "Resistor": "电阻",
     "Capacitor": "电容",
     "LED": "LED",

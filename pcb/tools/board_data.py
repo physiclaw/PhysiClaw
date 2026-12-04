@@ -86,6 +86,14 @@ def placement(footprint, part, row):
     return cpl, audit
 
 
+def read_catalog(package_table):
+    with package_table.open(encoding="utf-8", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    catalog = {row["LCSC"]: row for row in rows}
+    require(len(catalog) == len(rows), "Duplicate LCSC code in package table")
+    return catalog
+
+
 def assembly(
     board, netlist, native_positions, package_table, out, *, bom_path, cpl_path
 ):
@@ -104,10 +112,7 @@ def assembly(
         parts.keys() == schematic.keys(),
         "Fitted references differ between the board and schematic",
     )
-    with package_table.open(encoding="utf-8") as stream:
-        catalog = list(csv.DictReader(stream))
-        names = {r["LCSC"]: r for r in catalog}
-        require(len(names) == len(catalog), "Duplicate LCSC code in package table")
+    catalog = read_catalog(package_table)
     with native_positions.open(encoding="utf-8") as stream:
         positions = list(csv.DictReader(stream))
     native = {row["Ref"]: row for row in positions}
@@ -135,8 +140,8 @@ def assembly(
             and land == c.findtext("footprint"),
             "PCB/schematic identity mismatch at " + ref,
         )
-        require(code in names, f"{ref}: add {code} to jlc-parts.csv")
-        part = names[code]
+        require(code in catalog, f"{ref}: add {code} to jlc-parts.csv")
+        part = catalog[code]
         require(
             part["MPN"] == mpn and part["KiCad footprint"] == land.split(":", 1)[1],
             "Catalog identity or footprint mismatch at " + ref,
@@ -155,7 +160,7 @@ def assembly(
         grouped[(process, mpn, code, part["Package"])].append(ref)
         lines.append((ref, mpn, code, f.fields["Value"], land, process))
     require(
-        set(names) == {r[2] for r in lines},
+        set(catalog) == {r[2] for r in lines},
         "Supplier package table contains unused codes",
     )
     write_csv(
@@ -199,8 +204,8 @@ def assembly(
                 designators,
                 package,
                 process,
-                names[code]["Component"],
-                names[code]["Specification"],
+                catalog[code]["Component"],
+                catalog[code]["Specification"],
             )
         )
     for path, rows in (
@@ -230,7 +235,7 @@ def assembly(
         "fitted": len(parts),
         "SMT": len(parts) - wave_count,
         "THT": wave_count,
-        "MPNs": len(names),
+        "MPNs": len(catalog),
         "SMT_MPNs": len(bom_by_process["SMT"]),
         "wave_soldered": wave_count,
         "placements_with_rotation_correction": sum(
