@@ -11,6 +11,7 @@ import pytest
 from coverage import CoverageData
 from ruamel.yaml import YAML
 
+from physiclaw.dryrun import WORKFLOW_TIMEOUT_SECONDS
 from tests.timing_helpers import PROCESS_TIMEOUT
 
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
@@ -163,6 +164,7 @@ def test_dryrun_runs_across_the_test_matrix_with_isolated_weights_and_logs():
     )
     assert not provision.get("continue-on-error", False)
     assert not run.get("continue-on-error", False)
+    assert run["timeout-minutes"] * 60 > WORKFLOW_TIMEOUT_SECONDS
     assert run["env"]["PHYSICLAW_HOME"] == provision["env"]["PHYSICLAW_HOME"]
     assert run["env"]["PHYSICLAW_HOME"].startswith("${{ runner.temp }}/")
     assert run["env"]["TMPDIR"] == "${{ github.workspace }}/.test-results"

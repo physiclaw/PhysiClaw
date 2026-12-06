@@ -332,32 +332,27 @@ def _step_calibrate_camera(auto: bool, cam: int) -> None:
         lambda r: f"Couldn't map the dots: {_msg(r)}",
         "Reduce glare / fix lighting. Retry?",
         auto,
-        timeout=60,
+        timeout=150,  # Focus verification can be followed by grid exposure recovery.
     )
     _done(f"Camera calibrated — found all {m.get('dots', 15)} dots")
 
 
 def _step_validate(auto: bool) -> None:
-    print("\n── 8. Validate ──")
+    print("\n── 8. Check calibration ──")
     print("  The camera locates each target and the arm taps it.")
     print(
-        "  Calibration is saved when at least 3 of 5 targets pass both "
-        "the camera and tap checks."
+        "  PhysiClaw saves the calibration automatically once the camera and tap "
+        "checks pass."
     )
     ask("Ready?", auto)
     r = calibrate("validate", 60)
-    counts = ""
-    if r and r.get("passed") is not None and r.get("total") is not None:
-        counts = (
-            f" — {r['passed']}/{r['total']} targets passed both camera and tap checks"
-        )
     if not (ok(r) and r.get("calibrated") is True):
         _fail(
-            f"Validation failed{counts}. Check for glare and uneven lighting, "
-            "then retry or recalibrate the camera or arm."
+            "Calibration check failed. Check for glare and uneven lighting, "
+            "then try again. If it still fails, recalibrate the arm or camera."
         )
         sys.exit(1)
-    _done(f"Validated{counts}. Calibration saved.")
+    _done("Calibration check passed. Calibration saved.")
 
 
 def _step_verify_assistive_touch(auto: bool) -> None:

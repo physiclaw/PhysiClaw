@@ -412,13 +412,13 @@ def test_search_expired_recheck_does_not_reapply_candidate(
     def apply(value):
         nonlocal now
         if stage == "apply" and search_rig.apply.call_count == 3:
-            now = focus.SEARCH_SECONDS + 1
+            now = focus.SEARCH_CONFIRM_SECONDS
         return True
 
     def meter():
         nonlocal now
         if stage == "meter" and search_rig.meter.call_count == 3:
-            now = focus.SEARCH_SECONDS + 1
+            now = focus.SEARCH_CONFIRM_SECONDS
         return SHARP if search_rig.meter.call_count == 2 else 50
 
     search_rig.apply.side_effect = apply
@@ -532,15 +532,85 @@ def test_search_full_range_settling_is_bounded_and_requires_consecutive_reads(
     search_rig.unfreeze.assert_called_once_with()
 
 
-def test_search_allows_settling_after_each_large_verification_move(search_rig):
+@pytest.mark.parametrize(
+    "confirm_seconds,reserve,expected",
+    [(6, 8, 1.0), (5, 8, None), (6, 4, None)],
+    ids=["settled", "confirmation-expired", "total-expired"],
+)
+def test_full_range_moves_share_a_fresh_confirmation_window(
+    monkeypatch, search_rig, focus_events, confirm_seconds, reserve, expected
+):
+    # Each read takes one second. The sweep takes two, then both moves need five.
+    monkeypatch.setattr(focus.time, "monotonic", lambda: search_rig.meter.call_count)
+    monkeypatch.setattr(focus, "SEARCH_SECONDS", 3)
+    monkeypatch.setattr(focus, "SEARCH_CONFIRM_SECONDS", confirm_seconds)
+    monkeypatch.setattr(focus, "SEARCH_CONFIRM_RESERVE_SECONDS", reserve)
     search_rig.meter.side_effect = [50, 500, 500, 50, 30, 500, 500]
 
     assert (
         search((0, 1, 1), search_rig.meter, search_rig.apply, search_rig.unfreeze)
-        == 1.0
+        == expected
     )
 
     assert [call.args[0] for call in search_rig.apply.call_args_list] == [0, 1, 0, 1]
+    assert search_rig.unfreeze.call_count == int(expected is None)
+    for event in (focus_events[0], focus_events[-1]):
+        assert event["timeout_seconds"] == 3 + reserve
+        assert event["sweep_timeout_seconds"] == 3
+        assert event["confirmation_timeout_seconds"] == confirm_seconds
+
+
+def test_short_sweep_gives_slow_full_range_moves_time_to_settle(
+    monkeypatch, search_rig
+):
+    monkeypatch.setattr(
+        focus.time, "monotonic", lambda: 1.1 * search_rig.meter.call_count
+    )
+    search_rig.meter.side_effect = [50, 500, 500, 500, 500, 50, 200, 240, 420, 450]
+
+    assert (
+        search((0, 1, 1), search_rig.meter, search_rig.apply, search_rig.unfreeze) == 1
+    )
+    search_rig.unfreeze.assert_not_called()
+
+
+def test_wide_range_verifies_completed_pass_within_sample_limit(
+    search_rig, focus_events
+):
+    def meter():
+        position = search_rig.apply.call_args.args[0]
+        return max(1, 5000 - (position - 32000) ** 2 / 100000)
+
+    search_rig.meter.side_effect = meter
+    value = search(
+        (0, 65535, 1), search_rig.meter, search_rig.apply, search_rig.unfreeze
+    )
+
+    assert value == 32000
+    assert focus_events[-1]["search_samples"] <= focus.SEARCH_SAMPLES
+    assert focus_events[-1]["reason"] == "verified_peak"
+    search_rig.unfreeze.assert_not_called()
+
+
+def test_slow_4k_reader_verifies_best_completed_refinement(
+    monkeypatch, search_rig, focus_events
+):
+    monkeypatch.setattr(
+        focus.time, "monotonic", lambda: 1.25 * search_rig.meter.call_count
+    )
+
+    def meter():
+        position = search_rig.apply.call_args.args[0]
+        return max(1, 5600 - (position - 550) ** 2)
+
+    search_rig.meter.side_effect = meter
+    assert (
+        search((0, 1023, 1), search_rig.meter, search_rig.apply, search_rig.unfreeze)
+        == 544
+    )
+    assert any(
+        event["event"] == "camera.focus_refinement_limited" for event in focus_events
+    )
     search_rig.unfreeze.assert_not_called()
 
 
@@ -572,7 +642,7 @@ def test_search_does_not_start_meter_after_focus_write_exhausts_budget(
     def delayed_apply(value):
         nonlocal now
         if search_rig.apply.call_count == write:
-            now = focus.SEARCH_SECONDS + 1
+            now = focus.SEARCH_SECONDS if write == 1 else focus.SEARCH_CONFIRM_SECONDS
         return True
 
     search_rig.apply.side_effect = delayed_apply
@@ -580,6 +650,26 @@ def test_search_does_not_start_meter_after_focus_write_exhausts_budget(
 
     assert value is None
     assert search_rig.meter.call_count == write - 1
+    search_rig.unfreeze.assert_called_once_with()
+
+
+def test_frame_arriving_at_sweep_deadline_is_not_used_to_judge_sharpness(
+    monkeypatch, search_rig, focus_events
+):
+    monkeypatch.setattr(
+        focus.time,
+        "monotonic",
+        lambda: focus.SEARCH_SECONDS * search_rig.meter.call_count,
+    )
+    search_rig.meter.return_value = 0.0
+
+    assert (
+        search((0, 0, 1), search_rig.meter, search_rig.apply, search_rig.unfreeze)
+        is None
+    )
+    decision = focus_events[-1]
+    assert decision["reason"] == "deadline_exceeded"
+    assert decision["peak_sample"] is None
     search_rig.unfreeze.assert_called_once_with()
 
 
@@ -608,7 +698,7 @@ def test_search_late_final_frame_is_not_saved(monkeypatch, search_rig, late_read
     def meter():
         nonlocal now
         if search_rig.meter.call_count == late_read:
-            now = focus.SEARCH_SECONDS + 1
+            now = focus.SEARCH_CONFIRM_SECONDS
         return SHARP
 
     search_rig.meter.side_effect = meter

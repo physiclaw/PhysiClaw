@@ -66,7 +66,9 @@ HINT_VIEW_AFTER_HOME = (
     "no recovery action is needed. Only if App Switcher is visible, dismiss "
     "it by tapping a visible empty area; do not repeat `home_screen`"
 )
-HINT_VIEW_AFTER_BACK = "— check the attached view: did navigation pop?"
+HINT_VIEW_AFTER_BACK = (
+    "— if the page stayed open, look for a Back, Close, or Done control"
+)
 HINT_VIEW_AFTER_FORCE_QUIT = (
     "— check the attached view: home screen means done, reopen the app "
     "fresh; anything else means the gesture missed — recover from there"
@@ -260,7 +262,7 @@ def register(mcp: MCPServer, physiclaw: PhysiClaw) -> None:
     @mcp.tool(structured_output=False)
     @_boundary
     async def go_back() -> list | str:
-        """Swipe right from the left edge to return to the previous screen in an app.
+        """Try to go back one screen by swiping right from the left edge.
 
         Check the attached view. If the page stays open, look for a Back
         control. In a full-screen photo viewer, a sideways swipe may change

@@ -332,7 +332,7 @@ _TOOL_VERBS: dict[str, str | Callable[[dict[str, Any]], str]] = {
     "double_tap": lambda a: f"Double-tapped {_at(a)}",
     "long_press": lambda a: f"Long-pressed {_at(a)}",
     gesture_vocab.SWIPE: lambda a: f"Swiped {a.get('direction', '')}",
-    gesture_vocab.GO_BACK: "Went back",
+    gesture_vocab.GO_BACK: "Tried to go back",
     "home_screen": "Went to the home screen",
     gesture_vocab.FORCE_QUIT: "Force-quit the app",
     gesture_vocab.UNLOCK_PHONE: "Unlocked the phone",

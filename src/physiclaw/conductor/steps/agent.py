@@ -284,12 +284,10 @@ class AgentStep(Step[AgentNode]):
         if outcome.out == ESCALATE:
             return walk.handover(_escalated(node.id, outcome.reason))
         if outcome.out == ACT_BACK:
-            # The OS back edge-swipe — the reliable pop on iOS (a corner
-            # chevron tap misses too often to trust the stylus with).
-            self.pending_desc = "went back"
+            self.pending_desc = "tried to go back"
             return walk.synth(
                 KIND_SWIPE,
-                f"conductor: agent {node.id} — went back",
+                f"conductor: agent {node.id} — {self.pending_desc}",
                 gesture_vocab.GO_BACK,
                 {},
             )

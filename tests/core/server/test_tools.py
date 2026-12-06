@@ -515,11 +515,12 @@ async def test_mcp_views_bind_listing_and_capture_time(
 @pytest.mark.asyncio
 async def test_real_mcpserver_serializes_text_fallback_and_view_tools(real) -> None:
     mcp, pl = real
-    pl.go_back.return_value = _gr("Went back", with_view=False)
+    pl.go_back.return_value = _gr("Swiped right from the left edge", with_view=False)
     pl.peek.return_value = ViewResult(b"PEEK_JPG", "peek-listing", 105.0)
 
     fallback = (await mcp.call_tool("go_back", {})).content
     assert isinstance(fallback[0], TextContent)
+    assert fallback[0].text.startswith("Swiped right from the left edge")
     assert tools_mod.NO_VIEW_FALLBACK in fallback[0].text
 
     view = (await mcp.call_tool("peek", {})).content

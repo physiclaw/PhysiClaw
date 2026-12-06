@@ -1084,7 +1084,7 @@ def test_go_back_swipes_right(pc: PhysiClaw, wire_rig) -> None:
 
     out = pc.go_back()
 
-    assert "Went back" in out.text
+    assert "Swiped right from the left edge" in out.text
 
 
 def test_go_back_dwells_at_the_edge(pc: PhysiClaw, wire_rig) -> None:

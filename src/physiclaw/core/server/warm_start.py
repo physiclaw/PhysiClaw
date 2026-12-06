@@ -95,7 +95,11 @@ def _sanity(
             f"--warm-start: camera could not locate all calibration dots "
             f"({summary.passed}/{num_tests} targets passed, {received}/{num_tests} touches received). "
             "Check the bridge page, camera exposure and framing.",
-            extra={"console": True},
+            extra={
+                "console": True,
+                "console_message": "The camera could not locate all calibration dots. "
+                "Check the bridge page, camera exposure and framing.",
+            },
         )
     else:
         log.error(
@@ -103,7 +107,8 @@ def _sanity(
             f"({received}/{num_tests} touches received). Calibration looks stale "
             f"(arm, phone, or camera likely moved since last setup).",
             extra={
-                "console_message": f"Calibration check failed ({summary.passed}/{num_tests} targets) — run `physiclaw setup hardware`"
+                "console_message": "Calibration check failed. "
+                "Run `physiclaw setup hardware`."
             },
         )
     return False

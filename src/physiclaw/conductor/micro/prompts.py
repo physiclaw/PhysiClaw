@@ -151,7 +151,10 @@ TOOL_LEGEND: dict[str, str] = {
         'scroll: {{"direction": "down" | "up"}} — down shows what lies further '
         "down the page"
     ),
-    TOOL_BACK: "back: {{}} — the OS back gesture, leaves the current page",
+    TOOL_BACK: (
+        "back: {{}} — swipe right from the left edge to try to go back. "
+        "Check the next screen to see whether the page closed."
+    ),
     TOOL_RUN: (
         'run_macro: {{"name": "<a granted macro name, copied exactly: {macros}>"}} '
         "— runs that recorded gesture sequence"

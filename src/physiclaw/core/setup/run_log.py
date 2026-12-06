@@ -60,6 +60,8 @@ diagnostics appear in attention even when an optional check falls back and the
 step succeeds.
 For focus, camera.focus_search_result links the peak sample and confirmation
 samples, states the search stage and failed gate, and records autofocus cleanup.
+sweep_timeout_seconds covers scanning lens positions. timeout_seconds covers
+both the sweep and confirmation, including its reserved time.
 camera.focus_sample labels coarse/refinement, lens-response and final
 verification readings. A frame_id in a decision's peak_sample is the peak
 image; the decision event's own frame_id is only the most recent input.

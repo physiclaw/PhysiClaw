@@ -785,6 +785,9 @@ def test_agent_prompts_carry_no_conductor_prose() -> None:
     assert "- scroll: {" in act_system  # the granted scroll tool's line
     assert "- back: {" not in act_system  # back was not granted
     assert "- tap: {" not in act_system  # nor tap
+    back_system = system(_act_req("牛奶", tools="back"))
+    assert "try to go back" in back_system
+    assert "Check the next screen" in back_system
 
 
 def test_agent_act_system_prompt_is_byte_stable_across_turns() -> None:

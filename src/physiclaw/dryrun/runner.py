@@ -31,7 +31,7 @@ from physiclaw.core.orchestration.rig import HardwareRig
 from physiclaw.core.server.app import build_server, shutdown
 from physiclaw.core.server.planes import build_bridge_app, build_control_app
 from physiclaw.core.server.warm_start import try_resume
-from physiclaw.dryrun import DAILY_ACTIONS, HOST, DryRunError
+from physiclaw.dryrun import DAILY_ACTIONS, HOST, SESSION_SECONDS, DryRunError
 from physiclaw.dryrun.devices import CaptureControls, CaptureDevice, SerialDevice
 from physiclaw.dryrun.scenario import (
     DAILY_RESULT,
@@ -237,7 +237,7 @@ async def _check_session(
 ) -> Path:
     sessions = paths.sessions_dir()
     try:
-        async with asyncio.timeout(130):
+        async with asyncio.timeout(SESSION_SECONDS + 10):
             while True:
                 failure = app.phone.failure or serial.failure or model.failure
                 if failure:

@@ -143,13 +143,13 @@ test('camera coverage advice appears in setup without blocking calibration', asy
   assert.equal(ui.status.ready, true);
 });
 
-test('camera mapping can finish exposure recovery after thirty seconds', async () => {
+test('camera mapping allows exposure recovery after a slow focus sweep', async () => {
   const ui = await createSetup();
   const pending = Promise.withResolvers();
   ui.overrides.set('/api/calibrate/camera-mapping', () => pending.promise);
   await ui.startAuto();
 
-  await ui.advance(45000);
+  await ui.advance(75000);
 
   assert.equal(ui.state().current, 6);
   assert.equal(ui.state().working, true);
@@ -166,7 +166,9 @@ test('stalled camera mapping times out without retrying or advancing', async () 
   ui.overrides.set('/api/calibrate/camera-mapping', () => new Promise(() => {}));
   await ui.startAuto();
 
-  await ui.advance(60000);
+  await ui.advance(149999);
+  assert.equal(ui.state().working, true);
+  await ui.advance(1);
   await ui.drain();
 
   assert.equal(ui.state().current, 6);
@@ -324,21 +326,28 @@ test('a slow status refresh cannot repeat a completed arm action', async () => {
   assert.equal(ui.status.ready, true);
 });
 
-test('three joint checks out of five allow setup to continue', async () => {
-  const ui = await createSetup();
-  ui.overrides.set('/api/calibrate/validate', () => {
-    ui.status.steps.validated = true;
-    return {status: 'ok', calibrated: true, passed: 3, total: 5};
-  });
-  await ui.startAuto();
-  assert.equal(ui.status.ready, true);
-});
-
-for (const [language, threshold, message] of [
-  ['en', /at least 3 of 5 targets/, /2 of 5 targets passed both camera and tap checks/],
-  ['zh', /5 个目标中，至少 3 个/, /5 个目标中，2 个通过了摄像头定位和点击验证/],
+for (const [language, lede, success, failure] of [
+  ['en', /saves the calibration automatically/, 'Calibration check passed. Calibration saved.', /Calibration check failed\. Check for glare/],
+  ['zh', /自动保存校准结果/, '验证通过，校准结果已保存。', /验证未通过。请调整光线/],
 ]) {
-  test(`failed joint validation blocks setup and reports target counts (${language})`, async () => {
+  test(`successful validation confirms saving without showing target counts (${language})`, async () => {
+    const ui = await createSetup({language});
+    const pending = Promise.withResolvers();
+    ui.overrides.set('/api/calibrate/validate', () => {
+      ui.status.steps.validated = true;
+      return {status: 'ok', calibrated: true, passed: 3, total: 5};
+    });
+    ui.overrides.set('/api/status', () => ui.status.steps.validated
+      ? pending.promise : structuredClone(ui.status));
+    await ui.startAuto();
+    assert.equal(ui.el('panel').querySelector('.note.ok').children[1].textContent, success);
+    ui.overrides.delete('/api/status');
+    pending.resolve(structuredClone(ui.status));
+    await ui.drain();
+    assert.equal(ui.status.ready, true);
+  });
+
+  test(`failed joint validation blocks setup without showing target counts (${language})`, async () => {
     const ui = await createSetup({language});
     ui.overrides.set('/api/calibrate/validate', () => ({
       status: 'ok', calibrated: false, passed: 2, total: 5,
@@ -347,8 +356,9 @@ for (const [language, threshold, message] of [
 
     assert.equal(ui.state().current, 7);
     assert.equal(ui.state().auto, false);
-    assert.match(ui.el('panel').textContent, threshold);
-    assert.match(ui.el('panel').querySelector('.note.err').textContent, message);
+    assert.match(ui.el('panel').textContent, lede);
+    assert.doesNotMatch(ui.el('panel').textContent, /of 5 targets|5 个目标/);
+    assert.match(ui.el('panel').querySelector('.note.err').textContent, failure);
     assert.equal(calls(ui, '/api/ready').length, 0);
   });
 }

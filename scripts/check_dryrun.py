@@ -51,6 +51,8 @@ def _install_guard(root: Path) -> None:
 
 
 def main() -> int:
+    from physiclaw.dryrun import WORKFLOW_TIMEOUT_SECONDS
+
     with tempfile.TemporaryDirectory(prefix="physiclaw-dryrun-guard-") as temp:
         root = Path(temp)
         # Python imports sitecustomize in the CLI, worker, and managed agent.
@@ -58,7 +60,7 @@ def main() -> int:
         result = subprocess.run(
             [sys.executable, "-c", "from physiclaw.cli import app; app()", "dryrun"],
             env={**os.environ, "PYTHONPATH": str(root)},
-            timeout=300,
+            timeout=WORKFLOW_TIMEOUT_SECONDS,
             check=False,
         )
         violations = root / "violations.log"

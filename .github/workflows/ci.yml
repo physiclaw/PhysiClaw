@@ -115,7 +115,7 @@ jobs:
 
       - name: Run dryrun with physical devices and outbound connections blocked
         if: ${{ !cancelled() && steps.dryrun-vision.outcome == 'success' }}
-        timeout-minutes: 6
+        timeout-minutes: 10
         env:
           PHYSICLAW_HOME: ${{ runner.temp }}/physiclaw-dryrun
           TMPDIR: ${{ github.workspace }}/.test-results

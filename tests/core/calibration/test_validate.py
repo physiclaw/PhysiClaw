@@ -99,7 +99,9 @@ def test_validation_log_matches_setup_and_warm_start_verdicts(
         r for r in caplog.records if getattr(r, "event", "") == "calibration.checked"
     )
     assert summary.levelno == level
-    assert f"{hits}/{count}" in summary.console_message
+    assert f"{hits}/{count}" in summary.getMessage()
+    verdict = "passed" if level == logging.INFO else "failed"
+    assert summary.console_message == f"Calibration check {verdict}."
 
 
 def test_validate_calibration_records_passed_when_touches_match(mocker) -> None:
@@ -239,7 +241,7 @@ def test_validate_calibration_records_failure_on_no_touch(mocker, caplog) -> Non
         r for r in caplog.records if getattr(r, "event", "") == "calibration.checked"
     )
     assert record.levelno == logging.WARNING
-    assert record.console_message == "Calibration check: 0/1 targets passed"
+    assert record.console_message == "Calibration check failed."
 
 
 def test_validate_calibration_refires_on_miss(mocker) -> None:

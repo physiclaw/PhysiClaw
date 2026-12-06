@@ -289,7 +289,7 @@ def validate_calibration(
         extra={
             "event": "calibration.checking",
             "console": True,
-            "console_message": f"Checking calibration: {num_tests} targets",
+            "console_message": "Checking camera and tap accuracy…",
         },
     )
     log.info(f"  Goal: end-to-end test of both mappings — {num_tests} positions")
@@ -323,7 +323,11 @@ def validate_calibration(
         extra={
             "event": "calibration.checked",
             "console": True,
-            "console_message": f"Calibration check: {summary.passed}/{num_tests} targets passed",
+            "console_message": (
+                "Calibration check passed."
+                if summary.accepted
+                else "Calibration check failed."
+            ),
         },
     )
     return results

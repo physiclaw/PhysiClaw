@@ -46,6 +46,7 @@ from physiclaw.conductor.micro.decision import (
 )
 from physiclaw.conductor.spec import pages
 from physiclaw.conductor.spec.calls import (
+    ACT_BACK,
     ACT_SCROLL_DOWN,
     AGENT_DONE,
     TOOL_SCROLL,
@@ -600,6 +601,19 @@ def test_episode_tap_grounds_and_history_is_append_only() -> None:
     assert req2.material["lead"] == (
         "[you tapped 'the milk listing' at [0.450,0.380,0.550,0.420]]"
     )
+
+
+def test_back_gesture_reports_an_attempt_when_the_screen_stays_put() -> None:
+    p, h, _ = _at_episode(AGENTED.replace("[tap, scroll]", "[tap, scroll, back]"))
+    swipe = p.resolve(MicroOutcome(out=ACT_BACK, reason="wrong page", confidence=0.9))
+    assert swipe is not None and swipe.tool_names() == ["note", "go_back"]
+    assert "tried to go back" in swipe.tool_calls[0].arguments["summary"]
+
+    _feed(h, swipe, RESULTS)
+    req = p.advance(h)
+    assert isinstance(req, MicroRequest)
+    assert req.material["lead"] == "[you tried to go back]"
+    assert any(e.label == "Milk 5kg" for e in req.elements)
 
 
 def test_an_episodes_context_is_said_once_across_its_turns() -> None:

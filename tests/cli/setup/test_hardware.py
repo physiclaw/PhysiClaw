@@ -1092,7 +1092,7 @@ def test_regression_cli_server_url_normalizes_trailing_slash(wizard_server):
     assert wizard_server.calls[0][4] == "http://server:9000"
 
 
-@pytest.mark.parametrize("seconds,exit_code", [(45, 0), (61, 1)])
+@pytest.mark.parametrize("seconds,exit_code", [(75, 0), (151, 1)])
 def test_camera_mapping_budget_covers_recovery_and_stops_when_exhausted(
     wizard_server, seconds, exit_code
 ):
@@ -1111,7 +1111,7 @@ def test_camera_mapping_budget_covers_recovery_and_stops_when_exhausted(
         if call[1] == "/api/calibrate/camera-mapping"
     ]
     assert len(requests) == 1
-    assert requests[0][3] == 60
+    assert requests[0][3] == 150
     if exit_code:
         assert "/api/calibrate/validate" not in wizard_server.paths()
         assert "/api/ready" not in wizard_server.paths()
@@ -1170,10 +1170,10 @@ def test_setup_interactive_happy_path_uses_verified_steps(
     assert "Use the OS camera preview." in result.output
     assert "Clipboard text: match" in result.output
     assert "Arm calibrated — mapped 18 points" in result.output
-    assert (
-        "at least 3 of 5 targets pass both the camera and tap checks" in result.output
-    )
-    assert "Validated — 3/5 targets passed both camera and tap checks" in result.output
+    assert "saves the calibration automatically" in result.output
+    assert "Calibration check passed. Calibration saved." in result.output
+    assert "3 of 5" not in result.output
+    assert "3/5 targets" not in result.output
     assert "Camera calibrated — found all 15 dots" in result.output
     assert "PhysiClaw is ready" in result.output
     hw_mod.platform.quit_camera_aim_app.assert_called_once()
@@ -1187,7 +1187,7 @@ def test_setup_interactive_happy_path_uses_verified_steps(
         ("/api/calibrate/arm", ("Couldn't calibrate: failed",)),
         ("/api/calibrate/camera", ("Couldn't read the camera: failed",)),
         ("/api/calibrate/camera-mapping", ("Couldn't map the dots: failed",)),
-        ("/api/calibrate/validate", ("Validation failed",)),
+        ("/api/calibrate/validate", ("Calibration check failed",)),
         (
             "/api/calibrate/assistive-touch/verify",
             ("Couldn't verify", "clipboard fetched: 'stale'"),
@@ -1236,10 +1236,8 @@ def test_setup_reports_failed_joint_validation(wizard_server):
     }
     result = runner.invoke(app, ["--auto"])
     assert result.exit_code == 1
-    assert (
-        "Validation failed — 2/5 targets passed both camera and tap checks"
-        in result.output
-    )
+    assert "Calibration check failed. Check for glare" in result.output
+    assert "2/5 targets" not in result.output
     assert "/api/calibrate/assistive-touch/show" not in wizard_server.paths()
 
 

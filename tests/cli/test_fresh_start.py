@@ -16,7 +16,10 @@ entry = next(e for e in distribution('physiclaw').entry_points if e.name == 'phy
 try:
     # Stop at the first network bind. The CLI and fresh configuration up
     # to this point are real, and this smoke test needs no listening socket.
-    with patch("physiclaw.cli.server._open_listener", side_effect=SystemExit(42)):
+    with (
+        patch("physiclaw.cli.server._port_in_use", return_value=False),
+        patch("physiclaw.cli.server._open_listener", side_effect=SystemExit(42)),
+    ):
         entry.load()()
 finally:
     assert not {'build123d', 'OCP'} & sys.modules.keys()

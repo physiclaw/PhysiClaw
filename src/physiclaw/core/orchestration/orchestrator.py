@@ -384,11 +384,8 @@ class PhysiClaw:
         )
 
     def go_back(self) -> "GestureResult":
-        """Go back one screen via left-edge swipe right.
-
-        `no visible change` in the verdict = the edge swipe didn't pop
-        (modal, root tab, image viewer) — the cue to try another exit."""
-        return self._run_macro(gestures.GO_BACK, "Went back")
+        """Swipe right from the left edge and return the resulting view."""
+        return self._run_macro(gestures.GO_BACK, "Swiped right from the left edge")
 
     def force_quit(self) -> "GestureResult":
         """Force-quit current app via the iOS app-switcher recipe

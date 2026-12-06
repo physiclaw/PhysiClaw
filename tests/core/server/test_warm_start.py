@@ -706,7 +706,10 @@ def test_sanity_fails_when_taps_received_but_off(
         out = warm_start._sanity(pl, MagicMock(), MagicMock())
 
     assert out is False
-    assert any("looks stale" in r.getMessage() for r in caplog.records)
+    record = next(r for r in caplog.records if "looks stale" in r.getMessage())
+    assert record.console_message == (
+        "Calibration check failed. Run `physiclaw setup hardware`."
+    )
 
 
 def test_sanity_reports_a_camera_miss_when_the_touch_landed(mocker, caplog):
@@ -720,7 +723,11 @@ def test_sanity_reports_a_camera_miss_when_the_touch_landed(mocker, caplog):
     pl = MagicMock()
     pl.rig.calibration = _ready_bundle()
     assert not warm_start._sanity(pl, MagicMock(), MagicMock())
-    assert "camera could not locate" in caplog.text
+    record = next(
+        r for r in caplog.records if "camera could not locate" in r.getMessage()
+    )
+    assert "Check the bridge page" in record.console_message
+    assert "1/2" not in record.console_message
     assert "looks stale" not in caplog.text
 
 

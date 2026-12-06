@@ -35,11 +35,13 @@ CONFIRM_METERS = 4
 # Only calibration invokes this search, and only when the platform advertises
 # a manual range. There is no runtime focus hunt on Windows, macOS, or Linux.
 # Leave headroom for page changes and grid detection in the setup request.
-SEARCH_SECONDS = 20.0
+SEARCH_SECONDS = 35.0
 SEARCH_SAMPLES = 64
 SEARCH_MIN_GAIN = 1.5
-# Full-range moves need longer settling than search increments (UGREEN 4K).
-# Verification still requires two sharp readings within SEARCH_SECONDS.
+# Both full-range moves share up to 20 seconds. Reserve eight after the
+# sweep deadline; camera reads that return after the deadline are rejected.
+SEARCH_CONFIRM_SECONDS = 20.0
+SEARCH_CONFIRM_RESERVE_SECONDS = 8.0
 SEARCH_CONFIRM_METERS = 8
 SEARCH_MIN_PEAK_RATIO = 0.8
 SEARCH_REQUIRED_CONSECUTIVE = 2
@@ -69,26 +71,30 @@ def search(
         "required_consecutive": SEARCH_REQUIRED_CONSECUTIVE,
         "maximum_confirmation_reads": SEARCH_CONFIRM_METERS,
     }
-    record_event(
-        "camera.focus_search_started",
-        bounds=bounds,
-        position_units="device_control_units",
-        thresholds=thresholds,
-        timeout_seconds=SEARCH_SECONDS,
-        maximum_search_samples=SEARCH_SAMPLES,
-    )
+    total_seconds = SEARCH_SECONDS + SEARCH_CONFIRM_RESERVE_SECONDS
+    search_settings = {
+        "bounds": bounds,
+        "position_units": "device_control_units",
+        "thresholds": thresholds,
+        "timeout_seconds": total_seconds,
+        "sweep_timeout_seconds": SEARCH_SECONDS,
+        "confirmation_timeout_seconds": SEARCH_CONFIRM_SECONDS,
+        "confirmation_reserve_seconds": SEARCH_CONFIRM_RESERVE_SECONDS,
+        "maximum_search_samples": SEARCH_SAMPLES,
+    }
+    record_event("camera.focus_search_started", **search_settings)
     if low < 0 or high < low or step <= 0:
         record_event(
             "camera.focus_search_result",
             summarize=True,
             status="failed",
             reason="invalid_focus_bounds",
-            bounds=bounds,
+            **search_settings,
         )
         return None  # caller has already selected AF
     last = (high - low) // step
     started = time.monotonic()
-    deadline = started + SEARCH_SECONDS
+    sweep_deadline = started + SEARCH_SECONDS
     scores: dict[int, float] = {}
     observations: dict[int, dict] = {}
     peak_sample: dict | None = None
@@ -105,8 +111,11 @@ def search(
     error: dict = {}
     verified = False
 
-    def read() -> float | None:
+    def read(deadline: float) -> float | None:
         nonlocal reads, last_sample, reason
+        if time.monotonic() >= deadline:
+            reason = "deadline_exceeded"
+            return None
         score = meter()
         reads += 1
         sample = {
@@ -126,6 +135,8 @@ def search(
             reason = "measurement_unavailable"
         elif not math.isfinite(score):
             reason = "invalid_sharpness"
+        elif time.monotonic() >= deadline:
+            reason = "deadline_exceeded"
         else:
             return score
         return None
@@ -133,25 +144,32 @@ def search(
     try:
         left, right = 0, last
         stride = max(1, math.ceil(last / 16))
+        seconds_per_point = 0.0
         while True:
+            points = [*range(left, right, stride), right]
+            pass_start = time.monotonic()
+            estimated_seconds = len(points) * seconds_per_point
+            # After one refinement, verify the current peak if another pass won't fit.
+            if search_pass >= 2 and (
+                samples + len(points) > SEARCH_SAMPLES
+                or pass_start + estimated_seconds >= sweep_deadline
+            ):
+                record_event("camera.focus_refinement_limited", search_pass=search_pass)
+                break
             search_pass += 1
             phase = "coarse" if search_pass == 1 else "refinement"
-            points = sorted({*range(left, right + 1, stride), right})
             for point in points:
                 if samples >= SEARCH_SAMPLES:
                     reason = "sample_budget_exhausted"
                     return None
-                if time.monotonic() >= deadline:
+                if time.monotonic() >= sweep_deadline:
                     reason = "deadline_exceeded"
                     return None
                 position = float(low + point * step)
                 if not apply(position):
                     reason = "driver_rejected_focus"
                     return None
-                if time.monotonic() >= deadline:
-                    reason = "deadline_exceeded"
-                    return None
-                score = read()
+                score = read(sweep_deadline)
                 if score is None:
                     return None
                 scores[point] = score
@@ -171,15 +189,21 @@ def search(
             )
             if stride == 1:
                 break
+            seconds_per_point = (time.monotonic() - pass_start) / len(points)
             left, right = max(0, best - stride), min(last, best + stride)
             stride = max(1, stride // 4)
         peak = scores[best]
         if peak < BLUR_THRESHOLD:
             reason = "peak_below_minimum_sharpness"
             return None
-        if time.monotonic() >= deadline:
+        sweep_finished = time.monotonic()
+        if sweep_finished >= sweep_deadline:
             reason = "deadline_exceeded"
             return None
+        confirm_deadline = min(
+            sweep_finished + SEARCH_CONFIRM_SECONDS,
+            started + total_seconds,
+        )
         thresholds["verification_minimum_sharpness"] = max(
             BLUR_THRESHOLD, peak * SEARCH_MIN_PEAK_RATIO
         )
@@ -192,14 +216,8 @@ def search(
             )
             agreed = 0
             for _ in range(SEARCH_CONFIRM_METERS):
-                if time.monotonic() >= deadline:
-                    reason = "deadline_exceeded"
-                    return False
-                score = read()
+                score = read(confirm_deadline)
                 if score is None:
-                    return False
-                if time.monotonic() >= deadline:
-                    reason = "deadline_exceeded"
                     return False
                 accepted = accept(score)
                 agreed = agreed + 1 if accepted else 0
@@ -269,10 +287,7 @@ def search(
             summarize=True,
             status="succeeded" if verified else "failed",
             reason=reason,
-            bounds=bounds,
-            position_units="device_control_units",
-            timeout_seconds=SEARCH_SECONDS,
-            maximum_search_samples=SEARCH_SAMPLES,
+            **search_settings,
             phase=phase,
             attempted_position=position,
             selected_position=position if verified else None,
@@ -281,7 +296,6 @@ def search(
             last_sample=last_sample,
             response_samples=response_samples,
             verification_samples=verification_samples,
-            thresholds=thresholds,
             search_samples=samples,
             elapsed_ms=round((time.monotonic() - started) * 1000),
             autofocus_restore=rollback,

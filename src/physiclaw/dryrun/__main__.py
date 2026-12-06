@@ -16,6 +16,7 @@ from physiclaw.dryrun import (
     KEY,
     MODEL,
     PHONE_ACTIONS,
+    SESSION_SECONDS,
     DryRunError,
 )
 
@@ -32,7 +33,7 @@ max_turns = {max(len(PHONE_ACTIONS), len(DAILY_ACTIONS))}
 max_attempts = 1
 provider_retry_attempts = 1
 provider_timeout_seconds = 8.0
-max_session_seconds = 120
+max_session_seconds = {SESSION_SECONDS}
 
 [camera]
 width = {width}
