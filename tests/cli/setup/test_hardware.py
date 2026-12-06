@@ -1167,7 +1167,7 @@ def test_setup_interactive_happy_path_uses_verified_steps(
         ("/api/bridge/switch", ("Couldn't show the center circle",)),
         ("/api/connect-arm", ("Couldn't connect",)),
         ("/api/calibrate/arm", ("Couldn't calibrate: failed",)),
-        ("/api/calibrate/camera", ("Couldn't read the camera: failed",)),
+        ("/api/calibrate/camera", ("Camera alignment check failed — failed",)),
         ("/api/calibrate/camera-mapping", ("Couldn't map the dots: failed",)),
         ("/api/calibrate/validate", ("Calibration check failed",)),
         (

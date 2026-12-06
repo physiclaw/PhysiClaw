@@ -121,6 +121,23 @@ test('MCP polling ignores stale responses after a language change and stops when
   assert.equal(posts(ui).length, 0);
 });
 
+for (const [language, message] of [
+  ['en', /Keep the bridge page open/],
+  ['zh', /请让手机停留在 bridge 页面/],
+]) {
+  test(`marker timeout stops camera alignment before mapping (${language})`, async () => {
+    const ui = await createSetup({language});
+    const reason = 'UP (blue) marker not found (timed out after 5s)';
+    ui.overrides.set('/api/calibrate/camera', () => ({status: 'error', message: reason}));
+    await ui.startAuto();
+
+    const error = ui.el('panel').querySelector('.note.err').textContent;
+    assert.match(error, message);
+    assert.ok(!error.includes(reason));
+    assert.equal(calls(ui, '/api/calibrate/camera-mapping').length, 0);
+  });
+}
+
 test('camera coverage advice appears in setup without blocking calibration', async () => {
   const ui = await createSetup();
   const issue = 'Move camera closer — phone covers only 23% of image (need ≥25%)';

@@ -591,6 +591,21 @@ def test_fresh_frame_returns_none_when_no_frame(mocker) -> None:
     assert out is None
 
 
+def test_raw_frame_can_require_a_new_publication(mocker) -> None:
+    cam, _ = _ready_camera(mocker)
+    assert cam.raw_frame() is not None
+    assert cam.raw_frame(next_timeout=0) is None
+
+    new = np.full_like(cam._reader._frame, 42)
+
+    def publish(timeout):
+        cam._reader.note_reopened()
+        cam._reader.publish(new)
+
+    mocker.patch.object(cam._reader._cond, "wait", side_effect=publish)
+    np.testing.assert_array_equal(cam.raw_frame(next_timeout=1), new)
+
+
 def test_raw_frame_does_not_rotate(mocker) -> None:
     cam, _ = _ready_camera(mocker)
     cam.rotation = cv2.ROTATE_90_CLOCKWISE  # would normally rotate

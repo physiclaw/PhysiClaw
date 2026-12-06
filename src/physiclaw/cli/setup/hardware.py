@@ -306,7 +306,7 @@ def _step_calibrate_camera(auto: bool, cam: int) -> None:
     # Rotation/coverage check, then focus pin (checkerboard) + 15-dot mapping.
     print("\n── 7. Calibrate the camera ──")
     print("  Keep the whole screen in view, evenly lit and free of glare.")
-    print("  The phone shows a checkerboard to lock focus, then 15 dots to map.")
+    print("  The phone shows blue and red markers, then a checkerboard and 15 dots.")
     # Interactive only: aiming with the OS camera app releases the device, so
     # reopen it afterwards. In auto mode the camera stays connected from step 4
     # — mirror the browser wizard, which calibrates the still-connected camera
@@ -320,9 +320,9 @@ def _step_calibrate_camera(auto: bool, cam: int) -> None:
                 "Another app (Photo Booth / Camera / Zoom / FaceTime) may still be holding it."
             )
             sys.exit(1)
-    r = calibrate("camera", 15)
+    r = calibrate("camera", 20)
     if not ok(r):
-        _fail(f"Couldn't read the camera: {_msg(r)}")
+        _fail(f"Camera alignment check failed — {_msg(r)}")
         sys.exit(1)
     for issue in r.get("issues") or []:
         _warn(issue)

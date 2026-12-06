@@ -121,9 +121,27 @@ def find_largest_hsv_blob(
     salt-and-pepper, ``close`` seals gaps) and returns the biggest contour's
     centroid, or ``None`` when none reaches ``min_area``.
     """
-    blobs = _hsv_blobs(
+    return largest_hsv_blob_centroid(
         to_hsv(frame),
         _as_ranges(lower, upper),
+        min_area=min_area,
+        morph_op=morph_op,
+        morph_kernel=morph_kernel,
+    )
+
+
+def largest_hsv_blob_centroid(
+    hsv: np.ndarray,
+    ranges,
+    *,
+    min_area: int,
+    morph_op: int,
+    morph_kernel: tuple[int, int],
+) -> tuple[float, float] | None:
+    """Find the largest match in an already converted HSV image."""
+    blobs = _hsv_blobs(
+        hsv,
+        ranges,
         min_area=min_area,
         morph_op=morph_op,
         morph_kernel=morph_kernel,

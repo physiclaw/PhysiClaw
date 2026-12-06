@@ -48,8 +48,7 @@ class FrameReader:
     # and skip atexit).
     FATAL_AFTER_SECONDS = 60.0
 
-    # Max time fresh_frame() waits for the loop to produce a frame
-    # before returning None.
+    # Default wait when the latest frame is missing or stale.
     FRAME_WAIT_SECONDS = 2.0
 
     # A frame older than this is treated as "not yet fresh" by
@@ -180,26 +179,25 @@ class FrameReader:
             )
             return reached and not self._stopped.is_set()
 
-    def fresh_frame(self) -> PublishedFrame | None:
-        """The latest published frame and its time, or ``None``.
-
-        Waits up to ``FRAME_WAIT_SECONDS`` for a frame fresher than
-        ``FRESH_MAX_AGE_SECONDS``; otherwise returns ``None``. Returns the
-        internal reference and its publication time atomically — the owner
-        copies outside the lock so the copy can't stall the next publish."""
+    def fresh_frame(
+        self, *, next_timeout: float | None = None
+    ) -> PublishedFrame | None:
+        """Return a recent frame, or wait for a new publication if next_timeout is set."""
+        timeout = self.FRAME_WAIT_SECONDS if next_timeout is None else next_timeout
         with self._cond:
-            fresh = self._cond.wait_for(
-                lambda: (
-                    self._stopped.is_set()
-                    or (
-                        self._frame is not None
-                        and time.monotonic() - self._frame_time
-                        < self.FRESH_MAX_AGE_SECONDS
-                    )
-                ),
-                timeout=self.FRAME_WAIT_SECONDS,
-            )
-            if not fresh or self._stopped.is_set():
+            target = self._frame_seq + (1 if next_timeout is not None else 0)
+
+            def ready() -> bool:
+                return self._stopped.is_set() or (
+                    self._frame_seq >= target
+                    and self._frame is not None
+                    and time.monotonic() - self._frame_time < self.FRESH_MAX_AGE_SECONDS
+                )
+
+            if (
+                not self._cond.wait_for(ready, timeout=timeout)
+                or self._stopped.is_set()
+            ):
                 return None
             return PublishedFrame(self._frame, self._published_at)
 

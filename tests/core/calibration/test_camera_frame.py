@@ -1,10 +1,4 @@
-"""Tests for `physiclaw.core.calibration.camera_frame` — rotation pick.
-
-`_pick_rotation_from_markers` branches on the relative positions of the
-blue UP / red RIGHT blob centroids; each branch (and both missing-marker
-errors) is driven by scripted blob positions. `calibrate_camera_frame`
-is checked for its dead-camera error and the diagnostic dict shape.
-"""
+"""Camera orientation, marker retries, and placement diagnostics."""
 
 from __future__ import annotations
 
@@ -22,114 +16,7 @@ from physiclaw.core.calibration.camera_frame import (
 )
 
 
-def test_pick_rotation_from_markers_no_rotation(mocker) -> None:
-    """UP above RIGHT, mostly vertical separation → 0° / no rotation."""
-    blob_calls = iter(
-        [
-            (50.0, 100.0),  # blue UP at top
-            (50.0, 200.0),  # red RIGHT at bottom
-            None,  # no wrapped red
-        ]
-    )
-    mocker.patch(
-        "physiclaw.core.calibration.camera_frame.find_largest_hsv_blob",
-        side_effect=lambda *a, **kw: next(blob_calls),
-    )
-
-    code, label = _pick_rotation_from_markers(np.zeros((400, 400, 3), np.uint8))
-
-    assert code == -1
-    assert "0°" in label
-
-
-def test_pick_rotation_from_markers_90_clockwise(mocker) -> None:
-    """UP at left, RIGHT at right, mostly horizontal → 90°."""
-    blob_calls = iter(
-        [
-            (100.0, 50.0),  # blue UP at left
-            (200.0, 50.0),  # red RIGHT at right
-            None,
-        ]
-    )
-    mocker.patch(
-        "physiclaw.core.calibration.camera_frame.find_largest_hsv_blob",
-        side_effect=lambda *a, **kw: next(blob_calls),
-    )
-
-    code, label = _pick_rotation_from_markers(np.zeros((400, 400, 3), np.uint8))
-
-    assert code == cv2.ROTATE_90_CLOCKWISE
-
-
-def test_pick_rotation_from_markers_180(mocker) -> None:
-    """UP below RIGHT, mostly vertical → 180°."""
-    blob_calls = iter(
-        [
-            (50.0, 200.0),  # blue UP at bottom
-            (50.0, 100.0),  # red RIGHT at top
-            None,
-        ]
-    )
-    mocker.patch(
-        "physiclaw.core.calibration.camera_frame.find_largest_hsv_blob",
-        side_effect=lambda *a, **kw: next(blob_calls),
-    )
-
-    code, _ = _pick_rotation_from_markers(np.zeros((400, 400, 3), np.uint8))
-
-    assert code == cv2.ROTATE_180
-
-
-def test_pick_rotation_from_markers_90_counterclockwise(mocker) -> None:
-    """Default fallthrough — UP right of RIGHT."""
-    blob_calls = iter(
-        [
-            (200.0, 50.0),  # blue UP at right
-            (100.0, 50.0),  # red RIGHT at left
-            None,
-        ]
-    )
-    mocker.patch(
-        "physiclaw.core.calibration.camera_frame.find_largest_hsv_blob",
-        side_effect=lambda *a, **kw: next(blob_calls),
-    )
-
-    code, _ = _pick_rotation_from_markers(np.zeros((400, 400, 3), np.uint8))
-
-    assert code == cv2.ROTATE_90_COUNTERCLOCKWISE
-
-
-def test_pick_rotation_from_markers_raises_when_red_missing(mocker) -> None:
-    """Red is one search over both hue ends (via red_ranges); if it finds
-    nothing, the step fails with a clear message."""
-    blob_calls = iter(
-        [
-            (50.0, 100.0),  # blue UP
-            None,  # red: nothing at either hue end
-        ]
-    )
-    mocker.patch(
-        "physiclaw.core.calibration.camera_frame.find_largest_hsv_blob",
-        side_effect=lambda *a, **kw: next(blob_calls),
-    )
-
-    with pytest.raises(RuntimeError, match=r"^RIGHT \(red\) marker not found$"):
-        _pick_rotation_from_markers(np.zeros((400, 400, 3), np.uint8))
-
-
-def test_pick_rotation_from_markers_raises_when_marker_missing(mocker) -> None:
-    """First _find_marker call returns None → RuntimeError."""
-    mocker.patch(
-        "physiclaw.core.calibration.camera_frame.find_largest_hsv_blob",
-        return_value=None,
-    )
-
-    with pytest.raises(RuntimeError, match="UP \\(blue\\) marker not found"):
-        _pick_rotation_from_markers(np.zeros((400, 400, 3), np.uint8))
-
-
-def test_calibrate_camera_frame_raises_when_camera_dead(mocker) -> None:
-    mocker.patch.object(camera_frame_mod.time, "sleep")
+def test_calibrate_camera_frame_raises_when_camera_dead() -> None:
     cam = MagicMock()
     cam.raw_frame.return_value = None
     cal = MagicMock()
@@ -146,7 +33,6 @@ def test_calibrate_camera_frame_returns_diagnostic_dict(
 
     from physiclaw.common.log_style import ConsoleFilter, TaggedFormatter
 
-    mocker.patch.object(camera_frame_mod.time, "sleep")
     cam = MagicMock()
     cam.raw_frame.return_value = np.zeros((480, 640, 3), np.uint8)
     cal = MagicMock()
@@ -178,6 +64,7 @@ def test_calibrate_camera_frame_returns_diagnostic_dict(
     assert out["issues"] == issues
     assert out["coverage"] == 0.9
     cal.set_phase.assert_called_once_with("markers")
+    cam.raw_frame.assert_called_once()
     console_filter = ConsoleFilter(verbose=False)
     formatter = TaggedFormatter("physiclaw", False, verbose=False)
     lines = [
@@ -191,12 +78,6 @@ def test_calibrate_camera_frame_returns_diagnostic_dict(
         assert "Camera alignment ready" in lines[1]
     assert all(record.levelno < logging.WARNING for record in caplog.records)
     assert f"setup_ok={setup_ok}" in caplog.text
-
-
-# ---------- _pick_rotation_from_markers — synthetic frames ----------
-#
-# Real HSV blob detection on rendered frames (no mocks) — complements
-# the mock-driven branch tests above; includes the high-hue-red pin.
 
 
 def _draw_marker(
@@ -216,72 +97,89 @@ def _frame_with_up_and_right(
     return img
 
 
-def test_pick_rotation_no_rotation_when_up_is_above_right_and_aligned_x() -> None:
-    # UP at (400, 100), RIGHT at (500, 300) — up_y < right_y and the
-    # horizontal gap (100) is less than the vertical gap (200).
-    img = _frame_with_up_and_right((400, 100), (500, 300))
+def test_camera_frame_waits_for_both_markers_in_one_frame():
+    both = _frame_with_up_and_right((400, 100), (500, 300))
+    cam = MagicMock()
+    cam.raw_frame.side_effect = [np.zeros_like(both), both[:200], both[200:], both]
 
-    code, label = _pick_rotation_from_markers(img)
+    frame, rotation, _ = camera_frame_mod._wait_for_markers(cam, None)
 
-    assert code == -1
-    assert label == "0° — no rotation needed"
-
-
-def test_pick_rotation_90_clockwise_when_up_is_left_of_right() -> None:
-    # UP at (100, 300), RIGHT at (300, 320) — up_x < right_x and
-    # vertical gap (20) < horizontal gap (200).
-    img = _frame_with_up_and_right((100, 300), (300, 320))
-
-    code, label = _pick_rotation_from_markers(img)
-
-    assert code == cv2.ROTATE_90_CLOCKWISE
-    assert label == "90° clockwise"
+    assert frame is both
+    assert rotation == -1
+    assert cam.raw_frame.call_count == 4
 
 
-def test_pick_rotation_180_when_up_is_below_right() -> None:
-    # UP at (400, 500), RIGHT at (300, 100) — up_y > right_y, horizontal
-    # gap (100) < vertical gap (400).
-    img = _frame_with_up_and_right((400, 500), (300, 100))
+def test_marker_retries_share_five_second_deadline(mocker):
+    clock = mocker.patch.object(camera_frame_mod, "time")
+    clock.monotonic.return_value = 0
+    cam = MagicMock()
 
-    code, label = _pick_rotation_from_markers(img)
+    def read(*, next_timeout):
+        clock.monotonic.return_value += min(2, next_timeout)
+        return np.zeros((100, 100, 3), np.uint8) if next_timeout >= 2 else None
 
-    assert code == cv2.ROTATE_180
-    assert label == "180°"
+    cam.raw_frame.side_effect = read
+    with pytest.raises(RuntimeError, match="UP .*marker not found.*5s"):
+        calibrate_camera_frame(cam, CalibrationState())
 
-
-def test_pick_rotation_90_counterclockwise_for_remaining_orientation() -> None:
-    # UP at (700, 300), RIGHT at (300, 290) — falls through to the
-    # default branch (none of the three earlier predicates match).
-    img = _frame_with_up_and_right((700, 300), (300, 290))
-
-    code, label = _pick_rotation_from_markers(img)
-
-    assert code == cv2.ROTATE_90_COUNTERCLOCKWISE
-    assert label == "90° counter-clockwise"
+    assert [c.kwargs["next_timeout"] for c in cam.raw_frame.call_args_list] == [5, 3, 1]
 
 
-def test_pick_rotation_raises_when_blue_up_marker_missing() -> None:
-    img = np.zeros((600, 800, 3), dtype=np.uint8)
-    _draw_marker(img, 400, 300, (0, 50, 255))  # only red
+def test_marker_pair_detected_after_deadline_is_rejected(mocker):
+    clock = mocker.patch.object(camera_frame_mod, "time")
+    clock.monotonic.return_value = 0
 
-    with pytest.raises(RuntimeError, match=r"^UP \(blue\) marker not found$"):
-        _pick_rotation_from_markers(img)
+    def detect(frame, viewport):
+        clock.monotonic.return_value = 5
+        return -1, "0°"
+
+    mocker.patch.object(camera_frame_mod, "_pick_rotation_from_markers", detect)
+    with pytest.raises(RuntimeError, match="timed out after 5s"):
+        calibrate_camera_frame(MagicMock(), CalibrationState())
 
 
-def test_pick_rotation_raises_when_red_right_marker_missing() -> None:
-    img = np.zeros((600, 800, 3), dtype=np.uint8)
-    _draw_marker(img, 400, 100, (255, 100, 0))  # only blue
+@pytest.mark.parametrize(
+    "up,right,rotation,label",
+    [
+        ((50, 100), (50, 200), -1, "0° — no rotation needed"),
+        ((400, 100), (500, 300), -1, "0° — no rotation needed"),
+        ((100, 50), (200, 50), cv2.ROTATE_90_CLOCKWISE, "90° clockwise"),
+        ((100, 300), (300, 320), cv2.ROTATE_90_CLOCKWISE, "90° clockwise"),
+        ((50, 200), (50, 100), cv2.ROTATE_180, "180°"),
+        ((400, 500), (300, 100), cv2.ROTATE_180, "180°"),
+        ((200, 50), (100, 50), cv2.ROTATE_90_COUNTERCLOCKWISE, "90° counter-clockwise"),
+        (
+            (700, 300),
+            (300, 290),
+            cv2.ROTATE_90_COUNTERCLOCKWISE,
+            "90° counter-clockwise",
+        ),
+    ],
+)
+def test_marker_rotation(up, right, rotation, label):
+    assert _pick_rotation_from_markers(_frame_with_up_and_right(up, right)) == (
+        rotation,
+        label,
+    )
 
-    with pytest.raises(RuntimeError, match=r"^RIGHT \(red\) marker not found$"):
-        _pick_rotation_from_markers(img)
+
+@pytest.mark.parametrize(
+    "color,missing",
+    [
+        (None, r"UP \(blue\)"),
+        ((0, 50, 255), r"UP \(blue\)"),
+        ((255, 100, 0), r"RIGHT \(red\)"),
+    ],
+)
+def test_missing_marker(color, missing):
+    frame = np.zeros((100, 100, 3), dtype=np.uint8)
+    if color is not None:
+        _draw_marker(frame, 50, 50, color)
+    with pytest.raises(RuntimeError, match=rf"^{missing} marker not found$"):
+        _pick_rotation_from_markers(frame)
 
 
 def test_pick_rotation_detects_red_at_high_hue_end() -> None:
-    # Regression: the camera commonly renders the on-screen red near the
-    # high hue end (H≈175), which wraps past 180 — almost nothing lands in
-    # the low [0,10] range. Detection must check BOTH ends; the old code
-    # checked the low range first and raised before the high-range fallback,
-    # reporting a clearly-visible red marker as "not found".
     red_hi = tuple(
         int(c)
         for c in cv2.cvtColor(np.uint8([[[175, 200, 200]]]), cv2.COLOR_HSV2BGR)[0, 0]
@@ -292,8 +190,6 @@ def test_pick_rotation_detects_red_at_high_hue_end() -> None:
 
     code, label = _pick_rotation_from_markers(img)
 
-    # up above right, |Δx| < |Δy| → no rotation (same geometry as the
-    # low-hue no-rotation case, proving the high-hue red was detected).
     assert code == -1
     assert label == "0° — no rotation needed"
 
@@ -307,10 +203,7 @@ def test_pick_rotation_detects_red_at_high_hue_end() -> None:
         (cv2.ROTATE_90_CLOCKWISE, cv2.ROTATE_90_COUNTERCLOCKWISE),
     ],
 )
-def test_camera_frame_finds_quarter_turn_for_rolled_phone(
-    mocker, capture_rotation, expected
-):
-    mocker.patch.object(camera_frame_mod.time, "sleep")
+def test_camera_frame_finds_quarter_turn_for_rolled_phone(capture_rotation, expected):
     cal = CalibrationState()
     cal.screen_dimension = {"viewport_width": 390, "viewport_height": 700}
     cal.set_phase("markers")

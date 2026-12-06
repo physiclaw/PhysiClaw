@@ -697,13 +697,11 @@ class Camera:
 
     # ─── Frame accessors ────────────────────────────────────────
 
-    def _fresh_frame(self) -> PublishedFrame | None:
-        """Return the latest raw BGR frame and publication time, or ``None``.
-
-        Waits up to ``FrameReader.FRAME_WAIT_SECONDS`` for a frame
-        fresher than ``FRESH_MAX_AGE_SECONDS``; otherwise returns ``None``.
-        """
-        frame = self._reader.fresh_frame()
+    def _fresh_frame(
+        self, *, next_timeout: float | None = None
+    ) -> PublishedFrame | None:
+        """Copy and record a raw frame with its publication time."""
+        frame = self._reader.fresh_frame(next_timeout=next_timeout)
         # Copy outside the reader's lock — a frame copy (~1 ms at 1080p,
         # ~8 ms at 4K) would otherwise stall the next publish for that long.
         if frame is None:
@@ -724,14 +722,12 @@ class Camera:
         save_raw_camera(out)  # no-op unless --save-raw-camera
         return PublishedFrame(out, frame.published_at)
 
-    def raw_frame(self) -> np.ndarray | None:
+    def raw_frame(self, *, next_timeout: float | None = None) -> np.ndarray | None:
         """Return a fresh BGR frame without applying calibration rotation.
 
-        Used during camera identification (warm-start auto-pick) where
-        rotation isn't known yet. For normal use see ``peek`` and
-        ``snapshot`` which apply ``self.rotation`` before returning.
+        Set next_timeout to wait up to that many seconds for a new frame.
         """
-        sample = self._fresh_frame()
+        sample = self._fresh_frame(next_timeout=next_timeout)
         return sample.frame if sample is not None else None
 
     def _rotate(self, frame: np.ndarray) -> np.ndarray:

@@ -369,7 +369,7 @@ async def handle_calibrate_arm(
 async def handle_calibrate_camera_frame(
     request: Request, rig: "HardwareRig", phone: PageState
 ) -> JSONResponse:
-    """POST /api/calibrate/camera — one-frame camera setup + rotation.
+    """POST /api/calibrate/camera — check camera setup and rotation.
 
     Parks the stylus off the phone's top-left corner (screen pct
     (-0.1, -0.05)) before reading the frame so the arm doesn't occlude

@@ -443,28 +443,31 @@ const STR = {
   s_armcal_warn: { en: "Couldn't display the center circle. Leave the bridge page open on your phone, keep the screen on, then try again.", zh: "中心圆圈未能显示。请让手机停留在 bridge 页面，保持屏幕亮着，然后重试。" },
   s_camcal_title: { en: "Calibrate the camera", zh: "校准摄像头" },
   s_camcal_lede: {
-    en: "Your phone will show a checkerboard to help the camera focus, followed by 15 dots. PhysiClaw uses the dots to work out where each part of the camera image falls on the phone's screen.",
-    zh: "手机会先显示黑白棋盘格，让摄像头对焦，再显示 15 个圆点。找到这些圆点后，PhysiClaw 就知道摄像头画面中的位置对应屏幕上的哪里。",
+    en: "The camera will focus on the patterns that appear on your phone.",
+    zh: "摄像头会根据手机屏幕上显示的图案自动对焦。",
   },
   s_camcal_li1: {
-    en: `<b>Make sure the camera can see the entire screen.</b> Keep the lighting even and avoid glare.<small>All 15 dots must be clearly visible to the camera.</small>`,
-    zh: `<b>让整个手机屏幕都在摄像头画面里。</b>光线要均匀，屏幕上不要有反光。<small>15 个圆点都需要拍清楚。</small>`,
+    en: "<b>Keep the entire screen in view.</b> Avoid glare and uneven lighting.",
+    zh: "<b>确保摄像头能拍到整个屏幕。</b>保持光线均匀，避免反光。",
   },
   s_camcal_li2: {
-    en: `<b>Click Calibrate and leave the equipment in place.</b> The checkerboard and dots will appear automatically.`,
-    zh: `<b>点击「校准」，不要挪动设备。</b>手机会依次显示棋盘格和圆点。`,
+    en: "<b>Click Calibrate.</b> Keep the phone and camera still until calibration finishes.",
+    zh: "<b>点击「校准」。</b>校准完成前，请勿移动手机或摄像头。",
   },
   s_camcal_btn: { en: "Calibrate", zh: "校准" },
-  s_camcal_busyFrame: { en: "Checking camera view…", zh: "正在检查摄像头画面…" },
-  s_camcal_busyDots: { en: "Focusing and finding 15 dots…", zh: "正在对焦并识别 15 个圆点…" },
+  s_camcal_busyFrame: { en: "Checking screen orientation…", zh: "正在检查屏幕方向…" },
+  s_camcal_busyDots: { en: "Calibrating camera…", zh: "正在校准摄像头…" },
   s_camcal_kvRot: { en: "Image rotation", zh: "画面旋转" },
   s_camcal_kvCov: { en: "Screen coverage", zh: "屏幕占画面比例" },
-  s_camcal_errCam: { en: (r) => `Couldn't read the camera image: ${msg(r)}.`, zh: (r) => `无法读取摄像头画面：${msg(r)}。` },
-  s_camcal_errMap: {
-    en: (r) => `Couldn't detect the dots: ${msg(r)}. Reduce screen glare, make sure the lighting is even, and try again.`,
-    zh: (r) => `没能识别出圆点：${msg(r)}。请调整光线，避开屏幕反光后重试。`,
+  s_camcal_errCam: {
+    en: "Couldn't determine the screen orientation. Keep the bridge page open and the entire screen in view, then try again.",
+    zh: "无法识别屏幕方向。请让手机停留在 bridge 页面，确保摄像头能拍到整个屏幕，然后重试。",
   },
-  s_camcal_ok: { en: (dots) => `Camera calibrated. Detected all ${dots} dots.`, zh: (dots) => `摄像头校准完成，已识别全部 ${dots} 个圆点。` },
+  s_camcal_errMap: {
+    en: "Camera calibration failed. Check for glare and uneven lighting, then try again.",
+    zh: "摄像头校准失败。请调整光线，避开屏幕反光后重试。",
+  },
+  s_camcal_ok: { en: "Camera calibrated.", zh: "摄像头校准完成。" },
   s_validate_title: { en: "Check calibration", zh: "验证校准结果" },
   s_validate_lede: {
     en: "PhysiClaw saves the calibration automatically once the camera and tap checks pass.",
@@ -1007,21 +1010,21 @@ function calibrateCamera(ctx) {
   wrap.appendChild(actions);
   const go = actions.querySelector("#go");
 
-  let frame;
+  let errorKey;
   runAction(ctx, go, st, {
     busy: t("s_camcal_busyFrame"),
     call: async () => {
-      frame = true;
+      errorKey = "s_camcal_errCam";
       const chk = await api("POST", "/api/calibrate/camera", null, 20000);
       if (!isOk(chk) || !ctx.active()) return chk;
       st.appendChild($(`<div class="kv"><span>${t("s_camcal_kvRot")} <b>${chk.body.rotation_name}</b></span><span>${t("s_camcal_kvCov")} <b>${Math.round((chk.body.coverage || 0) * 100)}%</b></span></div>`));
       (chk.body.issues || []).forEach(i => st.appendChild(note("warn", i)));
       busy(go, true, t("s_camcal_busyDots"));
-      frame = false;
+      errorKey = "s_camcal_errMap";
       return api("POST", "/api/calibrate/camera-mapping", null, 150000);
     },
-    onOk: r => st.appendChild(note("ok", t("s_camcal_ok", r.body.dots))),
-    err: r => t(frame ? "s_camcal_errCam" : "s_camcal_errMap", r),
+    onOk: () => st.appendChild(note("ok", t("s_camcal_ok"))),
+    err: r => r.status === 0 ? msg(r) : t(errorKey),
     hold: true,
   });
   return wrap;
