@@ -73,9 +73,6 @@ def _write_jobs(_jobs_path: Path, *sections: str) -> None:
     _jobs_path.write_text("\n".join(sections), encoding="utf-8")
 
 
-# ---------- fired_job_ids ----------
-
-
 def test_fired_job_ids_extracts_single_id_from_cron_source() -> None:
     triggers = [Trigger(description="x", source="cron:user-greet")]
 
@@ -106,9 +103,6 @@ def test_fired_job_ids_skips_empty_segments_in_split() -> None:
 
 def test_fired_job_ids_returns_empty_for_no_triggers() -> None:
     assert jobs.fired_job_ids([]) == []
-
-
-# ---------- format_fired ----------
 
 
 def test_format_fired_returns_empty_when_no_cron_triggers() -> None:
@@ -570,9 +564,6 @@ def test_upsert_auto_wait_updates_existing_to_pend_with_new_schedule(
     assert "- Last fire time: (never)" in text
     assert "- Execution time: (never)" in text
     assert "- Execution result: (never)" in text
-
-
-# ---------- get_job ----------
 
 
 def test_get_job_returns_full_job_for_known_id(_jobs_path: Path) -> None:

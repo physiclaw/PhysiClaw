@@ -400,9 +400,6 @@ def test_layout_lint_ignores_non_gesture_tools(mocker) -> None:
     spy.assert_not_called()
 
 
-# ---------- default_policies ----------
-
-
 def test_default_policies_declares_the_documented_order() -> None:
     p = policy_mod.default_policies(layout_incomplete=False)
 
@@ -508,9 +505,6 @@ def test_plan_gate_overdue_predicate() -> None:
     assert not gate.overdue(steps_only)
 
 
-# ---------- BurnedMacro: one abort retires a macro for the session ----------
-
-
 def _macro_call(**args):
     return ToolCall(id="c1", name="run_macro", arguments=args)
 
@@ -523,9 +517,7 @@ def test_burned_macro_allows_a_macro_that_has_not_failed() -> None:
 
 
 def test_burned_macro_blocks_a_rerun_after_an_abort() -> None:
-    # The stuck guard cannot see run_macro (no press centers, no signature),
-    # so without this a macro whose guard fails every time can be re-issued
-    # every turn for a whole session.
+    # The stuck guard cannot identify repeated macros by target or signature.
     session = Session()
     session.failed_macros.add("notify")
 

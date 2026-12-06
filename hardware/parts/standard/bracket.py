@@ -65,7 +65,6 @@ corner_end_fillet = (
 corner_edge_tol = 1e-3  # fuzz for matching the inner edges by center
 
 
-# ── Geometry ──────────────────────────────────────────────────────────────────
 class FlatBracket(BaseStandardPart):
     def name_suffix(self) -> str:
         return f"_flat_x{self.qty}"

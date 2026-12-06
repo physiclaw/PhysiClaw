@@ -208,14 +208,9 @@ class Program:
         # The journal line the next synthesized note carries
         # (record-don't-replay: the transcript carries what happened).
         self._journal: str | None = None
-        # Stepping: a rehearsal that wants ONE node sets `step_one`; the
-        # walk runs the first node it opens and answers `Paused` the
-        # moment the cursor stands anywhere else — forward when the node
-        # settles, backward when a revision re-plans — WITHOUT opening
-        # the next step, so nothing of it (a payment's
-        # consent, an ask's numbers) is spent. (The opening peek may
-        # move the cursor past a settled prefix first; the node opened
-        # after it is the one.)
+        # Single-step mode pauses when the cursor leaves the first opened node,
+        # even on revision. Opening the next node could consume consent or
+        # reserve question numbers.
         self.step_one = False
         self.step_through: int | None = None  # inclusive spec index for the debugger
         self._stepped: tuple[int, str | None, int] | None = None

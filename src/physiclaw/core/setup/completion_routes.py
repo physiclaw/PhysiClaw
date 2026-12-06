@@ -36,13 +36,9 @@ def register(mcp: "MCPServer", physiclaw: "PhysiClaw") -> None:
 
     @mcp.custom_route("/api/ready", methods=["POST"])
     async def _mark_ready(request: Request) -> JSONResponse:
-        # Fire-and-forget: setup just parked the phone on the home screen
-        # (the dark scene that exposes AE failure). become_ready settles
-        # the camera FIRST (exposure tune) and
-        # flips ready AFTER, so the runtime's status poll can't observe
-        # ready on an unsettled camera — without stalling the wizard's
-        # finish screen. This only acknowledges the request; setup must
-        # poll /api/status because a busy/closed rig can skip readiness.
+        # Tune exposure before reporting readiness without blocking the
+        # wizard. Poll /api/status for completion because a busy or closed rig
+        # can skip the transition.
         def finish() -> dict:
             return {"ready": physiclaw.become_ready()}
 

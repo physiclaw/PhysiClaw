@@ -23,9 +23,6 @@ app.command()(hw_mod.hardware)
 runner = CliRunner()
 
 
-# ---------- api ----------
-
-
 def test_api_binds_the_module_base(mocker) -> None:
     # The transport is unit-tested in tests/cli/test__http.py — this pins
     # the wiring: the wizard's api() calls _http.api with the mutable
@@ -41,9 +38,6 @@ def test_api_binds_the_module_base(mocker) -> None:
     )
 
 
-# ---------- ok ----------
-
-
 def test_ok_returns_true_for_ok_dict() -> None:
     assert hw_mod.ok({"status": "ok"}) is True
 
@@ -54,9 +48,6 @@ def test_ok_returns_false_for_none() -> None:
 
 def test_ok_returns_false_for_other_status() -> None:
     assert hw_mod.ok({"status": "error"}) is False
-
-
-# ---------- lan_ip ----------
 
 
 def test_lan_ip_returns_resolved(mocker) -> None:
@@ -238,9 +229,6 @@ def test_warn_prints_yellow(capsys: pytest.CaptureFixture, mocker) -> None:
     out = capsys.readouterr().out
     assert "careful" in out
     assert "\033[33m" in out
-
-
-# ---------- _camera_aim_adjust ----------
 
 
 def test_camera_aim_adjust_opens_waits_quits(mocker) -> None:
@@ -478,9 +466,6 @@ def test_hardware_passes_auto_and_trace(mocker) -> None:
     runner.invoke(app, ["--auto", "--trace"])
 
     run_spy.assert_called_once_with(auto=True, trace=True)
-
-
-# ---------- _poll_bridge ----------
 
 
 def test_poll_bridge_returns_true_when_bridge_appears(mocker) -> None:
@@ -734,9 +719,6 @@ def test_run_uses_cached_viewport_in_auto_mode(
     assert f"Using cached screenshot: {cache}" in out
 
 
-# ---------- _step_locate_screen ----------
-
-
 def test_step_locate_screen_auto_fails_without_prompting(mocker) -> None:
     """Unattended --auto must fail the step like the calibrate_retry
     siblings do — never block on a stdin prompt (hangs `physiclaw auto`)."""
@@ -841,7 +823,7 @@ def test_await_bridge_and_calibrate_swallows_setup_exit(mocker) -> None:
     m = _patch_auto_worker(mocker)
     m["run"].side_effect = SystemExit(1)
 
-    hw_mod.await_bridge_and_calibrate("127.0.0.1", 8048)  # must not raise
+    hw_mod.await_bridge_and_calibrate("127.0.0.1", 8048)
 
     m["run"].assert_called_once()
 

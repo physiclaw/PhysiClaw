@@ -42,17 +42,7 @@ from physiclaw.core import PhysiClaw
 from physiclaw.core.orchestration import GestureResult, ViewResult
 from physiclaw.core.server.types import Bbox, ClipboardText, SequenceActions
 
-# ─── Trailing hints ───────────────────────────────────────────
-#
-# Each tool ends with a short hint that nudges the agent toward the
-# correct next step. These are part of the prompt contract — silent
-# edits change agent behavior with no signal. Tests pin every hint by
-# constant, so any rewording surfaces as a failed test.
-#
-# Gesture tools carry their own fused post-gesture view, so their hints
-# say "read the attached view" — a hint that said "`peek` to verify"
-# would cause the exact wasted turn the fused view removes.
-#
+# Gesture replies include a view. Asking the agent to peek again wastes a turn.
 HINT_VIEW_AFTER_TAP = (
     "— read the attached view: did the value/state you targeted change?"
 )

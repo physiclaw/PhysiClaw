@@ -149,9 +149,6 @@ def test_baseprovider_default_class_attributes_pinned() -> None:
     assert BaseChatProvider.API_KEY_ENV_VARS == ()
 
 
-# ---------- __init__ ----------
-
-
 def test_init_raises_when_provider_id_missing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -266,9 +263,6 @@ def test_build_client_honours_system_proxy() -> None:
     assert p._client.trust_env is True
 
 
-# ---------- _resolved_base_url ----------
-
-
 def test_resolved_base_url_returns_class_default_when_no_override(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -289,9 +283,6 @@ def test_resolved_base_url_uses_config_override_when_present(
     )
 
     assert _TestProvider._resolved_base_url() == "https://proxy/v3"
-
-
-# ---------- _auth_headers ----------
 
 
 def test_auth_headers_default_uses_bearer_scheme() -> None:
@@ -333,9 +324,6 @@ def test_missing_key_message_lists_each_env_var_with_slashes() -> None:
         "multi credential not found. Set MULTI_KEY / ALT_MULTI_KEY env var "
         "or [provider] multi_api_key in ~/.physiclaw/config.toml."
     )
-
-
-# ---------- serialize_history ----------
 
 
 def test_serialize_history_dispatches_each_message_through_encode(

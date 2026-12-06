@@ -865,14 +865,8 @@ def test_repeated_look_alike_values_are_not_mistaken_for_aliases() -> None:
     assert spec.steps[0].args["bbox"] == spec.steps[1].args["bbox"]
 
 
-# ---------- prompt-rendered prose is a trust boundary ----------
-#
-# `description` / input `description` / `example` are interpolated verbatim
-# into `## Available Macros`, which lives in the CACHED system prefix. A
-# multi-line value forges headings at the same depth as real doctrine, and
-# an unbounded one is billed on every wake. Skills are immune by
-# construction (their frontmatter parser splits on lines); macros parse
-# full YAML, block scalars included, so it has to be enforced here.
+# YAML block scalars can inject headings into the cached system prompt. Bound
+# descriptions and examples and keep them on one line.
 
 _STEPS = "steps:\n  - peek\n"
 

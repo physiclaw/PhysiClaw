@@ -31,9 +31,6 @@ def test_token_map_mirrors_engine_config() -> None:
     } == DOCTRINE_TOKENS
 
 
-# ---------- fill_tokens ----------
-
-
 def test_fill_tokens_substitutes_all_known_tokens() -> None:
     body = "warn #{{same_target_warn}}, block #{{same_target_block}}"
 

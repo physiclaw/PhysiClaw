@@ -16,8 +16,6 @@ from physiclaw.core.vision.blobs import (
     find_largest_hsv_blob,
 )
 
-# ---------- contour_centroid ----------
-
 
 def test_contour_centroid_of_square() -> None:
     cnt = np.array([[[0, 0]], [[10, 0]], [[10, 10]], [[0, 10]]], dtype=np.int32)
@@ -34,9 +32,6 @@ def test_contour_centroid_none_for_degenerate_contour() -> None:
     assert contour_centroid(cnt) is None
 
 
-# ---------- helpers ----------
-
-
 def _draw_rect(
     img: np.ndarray, x1: int, y1: int, x2: int, y2: int, color_bgr: tuple
 ) -> None:
@@ -46,9 +41,6 @@ def _draw_rect(
 def _red_lower_upper() -> tuple[list[int], list[int]]:
     # Saturated red, hue 0–10.
     return ([0, 100, 100], [10, 255, 255])
-
-
-# ---------- find_largest_hsv_blob ----------
 
 
 def test_find_largest_hsv_blob_returns_none_when_no_match() -> None:
@@ -92,9 +84,6 @@ def test_find_largest_hsv_blob_filters_below_min_area() -> None:
     assert find_largest_hsv_blob(img, lower, upper, min_area=50) is None
     # Below-area override — same blob is now found.
     assert find_largest_hsv_blob(img, lower, upper, min_area=10) is not None
-
-
-# ---------- find_all_hsv_blobs ----------
 
 
 def test_find_all_hsv_blobs_empty_when_no_match() -> None:

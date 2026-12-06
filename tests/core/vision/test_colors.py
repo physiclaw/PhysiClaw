@@ -26,9 +26,6 @@ def _hsv_of(color_bgr: tuple[int, int, int]) -> np.ndarray:
     return cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
 
 
-# ---------- hsv_mask ----------
-
-
 def test_hsv_mask_empty_ranges_rejects_missing_color_definition() -> None:
     hsv = _hsv_of((0, 255, 0))
 
@@ -64,9 +61,6 @@ def test_hsv_mask_ors_ranges_across_the_hue_seam() -> None:
     assert hsv_mask(high_side, ranges).min() == 255
 
 
-# ---------- redness ----------
-
-
 def test_redness_high_for_red_zero_for_gray() -> None:
     img = np.zeros((2, 4, 3), dtype=np.uint8)
     img[:, :2] = (0, 0, 200)  # red: R - max(G,B) = 200
@@ -92,9 +86,6 @@ def test_redness_catches_desaturated_pink() -> None:
     img[:, :] = (180, 180, 230)
 
     assert redness(img).min() == 50
-
-
-# ---------- red_ranges ----------
 
 
 def test_red_ranges_covers_both_sides_of_the_seam() -> None:

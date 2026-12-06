@@ -34,9 +34,6 @@ def _history() -> list[dict]:
     ]
 
 
-# ---------- helpers ----------
-
-
 def test_add_clamps_to_item_cap(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(config.CONFIG.pitfalls, "max_item_chars", 20)
 

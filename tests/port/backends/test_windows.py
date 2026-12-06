@@ -84,24 +84,15 @@ def test_regression_apply_invalid_focus_preserves_autofocus(value) -> None:
     cap.set.assert_not_called()
 
 
-# ---------- TRUST_PROXY_ENV ----------
-
-
 def test_trust_proxy_env_is_false_on_windows() -> None:
     # Windows registry / env proxies don't reliably bypass loopback,
     # so urllib / httpx must skip system proxy on this platform.
     assert windows.TRUST_PROXY_ENV is False
 
 
-# ---------- ensure_camera_permission ----------
-
-
 def test_ensure_camera_permission_is_noop() -> None:
     # Access is managed through Windows privacy settings.
     assert windows.ensure_camera_permission() is None
-
-
-# ---------- local_hostname ----------
 
 
 def test_local_hostname_returns_short_name(mocker) -> None:
@@ -149,9 +140,6 @@ def test_quit_camera_aim_app_runs_taskkill_and_settles(mocker) -> None:
     sleep_spy.assert_called_once_with(0.5)
 
 
-# ---------- open_image_files ----------
-
-
 def test_open_image_files_calls_startfile_for_each(mocker) -> None:
     spy = mocker.patch.object(windows.os, "startfile", create=True)
 
@@ -164,7 +152,7 @@ def test_open_image_files_swallows_oserror_when_startfile_available(mocker) -> N
     fake_startfile = MagicMock(side_effect=OSError)
     mocker.patch.object(windows.os, "startfile", fake_startfile, create=True)
 
-    windows.open_image_files(["missing.jpg"])  # must not raise
+    windows.open_image_files(["missing.jpg"])
 
 
 def test_open_image_files_noop_on_empty_list(mocker) -> None:

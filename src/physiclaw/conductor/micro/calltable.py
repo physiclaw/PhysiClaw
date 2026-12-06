@@ -84,17 +84,8 @@ def has_fallback(call: str) -> bool:
     return SPECS[call].walk_fallback
 
 
-# The output contract, field by field IN ORDER — the order is
-# load-bearing: the model generates left to right, so `reason` first is
-# chain-of-thought baked into the schema (answer-first demotes the
-# reasoning to post-hoc rationalization), the word (`answer` for a
-# question, `action` for a move) commits after the reasoning, an
-# action's `label` and `at` say what and where, and `confidence`
-# judges the committed whole. The reason is asked as the deciding
-# fact, one sentence: an open "weigh the evidence" line is where a
-# model narrates its whole working — the pick's reasons ran to
-# paragraphs, tripling the output for the same answers — and a model
-# that thinks first has already done that working out of sight.
+# Ask for one deciding fact before the choice and confidence last. Open-ended
+# reasoning tripled output without improving answers.
 _REASON = (
     '"reason": "<ONE sentence, at most 25 words: the deciding fact, not your working>"'
 )
@@ -173,14 +164,8 @@ def _template(text: str) -> "Callable[[MicroRequest, tuple[str, ...]], str]":
     return lambda req, allowed: text.format(allowed=", ".join(allowed))
 
 
-# What a model writes when it means "the message didn't say". Asked for
-# an object over the DECLARED inputs, models emit a key for every one of
-# them and fill the unmentioned with a null spelling rather than omitting
-# it. Those must not reach `resolve_inputs`, which resolves on PRESENCE:
-# a present `"null"` shadows the declared default, so `criteria` becomes
-# the literal string "null" in the picking decision. Empty is included
-# for the same
-# reason — an input filled with "" was not filled.
+# Remove empty strings and null placeholders before resolve_inputs checks for
+# missing keys. Otherwise they override defaults.
 _UNFILLED = frozenset({"", "null", "none", "nil", "n/a", "undefined"})
 
 

@@ -15,8 +15,6 @@ from physiclaw.core.calibration._common import (
     grid_positions,
 )
 
-# ---------- grid_positions ----------
-
 
 def test_grid_positions_yields_15_in_outer_rows_inner_cols_order() -> None:
     cal = CalibrationState()
@@ -31,18 +29,12 @@ def test_grid_positions_yields_15_in_outer_rows_inner_cols_order() -> None:
     assert out[3] == (cal.GRID_COLS_PCT[0], cal.GRID_ROWS_PCT[1])
 
 
-# ---------- _tap_once ----------
-
-
 def test_tap_once_uses_calibration_contact_duration() -> None:
     arm = MagicMock()
 
     _tap_once(arm)
 
     arm.tap.assert_called_once_with(duration=common_mod.CAL_STRIKE_DURATION)
-
-
-# ---------- _tap_and_read ----------
 
 
 def test_tap_and_read_succeeds_first_attempt(mocker) -> None:

@@ -92,9 +92,6 @@ def test_detect_red_dots_handles_high_hue_red() -> None:
     assert len(detect_red_dots(frame)) == 1
 
 
-# ---------- sort_dots_to_grid ----------
-
-
 def test_sort_dots_to_grid_orders_row_major() -> None:
     # 3x2 grid scrambled.
     dots = [(20, 50), (10, 10), (10, 50), (20, 10), (20, 30), (10, 30)]
@@ -150,9 +147,6 @@ def test_sort_interleaved_rows_of_a_tilted_grid(degrees):
     np.testing.assert_array_equal(sorted_dots, points)
 
 
-# ---------- compute_affine_transforms ----------
-
-
 def test_compute_affine_transforms_returns_2x3_pair() -> None:
     pcts = np.array(
         [
@@ -199,9 +193,6 @@ def test_compute_affine_transforms_raises_on_too_few_points() -> None:
 
     with pytest.raises(RuntimeError, match="Failed to compute affine"):
         compute_affine_transforms(pcts, pcts, pcts)
-
-
-# ---------- detect_orange_dot ----------
 
 
 def test_detect_orange_dot_returns_center(mocker) -> None:
@@ -405,9 +396,6 @@ def test_detect_bridge_corners_rejects_clusters_exceeding_max_span() -> None:
 
     # Default max_span = 25% of min(side) = 100 — these are 400 apart.
     assert detect_bridge_corners(img) is None
-
-
-# ---------- _dot_area_bounds ----------
 
 
 def test_dot_area_bounds_unscaled_at_reference_resolution() -> None:

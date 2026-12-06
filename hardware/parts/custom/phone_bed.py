@@ -49,18 +49,9 @@ quarter_vertices = (
     (0, body_half_y),
 )
 
-# ── Lightening cuts: hexagonal honeycomb ──────────────────────────────────────
-# The bed is screwed to two 1020 cross-beams that sit under the ear rows (y≈±50);
-# a rigid, light phone bridges the gap between them, so the body needs very
-# little material — only enough to register and carry the phone to those beams.
-# A honeycomb gives the highest void fraction behind thin walls (so it's cheap to
-# print) while staying stiff and reading as an intentional, "designed" surface.
-# The 3 mm walls bear straight down onto the beams, so support is unaffected.
-#
-# Pointy-top hex holes on an offset grid: every nearest neighbour sits one
-# `pitch` away, so the wall between any two holes is exactly `hex_wall`. Centres
-# whose hole would breach the body margin are dropped, leaving a solid perimeter
-# (where the alignment walls and ears live).
+# The phone bridges the cross-beams under the ear rows. The offset hex
+# grid keeps walls uniformly thick while the solid perimeter supports the
+# ears and alignment walls.
 hex_flat = 18 * MM  # hole flat-to-flat (the horizontal width of each cell)
 hex_wall = 2 * MM  # wall thickness between holes (PA12 rib)
 edge_margin = 5 * MM  # clear border kept around every hole (leaves solid under

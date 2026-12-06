@@ -34,9 +34,6 @@ def test_grbl_baudrate_is_115200() -> None:
     assert GRBL_BAUDRATE == 115200
 
 
-# ---------- candidate_ports ----------
-
-
 def test_candidate_ports_filters_out_skip_keywords(mocker) -> None:
     fake_ports = [
         _port_info("/dev/cu.Bluetooth-Incoming", "Bluetooth"),
@@ -112,9 +109,6 @@ def test_candidate_ports_returns_empty_when_no_serial_devices(mocker) -> None:
     mocker.patch.object(grbl.serial.tools.list_ports, "comports", return_value=[])
 
     assert candidate_ports() == []
-
-
-# ---------- detect_grbl ----------
 
 
 def test_detect_grbl_returns_none_when_no_candidates(mocker) -> None:

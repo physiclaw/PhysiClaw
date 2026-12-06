@@ -22,8 +22,6 @@ from physiclaw.port import processes
 from physiclaw.port.backends import posix, windows
 from physiclaw.port.locks import exclusive_file_lock
 
-# ---------- write ----------
-
 
 def test_write_creates_file_with_required_fields(physiclaw_home: Path) -> None:
     runtime_state.write("127.0.0.1", 8048)
@@ -104,9 +102,6 @@ def test_write_overwrites_prior_file(physiclaw_home: Path) -> None:
     assert state["port"] == 2222
 
 
-# ---------- clear ----------
-
-
 def test_clear_removes_file_when_pid_matches_current_process(
     physiclaw_home: Path,
 ) -> None:
@@ -134,7 +129,7 @@ def test_clear_refuses_to_remove_file_owned_by_other_pid(
 
 def test_clear_silently_passes_when_file_missing(physiclaw_home: Path) -> None:
     # No file at all — `read_text` raises FileNotFoundError, swallowed.
-    runtime_state.clear()  # must not raise
+    runtime_state.clear()
 
 
 def test_clear_silently_passes_on_malformed_json(physiclaw_home: Path) -> None:
@@ -160,7 +155,7 @@ def test_clear_silently_passes_when_file_disappears_before_unlink(
 
     mocker.patch.object(Path, "unlink", side_effect=FileNotFoundError)
 
-    runtime_state.clear()  # must not raise
+    runtime_state.clear()
 
 
 # ---------- read_live ----------
@@ -265,9 +260,6 @@ def test_read_live_returns_none_when_pid_lookup_raises_oserror(
     mocker.patch("os.kill", side_effect=OSError("EINVAL"))
 
     assert runtime_state.read_live() is None
-
-
-# ---------- request_shutdown ----------
 
 
 def test_request_shutdown_only_addresses_the_published_launch(mocker) -> None:

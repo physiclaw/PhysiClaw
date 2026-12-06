@@ -26,7 +26,6 @@ HEX_DIMS = {
 }
 
 
-# ── Geometry ──────────────────────────────────────────────────────────────────
 class HexDriver(BaseStandardPart):
     """L-shape metric hex driver (Allen key).
 

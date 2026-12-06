@@ -1,10 +1,4 @@
-# Shared lint, UI tests and Python tests on all three OSes.
-# Fast, slow and integration suites record branch and subprocess coverage.
-# Fresh CLI and Make bootstrap run without manual dependency sync on all three OSes.
-# Platform-specific tests declare their requirements with pytest skips.
-# Package jobs check fresh installs and upgrades, doctor and server interrupts.
-# Dryrun exercises the full agent workflow on every OS and Python combination.
-# Real hardware needs manual validation.
+# Real hardware still requires manual validation.
 name: CI
 
 on:

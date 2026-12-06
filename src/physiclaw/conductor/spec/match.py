@@ -57,18 +57,8 @@ from physiclaw.macros.model import (
     parse_ref,
 )
 
-# Fuzzy-tier floors (industrial practice: fuzzy text is reliable only
-# paired with anchors/structure — UiPath's 0.5–0.6 band). Short anchors
-# (SHORT_ANCHOR_MIN..SHORT_ANCHOR_MAX chars — CJK chrome of two to four characters)
-# instead allow ONE substituted character against any same-length
-# window of the label: bigram/ratio tiers mathematically cannot admit a
-# single-char confusion in a short string, and single-char visual
-# confusion is the dominant CJK OCR error. Below SHORT_ANCHOR_MIN the
-# tier is off: one substitution in two characters is half the anchor,
-# and on a real order sheet it read a banner's word as the anchor's one-character sibling — a two-char
-# anchor must be read exactly (or pinned to a band and calibrated so
-# its OCR variants are mined: capture's `loose` reading lowers the
-# floor to LOOSE_ANCHOR_MIN at a spot the exact readings vouch for).
+# A single OCR error can obscure a short anchor. For two-character anchors,
+# fuzzy matching causes too many false positives outside calibrated capture.
 BIGRAM_DICE_MIN = 0.5
 EDIT_RATIO_MAX = 0.3
 SHORT_ANCHOR_MIN = 3
@@ -184,13 +174,12 @@ def label_matches(
 
 
 def window_match(anchor_norm: str, label_norm: str) -> bool:
-    """Short-anchor tier (and capture's confusion mining for anchors too
-    short to get it at run time): some same-length window of the label is within
-    one SUBSTITUTION of the anchor — catches a lookalike character both standalone and
-    buried inside a longer row. Equal-length edit distance ≤1 is exactly
-    Hamming ≤1 (an insert/delete changes length), so no DP is needed; the
-    `any(ch in ...)` prefilter is a C-level scan that rejects most rows
-    (Hamming ≤1 over k≥2 chars implies ≥1 anchor char survives)."""
+    """Check for a short anchor with at most one OCR error.
+
+    For a shorter label, allow one missing character. Otherwise compare
+    equal-length windows and allow one substitution. Anchors have at least two
+    characters, so a matching window must share a character with the anchor.
+    """
     k = len(anchor_norm)
     if len(label_norm) < k:
         return levenshtein(anchor_norm, label_norm) <= 1
@@ -210,22 +199,10 @@ def window_match(anchor_norm: str, label_norm: str) -> bool:
 
 # ---------- the cover, which has no page ----------
 
-# The iOS lock screen cannot be declared as a page: measured on-device
-# across every state it can be put in — resting Always-On Display, woken
-# and fully lit, and after a swipe — iOS prints NO "swipe up to unlock"
-# hint, so a text anchor has nothing to match. (`unlock_phone` never
-# identified it by text either: `core/orchestration/unlock.py` wakes,
-# swipes, and then OCR-polls for the passcode keypad.)
-#
-# What it does have is a SHAPE: the hero clock, which is enormous. Its
-# WIDTH is the signal, not the row count — a cover showing notifications
-# has as many rows as a app screen, so counting them missed exactly the
-# frames a busy phone produces.
-#
-# Measured over 8 on-device readings: the cover's clock spans 0.686-0.753
-# of the screen, an app's status-bar clock 0.108-0.122. The floor sits in
-# that 5.6x gap, ~2.8x clear of the widest status bar and ~1.7x under the
-# narrowest hero — wide enough that OCR clipping a digit cannot cross it.
+# The iOS lock screen lacks a reliable unlock hint, and notifications make row
+# counts ambiguous. Across eight readings the clock spanned 68.6–75.3% of the
+# lock screen versus 10.8–12.2% in the status bar. A threshold in the gap
+# tolerates clipped digits.
 COVER_CLOCK_MIN_WIDTH = 0.4
 
 

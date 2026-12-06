@@ -56,7 +56,6 @@ from hardware.parts.standard.extrusion_spec import (
 hypotenuse_plane = Plane(origin=(0, 0, 0), x_dir=(1, 1, 0), z_dir=(1, -1, 0))
 
 
-# ── Helpers ───────────────────────────────────────────────────────────────────
 def _cell_face():
     """One full 2020 cross-section face — 1/8 wedge mirrored across the
     hypotenuse, then across YZ and XZ, into the 4-way symmetric profile.
@@ -97,7 +96,6 @@ def _rib_edges(z_edges, cell_offsets):
     return edges
 
 
-# ── Geometry ──────────────────────────────────────────────────────────────────
 class Extrusion2020(BaseStandardPart):
     def __init__(self, length: float = default_length, qty: int = 1):
         super().__init__(qty=qty)

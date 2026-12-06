@@ -97,14 +97,8 @@ def refusal(
         for row in match.candidate_rows(target, rows, ()):
             if _centred_in(box, _control(row, rows, target.within)):
                 return f"that box presses {' / '.join(target.readings)}, not this step's to tap."
-        # The target's text is not in the listing — which is NOT the same
-        # as not on the screen. An orange pay pill can be detected as an
-        # unlabelled icon, or lose its text to glare, and the episode is
-        # told it may read a box off the screenshot: absent from the
-        # listing, addressable on the frame, unbannable by the rule
-        # above. So inside a band the pack declared off limits, the walk
-        # presses only what it can READ: a box no listed row accounts
-        # for is refused, whatever it turns out to be.
+        # Glare can hide a restricted button's text. In protected bands, accept
+        # taps only on boxes identified by a readable listing row.
         if target.within is not None and not _accounted(box, rows, target.within):
             return (
                 f"that box is in the band {' / '.join(target.readings)} sits in, and "

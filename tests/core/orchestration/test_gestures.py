@@ -111,11 +111,8 @@ def test_parse_step_unknown_tool(validator: GestureValidator) -> None:
         validator.parse_step("delete_app", "anything")
 
 
-# ---------- validate_swipe ----------
-
-
 def test_validate_swipe_accepts_valid_args(validator: GestureValidator) -> None:
-    validator.validate_swipe(BBOX, "up", "m", "medium")  # no raise
+    validator.validate_swipe(BBOX, "up", "m", "medium")
 
 
 def test_validate_swipe_rejects_bad_direction(validator: GestureValidator) -> None:
@@ -137,7 +134,7 @@ def test_validate_swipe_rejects_bad_speed(validator: GestureValidator) -> None:
 
 
 def test_require_no_at_overlap_passes(validator: GestureValidator) -> None:
-    validator.require_no_at_overlap(BBOX, "tap")  # no raise
+    validator.require_no_at_overlap(BBOX, "tap")
 
 
 def test_require_no_at_overlap_raises(

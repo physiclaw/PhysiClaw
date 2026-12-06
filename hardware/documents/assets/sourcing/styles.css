@@ -1,8 +1,4 @@
-/* PhysiClaw sourcing guide — web-first scrolling document (not paged print).
-   Styled to read as a sibling of the assembly manual (styles.css): the same
-   design tokens, a white sheet on the gray desk, the accent reserved for the
-   title and class labels. Typography follows the docs' plain, untracked
-   headings, with proportional text for prose and specs, and mono for codes. */
+/* Share the manual palette, but let the guide scroll continuously. */
 :root {
   --accent:     #d4511a;
   --ink:        #1f1f1f;
@@ -37,7 +33,6 @@ html, body {
 a, .guide-open { color: var(--link); text-decoration: none; }
 a:hover, .guide-open:hover { text-decoration: underline; }
 
-/* The content sits on one white sheet, like a manual page on the gray desk. */
 .wrap {
   max-width: 1560px;
   margin: 28px auto;
@@ -65,8 +60,6 @@ a:hover, .guide-open:hover { text-decoration: underline; }
 }
 
 /* ---- bought-checklist chrome -------------------------------------------- */
-/* The tally and its reset / highlight buttons sit on their own line,
-   left-aligned just above the table; tabular figures keep the count steady. */
 .checklist { display: flex; align-items: baseline; gap: 14px; margin-top: 24px; }
 .checklist .tally {
   color: var(--ink-soft);
@@ -98,12 +91,6 @@ body.hl .checklist .hl { color: var(--accent); }
 }
 .optional-tools .table-wrap { margin-top: 0; }
 
-/* ---- parts table --------------------------------------------------------
-   Border hierarchy: a containing frame (ink-faint), one strong rule under
-   the header (ink), a medium rule opening each class group (ink-faint), and
-   a light inner grid (rule). Numbers are tabular so columns of figures
-   align; the type hierarchy is component (bold ink) > spec/application/notes
-   (regular soft) > supplier variants (smaller soft). */
 .table-wrap { margin-top: 8px; overflow-x: auto; }
 table.sourcing {
   border-collapse: collapse;
@@ -133,8 +120,7 @@ table.sourcing {
 .sourcing th:nth-child(10) { width: 6%; }
 .sourcing th:nth-child(11) { width: 11%; }
 
-/* Three short columns need a reading width, not the BOM's 1180px canvas.
-   Keep the shared table rules and type while giving the purpose more room. */
+/* The three-column tools table can fit below the BOM minimum width. */
 table.sourcing.optional-sourcing {
   min-width: 0;
   table-layout: fixed;
@@ -176,22 +162,12 @@ table.sourcing.optional-sourcing {
   padding: 8px 12px;
   border-bottom: 1px solid var(--rule);
 }
-/* Align the Qty / Bought headers with their centered columns. */
 .sourcing thead th:nth-child(4),
 .sourcing thead th.get { text-align: center; }
 
-/* A medium rule opens each class group, lifting it off the inner grid. */
 .sourcing tbody tr.grp td { border-top: 1.5px solid var(--ink-faint); }
 
-/* The bought checkbox, the row's only stateful control, drawn in the
-   page's idiom instead of the OS widget: a hairline box that leans toward
-   the accent on hover, ticking with the same Feather check the copy
-   buttons morph to. The tick lands with a green flash and soft scale (the
-   copy-button morph's idiom), then settles into the row's muted grey — a
-   checked row is always a dimmed row, so a well-bought list stays quiet
-   instead of accumulating saturated green. Ticked rows dim in place, never
-   hide: display:none inside the rowspan grid would orphan a block's
-   merged cells. */
+/* Dim checked rows in place. Hiding them would break merged cells. */
 td.get { text-align: center; }
 td.get input {
   appearance: none;
@@ -213,9 +189,7 @@ td.get input:checked {
   background-color: var(--ink-faint);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
 }
-/* The landing flash plays only on a fresh tick: `ticked` is set by the
-   change handler, never by the restore path, so a reload's re-checked
-   boxes settle silently instead of all flashing green. */
+/* Only new checks animate. Restoring saved choices must not trigger a flash. */
 td.get input.ticked:checked { animation: tick-in 0.3s ease; }
 @keyframes tick-in {
   0% { transform: scale(0.7); border-color: var(--ok); background-color: var(--ok); }
@@ -237,9 +211,6 @@ td.qty {
 }
 td.ref { white-space: nowrap; }
 
-/* supplier cells; custom parts show a "询价说明" action line under the shop
-   name — hovering fades in a styled tooltip with the inquiry message,
-   clicking copies it (the copy icon morphs into a green check). */
 td.offer .v-prod {
   color: var(--ink-soft);
   font-size: 12px;
@@ -439,8 +410,7 @@ button.copy {
   transition: color 0.15s ease;
 }
 button.copy:hover { color: var(--ink); }
-/* The two icons stack in place and cross-fade with a soft scale, so the
-   copy -> check swap reads as one mark transforming, not a content jump. */
+/* Overlay the icons to avoid shifting the label on copy. */
 button.copy svg {
   width: 12px;
   height: 12px;
@@ -456,8 +426,6 @@ button.copy .ic-check {
 button.copy.ok { color: var(--ok); }
 button.copy.ok .ic-copy { opacity: 0; transform: scale(0.5); }
 button.copy.ok .ic-check { opacity: 1; transform: scale(1); }
-/* Tooltip: the full inquiry message, fading and settling in below the line
-   after a short intent delay (so it doesn't flash on a passing cursor). */
 button.copy::after {
   content: attr(data-q);
   position: absolute;
@@ -501,8 +469,7 @@ button.copy:focus-visible::after, button.copy:focus-visible::before {
   transform: translateY(0);
   transition-delay: 0.25s;
 }
-/* Buttons near the table's right edge flip their bubble to open leftward, so
-   it stays inside .table-wrap instead of being clipped at the edge. */
+/* Flip near the right edge to avoid clipping inside .table-wrap. */
 button.copy.flip::after { left: auto; right: 0; }
 button.copy.flip::before { left: auto; right: 14px; }
 

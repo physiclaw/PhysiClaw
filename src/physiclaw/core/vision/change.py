@@ -187,14 +187,9 @@ def _estimate_shift(a: np.ndarray, b: np.ndarray) -> tuple[int, int] | None:
     _minv, maxv, _minloc, (mx, my) = cv2.minMaxLoc(res)
     if maxv < _TEMPLATE_CONF_MIN:
         return 0, 0
-    # Per-axis border check: a peak PINNED to the search-window border
-    # means the true shift may lie beyond ±m (a real rig move on content
-    # that also spread the phase peak) — aligning to it, or diffing
-    # unaligned, would read as a false `changed` → None. Exception: when
-    # the response is FLAT along an axis (content uniform that way, e.g.
-    # horizontal stripes make every x-offset match equally) the border
-    # position is an artifact of tie-breaking, and the shift on that
-    # axis is simply unidentifiable → 0.
+    # A border peak may hide a shift beyond the search window, making
+    # the comparison unreliable. On a flat axis all offsets tie, so
+    # use zero for that axis.
     x_flat = float(res[my, :].max() - res[my, :].min()) < 1e-3
     y_flat = float(res[:, mx].max() - res[:, mx].min()) < 1e-3
     if (not x_flat and mx in (0, 2 * m)) or (not y_flat and my in (0, 2 * m)):

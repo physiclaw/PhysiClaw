@@ -1,9 +1,7 @@
-"""Tests for `physiclaw.core.server.app` — application assembly.
+"""Test server assembly and isolation of the default and custom bundles.
 
-Importing the module has side effects: it constructs the singleton
-PhysiClaw + bridge state, attaches the bridge, and wires every
-register_* function onto the MCPServer instance. These tests verify the
-wiring without re-importing (which would fight pytest's import cache).
+The default assembly attaches the bridge to the rig at import. It registers
+control routes on the MCP server and phone routes on a separate app.
 """
 
 from __future__ import annotations
@@ -41,26 +39,22 @@ def test_phone_page_state_singleton_constructed() -> None:
 
 
 def test_bridge_attached_to_orchestrator() -> None:
-    """`physiclaw.rig.attach_bridge(_bridge)` must run at module load —
-    screenshot and clipboard tools depend on it."""
+    """Screenshot and clipboard tools share the default rig's bridge."""
     from physiclaw.core.server import app
 
     assert app.physiclaw.rig.bridge is app._bridge
 
 
 def test_calibration_starts_empty_at_import() -> None:
-    """A plain `physiclaw server` boot must not leak the on-disk
-    calibration bundle into the live state — only `--warm-start`
-    loads it (via `warm_start.try_resume`). The default app.py
-    construction starts with an empty calibration."""
+    """Importing the server leaves calibration empty.
+
+    Warm and hot starts restore saved geometry after assembly.
+    """
     from physiclaw.core.server import app
 
     cal = app.physiclaw.rig.calibration
     assert cal.pct_to_grbl is None
     assert cal.cam_rotation is None
-
-
-# ---------- build_server ----------
 
 
 def test_build_server_returns_isolated_assembly() -> None:
@@ -119,9 +113,6 @@ def test_setup_step_snapshot_includes_phone_state_without_clipboard_text() -> No
         assert "private clipboard contents" not in json.dumps(events)
     finally:
         recorder.close()
-
-
-# ---------- shutdown ----------
 
 
 def test_shutdown_delegates_to_orchestrator(mocker) -> None:

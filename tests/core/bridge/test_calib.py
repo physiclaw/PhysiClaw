@@ -62,9 +62,6 @@ def test_phases_set_pinned_to_known_nine_members() -> None:
     } == CalibrationState.PHASES
 
 
-# ---------- init ----------
-
-
 def test_init_starts_in_idle_phase_with_empty_state() -> None:
     cs = CalibrationState()
 
@@ -75,9 +72,6 @@ def test_init_starts_in_idle_phase_with_empty_state() -> None:
     assert cs.screen_dimension is None
     assert cs.viewport_shift is None
     assert cs._screenshot_nonce is None
-
-
-# ---------- set_phase ----------
 
 
 def test_set_phase_valid_phase_updates_state() -> None:
@@ -245,9 +239,6 @@ def test_flush_touches_returns_empty_list_when_no_events() -> None:
     assert cs.flush_touches() == []
 
 
-# ---------- viewport_to_screenshot_pct ----------
-
-
 def test_viewport_to_screenshot_pct_raises_when_shift_unset() -> None:
     cs = CalibrationState()
 
@@ -269,9 +260,6 @@ def test_viewport_to_screenshot_pct_delegates_to_viewport_shift() -> None:
 
     # css_to_pct: (50*2 + 10) / 200 = 0.55, (100*2 + 20) / 400 = 0.55
     assert (sx, sy) == pytest.approx((0.55, 0.55))
-
-
-# ---------- viewport_pct_to_screenshot_pct ----------
 
 
 def test_viewport_pct_to_screenshot_pct_raises_when_screen_dimension_unset() -> None:
@@ -304,9 +292,6 @@ def test_viewport_pct_to_screenshot_pct_chains_through_viewport_shift() -> None:
     # vx*viewport_width = 100, vy*viewport_height = 100. Then css_to_pct
     # at dpr=1, no offsets: (100/200, 100/400) = (0.5, 0.25)
     assert (sx, sy) == pytest.approx((0.5, 0.25))
-
-
-# ---------- get_state ----------
 
 
 def test_get_state_idle_returns_phase_screen_dim_and_grid_only() -> None:

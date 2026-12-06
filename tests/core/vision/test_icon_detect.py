@@ -90,9 +90,6 @@ def test_unicode_model_path_loads_real_onnx_and_runs_inference(tmp_path):
     np.testing.assert_array_equal(detector.net.forward(), [[0.0]])
 
 
-# ---------- detect ----------
-
-
 def test_detect_returns_empty_when_no_predictions_above_threshold(
     tmp_path: Path,
     mocker,
@@ -204,9 +201,6 @@ def test_detect_respects_custom_confidence_threshold(
         )
         == []
     )
-
-
-# ---------- annotate ----------
 
 
 def test_annotate_returns_copy_with_boxes_drawn() -> None:

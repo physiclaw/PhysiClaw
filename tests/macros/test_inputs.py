@@ -24,9 +24,6 @@ TWO_INPUTS = _spec(
 )
 
 
-# ---------- resolve_inputs ----------
-
-
 def test_resolve_inputs_applies_defaults_and_overrides() -> None:
     values = resolve_inputs(TWO_INPUTS, {"message": "hello"})
 

@@ -1,13 +1,6 @@
 """Tests for `physiclaw.cli.macros` — list/check/run/stats over macro dirs
 under the per-test `~/.physiclaw` (autouse `physiclaw_home`)."""
 
-# Accepted mutation survivors: cosmetic help/advice wrappers, indentation,
-# approximate display clipping budgets, unknown-value placeholders and color;
-# the fallback timestamp when a directory vanishes (0 vs 1 sorts equally old);
-# empty scan-error/counter defaults that their producers already normalize;
-# and _run_live's defaults, always supplied by the public command. These do
-# not change the exercised history, rehearsal, validation or stats behavior.
-
 from __future__ import annotations
 
 import re
@@ -96,9 +89,6 @@ def _patch_mcp(mocker, client=FakeMcp) -> None:
     mocker.patch("physiclaw.agent.engine.mcp_tool.McpClient", client)
 
 
-# ---------- init ----------
-
-
 def test_init_scaffolds_a_checkable_macro() -> None:
     result = runner.invoke(app, ["macros", "init", "my-macro"])
 
@@ -125,9 +115,6 @@ def test_init_bad_name_exits_one() -> None:
     assert "lowercase" in result.output
 
 
-# ---------- list ----------
-
-
 def test_list_with_no_macros_hints_at_init() -> None:
     result = runner.invoke(app, ["macros", "list"])
 
@@ -152,9 +139,6 @@ def test_list_shows_enabled_disabled_and_invalid() -> None:
     assert "enabled" in result.output and "on" in result.output
     assert "disabled" in result.output and "off" in result.output
     assert "invalid" in result.output and "bad" in result.output
-
-
-# ---------- check ----------
 
 
 def test_check_all_valid_exits_zero() -> None:
@@ -236,9 +220,6 @@ def test_check_still_exits_one_when_a_disabled_macro_sits_beside_a_broken_one() 
 
     assert result.exit_code == 1
     assert "cannot call: staged" in result.output
-
-
-# ---------- run ----------
 
 
 def test_run_unknown_macro_exits_one() -> None:
@@ -467,9 +448,6 @@ def test_runs_unknown_id_exits_one(mocker) -> None:
 
     assert result.exit_code == 1
     assert "no run matching" in result.output
-
-
-# ---------- stats ----------
 
 
 def test_stats_empty_reports_no_runs() -> None:

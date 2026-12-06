@@ -4,29 +4,23 @@
 PY ?= uv run
 PYTHON ?= $(PY) python
 
-# The suites collect CAD modules as well as application tests. Select both
-# groups so uv updates stale optional dependencies instead of retaining them.
+# Collecting tests imports CAD modules, so sync both dependency groups.
 PYTEST = $(PY) --locked --group dev --group cad pytest
 # Keep the source in pyproject.toml so relative paths merge across OS checkouts.
 COVERAGE = --cov --cov-report=term-missing --cov-report=html --cov-branch
 
-# Like the other targets, docs-deploy runs from the checkout by default.
-# External -f callers can set this path explicitly; the hook stays relative to
-# their working directory. Pass the path as environment data, never shell text.
+# External -f callers can override the script path. The hook stays relative to their
+# working directory. Export paths as data to avoid shell interpolation.
 DOCS_DEPLOY_SCRIPT ?= scripts/docs_deploy.py
 export DOCS_DEPLOY_SCRIPT
 
-# Hardware CAD pipeline (see hardware/README.md). Geometry stages need the
-# `cad` group; the manual / sourcing / drawing builders are standard-library only.
-# Pass flags through ARGS, e.g.  make hw-build ARGS="--bom --bom-delta"
+# Only geometry commands need CAD dependencies.
 HW     = $(PY) --locked --group cad python -m hardware
 HW_DOC = $(PY) --locked python -m hardware
 
 # Passed as data through the environment, never interpolated into a shell command.
 export HW_VERSION
 
-# Guard for hw-* targets that need a positional: fail with a usage hint when
-# ARGS is empty. $(1) describes the expected value.
 need-args = $(if $(strip $(ARGS)),,$(error usage: make $@ ARGS=$(1)))
 
 # Release options are passed as data, never interpolated into shell commands.
@@ -142,17 +136,12 @@ pcb-check:
 pcb-build:
 	@$(PY) pcb/build.py $(ARGS)
 
-# --- Release workflow ---------------------------------------------------------
-# See RELEASING.md for commands and Trusted Publisher configuration.
-# One cross-platform driver keeps each action sequential under make -j.
-# --no-project avoids syncing dependencies before checking the working tree.
+# Keep release steps sequential under make -j. Use --no-project to check the tree
+# before syncing dependencies. See RELEASING.md.
 bump build publish release release-check release-start release-status release-approve release-watch:
 	@$(PY) --no-project python scripts/release.py $@
 
-# --- Hardware CAD pipeline ----------------------------------------------------
-# Thin wrappers over `python -m hardware <subcommand>` (see `make hw-help` and
-# hardware/README.md). hw-prefixed so `build` stays the wheel build above.
-# Flags / positionals go through ARGS, e.g.  make hw-build ARGS="--bom".
+# Hardware targets accept flags through ARGS, e.g. make hw-build ARGS="--bom".
 
 hw-help:
 	@echo "Hardware - run from the repository root:"
@@ -200,8 +189,6 @@ hw-parts:
 hw-build:
 	@$(HW) build $(ARGS)
 
-# Static cross-artifact consistency check (stems / annotations / manual /
-# sourcing) — stdlib-only, no cad group, also run in CI.
 hw-check:
 	@$(HW_DOC) check $(ARGS)
 
@@ -215,8 +202,6 @@ hw-print:
 hw-manual:
 	@$(HW_DOC) manual $(ARGS)
 
-# Convenience alias for `make hw-manual ARGS="--pdf"`; extra flags still go
-# through ARGS, e.g.  make hw-manual-pdf ARGS="--lang en".
 hw-manual-pdf:
 	@$(HW_DOC) manual --pdf $(ARGS)
 
@@ -226,9 +211,7 @@ hw-sourcing:
 hw-url:
 	@$(HW_DOC) url $(ARGS)
 
-# The supplier's sheet for the frame extrusions — drawn from the same
-# constants the assembly cuts and drills with, so it can't drift from the
-# model. PDFs print through headless Chrome like the manual.
+# The supplier drawing shares cut and drill dimensions with the assembly.
 hw-drawing:
 	@$(HW_DOC) drawing --pdf $(ARGS)
 
@@ -236,9 +219,8 @@ hw-drawing:
 hw-rebuild:
 	@$(HW) build --no-cache $(ARGS)
 
-# All release entry points delegate to the same guarded Python workflow.
-# Each is a single recipe, so make -j cannot reorder preflight/build/publish.
-# hw-prepare and hw-verify are local; hw-release and hw-publish publish.
+# Keep each hardware release workflow in one recipe to preserve order under
+# make -j. Only hw-release and hw-publish upload assets.
 hw-preflight:
 	@$(HW_DOC) release preflight $(ARGS)
 
@@ -254,10 +236,8 @@ hw-release:
 hw-publish:
 	@$(HW_DOC) release publish $(ARGS)
 
-# Redeploy docs.physiclaw.ai after a hardware release: the site pulls the
-# manual, sourcing guide and drawing from the latest release at build time.
-# The Cloudflare Pages deploy hook URL is a secret (anyone holding it can
-# trigger a deploy), so it lives in the gitignored .docs-deploy-hook, one line.
+# The docs build pulls assets from the latest hardware release. Keep the deploy hook
+# secret because anyone with the URL can trigger a build.
 docs-deploy:
 	@$(PYTHON) -c "import os, runpy; runpy.run_path(os.environ['DOCS_DEPLOY_SCRIPT'], run_name='__main__')"
 

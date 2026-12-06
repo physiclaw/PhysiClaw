@@ -121,9 +121,6 @@ def test_protocol_constant_pinned(name: str, expected: int) -> None:
     assert getattr(mod, name) == expected
 
 
-# ---------- generate_nonce ----------
-
-
 def test_generate_nonce_returns_NONCE_COUNT_bits() -> None:
     nonce = generate_nonce()
 

@@ -25,7 +25,6 @@ hole_diameter = 5.3 * MM
 bottom_fillet = 0.5 * MM
 
 
-# ── Geometry ──────────────────────────────────────────────────────────────────
 class Bumper(BaseStandardPart):
     def bom_key(self):
         return ("Bumper", body_diameter, body_diameter, body_height)

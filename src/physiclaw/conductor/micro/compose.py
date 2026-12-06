@@ -83,13 +83,6 @@ def settled(req: MicroRequest, outcome: MicroOutcome) -> list[tuple[str, Content
 
 
 def system(req: MicroRequest) -> str:
-    # One skeleton owns the prompt's load-bearing order (contract →
-    # material note, when the row has one → answer legend); the row
-    # supplies only the texts.
-    # `format` fills the optional {allowed} placeholder and unescapes a
-    # JSON legend's doubled braces; a legend with neither (agent_act —
-    # its rows change per turn, so the system prompt stays byte-stable
-    # for the prefix cache) passes through unchanged.
     spec = SPECS[req.call]
     if spec.threaded:
         # The session thread's prompt is the same for all its calls —

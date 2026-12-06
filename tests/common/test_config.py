@@ -143,14 +143,8 @@ def test_default_config_factories_not_shared_between_instances() -> None:
     assert b.server.port == 8048
 
 
-# ---------- config_path ----------
-
-
 def test_config_path_lives_under_paths_HOME(physiclaw_home: Path) -> None:
     assert config.config_path() == physiclaw_home / "config.toml"
-
-
-# ---------- load ----------
 
 
 def test_load_returns_default_config_when_file_missing(tmp_path: Path) -> None:
@@ -295,9 +289,6 @@ def test_load_rejects_non_string_base_url(tmp_path: Path) -> None:
 
     with pytest.raises(config.ConfigError, match=r"base_url: expected str"):
         config.load(p)
-
-
-# ---------- to_toml ----------
 
 
 def test_to_toml_round_trips_through_load(tmp_path: Path) -> None:
@@ -701,9 +692,6 @@ def test_to_toml_raises_on_unsupported_value_type() -> None:
         config.to_toml(cfg)
 
 
-# ---------- write_default ----------
-
-
 def test_write_default_creates_empty_overrides_file(tmp_path: Path) -> None:
     p = tmp_path / "nested" / "config.toml"
 
@@ -742,9 +730,6 @@ def test_write_default_returns_path_argument(tmp_path: Path) -> None:
     p = tmp_path / "config.toml"
 
     assert config.write_default(p) == p
-
-
-# ---------- get ----------
 
 
 def test_get_returns_section_dataclass_for_section_name() -> None:
@@ -871,9 +856,6 @@ def test_validate_dotted_rejects_unknown_field_within_known_section() -> None:
         config._validate_dotted("server.mystery")
 
 
-# ---------- set_dotted ----------
-
-
 def test_set_dotted_writes_value_to_existing_section(tmp_path: Path) -> None:
     p = tmp_path / "config.toml"
     p.write_text("[engine]\nmax_turns = 300\n", encoding="utf-8")
@@ -960,9 +942,6 @@ def test_log_rotation_limit_can_be_configured_and_invalid_set_keeps_file(tmp_pat
     assert path.read_bytes() == before
 
 
-# ---------- unset_dotted ----------
-
-
 def test_unset_dotted_removes_existing_key(tmp_path: Path) -> None:
     p = tmp_path / "config.toml"
     p.write_text("[engine]\nmax_turns = 999\n", encoding="utf-8")
@@ -1012,9 +991,6 @@ def test_unset_dotted_refreshes_CONFIG_to_default(tmp_path: Path) -> None:
     config.unset_dotted("engine.max_turns", path=p)
 
     assert config.CONFIG.engine.max_turns == 300  # back to default
-
-
-# ---------- provider_base_url_override ----------
 
 
 def test_provider_base_url_override_returns_none_when_file_missing(
@@ -1133,9 +1109,6 @@ def test_model_env_var_constant_pinned() -> None:
     assert model_ref.MODEL_ENV_VAR == "PHYSICLAW_MODEL"
 
 
-# ---------- parse_model_ref ----------
-
-
 def test_parse_model_ref_splits_on_first_slash() -> None:
     assert model_ref.parse_model_ref("qwen/qwen3-plus") == ("qwen", "qwen3-plus")
 
@@ -1158,9 +1131,6 @@ def test_parse_model_ref_raises_on_no_slash() -> None:
 def test_parse_model_ref_raises_on_empty_segment(bad: str) -> None:
     with pytest.raises(ValueError, match=r"empty provider or model segment"):
         model_ref.parse_model_ref(bad)
-
-
-# ---------- resolve_provider_key ----------
 
 
 def test_resolve_provider_key_uses_first_matching_env_var(
@@ -1233,9 +1203,6 @@ def test_camera_exposure_keys_default_and_render() -> None:
     out = config.to_toml(cfg, with_comments=True)
     assert "auto_exposure = false" in out
     assert "exposure = -6" in out
-
-
-# ---------- server_url ----------
 
 
 def test_server_url_env_override_wins(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -235,9 +235,6 @@ def _finalize_turn(
     )
 
 
-# ---------- helpers ----------
-
-
 def _validate_turn(turn: AssistantMessage) -> None:
     """Reject unusable plugin output before it can suppress the fallback.
 

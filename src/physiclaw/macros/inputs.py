@@ -72,8 +72,7 @@ def _fill(value: Any, values: dict[str, str]) -> Any:
     if isinstance(value, list):
         return [_fill(v, values) for v in value]
     if isinstance(value, dict):
-        # Mirrors `parse._check_placeholders`, which walks dicts too. Without
-        # this the two disagree: a placeholder nested in a mapping validates
-        # clean at load and then replays as the literal `{name}`.
+        # Traverse mappings just as parse._check_placeholders does, or nested
+        # placeholders survive validation but replay literally.
         return {k: _fill(v, values) for k, v in value.items()}
     return value

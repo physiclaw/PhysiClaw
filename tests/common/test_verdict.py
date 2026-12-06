@@ -6,8 +6,6 @@ import pytest
 
 from physiclaw.common import verdict
 
-# ---------- attach ----------
-
 
 def test_attach_changed() -> None:
     assert verdict.attach("Tapped at bbox [0.1, 0.1, 0.2, 0.2]", True) == (

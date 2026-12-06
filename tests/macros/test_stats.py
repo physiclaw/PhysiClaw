@@ -248,7 +248,7 @@ def test_record_write_failure_does_not_raise(mocker) -> None:
         side_effect=OSError("disk full"),
     )
 
-    _record_ok()  # must not raise
+    _record_ok()
 
 
 def test_busy_stats_lock_skips_the_update_before_reading(monkeypatch, mocker) -> None:

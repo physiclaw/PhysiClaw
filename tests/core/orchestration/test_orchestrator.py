@@ -494,9 +494,6 @@ def test_unlock_uses_keypad_and_returns_a_view_with_only_ocr_enabled(
     assert result.jpeg == b"VIEW_JPG"
 
 
-# ---------- screenshot ----------
-
-
 def test_screenshot_raises_on_timeout(pc: PhysiClaw, wire_rig, bridge_double) -> None:
     wire_rig(pc.rig)
     bridge = bridge_double()

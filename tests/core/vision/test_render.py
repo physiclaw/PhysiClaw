@@ -20,8 +20,6 @@ import numpy as np
 
 from physiclaw.core.vision.render import annotate_elements, watermark_index
 
-# ---------- watermark_index ----------
-
 
 def test_watermark_index_returns_a_new_array_not_the_original() -> None:
     frame = np.full((300, 400, 3), 50, dtype=np.uint8)

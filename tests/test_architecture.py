@@ -1,28 +1,11 @@
-"""Architectural boundary guards for the agent ↔ core split.
+"""Check package boundaries using Python imports.
 
-The contract: the ``physiclaw.agent`` package (LLM tool-call loop,
-runtime, providers) and the ``physiclaw.core`` package (hardware,
-vision, MCP server) are decoupled. They talk to each other **only**
-over the MCP wire protocol — the agent opens an HTTP MCP session to the
-core server (see ``physiclaw.agent.engine.mcp_tool``) and discovers /
-invokes tools dynamically via ``list_tools`` / ``call_tool``. Neither
-package imports the other's Python modules.
+The agent communicates with core over MCP. Neither package may import the other.
+The CLI wires them together, and provider callers use the public facade.
 
-Shared, domain-agnostic infrastructure lives in ``physiclaw.common``
-(``logger``, ``paths``, ``config``, ``text``, …) so both
-layers can depend on it *downward* without depending on *each other*.
-``common`` is a leaf: it imports neither ``core`` nor ``agent``, which
-keeps the dependency graph acyclic. ``physiclaw.cli`` is the
-composition root and may import both domain layers; provider access still
-uses the public facade. Native mechanisms live in the separate leaf
-``physiclaw.port``; its independence is guarded in ``test_port_architecture``.
-
-These tests parse the AST of every source file (so docstring / comment
-mentions of the other package don't count — only real ``import`` and
-``from … import`` statements do) and fail if any edge crosses the
-boundary. They exist to keep the decoupling from silently regressing:
-if you find yourself needing to import across it, the dependency
-belongs either behind an MCP tool or in the shared infra layer.
+These tests also cover plugin interfaces, shared contracts, hardware
+dependencies, and layering within core. Native platform boundaries are checked
+in test_port_architecture.py.
 """
 
 from __future__ import annotations
@@ -370,14 +353,8 @@ def test_vendor_adapters_keep_chat_and_decision_imports_separate() -> None:
         ), str(path)
 
 
-# The agent packages that ARE the engine or drive it directly — they may
-# import engine internals freely. Everything else under `agent/`
-# (trace, layout, and whatever lands next) is shared across
-# runtimes: the type vocabulary they used to take from `engine.dto` now
-# lives in `physiclaw.contract`, so they have NO legal engine edge at
-# all. Stated as the exception set so a new shared package is guarded
-# from birth, with no test edit to remember.
-# llm is the built-in engine producer, now packaged with its context policy.
+# Only engine implementations and their drivers may import engine internals. New
+# shared agent packages must use contract types by default.
 _ENGINE_RUNTIMES = frozenset({"engine", "hooks", "llm", "runtime"})
 
 
@@ -397,13 +374,7 @@ def test_shared_agent_packages_do_not_import_the_engine() -> None:
     )
 
 
-# ─── The plugin seam: conductor / decision / contract / macros / provider ───────
-#
-# Conductor and decision are peers of the agent behind the turn-plugin seam
-# (`contract.plugin`): the engine loads it from a config-listed dotted
-# path and knows the protocol, never the name. These allowlists pin
-# each package's TOTAL first-party import surface so no edge grows back
-# silently; the two directional guards below them are the seam itself.
+# Plugins load by dotted path so the engine depends only on their protocol.
 
 _EDGE_ALLOWLISTS = {
     # Projection/review uses shared gesture/bbox utilities and DTO codecs,
@@ -427,14 +398,9 @@ _EDGE_ALLOWLISTS = {
         "physiclaw.provider",
         "physiclaw.port",
     ),
-    # The e2e debug harness: renders the virtual thread against the
-    # channel pack's fingerprint (conductor) and speaks contract shapes.
-    # The engine reaches it only via debug mode's dotted-path
-    # load (`agent.engine.plugins.load_debug_intercept`) — never an
-    # import, same blindness as the conductor plugin.
-    # The stepping driver (`debug/stepping.py`) also steps macros one
-    # gesture at a time through the macro runner — the `macros run`
-    # core, wrapped once more for the studio's Macro tab.
+    # The engine loads the debug harness by dotted path. The harness
+    # uses conductor fingerprints for virtual threads and the macro
+    # runner for single gestures.
     "debug": (
         "physiclaw.common",
         "physiclaw.contract",
@@ -501,22 +467,9 @@ def test_agent_does_not_touch_conductor_owned_storage() -> None:
     assert not bad, "agent must not touch conductor-owned storage:\n" + "\n".join(bad)
 
 
-# ─── Intra-core layering ─────────────────────────────────────
-#
-# Inside ``physiclaw.core`` the layers are:
-#   geometry, vision                            — leaves
-#   hardware                                    — drivers; may consume vision's
-#                                                 pure metrics (exposure/focus
-#                                                 policy meters quality) and
-#                                                 geometry
-#   bridge                                      — page state + LAN routes
-#   calibration                                 — steps that drive the page
-#   orchestration, server                       — composition (import anything)
-#
-# The shared render↔measure contract lives in ``core.geometry`` so
-# bridge and calibration never need each other's constants — that is what
-# keeps the graph below acyclic. TYPE_CHECKING-only imports are exempt
-# (see ``_strip_type_checking``).
+# Keep the render and measurement contract in geometry to avoid a
+# bridge/calibration cycle. Drivers may use pure vision metrics. TYPE_CHECKING
+# imports are exempt.
 
 CORE_LAYERING = {
     # from-package (under core/) → packages it must never import (under core/)

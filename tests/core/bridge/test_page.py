@@ -62,9 +62,6 @@ def test_pagestate_holds_supplied_bridge_and_cal_references() -> None:
     assert p.cal is cal
 
 
-# ---------- set_mode ----------
-
-
 def test_set_mode_transitions_to_calibrate_and_logs(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -140,9 +137,6 @@ def test_set_mode_bridge_resets_phase_and_ignores_passed_phase() -> None:
     p.set_mode("bridge", phase="ignored")
 
     assert cal.set_phase_calls == [("idle", {})]
-
-
-# ---------- get_state ----------
 
 
 def test_get_state_in_bridge_mode_includes_text_from_bridge() -> None:

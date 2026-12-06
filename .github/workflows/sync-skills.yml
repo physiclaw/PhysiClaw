@@ -1,14 +1,5 @@
-# When the top-level skills/ directory changes on main, mirror it into the
-# PhysiClaw-site repo's ./skills directory and push. The site then serves /
-# publishes the skills from there.
-#
-# PhysiClaw is the source of truth for skills; this workflow just keeps the
-# site's copy in sync — including deletions (rsync --delete makes the site's
-# skills/ an exact mirror of the source).
-#
-# Required secret (Settings → Secrets and variables → Actions):
-#   SITE_TOKEN – a PAT / fine-grained token with WRITE (contents) access to
-#                physiclaw/PhysiClaw-site, so the sync commit can push.
+# The site mirrors skills, including deletions. SITE_TOKEN needs contents write access
+# to physiclaw/PhysiClaw-site.
 name: Sync skills
 
 on:

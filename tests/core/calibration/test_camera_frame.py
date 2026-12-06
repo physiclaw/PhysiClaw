@@ -21,8 +21,6 @@ from physiclaw.core.calibration.camera_frame import (
     calibrate_camera_frame,
 )
 
-# ---------- _pick_rotation_from_markers ----------
-
 
 def test_pick_rotation_from_markers_no_rotation(mocker) -> None:
     """UP above RIGHT, mostly vertical separation → 0° / no rotation."""
@@ -128,9 +126,6 @@ def test_pick_rotation_from_markers_raises_when_marker_missing(mocker) -> None:
 
     with pytest.raises(RuntimeError, match="UP \\(blue\\) marker not found"):
         _pick_rotation_from_markers(np.zeros((400, 400, 3), np.uint8))
-
-
-# ---------- calibrate_camera_frame ----------
 
 
 def test_calibrate_camera_frame_raises_when_camera_dead(mocker) -> None:

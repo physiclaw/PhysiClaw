@@ -27,16 +27,9 @@ from physiclaw.contract.dto import (
     ToolResultMessage,
 )
 
-# Call-id prefix for every synthesized action. Stable on purpose: it is
-# what lets a reader of a recorded session (model.jsonl, traces) tell
-# conductor-made tool calls apart — in-process code never parses ids;
-# provenance there is the host's selected plugin binding.
-# The full id is `conductor-<scope>-<seq>-<role>`: each walk mints
-# under its own scope (its playbook ref), so ids stay unique across the
-# session even though the boot and the program it activates each run a
-# private Turnsmith — without the scope, both sequences start at 1 and
-# `views.result_for` (exact-match, newest-first) could hand a walk the
-# OTHER walk's stale result whenever its own failed to land.
+# Keep the conductor prefix recognizable in traces. Scope IDs by playbook
+# because boot and program counters both start at one, and duplicate IDs can
+# match stale results.
 CALL_PREFIX = "conductor"
 # What a tool-call id may hold: letters, digits, "_" and "-".
 _ID_UNSAFE = re.compile(r"[^A-Za-z0-9_-]")

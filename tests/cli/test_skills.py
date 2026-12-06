@@ -98,9 +98,6 @@ def test_normalize_source_unrecognized_passes_through() -> None:
     assert skills_mod._normalize_source("weird thing") == "weird thing"
 
 
-# ---------- _validate_name ----------
-
-
 def test_validate_name_accepts_safe_names() -> None:
     skills_mod._validate_name("jd")
     skills_mod._validate_name("foo-bar")
@@ -114,9 +111,6 @@ def test_validate_name_rejects_unsafe(bad: str) -> None:
 
     with pytest.raises(typer.Exit):
         skills_mod._validate_name(bad)
-
-
-# ---------- read_provenance ----------
 
 
 def test_read_provenance_returns_none_when_missing(tmp_path: Path) -> None:
@@ -138,9 +132,6 @@ def test_read_provenance_returns_none_on_corrupt_json(tmp_path: Path) -> None:
     (tmp_path / skills_mod.PROVENANCE_FILE).write_text("not json", encoding="utf-8")
 
     assert skills_mod.read_provenance(tmp_path) is None
-
-
-# ---------- installed_skill_dirs ----------
 
 
 def test_installed_skill_dirs_empty_when_root_missing(
@@ -166,9 +157,6 @@ def test_installed_skill_dirs_lists_dirs_skipping_dotfiles(fake_home: Path) -> N
     out = skills_mod.installed_skill_dirs()
 
     assert [d.name for d in out] == ["alpha", "beta"]
-
-
-# ---------- _resolve_source ----------
 
 
 def test_resolve_source_from_flag_wins(mocker) -> None:
@@ -217,9 +205,6 @@ def test_resolve_source_url_skips_home_check(mocker) -> None:
     assert out == "https://github.com/x/y.git"
 
 
-# ---------- _git ----------
-
-
 def test_git_runs_command(mocker) -> None:
     spy = mocker.patch.object(
         skills_mod.subprocess,
@@ -257,9 +242,6 @@ def test_git_exits_1_on_nonzero(mocker) -> None:
         skills_mod._git("clone", "x")
 
 
-# ---------- _read_skill_name ----------
-
-
 def test_read_skill_name_no_frontmatter_uses_fallback(tmp_path: Path) -> None:
     md = tmp_path / "SKILL.md"
     md.write_text("# Title\n\nbody", encoding="utf-8")
@@ -286,9 +268,6 @@ def test_read_skill_name_unclosed_frontmatter(tmp_path: Path) -> None:
     md.write_text("---\nname: x", encoding="utf-8")  # no closing ---
 
     assert skills_mod._read_skill_name(md, "fb") == "fb"
-
-
-# ---------- list ----------
 
 
 def test_list_empty_skills_dir(fake_home: Path) -> None:
@@ -327,9 +306,6 @@ def test_list_uses_sha_when_no_ref(fake_home: Path) -> None:
     result = runner.invoke(skills_app, ["list"])
 
     assert "abcdef0" in result.output
-
-
-# ---------- uninstall ----------
 
 
 def test_uninstall_missing_skill(fake_home: Path) -> None:
@@ -581,9 +557,6 @@ def test_install_force_overwrites_existing(fake_home: Path, mocker) -> None:
     assert result.exit_code == 0
     assert not (target / "OLD").exists()
     assert (target / "SKILL.md").exists()
-
-
-# ---------- _clone ----------
 
 
 def test_clone_invokes_git_with_depth_and_branch(mocker, tmp_path: Path) -> None:

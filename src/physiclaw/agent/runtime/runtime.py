@@ -37,12 +37,8 @@ React = Callable[
 ]
 
 
-# Unproductive-streak backoff: a session that closes DONE / WAIT (or asks
-# for a restart) resets the streak; anything else — STUCK, FAIL, IDLE, no
-# clean close — doubles the post-react cooldown, capped here. A dead
-# phone must cost one cheap wake per backoff window, not a full session
-# per watchdog blip (field-measured: 12 sessions / ~1.2M tokens in 25min
-# against a dead bridge).
+# Back off after unproductive sessions so repeated watchdog alerts for a
+# disconnected phone do not start a full session on every poll.
 BACKOFF_CAP_SECONDS = 600.0
 
 
@@ -94,7 +90,7 @@ class Runtime:
         self.label = label
         self._running = False
         self._stopping = asyncio.Event()
-        self._streak = 0  # consecutive unproductive sessions — see BACKOFF_CAP
+        self._streak = 0  # Consecutive unproductive sessions.
 
     async def start(self) -> None:
         """Run until stopped or cancelled; provider configuration errors propagate."""

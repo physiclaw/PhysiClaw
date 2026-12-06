@@ -78,9 +78,6 @@ def test_status_icon_mapping(status: str, icon: str) -> None:
     assert STATUS_ICON[status] == icon
 
 
-# ---------- Step ----------
-
-
 def test_step_defaults_to_pending_status() -> None:
     s = Step(content="x")
 
@@ -110,9 +107,6 @@ def test_plan_default_steps_factory_does_not_share_list_between_instances() -> N
     assert len(b.steps) == 1
 
 
-# ---------- tick_turn ----------
-
-
 def test_tick_turn_increments_turns_since_update_each_call() -> None:
     p = Plan()
 
@@ -121,9 +115,6 @@ def test_tick_turn_increments_turns_since_update_each_call() -> None:
     p.tick_turn()
 
     assert p.turns_since_update == 3
-
-
-# ---------- update ----------
 
 
 def test_update_with_no_arguments_raises_value_error() -> None:
@@ -225,9 +216,6 @@ def test_update_allows_exactly_one_in_progress_step() -> None:
     )
 
     assert sum(1 for s in p.steps if s.status == IN_PROGRESS) == 1
-
-
-# ---------- render ----------
 
 
 def test_render_default_plan_emits_exact_expected_block() -> None:
@@ -444,9 +432,6 @@ def test_current_step_returns_in_progress_content() -> None:
     assert p.current_step() == "b"
 
 
-# ---------- is_drafted ----------
-
-
 def test_is_drafted_false_on_fresh_plan() -> None:
     assert Plan().is_drafted() is False
 
@@ -541,9 +526,6 @@ def test_is_drafted_false_after_understanding_only_update() -> None:
     p = Plan()
     p.update(understanding="probably wants the weather")
     assert p.is_drafted() is False
-
-
-# ---------- inject_tail ----------
 
 
 def test_inject_tail_appends_rendered_plan_as_user_message() -> None:

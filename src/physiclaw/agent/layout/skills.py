@@ -21,19 +21,9 @@ def prune_builtin_skills(skills: dict) -> dict:
     return dict(skills)
 
 
-# Built-in skill markdown placeholder -> learned layout field. Keyed by skill:
-# the same token means different fields in different skills (im's <paste-button>
-# is the chat paste; open-app's is the Spotlight paste). Both have gesture
-# templates the agent runs verbatim. Only tokens in those fenced templates
-# are filled (filling is code-block-only, so a
-# prose-only token like <backspace> would never substitute).
-# Skill placeholders use the same `{{token}}` syntax as doctrine's
-# config tokens (common.doctrine.DOCTRINE_TOKENS) — one placeholder
-# style everywhere. Two domains though: doctrine tokens are ALL substituted
-# (leftovers warn), while skill element tokens are substituted only
-# here, only inside code blocks, only once the layout is learned —
-# elsewhere they stay symbolic and the agent resolves them from
-# SYSTEM § Screen layout.
+# Resolve learned tokens only in fenced gesture templates. The same token can
+# refer to different controls in chat and Spotlight. Prose keeps symbolic names
+# for the agent to resolve from the screen layout.
 _SKILL_BOX_TOKENS = {
     "im": {
         "{{input-hidden}}": "chat_input_kb_hidden",

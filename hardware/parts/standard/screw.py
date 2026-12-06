@@ -208,7 +208,6 @@ _PROFILE_FNS = {
 }
 
 
-# ── Geometry ──────────────────────────────────────────────────────────────────
 class Screw(BaseStandardPart):
     """Metric socket screw (SHCS / FHCS / BHCS / SHOULDER).
 

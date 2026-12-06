@@ -289,14 +289,8 @@ def detach_session_log(handler: logging.Handler | None) -> None:
         pass
 
 
-# ---------- per-session log sidecars (cross-process) ----------
-#
-# runtime.log mirrors the runtime process's own log stream (attach_session_log
-# above). server.log carries the MCP-SERVER process's log for the session — but
-# the server is a separate process, so the two can't share an in-memory object.
-# Instead the agent publishes the active session ID to a marker file, and the
-# server's tee (`attach_server_mcp_tee`) reads it, resolves the id to its
-# session dir, and writes server.log there live.
+# The runtime publishes the active session ID in a file so the separate MCP
+# server process can route server.log to the same directory as runtime.log.
 
 
 def _publish_active_session(sid: str) -> None:

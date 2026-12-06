@@ -352,7 +352,6 @@ const state = {
   swipeArmed: false,  // Swipe pressed: the next drag on a pane is the stroke
   swipe: { sizes: {}, speeds: [] },  // the stroke ladder, served by /api/state
 };
-// Each pane's wrap and its overlay elements, resolved once.
 const PANES = {};
 for (const key of ["cam", "virt"]) {
   const wrap = $(key + "-wrap");
@@ -624,9 +623,7 @@ function clearSelection() {
   renderOverlays();
 }
 
-// The stroke nearest to how far the box was dragged, as a fraction of
-// the screen — the ladder is the swipe tool's own (`state.swipe.sizes`),
-// so the arrow drawn is the stroke the arm makes.
+// Snap the preview to the same swipe sizes the arm uses.
 function sizeFor(frac) {
   let best = null;
   for (const [size, dist] of Object.entries(state.swipe.sizes))
@@ -783,17 +780,11 @@ window.addEventListener("keydown", ev => {
   else if (ARROWS[ev.key] && state.sel) { ev.preventDefault(); swipe(ARROWS[ev.key], "m"); }
 });
 
-// ---------- the playbook panel: the stepping driver with a mouse ----------
-// Same core and position file as `physiclaw playbooks step`: the page
-// posts one step, then polls its lines and the phone views it produced.
+// The playbook panel shares its cursor file with the CLI stepping command.
 
 const pb = { packs: [], ref: "", at: null };
-// The one job the server runs at a time, as the page watches it: what
-// it has already printed, the newest view it holds, and the poll.
 const job = { lines: 0, exchanges: 0, seq: 0, polling: null, ticking: false };
 
-// The two driver panels share their widgets: a select of named items,
-// a block of declared inputs, and the reader of what was typed.
 function fillSelect(sel, items, keep, empty) {
   sel.innerHTML = "";
   for (const it of items) {
@@ -924,10 +915,7 @@ async function stepPlaybook(toEnd) {
   watchJob(what, () => loadPlaybooks());
 }
 
-// A model round-trip, folded: the decision reads on the summary line;
-// the record's own rendering (`rehearsal.exchange_lines`, the same
-// text `--raw` prints) unfolds underneath — what the provider saw and
-// what it said, parsed once, in one place.
+// Expand the decision to show the same exchange as CLI --raw.
 function logExchange(x) {
   const det = document.createElement("details");
   const sum = document.createElement("summary");
@@ -939,9 +927,7 @@ function logExchange(x) {
   logEntry(det);
 }
 
-// One job at a time on the server (a stepped node or a macro range);
-// the page polls it, prints its lines, renders its views, then hands
-// the result to the tab that started it.
+// Route the completed job back to its originating tab even if the user switched tabs.
 function watchJob(what, onDone) {
   if (job.polling) return;
   setBusy(what);
@@ -997,8 +983,7 @@ $("pb-reset").onclick = async () => {
   setBusy(null);
 };
 
-// A job already running when the page opens (a reload mid-step) is
-// picked up rather than lost.
+// Resume polling after a reload.
 async function resumeWatch() {
   const s = await api("/api/step");
   if (s.status === "ok" && s.running) {
@@ -1008,10 +993,8 @@ async function resumeWatch() {
   }
 }
 
-// ---------- the macro tab: one gesture at a time, no page checks ----------
-// The `macros run --start-at X --stop-after X` core: the cursor is the
-// next gesture; a run that works advances it, one that fails keeps it,
-// so the author can tap by hand, edit the step, and run it again.
+// Advance the macro cursor only on success so a failed gesture can be edited and
+// retried.
 
 const mc = { macros: [], name: "", cursor: 0 };
 

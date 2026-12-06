@@ -688,7 +688,4 @@ def test_status_budget_expiring_after_diagnostic_returns_no_position(mocker):
     assert status == ""
 
 
-# Accepted mutation survivors are cosmetic diagnostics, False -> None flags
-# (only truthiness is observed), and equivalent outer deadline comparisons.
-# A one-byte change to the startup cap or idle-read chunk size does not change
-# the safety contract; bounded reads and decoded output are asserted instead.
+# Check bounded reads and decoded output without fixing the exact chunk size.

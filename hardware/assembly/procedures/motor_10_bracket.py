@@ -112,20 +112,9 @@ class MO10Bracket(BaseAssembly):
         m5_world_x = bracket_dx + motor_plate_length / 2 - motor_m5_x_inset
         half_m5 = motor_m5_pitch / 2
 
-        # Layout per variant:
-        #   exploded:  bracket lifted BRACKET_GAP above the motor top
-        #              face; all 6 screw shank tips float SCREW_GAP
-        #              above the bracket top (shared shank-tip line —
-        #              M5 heads end up higher than M3 heads by the
-        #              length difference, which reads as "longer screws
-        #              for the longer reach into the frame").
-        #   assembled: bracket bottom flush with motor top body face;
-        #              each BHCS button-head bottom flat (z=0 in the
-        #              screw's local frame) contacts the bracket top —
-        #              underhead Z = bracket_top_z regardless of length.
-        # Rings hang from the bracket bottom in BOTH variants — they're
-        # a bracket-side feature whose mate is the frame, not present
-        # in this assembly, so we anchor them to the bracket instead.
+        # Align shank tips in the exploded view and seat all heads on the
+        # bracket when assembled. Keep the rings with the bracket in both views
+        # because their mating frame is absent.
         bracket_bottom_z = motor_top_z + (BRACKET_GAP if self.exploded else 0)
         bracket_top_z = bracket_bottom_z + motor_plate_thick
         if self.exploded:
@@ -166,16 +155,8 @@ class MO10Bracket(BaseAssembly):
                 ring.move(Location((rx, ry, ring_top_z - ring_height - k * ring_pitch)))
                 rings.append(ring)
 
-        # Hooks for a downstream frame composition to flush-mount this
-        # sub-assembly without re-deriving internal bracket geometry:
-        #   * bracket_bottom_z / bracket_top_z — native Z of the
-        #     bracket's bottom / top face (bottom matches
-        #     FR30BracketTnut.bracket_bottom_z). bracket_top_z is the
-        #     seat where a pulley on the shaft would sit.
-        #   * m5_native_x     — native X of the M5 hole pair.
-        #   * stack_height    — total spacer-stack height (RING_COUNT ×
-        #                       single ring): the bracket-to-slot-face offset
-        #                       the frame composition gauges the motor by.
+        # The frame uses the spacer stack to offset the bracket from the slot
+        # face. The bracket top also seats the pulley.
         self.bracket_bottom_z = bracket_bottom_z
         self.bracket_top_z = bracket_top_z
         self.m5_native_x = m5_world_x

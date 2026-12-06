@@ -9,20 +9,8 @@ walk over rather than guessing.
 
 ESCALATE = "escalate"
 
-# The `agent` step's episode vocabulary. `AGENT_DONE` and `ESCALATE`
-# are every episode's exits; each grantable tool adds its verbs. One
-# map, so the parser's allowlist (`AGENT_TOOLS`), the runner's per-turn
-# answer space, and the candidate builder's reserved words
-# (`ACT_VERBS`) cannot drift.
 AGENT_DONE = "done"
 
-# An agent reply is a TOOL CALL — one envelope for every move:
-# `{"reason", "action": <tool name>, "args": {<that tool's arguments>},
-# "confidence"}`. The tools are the ones a playbook grants (`tools:`),
-# plus the macro run and the two exits; each has its own argument keys,
-# spelled once in `TOOL_ARGS`: the parser requires exactly those, and a
-# test pins each `TOOL_LEGEND` line to them, so the prompt can never
-# describe a tool the code reads differently.
 TOOL_TAP = "tap"  # args: label (what the box is), at (the box)
 
 TOOL_SCROLL = "scroll"  # args: direction ("down" | "up")
@@ -68,9 +56,8 @@ DIRECTION = "direction"
 
 NAME = "name"
 
-# Each tool's argument keys, in the order the legend spells them.
-# `done`'s args are the step's declared return fields, so it has no
-# fixed keys here.
+# TOOL_ARGS lists required keys in prompt order. The parser ignores extras. The
+# done action takes its return fields from the step.
 TOOL_ARGS: dict[str, tuple[str, ...]] = {
     TOOL_TAP: (LABEL, AT),
     TOOL_SCROLL: (DIRECTION,),

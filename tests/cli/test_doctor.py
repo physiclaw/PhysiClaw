@@ -91,9 +91,6 @@ def test_list_cameras_breaks_after_two_misses(mocker) -> None:
     assert spy.call_count == 3
 
 
-# ---------- _probe_server ----------
-
-
 def test_probe_server_uses_live_state_when_provided(mocker) -> None:
     mocker.patch.object(doctor_mod._http, "api", return_value={"ready": True})
 
@@ -139,9 +136,6 @@ def test_probe_server_returns_none_on_http_error(mocker) -> None:
     assert status is None
 
 
-# ---------- _probe_vision_model_deep ----------
-
-
 def test_probe_vision_model_deep_ok(mocker) -> None:
     fake_input = MagicMock()
     fake_input.shape = [1, 3, 1280, 1280]
@@ -165,9 +159,6 @@ def test_probe_vision_model_deep_failure(mocker) -> None:
 
     assert "Could not load the vision model" in out
     assert "RuntimeError" in out
-
-
-# ---------- _probe_camera_frame ----------
 
 
 def test_probe_camera_frame_ok(mocker) -> None:
@@ -205,9 +196,6 @@ def test_probe_camera_frame_no_frame(mocker) -> None:
     out = _render_check(doctor_mod._probe_camera_frame(2))
 
     assert "no frame" in out
-
-
-# ---------- _probe_calibration_deep ----------
 
 
 def test_probe_calibration_deep_no_bundle(mocker) -> None:
@@ -337,9 +325,6 @@ def test_probe_bridge_deep_http_error(mocker) -> None:
     out = _render_check(doctor_mod._probe_bridge_deep(8048, {}))
 
     assert "URLError" in out
-
-
-# ---------- _skills_lines ----------
 
 
 def test_skills_lines_empty(mocker, tmp_path: Path) -> None:

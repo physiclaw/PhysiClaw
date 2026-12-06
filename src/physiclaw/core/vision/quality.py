@@ -47,13 +47,8 @@ import numpy as np
 from physiclaw.common.config import CONFIG
 from physiclaw.core.vision.preprocess import grayscale, resize_to_width
 
-# Laplacian variance is not scale-invariant: the same screen captured at
-# a higher resolution scores differently, so sharpness scores (and the
-# thresholds tuned against them) only transfer between rigs when measured
-# at one working width. Frames wider than this are downscaled before
-# scoring; narrower ones are scored as-is (upscaling would interpolation-
-# smooth genuinely sharp pixels into false blur). 480 ≈ the crop width of
-# the corpora the thresholds were calibrated on.
+# Laplacian variance depends on scale. Cap width at the calibration size and
+# avoid upscaling, which can introduce false blur.
 NORMALIZED_WIDTH = 480
 
 
@@ -72,65 +67,31 @@ def laplacian_variance(frame: np.ndarray) -> float:
     return float(cv2.Laplacian(gray, cv2.CV_16S).var())
 
 
-# Below this Laplacian variance a phone-screen crop is unreadably soft.
-# One number, one scale: `laplacian_variance` (above) normalizes frames
-# to NORMALIZED_WIDTH, and the orchestrator's PEEK/GRAB blur-retry
-# thresholds are defined FROM this constant — this check runs AFTER
-# those retries, so a frame still under it means the retry didn't
-# recover (the pinned lens position no longer matches the scene — the
-# camera or phone moved — not a transient).
-# Seeded from `[vision]` config (deliberate CONFIG read at import, same
-# tradeoff as preprocess.py) so a rig with different optics/lighting can
-# re-tune without a source edit; the defaults are the calibrated values.
+# Use the same blur threshold for capture retries and the final quality check.
 BLUR_THRESHOLD = CONFIG.vision.blur_threshold
 
 # A pixel this bright is treated as clipped (detail destroyed).
 CLIP_LUMA = 250
-# Below this median luma the screen content is crushed to black — the
-# view is underexposed (stale bright-scene value, or a dim night screen
-# the exposure hasn't caught up with). Shared with exposure.py: its
-# tune acceptance and the dark-view triggers must agree on one floor.
+# Exposure tuning and dark-frame detection must agree on the median floor.
 DARK_MEDIAN_LUMA = 25.0
-# The second axis of `dark`: a low median alone can't distinguish an
-# underexposed frame from CORRECTLY-EXPOSED dark content — dark-mode
-# UI (black background, white text) meters median ~7 on real session
-# frames while being perfectly readable. What separates them is the
-# highlights: readable dark UI carries near-white text (p99 ≈ 250);
-# a crushed frame has no bright pixels at all (p99 well under this).
+# Readable dark mode can have a median near 7. Bright text (p99 near 250)
+# distinguishes it from underexposure.
 DARK_P99_LUMA = 180.0
-# Saturation — the gross-overexposure signatures the two-factor rule
-# can't catch (median ≥ 250 evades the BLOWN_MEDIAN_LUMA guard, and a
-# page-sized clipped region is not icon-shaped). Two clauses:
-# wall-to-wall clip, and a white median + clip + NO EDGES — a readable
-# white page also meters a white median with heavy clip (measured; the
-# pinned doctrine tests encode it), but it carries text, so what
-# separates a nuked frame is featurelessness: sharpness below the blur
-# floor on a white-median frame means the content burned away.
+# Near-total clipping catches white frames that evade the median
+# and icon checks.
 SATURATED_CLIP_PCT = 0.95
-# "Washed white" overexposure — the canonical rationale for the `blown`
-# saturation clause. HIGHLIGHT_LUMA (225) is the onset of the detail-
-# destroyed highlight band, the standard high-tail threshold in no-
-# reference exposure-quality work (To ≈ 225), LOWER than CLIP_LUMA's
-# strict 250 so a screen washed to ~230-249 still registers (the band the
-# old median>=250 cliff slipped through). A crop with >= WASHED_HIGHLIGHT_PCT
-# of its pixels this bright AND below the blur floor (featureless) is burned;
-# the SHARPNESS guard — not a luma cliff — is what keeps a readable hot white
-# page (text edges clear the blur floor) from tripping, since a correctly-
-# exposed white UI renders white near 205 (≈0% here). Calibrated 2026-07:
-# washed WeChat views metered 86-91%, every correct frame ≤ 27% — a wide gap.
+# Washed-out screens can fall below strict clipping. Highlights covered 86–91%
+# of washed-out WeChat frames versus at most 27% of good frames. Require low
+# sharpness too, since readable white pages retain text edges.
 HIGHLIGHT_LUMA = 225
 WASHED_HIGHLIGHT_PCT = CONFIG.vision.washed_highlight_pct
 # Two-factor blown-highlights rule — see module docstring for calibration.
 BLOWN_CLIP_PCT = CONFIG.vision.blown_clip_pct
 BLOWN_MEDIAN_LUMA = CONFIG.vision.blown_median_luma
 
-# Icon-grid white-out: many disconnected, icon-sized, solid, roughly
-# square clipped blobs — burned app icons. A legit white page is ONE
-# page-sized component (excluded by the area band) and its fragments
-# between bubbles/cards are irregular (excluded by fill/aspect).
-# Calibrated on real session frames (2026-07): blown home screens
-# scored 14 qualifying blobs, every good frame (chat pages, clean
-# homes, lock screen) ≤ 2 — threshold 6 sits in that gap.
+# Filter by area and shape to reject white pages and irregular gaps
+# between cards. Overexposed home screens had 14 qualifying blobs versus
+# at most two on good frames.
 BLOB_MIN_AREA_FRAC = 0.002  # of the crop, ~half an app icon
 BLOB_MAX_AREA_FRAC = 0.08  # ~a 2x2 widget; a white page is far bigger
 BLOB_MIN_FILL = 0.8  # solid rounded square, not a ragged fragment

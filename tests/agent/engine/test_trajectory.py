@@ -48,9 +48,6 @@ def test_plan_snapshot_is_single_line_and_ignores_tip_and_progress() -> None:
     assert s.plan.snapshot() == before
 
 
-# ---------- record ----------
-
-
 def test_record_logs_every_update_progress_even_if_unchanged() -> None:
     # plan_updated=True is an explicit re-plan — capture each call, no dedup.
     s = Session()
@@ -118,9 +115,6 @@ def test_record_caps_retained_snapshots(monkeypatch: pytest.MonkeyPatch) -> None
         trajectory.record(s, turn=i)
     # Only the newest 3 retained (oldest evicted).
     assert [text for _, text in s.scratchpad_log] == ["v3", "v4", "v5"]
-
-
-# ---------- render ----------
 
 
 def test_render_empty_when_no_history() -> None:

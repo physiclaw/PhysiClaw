@@ -84,7 +84,6 @@ HAMMER_BOSS_HEIGHT = 3
 HAMMER_TOTAL_HEIGHT = HALF_PROFILES["hammer"][-1][1] + HAMMER_BOSS_HEIGHT  # 4.5
 
 
-# ── Geometry ──────────────────────────────────────────────────────────────────
 class TNut(BaseStandardPart):
     """2020 T-slot nut — standard (slide-in) or hammer (drop-and-twist).
 

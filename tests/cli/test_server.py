@@ -25,14 +25,6 @@ server_mod = importlib.import_module("physiclaw.cli.server")
 
 runner = CliRunner()
 
-# Mutation audit: 180 generated cases, 133 killed plus one detected timeout.
-# The 46 accepted survivors only decorate diagnostics, omit debug traceback
-# detail, substitute equivalent falsey values/an unused unset-model label, or
-# vary polling intervals. All 14 additional lifecycle omission cases are caught.
-
-
-# ---------- _spawn_runtime ----------
-
 
 def test_spawn_runtime_builds_cmd_with_port_and_label(mocker) -> None:
     fake_proc = MagicMock(pid=4242)
@@ -1109,9 +1101,6 @@ def test_server_auto_calibrate_starts_thread_and_skips_wizard(mocker, caplog) ->
     assert server_mod.threading.Thread.call_args.kwargs["daemon"] is True
     mode = next(r for r in caplog.records if r.getMessage().startswith("Auto mode:"))
     assert not ConsoleFilter(verbose=False).filter(mode)
-
-
-# ---------- _require_vision_model ----------
 
 
 def test_require_vision_model_exits_when_model_missing() -> None:

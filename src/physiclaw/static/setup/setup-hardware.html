@@ -20,8 +20,6 @@
   --r:14px; --shadow:0 14px 44px rgba(7,5,3,.5);
   --page-glow:#2c1d14; --side-foot:#131217;
 }
-/* Light theme — warm cream surfaces, same terracotta accent (matches the
-   manual). Only the neutrals, strong-text, glows and note text flip. */
 body.theme-light{
   --bg:#f7f3ee; --bg2:#efe9e1; --card:#ffffff; --card2:#f3eee7;
   --line:#e6e0d6; --line2:#d8d1c5;
@@ -44,7 +42,6 @@ body{
 button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 a{color:var(--blue);text-decoration:none}
 
-/* Light/dark toggle — fixed top-right */
 .theme-toggle{position:fixed;top:16px;right:18px;z-index:50;width:38px;height:38px;border-radius:50%;
   display:grid;place-items:center;font-size:16px;line-height:1;
   background:var(--card2);border:1px solid var(--line2);color:var(--muted);
@@ -97,12 +94,10 @@ a{color:var(--blue);text-decoration:none}
 
 /* ── Stage ─────────────────────────────────────────── */
 .stage{min-width:0;padding:40px;display:flex;align-items:center;justify-content:center}
-/* Vertically centered, biased a little above true center (margin-bottom
-   shifts the centered panel up by half its value). */
+/* The bottom margin raises the centered panel by half its value. */
 .panel{width:100%;min-width:0;max-width:640px;margin-bottom:9vh;overflow-wrap:anywhere;animation:rise .35s ease}
 @keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
 
-/* Step header — accent kicker, title, lede. */
 .panel-head{margin-bottom:30px}
 .kicker{font-size:11.5px;letter-spacing:.2em;text-transform:uppercase;color:var(--accent);font-weight:700;margin-bottom:10px}
 h1{font-size:30px;line-height:1.16;margin:0 0 13px;letter-spacing:-.025em;font-weight:700;color:var(--strong)}
@@ -127,14 +122,10 @@ h1{font-size:30px;line-height:1.16;margin:0 0 13px;letter-spacing:-.025em;font-w
 .steps-do li small{display:block;color:var(--muted);font-size:13px;margin-top:1px}
 
 .actions{display:flex;gap:12px;align-items:center;margin-top:26px;flex-wrap:wrap}
-/* Step-level footer bar (direct child of .detail) — divider + breathing room.
-   In-card .actions are nested deeper and keep their inline styling. */
+/* Limit the divider to the step footer so nested actions stay inline. */
 .detail > .actions{margin-top:30px;padding-top:24px;border-top:1px solid var(--line)}
-/* Primary action always sits at the far right; Back stays at the far left. */
 .detail > .actions .btn.primary{margin-left:auto}
-/* "Auto mode" toggle-button — armed state is just the accent border + tint.
-   Hover deepens whichever state it's in: off hovers neutral (the .btn
-   default), on hovers warmer — so the armed button never greys out. */
+/* Keep Auto visibly active on hover. */
 .auto-btn.on{border-color:var(--accent);color:var(--strong);background:rgba(212,81,26,.1)}
 .auto-btn.on:hover{border-color:var(--accent-lt);background:rgba(212,81,26,.18)}
 .auto-hint{color:var(--faint);font-size:11.5px;line-height:1.55;max-width:34ch;margin:0 auto 0 0}
@@ -155,7 +146,6 @@ h1{font-size:30px;line-height:1.16;margin:0 0 13px;letter-spacing:-.025em;font-w
 .btn.primary .spin{border-color:rgba(255,245,239,.4);border-top-color:var(--accent-ink)}
 @keyframes sp{to{transform:rotate(360deg)}}
 
-/* status note */
 .note{display:flex;gap:11px;align-items:flex-start;padding:13px 15px;border-radius:11px;
   font-size:13.5px;margin-top:16px;border:1px solid;line-height:1.55}
 .note .ic{flex:none;font-size:15px;line-height:1.4}
@@ -175,7 +165,6 @@ h1{font-size:30px;line-height:1.16;margin:0 0 13px;letter-spacing:-.025em;font-w
 .kv span{font-size:12.5px;padding:6px 11px;border-radius:9px;background:var(--card2);border:1px solid var(--line);color:var(--muted)}
 .kv span b{color:var(--strong);font-weight:650}
 
-/* QR */
 .qrwrap{display:flex;gap:22px;align-items:center;flex-wrap:wrap}
 .qrcard{position:relative;width:272px;max-width:100%;background:#fff;padding:16px;border-radius:14px;flex:none;box-shadow:0 6px 20px rgba(0,0,0,.35)}
 .qrcard canvas{display:block;width:100%;height:auto;aspect-ratio:1;image-rendering:pixelated}
@@ -320,12 +309,7 @@ document.getElementById("themeToggle").onclick = () => {
   applyTheme(next);
 };
 
-/* ── Language (English / 中文) ───────────────────────
-   Every user-facing string lives in STR[key] as { en, zh } — the two
-   languages sit side by side so a translation is never out of sight of its
-   source. Values are plain strings, or functions for ones that interpolate
-   runtime values. t(key, ...args) looks up the active language (falling back
-   to English). Switching language re-renders the current step. */
+/* Keep English and Chinese together. Switching languages renders the current step again. */
 const LANG_KEY = "physiclaw-lang";
 const STR = {
   docTitle: { en: "PhysiClaw · Hardware Setup", zh: "PhysiClaw · 硬件设置" },
@@ -633,12 +617,7 @@ async function api(method, path, body, timeoutMs = 60000) {
 }
 const isOk = (res) => res.ok && res.body && (res.body.status === "ok" || res.body.ok === true);
 
-/* ── Step definitions ───────────────────────────────────────────
-   Each step: { key, done(status), render(ctx) }. The sidebar label comes
-   from t("nav_<key>"); render() returns the stage DOM and uses ctx.next()
-   (advance) / ctx.back() / ctx.go(i) (jump).
-   NOTE: keep this sequence in sync with the CLI (cli/setup/hardware.py
-   run()) — the two surfaces are intentionally mirrored. */
+/* Keep step order in sync with run() in cli/setup/hardware.py. */
 const STEPS = [
   { key: "phone", done: (s) => s.bridge, render: connectPhone },
   { key: "position", done: (s) => s.arm, render: positionRig },
@@ -729,11 +708,7 @@ async function go(i, automatic = false) {
   return true;
 }
 
-/* Auto mode (mirrors the CLI `--auto`): run each step for the user by
-   triggering its confirm button and advancing. It drives the real steps, so
-   it stops and hands control back the moment a step fails or needs a physical
-   action (take the AT screenshot, position the stylus, place the AT button) —
-   leaving the user on that step to finish it, then press Continue to resume. */
+/* Auto uses the same buttons as manual setup and pauses on errors or physical steps. */
 let AUTO = false;       // the autoRun loop is currently driving
 let AUTO_ARMED = false; // "Auto mode" button is on — Continue starts the run
 let AUTO_ID = 0;
@@ -762,7 +737,6 @@ async function autoRun() {
   }
 }
 
-/* shared layout helper */
 function shell({ n, eyebrow, title, lede, cards = [] }) {
   const wrap = $(`<div class="detail"></div>`);
   const head = $(`<div class="panel-head"></div>`);
@@ -786,10 +760,7 @@ function setWorking(on) {
   document.querySelectorAll("#panel .actions .ghost").forEach(button => button.disabled = on);
 }
 
-/* Consistent step footer: Back on the left, the primary action on the
-   right. `back: true` adds a Back button to the previous step (no positional
-   index — insert-safe). `primary.id` lets steps grab the button for
-   busy()/label swaps. The primary always carries data-enter so Enter confirms it. */
+/* Mark the primary action for Enter. Back follows the step order. */
 function footer(ctx, { back, primary } = {}) {
   const bar = $(`<div class="actions"></div>`);
   if (back) {
@@ -816,15 +787,8 @@ function footer(ctx, { back, primary } = {}) {
 const ADVANCE_DELAY = 700;  // ms — let the success note linger before advancing
 const msg = (r, fallback = t("noResponse")) => String((r.body && (r.body.message || r.body.error)) || fallback).trim().replace(/[.。]+$/, "");
 
-/* Wire the primary button to a one-shot async action and own the lifecycle
-   every action step shares: toggle busy, clear the result area `st`, run
-   `call()`, refresh status. `ok(r)` decides success (defaults to isOk —
-   some endpoints always return status:"ok" and signal pass/fail in the
-   body, so they pass a custom predicate). `onOk(r)` renders the result;
-   `err(r)` returns the error message; `input(r)` explains a required manual
-   action and pauses auto mode. The wizard then auto-advances, unless
-   `hold` is set — that turns the button into "Continue" so the user can
-   read a result worth keeping before moving on. */
+/* Some endpoints report failure in the response body despite an OK status.
+   Use a custom success check for them. Set hold to wait for Continue. */
 function runAction(ctx, go, st, { busy: label, prepare, call, ok = isOk, onOk, err, prepareError = err, input, hold, delay = ADVANCE_DELAY }) {
   let prepared = prepare ? prepare() : null;
   if (prepared) {
@@ -1203,11 +1167,7 @@ function finish(ctx) {
   return wrap;
 }
 
-/* ── Enter key = confirm / advance ─────────────────────
-   Activates the active step's main call-to-action: an explicit
-   [data-enter] button if present, else the last enabled primary
-   button (which is the "Continue" a step appends after showing
-   its result). Ignored while typing or when the button is busy. */
+/* Fall back to the last visible primary button for steps that add Continue. */
 function enterTarget() {
   const panel = document.getElementById("panel");
   const explicit = panel.querySelector("[data-enter]:not([disabled])");

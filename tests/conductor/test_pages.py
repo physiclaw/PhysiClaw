@@ -35,9 +35,6 @@ item-detail:
 """
 
 
-# ---------- parse ----------
-
-
 def test_parse_valid_pages() -> None:
     out = parse_pages(VALID, "taobao")
 

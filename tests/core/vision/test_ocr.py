@@ -264,9 +264,6 @@ def test_results_to_elements_rounds_bbox_and_conf() -> None:
     assert elements[0]["conf"] == 0.12
 
 
-# ---------- annotate ----------
-
-
 def test_annotate_returns_copy() -> None:
     frame = np.zeros((50, 50, 3), dtype=np.uint8)
     result = TextResult(text="hi", bbox=(5, 5, 25, 25), confidence=0.9)

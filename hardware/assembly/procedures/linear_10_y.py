@@ -66,13 +66,8 @@ TNUT_EXPLODE = 15  # mm — exploded: t-nuts dropped below loose hang
 
 
 class LI10Y(BaseAssembly):
-    # Subclasses share this build logic and only override the three
-    # class attributes below — ``compound_label`` retargets the
-    # STEP / SVG filename, ``rail_length`` swaps in a different MGN9H
-    # length (the screws follow its holes), and ``slider_position``
-    # (0.0 = -X end, 1.0 = +X end) moves the slider along the rail.
-    # ``_module_stem()`` already derives the output filename from the
-    # subclass's own module, so no other override is needed.
+    # Slider position runs from 0 at −X to 1 at +X. Screw positions follow the
+    # rail holes, and the subclass module determines the filename.
     compound_label: str = "linear_10_y"
     rail_length: float = RAIL_LENGTH
     slider_position: float = default_slider_position

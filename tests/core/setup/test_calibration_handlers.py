@@ -56,9 +56,6 @@ def _read_json(response) -> dict:
     return json.loads(bytes(response.body).decode())
 
 
-# ---------- helpers ----------
-
-
 def test_ok_wraps_payload() -> None:
     resp = _ok({"a": 1})
 

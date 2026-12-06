@@ -13,9 +13,6 @@ SVG = '<svg xmlns="x" width="80mm" height="60mm" viewBox="0 0 80 60"><rect width
 finite = st.integers(-9999, 9999)
 
 
-# ── strip_root_dims ───────────────────────────────────────────────────────────
-
-
 def test_strip_root_dims_removes_width_and_height_from_root():
     out = svg_utils.strip_root_dims(SVG)
 
@@ -38,9 +35,6 @@ def test_strip_root_dims_rewrites_only_the_first_svg_tag():
     out = svg_utils.strip_root_dims(nested)
 
     assert out == '<svg><svg width="2"></svg></svg>'
-
-
-# ── inject_non_scaling_strokes ────────────────────────────────────────────────
 
 
 def test_inject_non_scaling_strokes_inserts_style_after_root_tag():
@@ -102,9 +96,6 @@ def test_set_then_get_root_viewbox_round_trips(nums):
     out = svg_utils.set_root_viewbox('<svg viewBox="0 0 1 1"></svg>', viewbox)
 
     assert svg_utils.get_root_viewbox(out) == viewbox
-
-
-# ── validate_viewbox ──────────────────────────────────────────────────────────
 
 
 def test_validate_viewbox_none_passes_through():

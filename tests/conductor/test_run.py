@@ -1243,8 +1243,6 @@ def test_a_revision_that_keeps_the_list_re_runs_no_round() -> None:
     assert resend.tool_calls[1].arguments["inputs"]["message"] == "buy searched milk?"
 
 
-# ---------- the second review's findings, pinned ----------
-
 PAY_LONG = PAY.replace(
     "  - page: app.pages.results\n  - ask: confirm\n",
     '  - page: app.pages.results\n  - do: hop\n    macro: app.macros.add-cart\n    with: {message: "x"}\n'

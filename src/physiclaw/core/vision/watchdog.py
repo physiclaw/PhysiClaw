@@ -40,26 +40,16 @@ MEAN_INCREASE = CONFIG.vision.wake_mean_increase
 # message is not. Detection is delta-based (raw vs slow baseline), so static
 # warm content — red icons, pink wallpaper — cancels and doesn't eat the budget.
 BADGE_MIN_AREA = CONFIG.vision.badge_min_area
-# The dock badge is red on the phone, but a camera under warm/yellow room light
-# renders it orange/pink, and in the dark it desaturates and dims. So match a
-# widened WARM hue band (covers the white-balance cast both ways across the
-# 0/180 seam) with relaxed saturation/value floors, instead of a strict,
-# well-lit red window that misses it off-white-balance. Keying on the increase
-# vs the baseline keeps it specific — static dock colours cancel, only a newly
-# appeared vivid mark counts.
+# White balance shifts red badges toward orange or pink across the hue boundary.
+# Compare with the baseline to exclude static dock colors.
 BADGE_HUE_RANGES = [
     (0, 25),
     (155, 180),
 ]  # red→orange (warm cast) and red→pink (cool cast)
 BADGE_S_MIN = 70
 BADGE_V_MIN = 70
-# Illumination-adaptive mean threshold: in a dim scene the same event (a screen
-# lighting up) is a smaller absolute delta, so also fire when the brightness
-# rises by a fraction of the scene's own level. The effective threshold is the
-# LOWER of the absolute floor and this proportional one — bright rooms keep the
-# fixed floor, dim rooms get a smaller, more sensitive one. Averaging the zone's
-# mean cancels the high sensor noise of low light, so this doesn't false-wake on
-# noise (a real screen-on shifts the mean coherently; noise doesn't).
+# In dim rooms a screen waking produces a smaller absolute change. Scale the
+# threshold down with brightness and average the zone to suppress sensor noise.
 MEAN_RATIO = 0.20
 REL_FLOOR = 6.0  # keeps the proportional threshold off ~0 on a near-black frame
 # A new notification adds light/structure; it does NOT collapse the scene's
@@ -85,9 +75,6 @@ WORK_HOURS = [(9, 12), (14, 17)]
 # for margin. Full width covers a badge in any of the 4 dock slots. The extra
 # top strip adds no cost — detection is delta-based, so static content cancels.
 ZONES = [(0.0, 0.1), (0.5, 1.0), (0.80, 1.0)]
-
-
-# --- Helpers ---
 
 
 def _check_content(slow: np.ndarray, fast: np.ndarray) -> dict:
@@ -130,14 +117,9 @@ def _ema_update(ema: np.ndarray, frame: np.ndarray, alpha: float) -> np.ndarray:
     return alpha * frame.astype(np.float32) + (1 - alpha) * ema
 
 
-# Zone crops wider than this are downscaled before the EMAs. The badge
-# check counts pixels against BADGE_MIN_AREA, so its sensitivity is tied
-# to the crop's pixel scale: thresholds were tuned on 1080p captures,
-# where the phone screen spans roughly 500–900 camera pixels — those
-# rigs pass through untouched (resize_to_width never upscales), while
-# 2K/4K captures land back on the tuned scale. Also caps the 1 Hz EMA
-# cost at 1080p-era levels regardless of capture resolution. The
-# std/mean content checks are distribution-shaped and don't care.
+# Badge area is measured in pixels. Cap high-resolution crops near the
+# 1080p calibration scale (500–900 pixels across the phone) without
+# enlarging smaller crops.
 _ZONE_WORK_WIDTH = 900
 
 
@@ -160,9 +142,6 @@ def _crop_zones(frame, transforms, screen_size=None) -> list[np.ndarray] | None:
     return [
         screen[math.floor(y0 * height) : math.ceil(y1 * height)] for y0, y1 in ZONES
     ]
-
-
-# --- Watchdog ---
 
 
 class Watchdog:

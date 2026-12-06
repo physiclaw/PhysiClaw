@@ -36,9 +36,6 @@ def test_save_screenshot_name_keeps_chronological_prefix(
     assert path.suffix == ".jpg"
 
 
-# ---------- _mkdir ----------
-
-
 def test_mkdir_creates_directory(tmp_path: Path) -> None:
     d = tmp_path / "newdir"
 
@@ -67,9 +64,6 @@ def test_mkdir_idempotent(tmp_path: Path) -> None:
     dumps._mkdir(d)  # second call must not raise
 
     assert d.is_dir()
-
-
-# ---------- save_tool_call ----------
 
 
 def test_save_tool_call_no_op_when_env_unset(
@@ -124,9 +118,6 @@ def test_save_tool_call_skips_jpeg_when_none(
     assert suffixes == {".txt"}
 
 
-# ---------- save_snapshot ----------
-
-
 def test_save_snapshot_no_op_when_env_unset(
     fake_dirs,
     monkeypatch: pytest.MonkeyPatch,
@@ -171,9 +162,6 @@ def test_camera_dump_writes_unicode_paths(tmp_path, monkeypatch, save, env, dire
     files = list(target.glob("*.jpg"))
     assert len(files) == 1
     assert read_image(files[0]) is not None
-
-
-# ---------- save_screenshot ----------
 
 
 def test_save_screenshot_no_op_when_env_unset(

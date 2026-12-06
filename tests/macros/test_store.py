@@ -59,9 +59,6 @@ def _write(name: str, text: str | None = None, *, enabled: bool = True) -> Path:
     return md
 
 
-# ---------- scan ----------
-
-
 def test_scan_missing_root_returns_empty() -> None:
     assert scan() == []
 
@@ -170,9 +167,6 @@ def test_scan_rejects_symlink_escaping_root(tmp_path: Path) -> None:
     assert "outside" in (entries[0].error or "")
 
 
-# ---------- list_names ----------
-
-
 def test_list_names_missing_root_returns_empty() -> None:
     assert list_names() == set()
 
@@ -233,9 +227,6 @@ def test_ensure_format_readme_rewrites_stale_content() -> None:
     ) == README_CONTENT
 
 
-# ---------- discover_enabled ----------
-
-
 def test_discover_enabled_filters_disabled_and_invalid() -> None:
     _write("on", enabled=True)
     _write("off", enabled=False)
@@ -262,9 +253,6 @@ def test_scan_ignores_the_config_gate(mocker) -> None:
     mocker.patch.object(CONFIG.macros, "enabled", False)
 
     assert scan()[0].spec is not None
-
-
-# ---------- render_section ----------
 
 
 def test_render_section_empty_when_no_macros() -> None:
@@ -300,15 +288,8 @@ def test_render_section_mentions_run_macro_tool() -> None:
 
 
 def test_a_file_the_loader_cannot_survive_is_excluded_not_fatal(mocker) -> None:
-    # The loader does not confine itself to YAMLError — deep nesting surfaces
-    # as RecursionError, which used to escape scan() -> discover_enabled() ->
-    # build_prompt_bundle and STUCK every wake over ONE bad file. The
-    # contract is that any unparseable file is excluded whole.
-    #
-    # The failure is injected rather than provoked with deeply nested YAML:
-    # whether real nesting trips the limit depends on stack depth already
-    # consumed, so a literal bomb passes alone and fails inside the suite.
-    # What needs pinning is the handling, not the trigger.
+    # Deep YAML can raise RecursionError and block every wake. Inject it because
+    # the nesting limit depends on the remaining stack depth.
     _write("demo")
     _write("boom")
     real = store_mod.parse_macro

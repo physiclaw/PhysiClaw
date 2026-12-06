@@ -34,9 +34,6 @@ def posix_editor_commands(mocker):
     mocker.patch.object(config_mod.desktop, "_native", posix)
 
 
-# ---------- path ----------
-
-
 def test_path_prints_config_file_path(mocker) -> None:
     mocker.patch.object(config_mod._config, "config_path", return_value="/tmp/cfg.toml")
 
@@ -119,9 +116,6 @@ def test_show_exits_1_on_config_error(mocker) -> None:
     assert "bad" in result.stderr or "bad" in result.output
 
 
-# ---------- get ----------
-
-
 def test_get_prints_value(mocker) -> None:
     mocker.patch.object(config_mod._config, "load", return_value=_config.Config())
     mocker.patch.object(config_mod._config, "get", return_value=42)
@@ -168,9 +162,6 @@ def test_get_exit_1_on_unknown_key(mocker) -> None:
     assert result.exit_code == 1
 
 
-# ---------- set ----------
-
-
 def test_set_calls_set_dotted_and_prints_restart_hint(mocker) -> None:
     spy = mocker.patch.object(config_mod._config, "set_dotted")
 
@@ -192,9 +183,6 @@ def test_set_exit_1_on_invalid_value(mocker) -> None:
     result = runner.invoke(config_app, ["set", "engine.max_turns", "abc"])
 
     assert result.exit_code == 1
-
-
-# ---------- unset ----------
 
 
 def test_unset_when_present(mocker) -> None:
@@ -225,9 +213,6 @@ def test_unset_exit_1_on_error(mocker) -> None:
     result = runner.invoke(config_app, ["unset", "x.y"])
 
     assert result.exit_code == 1
-
-
-# ---------- edit ----------
 
 
 def test_edit_uses_editor_env(

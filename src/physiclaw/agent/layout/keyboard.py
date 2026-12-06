@@ -61,14 +61,8 @@ class KeyboardTracker:
                 self.state = "down"
             return
         if name in KEYBOARD_OPAQUE:
-            # RUN_MACRO is the SEQUENCE case wearing a local tool's name: a
-            # macro replays up to 20 rehearsed gestures — `home_screen`
-            # dismisses the keyboard, a chat-input tap raises it — behind ONE
-            # result no one can attribute per step. Without this it falls to
-            # the "views / local tools — screen untouched" return below and
-            # carries a pre-macro belief across a macro that invalidated it,
-            # so LayoutLint then blocks the agent's next long_press on the
-            # box that is now correct. Decay, never keep.
+            # A macro can open or dismiss the keyboard without
+            # reporting which gestures ran.
             self.state = "unknown"
             return
         if name == SEQUENCE:

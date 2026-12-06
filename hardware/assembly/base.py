@@ -63,15 +63,9 @@ class BaseAssembly(BasePart):
     # One camera → one SVG per variant; a list of cameras → one SVG per
     # camera per variant, filenames suffixed ``_cam0``, ``_cam1``, ….
     camera: "Camera | list[Camera]" = ISO
-    # Which views actually get rendered — a list of the view tags above,
-    # e.g. ``views = [EXPLODED_CAM1, ASSEMBLED_CAM0]``. None (default)
-    # renders every camera for both variants; a variant with no tag in the
-    # list renders no SVG at all (its STEP still exports — kept for CAD
-    # inspection). Declare only the views a consumer (the manual) needs:
-    # every skipped view saves an exact-HLR pass, which is both the
-    # dominant render cost and the crash surface. Indices refer to
-    # positions in ``cameras`` and stay stable in filenames, so manual
-    # references and generated figure names never change when views are trimmed.
+    # With views=None, both variants render all cameras. Limiting
+    # views saves exact HLR passes without changing STEP exports or
+    # camera indices in filenames.
     views: "list[tuple[str, int]] | None" = None
     # With `vector-effect: non-scaling-stroke` baked into every render,
     # these values are interpreted as ~device pixels (not millimetres) —
@@ -99,18 +93,9 @@ class BaseAssembly(BasePart):
     def svg_path(self, index: int | None = None) -> Path:
         return svg_path_for(self._module_stem(), self.exploded, index=index)
 
-    # Assemblies deliberately DO NOT opt into the geometry cache
-    # (``geom_key`` stays the BasePart default of ``None``). The cache
-    # returns ``copy.copy()`` of the cached shape, and build123d's
-    # ``copy.copy`` first deep-copies the wrapper and its anytree children
-    # before restoring the shared OCCT TShape. For a
-    # leaf part that's one cheap copy of an expensive-to-build solid, a
-    # clear win. For an assembly *compound* it deep-duplicates the entire
-    # accumulated tree, so caching it costs O(all faces) per reuse and
-    # the cost compounds up the chain — measured at ~50% of build time
-    # and a ~10× peak-memory blow-up on the deepest procedure. An
-    # assembly is cheap to recompose from its already-cached leaf parts,
-    # so we just rebuild it instead of caching+deep-copying.
+    # Leave geom_key unset. Copying a cached assembly duplicates the child tree,
+    # costing half the build time and 10 times the peak memory in the deepest
+    # procedure. Reuse cached leaf parts instead.
 
     def _build(self) -> Compound:
         raise NotImplementedError

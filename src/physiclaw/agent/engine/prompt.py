@@ -209,9 +209,6 @@ def _render_memory(memory_ctx: str) -> list[str]:
     return ["## memory.md", "", memory_ctx, ""]
 
 
-# ---------- helpers ----------
-
-
 def _first_sentence(text: str) -> str:
     """First sentence (or first line) of a tool description. Used to
     keep the inline tooling card to one line per tool."""

@@ -227,10 +227,11 @@ class StylusArm:
     # ─── Initialization ──────────────────────────────────────
 
     def setup(self) -> None:
-        """
-        1. Wait for startup message
-        2. Query version to confirm connection
-        3. Set origin, units, coordinate mode
+        """Initialize the controller and set the current position as the origin.
+
+        Check for an alarm before setting units and absolute positioning. Apply
+        optional firmware settings where supported, then configure the solenoid
+        and switch it off.
         """
         # Wait and read startup message
         time.sleep(0.5)

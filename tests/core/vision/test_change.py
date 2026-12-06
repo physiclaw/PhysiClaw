@@ -50,9 +50,6 @@ def test_mismatched_shapes_resized_not_raised() -> None:
     assert change.change_ratio(a, b) < change.RATIO_THRESHOLD
 
 
-# ---------- frames_changed ----------
-
-
 def test_frames_changed_true_on_page_transition() -> None:
     a = _frame(value=128)
     b = _frame(value=30)  # whole screen different

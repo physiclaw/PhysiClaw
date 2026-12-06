@@ -185,7 +185,7 @@ def test_emit_survives_unwritable_log_dir(monkeypatch) -> None:
     rl = runlog.RunLogger("demo", "cli")
     rl.start({})
     rl.step(1, "tap", "n", "ok", view=[IMAGE])
-    rl.end(ok=True)  # must not raise
+    rl.end(ok=True)
 
 
 # ---------- start_at is fully traceable ----------

@@ -269,9 +269,6 @@ def test_encode_tool_result_message_routes_to_helper(
     assert out == [{"role": "tool", "tool_call_id": "t1", "content": "ok"}]
 
 
-# ---------- _parse_response ----------
-
-
 def test_parse_response_captures_signature_from_tool_call_extra_content(
     provider: GoogleChatProvider,
 ) -> None:
@@ -369,9 +366,6 @@ def test_parse_response_preserves_existing_google_vendor_extra(
 
     assert out.vendor_extra["google"]["other_key"] == "kept"
     assert out.vendor_extra["google"]["thought_signature"] == "sig-C"
-
-
-# ---------- _encode_tool_result ----------
 
 
 def test_encode_tool_result_text_only_returns_single_role_tool() -> None:

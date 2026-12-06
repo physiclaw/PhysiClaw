@@ -114,22 +114,10 @@ def open_image_files(paths: list[str]) -> None:
     subprocess.run(["open", *paths])
 
 
-# ─── camera exposure ────────────────────────────────────────
-#
-# AVFoundation exposes no exposure properties through OpenCV — set() is
-# ignored / returns False on macOS — and Apple's manual-exposure API
-# doesn't apply to external UVC webcams. But the camera itself honors
-# standard UVC control requests over USB, a channel Apple's driver
-# doesn't block: the sibling `uvc` module sends them through IOKit in
-# pure ctypes (no compiler, no privileges, works mid-stream). Everything
-# is probed, never assumed: no UVC device, an ambiguous multi-device
-# bus, or a camera that won't answer all degrade to exactly the old
-# behavior (firmware AE untouched, tuning skipped).
-#
-# Why this matters: some cameras' firmware AE overexposes in high-res
-# modes (stretching shutter past the frame interval — brighter frames
-# AND a lower fps than the mode advertises). The UVC path is the only
-# macOS lever that lets exposure.py's `converge` correct that.
+# OpenCV ignores exposure settings on macOS, and Apple's manual controls
+# exclude external webcams. Probe UVC through IOKit to correct overexposure at
+# high resolutions. Leave firmware control untouched if the device is
+# ambiguous or unresponsive.
 
 # Probe result cache: None = not probed yet, False = unavailable this
 # capture, else the live CameraTerminal. Reconnect discards this verdict

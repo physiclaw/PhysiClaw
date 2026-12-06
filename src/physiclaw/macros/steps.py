@@ -202,17 +202,8 @@ class Step(ABC):
     # what `start_at` / `stop_after` address and the run log records.
     name: str
     guard: MacroGuard | None = None
-    # Idempotence, the Ansible creates/unless model, NOT general branching:
-    # `skip_when: X` skips the step while X shows, because executing it
-    # would be redundant or harmful (tapping the keyboard-hidden input-box
-    # position while the keyboard is up hits the keys); `when: X` runs it
-    # ONLY while X shows. Two fields, not one clause and a negation: they
-    # part company on a screen nobody could read. Skipping is an
-    # optimisation, so an unreadable screen runs a `skip_when` step;
-    # running is what `when` withholds, so an unreadable screen skips it —
-    # firing a rehearsed box because nothing could be read is the step
-    # doing more than its author declared. Author contract for both: skip
-    # state == post-execution state, so later bboxes stay synchronized.
+    # If the screen is unreadable, a step with skip_when runs and a step with
+    # when skips. A skipped step must leave later coordinates valid.
     skip_when: Clause | None = None
     when: Clause | None = None
 

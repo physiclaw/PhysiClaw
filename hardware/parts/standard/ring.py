@@ -25,7 +25,6 @@ SPECS = {
 }
 
 
-# ── Geometry ──────────────────────────────────────────────────────────────────
 class Ring(BaseStandardPart):
     """Annular cylinder — washer / spacer.
 

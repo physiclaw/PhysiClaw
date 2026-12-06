@@ -47,8 +47,6 @@ from physiclaw.agent.engine.plan import Plan
 from physiclaw.agent.engine.provenance import PluginBinding
 from physiclaw.agent.engine.skill import Skill
 
-# ---------- Session ----------
-
 
 def test_session_default_state() -> None:
     s = Session()
@@ -671,9 +669,6 @@ async def test_report_screen_layout_handler_no_restart_when_already_complete(
     assert session.sentinel_status is None
 
 
-# ---------- schemas ----------
-
-
 def test_schemas_flattens_registry_to_wire_dicts() -> None:
     registry = build_registry({})
 
@@ -686,9 +681,6 @@ def test_schemas_flattens_registry_to_wire_dicts() -> None:
         "wait",
         "end_session",
     }
-
-
-# ---------- build_registry ----------
 
 
 def test_build_registry_first_two_tools_are_note_and_update_progress() -> None:
@@ -807,17 +799,13 @@ async def test_run_macro_handler_records_abort(mocker) -> None:
     entry = macro_stats.load()["demo"]
     assert entry["total_aborts"] == 1
     assert entry["last_abort"]["reason"] == "tool_error"
-    # The handler is the ONLY writer of this set; `policy.BurnedMacro` is the
-    # only reader. Without this assertion, dropping the write leaves the
-    # suite green and silently turns the one-strike rule into dead code.
+    # A failed call may have moved the phone before reporting an error.
     assert session.failed_macros == {"demo"}
 
 
 @pytest.mark.asyncio
 async def test_run_macro_zero_gesture_abort_does_not_burn(mocker) -> None:
-    # "Failed before acting" is not "burned": a first-guard miss moved
-    # nothing, the abort header says a retry is safe, and the one-strike
-    # rule must stand down (the conductor's leg retry depends on it).
+    # A failed initial guard leaves the macro eligible for retry.
     from physiclaw.macros.parse import parse_macro
 
     guarded = parse_macro(
@@ -840,7 +828,7 @@ async def test_run_macro_zero_gesture_abort_does_not_burn(mocker) -> None:
 
     assert "ABORTED" in blocks[0]["text"]
     assert "before any gesture ran" in blocks[0]["text"]
-    assert session.failed_macros == set()  # nothing moved — nothing burns
+    assert session.failed_macros == set()
 
 
 @pytest.mark.asyncio

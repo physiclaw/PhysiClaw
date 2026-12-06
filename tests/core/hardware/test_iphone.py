@@ -14,8 +14,6 @@ from physiclaw.core.bridge import BridgeState
 from physiclaw.core.calibration.transforms import ViewportShift
 from physiclaw.core.hardware.iphone import AssistiveTouch
 
-# ---------- Helpers ----------
-
 
 def _shift(
     *,
@@ -56,9 +54,6 @@ def test_ready_true_after_compute() -> None:
     assert at.ready is True
 
 
-# ---------- compute_at_screen_pos ----------
-
-
 def test_compute_at_screen_pos_returns_and_stores() -> None:
     at = AssistiveTouch()
     s = _shift(dpr=3.0, w=1170, h=2532, offset_x=0, offset_y=0)
@@ -90,9 +85,6 @@ def test_compute_at_screen_pos_logs(caplog: pytest.LogCaptureFixture) -> None:
         at.compute_at_screen_pos(_shift())
 
     assert any("AT screen position" in r.getMessage() for r in caplog.records)
-
-
-# ---------- overlaps_at ----------
 
 
 def test_overlaps_at_returns_false_when_unset() -> None:
@@ -162,9 +154,6 @@ def test_overlap_matches_zero_length_swipe(point, radius) -> None:
     segment_hit = at.swipe_crosses_at(*point, *point)
 
     assert point_hit == segment_hit
-
-
-# ---------- swipe_crosses_at ----------
 
 
 def test_swipe_crosses_at_unset_returns_false() -> None:
@@ -322,9 +311,6 @@ def test_long_press_calls_arm_long_press(caplog: pytest.LogCaptureFixture) -> No
 
     arm.long_press.assert_called_once()
     assert any("long-press" in r.getMessage() for r in caplog.records)
-
-
-# ---------- take_screenshot ----------
 
 
 def test_take_screenshot_returns_bytes_on_success() -> None:

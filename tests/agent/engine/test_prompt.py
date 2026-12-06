@@ -239,9 +239,6 @@ def test_doctrine_file_order_pinned() -> None:
     )
 
 
-# ---------- _render_doctrine ----------
-
-
 def test_render_doctrine_empty_when_no_files_exist(_isolate_context_dir) -> None:
     assert prompt._render_doctrine() == []
 
@@ -351,9 +348,6 @@ def test_render_doctrine_skips_empty_files(_isolate_context_dir: Path) -> None:
     assert "## AGENT.md" in out
 
 
-# ---------- _render_tooling ----------
-
-
 def test_render_tooling_empty_when_no_tools(_isolate_context_dir) -> None:
     assert prompt._render_tooling([]) == []
 
@@ -437,9 +431,6 @@ def test_tool_index_uses_only_supplied_catalog(monkeypatch):
     assert "tap" not in rendered
 
 
-# ---------- _render_section ----------
-
-
 def test_render_section_empty_when_no_context() -> None:
     assert prompt._render_section("") == []
 
@@ -491,9 +482,6 @@ def test_render_screen_layout_says_not_set_when_learned_but_md_missing(
     assert "not set yet" in out
 
 
-# ---------- _render_memory ----------
-
-
 def test_render_memory_empty_when_no_context() -> None:
     assert prompt._render_memory("") == []
 
@@ -503,9 +491,6 @@ def test_render_memory_wraps_context_with_header() -> None:
 
     assert out.startswith("## memory.md")
     assert "user prefers metric" in out
-
-
-# ---------- _first_sentence ----------
 
 
 def test_first_sentence_takes_first_line() -> None:
@@ -528,9 +513,6 @@ def test_first_sentence_returns_empty_for_blank_input() -> None:
 def test_first_sentence_truncates_at_200_chars_when_no_separator() -> None:
     long = "x" * 250
     assert len(prompt._first_sentence(long)) == 200
-
-
-# ---------- prefix_hash ----------
 
 
 def test_prefix_hash_returns_64_char_hex_string() -> None:

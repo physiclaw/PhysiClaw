@@ -17,16 +17,9 @@ from typing import Any
 from physiclaw.conductor.spec import specfile
 from physiclaw.conductor.spec.model import INPUTS_ROOT, AgentNode, Node, PlaybookError
 
-# The playbook's brace grammar, one tokenizer for its two spellings:
-# `{root.name}` — a ref, always dotted (`inputs.` / an earlier agent
-# step's id; the root follows the move-name grammar, hyphens included —
-# `{pick-into-cart.message}`; the field stays input-shaped) — and
-# `{name}` — a prompt's reference to one of its step's `given:` keys,
-# input-shaped like the key. A name has no dot and a ref must, so the
-# two never collide; each reader accepts one group and refuses the
-# other. Dotted refs are deliberately NOT part of the macro template
-# layer (its tokenizer rejects them); same `{{`/`}}` escapes, same
-# fail-at-load-on-stray-brace rule.
+# Dotted references such as {pick-into-cart.message} identify step outputs or
+# inputs. Bare {name} tokens refer to prompt bindings. Macro templates share the
+# brace escapes but reject dotted references.
 _REF = r"[a-z0-9][a-z0-9_-]*\.[a-z][a-z0-9_]*"
 _NAME = r"[a-z][a-z0-9_]*"
 TOKEN_RE = re.compile(r"\{\{|\}\}|\{(" + _REF + r")\}|\{(" + _NAME + r")\}|[{}]")

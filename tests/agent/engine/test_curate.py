@@ -48,9 +48,6 @@ class _BoomProvider:
         raise RuntimeError("provider down")
 
 
-# ---------- _parse ----------
-
-
 def test_parse_plain_fenced_and_prose_wrapped_array() -> None:
     assert curate._parse('["a", "b"]') == ["a", "b"]
     assert curate._parse('```json\n["a"]\n```') == ["a"]

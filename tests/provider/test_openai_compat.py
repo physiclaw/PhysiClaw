@@ -55,9 +55,6 @@ def provider() -> _TestOpenAI:
     return _TestOpenAI(model="gpt-test")
 
 
-# ---------- _with_cache_marker ----------
-
-
 def test_with_cache_marker_wraps_content_in_text_block_with_ephemeral_marker() -> None:
     entry = {"role": "system", "content": "you are helpful"}
 
@@ -614,9 +611,6 @@ async def test_chat_invalid_usage_shape_preserves_answer(
     assert result.usage == Usage()
 
 
-# ---------- _parse_response ----------
-
-
 def test_parse_response_text_only(provider: _TestOpenAI) -> None:
     raw = {
         "choices": [{"message": {"content": "hi"}, "finish_reason": "stop"}],
@@ -806,9 +800,6 @@ async def test_chat_never_returns_a_partial_tool_list(
         await provider.chat([], [])
 
 
-# ---------- _parse_usage ----------
-
-
 def test_parse_usage_with_full_openai_shape(provider: _TestOpenAI) -> None:
     raw = {
         "usage": {
@@ -865,13 +856,8 @@ def test_parse_usage_handles_none_when_passed_a_none_raw(
     assert provider._parse_usage(None) == Usage()
 
 
-# ---------- _parse_usage: top-of-block cache-hit fallbacks ----------
-#
-# Moonshot K2 sometimes surfaces `cached_tokens` at the top of the
-# `usage` block instead of nested under `prompt_tokens_details`, and
-# DeepSeek's documented spelling is top-level `prompt_cache_hit_tokens`;
-# the base parser probes both only when the nested read came up empty,
-# so the fallbacks are no-ops for vendors that never do this.
+# Moonshot and DeepSeek can report cache hits at the top level. Prefer the
+# nested count when present.
 
 
 def test_parse_usage_falls_through_to_top_level_cached_tokens_when_nested_empty(

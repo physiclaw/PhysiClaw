@@ -310,9 +310,6 @@ def test_validate_calibration_rejects_off_screen_backprojection(
     assert any("off-screen" in r.message for r in caplog.records)
 
 
-# ---------- trace_screen_edge ----------
-
-
 def test_trace_screen_edge_visits_all_check_points(mocker) -> None:
     mocker.patch.object(validate_mod.time, "sleep")
     arm = MagicMock()

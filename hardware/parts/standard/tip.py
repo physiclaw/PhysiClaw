@@ -35,7 +35,6 @@ m3_hole_depth = 4 * MM
 edge_chamfer = 0.2 * MM  # capped by 0.3 mm radial gap at seg1↔seg2 junction
 
 
-# ── Geometry ──────────────────────────────────────────────────────────────────
 class Tip(BaseStandardPart):
     def _build(self):
         segments = [

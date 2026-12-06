@@ -102,9 +102,6 @@ def _job_text(
     )
 
 
-# ---------- _build_trigger_description ----------
-
-
 def test_build_trigger_description_includes_job_block_and_done_fail_lines() -> None:
     j = Job(
         id="x",

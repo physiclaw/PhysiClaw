@@ -49,9 +49,6 @@ def test_LOG_DIR_is_HOME_slash_log(physiclaw_home: Path) -> None:
     assert physiclaw_home / "log" == paths.LOG_DIR
 
 
-# ---------- ensure_dirs ----------
-
-
 def test_ensure_dirs_creates_HOME_and_LOG_DIR(physiclaw_home: Path) -> None:
     # Per-test home doesn't have LOG_DIR pre-created; ensure_dirs adds it.
     assert not (physiclaw_home / "log").exists()
@@ -160,9 +157,6 @@ def test_log_rooted_helpers_resolve_under_LOG_DIR(
     func = getattr(paths, func_name)
 
     assert func() == physiclaw_home / "log" / suffix
-
-
-# ---------- load_calibration_bundle ----------
 
 
 def test_load_calibration_bundle_returns_none_when_file_missing(

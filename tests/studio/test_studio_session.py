@@ -22,9 +22,6 @@ LISTING = (
 IMAGE = {"type": "image", "mime_type": "image/jpeg", "data": "aGk="}
 
 
-# ---------- view_reply ----------
-
-
 def test_view_reply_peek_shape_image_then_listing() -> None:
     out = view_reply([IMAGE, {"type": "text", "text": LISTING}])
 

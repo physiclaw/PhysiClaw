@@ -81,8 +81,6 @@ from physiclaw.agent.engine.job_store import (
     validate_schedule,
 )
 
-# ---------- helpers ----------
-
 
 def _job_section(
     *,
@@ -501,7 +499,7 @@ def test_load_jobs_raises_on_done_job_with_malformed_next_fire_time(
     ["* * * * *", "0 7 * * *", "*/5 * * * *", "0 9-17 * * 1-5", "30 14 1 1 *"],
 )
 def test_validate_schedule_accepts_valid_cron(schedule: str) -> None:
-    validate_schedule(schedule)  # no raise
+    validate_schedule(schedule)
 
 
 @pytest.mark.parametrize(
@@ -511,9 +509,6 @@ def test_validate_schedule_accepts_valid_cron(schedule: str) -> None:
 def test_validate_schedule_raises_on_invalid_cron(schedule: str) -> None:
     with pytest.raises(ValueError, match=r"^invalid cron expression"):
         validate_schedule(schedule)
-
-
-# ---------- matches_now ----------
 
 
 def test_matches_now_returns_true_when_minute_is_a_match() -> None:
@@ -541,17 +536,11 @@ def test_matches_now_strips_microseconds_before_match() -> None:
     assert matches_now("30 14 * * *", moment) is True
 
 
-# ---------- next_fire ----------
-
-
 def test_next_fire_returns_next_minute_match_after_given_time() -> None:
     # Schedule fires every hour at :00; from 14:30, next is 15:00.
     nxt = next_fire("0 * * * *", dt.datetime(2026, 4, 28, 14, 30))
 
     assert nxt == dt.datetime(2026, 4, 28, 15, 0)
-
-
-# ---------- format_minute ----------
 
 
 def test_format_minute_truncates_seconds_to_exactly_zero() -> None:
@@ -569,9 +558,6 @@ def test_format_minute_input_with_zero_seconds_returns_same_minute_string() -> N
     out = format_minute(dt.datetime(2026, 4, 28, 14, 30, 0, 0))
 
     assert out == "2026-04-28T14:30"
-
-
-# ---------- find_due ----------
 
 
 def test_find_due_returns_pend_jobs_at_or_before_now() -> None:
@@ -695,9 +681,6 @@ def test_find_due_continues_past_skipped_jobs_to_collect_later_due_ones() -> Non
     out = find_due([skipped_status, skipped_no_time, skipped_bad_iso, real_due], now)
 
     assert out == [real_due]
-
-
-# ---------- update_fields ----------
 
 
 def test_update_fields_replaces_named_field_value(tmp_path: Path) -> None:

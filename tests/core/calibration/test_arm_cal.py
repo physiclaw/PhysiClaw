@@ -22,8 +22,6 @@ from physiclaw.core.calibration.arm_cal import _tilt_from_affine
 from physiclaw.core.calibration.transforms import ViewportShift
 from tests.core.calibration.conftest import make_cal as _make_cal
 
-# ---------- _tilt_from_affine ----------
-
 
 def test_tilt_from_affine_zero_for_aligned_diagonal_matrix() -> None:
     # arm-x maps onto screen-x only — no off-axis component → tilt 0.

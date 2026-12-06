@@ -1477,7 +1477,7 @@ def test_log_external_stop_never_raises(mem_paths, monkeypatch) -> None:
         steps=[{"content": "open JD", "status": "in_progress"}],
     )
 
-    log_external_stop(session, None)  # must not raise
+    log_external_stop(session, None)
 
 
 # ---------- _advance ----------

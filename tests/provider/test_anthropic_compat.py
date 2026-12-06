@@ -641,9 +641,6 @@ async def test_chat_returns_assistant_message_on_success(
     assert result.usage.completion_tokens == 20
 
 
-# ---------- _extract_system_text ----------
-
-
 def test_extract_system_text_concatenates_with_double_newline() -> None:
     out = _extract_system_text(
         [
@@ -666,9 +663,6 @@ def test_extract_system_text_skips_empty_system_content() -> None:
     )
 
     assert out == "real"
-
-
-# ---------- _content_to_anthropic ----------
 
 
 def test_content_to_anthropic_string_passes_through() -> None:
@@ -722,9 +716,6 @@ def test_content_to_anthropic_none_falls_back_to_empty_string() -> None:
     assert _content_to_anthropic(None) == ""
 
 
-# ---------- _assistant_blocks ----------
-
-
 def test_assistant_blocks_text_only() -> None:
     out = _assistant_blocks(
         AssistantMessage(content="hi", tool_calls=[], finish_reason=FinishReason.STOP)
@@ -776,9 +767,6 @@ def test_assistant_blocks_generates_id_when_tool_call_id_empty(mocker) -> None:
     )
 
     assert out[0]["id"] == "auto_abcdef12"
-
-
-# ---------- _tool_to_anthropic ----------
 
 
 def test_tool_to_anthropic_full_payload() -> None:

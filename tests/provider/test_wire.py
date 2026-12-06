@@ -24,8 +24,6 @@ from physiclaw.provider.chat.wire import (
     user_content_to_openai,
 )
 
-# ---------- tool_to_wire ----------
-
 
 def test_tool_to_wire_full_payload() -> None:
     tool = {
@@ -68,9 +66,6 @@ def test_tool_to_wire_missing_or_empty_input_schema_defaults_to_empty_object(
     wire = tool_to_wire(tool)
 
     assert wire["function"]["parameters"] == {"type": "object", "properties": {}}
-
-
-# ---------- assistant_to_wire ----------
 
 
 def test_assistant_to_wire_text_only_no_tool_calls_omits_tool_calls_key() -> None:
@@ -144,9 +139,6 @@ def test_assistant_to_wire_tool_arguments_use_ensure_ascii_false() -> None:
     assert "你好" in wire["tool_calls"][0]["function"]["arguments"]
 
 
-# ---------- tool_result_to_wire ----------
-
-
 def test_tool_result_to_wire_string_content_passes_through() -> None:
     result = ToolResultMessage(tool_call_id="call_1", content="ok")
 
@@ -171,9 +163,6 @@ def test_tool_result_to_wire_list_content_becomes_multipart_array() -> None:
     assert isinstance(wire["content"], list)
     assert wire["content"][0] == {"type": "text", "text": "caption"}
     assert wire["content"][1]["type"] == "image_url"
-
-
-# ---------- user_content_to_openai ----------
 
 
 def test_user_content_to_openai_string_passes_through_unchanged() -> None:

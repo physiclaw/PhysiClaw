@@ -199,7 +199,7 @@ def _patch_net(mocker, routes: dict[str, bytes], calls: list[str] | None = None)
 def test_not_published_is_not_an_error(official_home: Path, mocker, capsys) -> None:
     _patch_net(mocker, {})  # latest.json 404s
 
-    osk.sync()  # no raise
+    osk.sync()
 
     assert "no official skills published yet" in capsys.readouterr().out
     assert not (official_home / "skills").exists()

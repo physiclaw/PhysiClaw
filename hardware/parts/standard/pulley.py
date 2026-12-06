@@ -92,7 +92,6 @@ def _build_set_screw():
     )
 
 
-# ── Geometry ──────────────────────────────────────────────────────────────────
 class Pulley2GT20T(BaseStandardPart):
     """GT2 20-tooth timing pulley or idler.
 

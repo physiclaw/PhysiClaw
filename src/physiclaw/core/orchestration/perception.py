@@ -54,13 +54,8 @@ class Perception:
     # after each miss the poll waits this long and tries again.
     NUMPAD_OCR_INTERVAL_SECONDS = 1.0
 
-    # Long-edge cap for the keypad-detection OCR input — much smaller than
-    # the LLM-view budget (CONFIG.compact.max_image_edge_px, ~1566) the
-    # other detect paths use. OCR cost scales with pixels and the keypad
-    # lives only seconds, so the input is shrunk hard; the big,
-    # high-contrast passcode digits survive the downscale where fine app
-    # text would not. Tune against the poll's per-pass log: if the keypad
-    # stops reading (few text elems, always a miss), raise this.
+    # Large keypad digits survive aggressive downscaling. Faster OCR leaves more
+    # polling attempts before the keypad disappears.
     NUMPAD_OCR_MAX_EDGE = 900
 
     def __init__(self, rig: HardwareRig):

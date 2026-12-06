@@ -1,10 +1,7 @@
 """Public boundaries of the standalone firmware bundle builder."""
 
-# Accepted mutation survivors: log/help decoration and temporary-directory prefixes
-# do not affect the bundle; 60→61-second timeouts, 2→3-second retry delays, and
-# 64→128-KiB chunks preserve bounded downloading. Missing Content-Range defaults
-# of "" and "XXXX" both fail validation. ZIP seconds 0 and 1 encode identically
-# because the DOS timestamp has two-second resolution.
+# ZIP timestamps have two-second resolution, so seconds 0 and 1
+# encode identically.
 
 import importlib.util
 import io

@@ -87,9 +87,6 @@ def test_layout_requires_captured_json() -> None:
     assert layout.load_layout_md() == ""
 
 
-# ---------- prune_builtin_skills ----------
-
-
 def test_prune_builtin_skills_keeps_screen_layout_while_incomplete() -> None:
     skills = {"im": object(), layout.SKILL_NAME: object()}
     assert layout.SKILL_NAME in layout.prune_builtin_skills(skills)

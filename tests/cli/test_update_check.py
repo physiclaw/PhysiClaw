@@ -241,9 +241,6 @@ def test_resolve_latest_falls_back_to_network_on_corrupt_cache(
     assert uc._resolve_latest() == "2.0.0"
 
 
-# ---------- _fetch_pypi_version ----------
-
-
 def test_fetch_pypi_version_extracts_info_version(mocker) -> None:
     fake_resp = MagicMock()
     fake_resp.read.return_value = json.dumps({"info": {"version": "0.1.5"}}).encode()

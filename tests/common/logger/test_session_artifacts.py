@@ -22,8 +22,6 @@ from physiclaw.common.logger.session_artifacts import (
 )
 from tests.timing_helpers import WAIT_TIMEOUT
 
-# ---------- append_stats ----------
-
 
 def test_append_stats_creates_then_appends_one_line_per_session(
     tmp_path: Path,
@@ -35,9 +33,6 @@ def test_append_stats_creates_then_appends_one_line_per_session(
 
     lines = (log_dir / "session-stats.jsonl").read_text(encoding="utf-8").splitlines()
     assert [json.loads(ln)["sid"] for ln in lines] == ["a", "b"]
-
-
-# ---------- helpers ----------
 
 
 def test_write_json_atomic_leaves_no_tmp_file(tmp_path: Path) -> None:

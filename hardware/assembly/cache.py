@@ -116,10 +116,8 @@ def _parsed_imports(
                 module = ".".join(package + ([module] if module else []))
             if module:
                 mods.add(module)
-                # `from hardware.parts import custom` names the SUBMODULE
-                # hardware/parts/custom.py — record the package-qualified
-                # name per alias too. Non-module names (functions, classes)
-                # resolve to no file in _module_to_path and drop out.
+                # An imported name may be a submodule. Resolve its qualified
+                # name too and let _module_to_path discard non-module names.
                 mods.update(f"{module}.{a.name}" for a in node.names)
         elif isinstance(node, ast.Import):
             mods.update(a.name for a in node.names)

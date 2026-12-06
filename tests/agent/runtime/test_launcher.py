@@ -17,16 +17,11 @@ from physiclaw.agent.runtime.launcher import (
     resolve,
 )
 
-# ---------- engine_label ----------
-
 
 def test_engine_label_for_chat_provider() -> None:
     assert engine_label("qwen/qwen3-plus") == (
         "engine=physiclaw, provider=qwen, model=qwen3-plus"
     )
-
-
-# ---------- resolve ----------
 
 
 def test_resolve_returns_ref_and_source(monkeypatch: pytest.MonkeyPatch) -> None:

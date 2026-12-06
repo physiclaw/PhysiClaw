@@ -148,20 +148,9 @@ class LI20Joint(BaseAssembly):
         )
 
         joints = []
-        # Hooks for downstream consumers (linear_30_x, linear_41_idler_lj1, …):
-        # world (x, y, z) in mm per joint of each feature center, indexed
-        # [0] = LEFT slider, [1] = RIGHT slider.
-        #   * big_csk_world_centers       — big CSK (M5 → 1020 t-nut)
-        #   * extra_hole_world_centers    — first extra_hole on top face (M4 thru)
-        #   * extra_hole2_world_centers   — second extra_hole on top face (M4 thru,
-        #                                   near the slant cutout)
-        #   * front_pocket_world_centers  — front pocket center (captures M4 nut,
-        #                                   paired with extra_hole)
-        #   * slant_pocket_world_centers  — slant pocket center (captures M4 nut,
-        #                                   paired with extra_hole2)
-        # Plus world (dx, dy, dz) per joint of the slant face frame:
-        #   * slant_x_dir_worlds          — direction along the slant edge
-        #   * slant_z_dir_worlds          — slant face outward normal
+        # Feature centers are world coordinates in mm, left slider first. The
+        # front and slant M4 pockets pair with extra_hole and extra_hole2
+        # respectively. Slant X follows the edge and Z points outward.
         self.big_csk_world_centers: list[Vector3] = []
         self.extra_hole_world_centers: list[Vector3] = []
         self.extra_hole2_world_centers: list[Vector3] = []

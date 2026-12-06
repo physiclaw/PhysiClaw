@@ -115,29 +115,17 @@ class GestureObserver:
     # ~1s of stylus retract + park, total ≈ 2s — enough for most page
     # transitions (Anthropic's computer-use reference uses a 2.0s delay).
     GESTURE_SETTLE_SECONDS = 1.0
-    # Blur-retry gates for the two acquisition paths (`_acquire_frame`
-    # runs the shared ladder; these steer it per path). Both thresholds
-    # carry the quality monitor's number in production — same measurement,
-    # same scale — but stay separate class knobs so each path can be
-    # steered independently (tests do; a rig tweak could). The retry
-    # waits genuinely differ: peek waits longer, gesture grabs ride the
-    # settle that already preceded them.
+    # Tune retries separately because gesture captures have already waited for
+    # the camera to settle.
     GRAB_BLUR_THRESHOLD = quality.BLUR_THRESHOLD
     GRAB_RETRY_SECONDS = 1.5
     PEEK_BLUR_THRESHOLD = quality.BLUR_THRESHOLD
     PEEK_RETRY_SECONDS = 2.0
 
-    # A gesture that flips the screen's brightness class (lock → home,
-    # dark app → white page) can leave the settled after-grab still
-    # mid-transition, recording a white-out the phone never showed
-    # (worst when firmware AE is driving — it re-converges over seconds).
-    # Luma statistics can't flag that frame — a *readable* white page meters MORE
-    # clipped than a nuked one (measured 2026-07: good chat page 70%
-    # clip vs nuked home screen 48%) — but the median jump between the
-    # gesture's own before/after frames detects the flip itself: above
-    # this delta, settle again and regrab. 100 clears normal same-page
-    # deltas (<30) and moderate overlays, and trips on dark↔bright
-    # flips (measured ~180).
+    # A brightness change can outlast the settling delay. Clipping reached 70%
+    # on a readable chat but only 48% on a washed-out home screen. Median
+    # shifts stayed below 30 on the same page and reached about 180 across
+    # dark and bright screens.
     FLIP_MEDIAN_DELTA = 100.0
     FLIP_SETTLE_SECONDS = 1.5
 
@@ -260,37 +248,16 @@ class GestureObserver:
         return warning
 
     def _acquire_frame(self, source: str):
-        """The shared acquisition ladder behind `peek_frame` and
-        `grab_screen`: grab → assess → wait-and-regrab once when the
-        frame is too blurry or blown → inline exposure fix when the
-        injected predicate demands it. One ladder for both paths, so the
-        exposure regime changes in one place — the known livelock mode
-        is exactly this logic diverging between them.
+        """Capture and assess a frame for a peek or gesture.
 
-        Blown covers the post-flip exposure transient (the screen just
-        flipped dark→bright and the exposure hasn't settled); blur
-        covers an unpinned lens re-hunting after the arm's move. A
-        still-blurry retry frame is used as-is (better shown than
-        dropped — the callers decide what a soft frame costs); a frame
-        the `needs_fix` predicate flags escalates to the inline fix,
-        since a mis-exposed frame is correctable, not just observable.
+        Retry a blurry or overexposed frame once after the configured delay.
+        Keep the first capture if the retry fails. The exposure policy then
+        decides whether to retune and capture again.
 
-        `source` selects the path and threads one label through the
-        retry log, the fix log, and the callers' `observe_quality`.
-        "peek" picks the peek knobs and the measurement-carrying retry
-        warning (an operator watching a peek wants the numbers; the
-        literal must match the prefix baked into that warning's format
-        string); anything else is a gesture grab — gesture knobs,
-        debug-level retry (routine mid-gesture settling). Deriving the
-        knobs here, from the same predicate as the log, keeps a call
-        site from ever pairing one path's label with the other's
-        threshold.
-
-        Returns a `Grab` — its report and publication time describe
-        the returned frame, so the caller's quality judgment
-        (`observe_quality`) reuses it instead of re-measuring, and
-        `retuned` says the inline tune already ran on this grab (the
-        background safety net must not double-fire)."""
+        The returned Grab pairs the frame with its report and publication time.
+        Even a failed retune can affect brightness, so exclude retuned frames
+        from change comparisons.
+        """
         peek = source == "peek"
         threshold = self.PEEK_BLUR_THRESHOLD if peek else self.GRAB_BLUR_THRESHOLD
         retry_seconds = self.PEEK_RETRY_SECONDS if peek else self.GRAB_RETRY_SECONDS
@@ -403,13 +370,8 @@ class GestureObserver:
         if (
             before.report is not None
             and after.report is not None
-            # A retune during the AFTER grab makes the median jump an
-            # exposure artifact, not a mid-transition flip: that frame was
-            # just metered inside the fix, so the regrab protects
-            # nothing. A before-grab retune is NOT a skip reason — the
-            # after frame is an ordinary grab that can still be exactly
-            # the mid-transition white-out this regrab exists to catch (and
-            # the fused view, not just the withheld verdict, ships it).
+            # Retuning after a gesture can cause the brightness jump itself.
+            # Retuning beforehand still allows a transition during capture.
             and not after.retuned
             and abs(after.report.median_luma - before.report.median_luma)
             > self.FLIP_MEDIAN_DELTA

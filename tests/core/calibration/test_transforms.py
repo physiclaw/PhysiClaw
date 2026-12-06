@@ -188,9 +188,6 @@ def test_swipe_end_pct_invalid_direction_raises_value_error() -> None:
         st_obj.swipe_end_pct([0.0, 0.0, 1.0, 1.0], "diagonal", 0.1)
 
 
-# ---------- pct_to_grbl_mm ----------
-
-
 def test_pct_to_grbl_mm_identity_returns_input() -> None:
     st_obj = _identity_transforms()
 
@@ -205,9 +202,6 @@ def test_pct_to_grbl_mm_applies_scale_and_translation() -> None:
     x_mm, y_mm = st_obj.pct_to_grbl_mm(0.5, 0.25)
 
     assert (x_mm, y_mm) == pytest.approx((55.0, 60.0))
-
-
-# ---------- pct_to_cam_pixel ----------
 
 
 def test_pct_to_cam_pixel_uses_default_cam_size() -> None:
@@ -240,9 +234,6 @@ def test_pct_to_cam_pixel_applies_translation() -> None:
     # cam_01 = (x + 0.1, y + 0.2) ; px = (int((x+0.1)*1000), int((y+0.2)*1000))
     assert st_obj.pct_to_cam_pixel(0.0, 0.0) == (100, 200)
     assert st_obj.pct_to_cam_pixel(0.4, 0.3) == (500, 500)
-
-
-# ---------- pixel_to_pct ----------
 
 
 def test_pixel_to_pct_identity_round_trip_at_grid_points() -> None:
@@ -278,9 +269,6 @@ def test_pct_to_cam_pixel_then_pixel_to_pct_loses_at_most_one_pixel(
     # int() truncation costs at most 1/cam_width per axis
     assert math.isclose(rx, px, abs_tol=1.0 / cam_w)
     assert math.isclose(ry, py, abs_tol=1.0 / cam_h)
-
-
-# ---------- bbox_to_pixel_rect ----------
 
 
 def test_bbox_to_pixel_rect_returns_top_left_and_bottom_right() -> None:

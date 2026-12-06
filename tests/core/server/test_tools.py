@@ -428,13 +428,8 @@ async def test_send_to_clipboard_propagates_bridge_error(registered) -> None:
         await mcp.tools["send_to_clipboard"]("x")
 
 
-# ---------- real MCPServer serialization (regression) ----------
-#
-# The FakeMcp harness above calls tool functions directly, bypassing
-# MCPServer's result conversion — which is exactly where a `list | str`
-# return annotation once made the SDK build a structured-output model
-# and choke on `Image` ("Unable to serialize unknown type"). These tests
-# push gesture/view replies through a REAL MCPServer instance.
+# FakeMcp bypasses SDK serialization. A union return annotation once made
+# MCPServer treat Image as structured output and fail here.
 
 
 @pytest.fixture

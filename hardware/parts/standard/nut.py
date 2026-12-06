@@ -61,7 +61,6 @@ ROTATION_DEG = {"hex": 0, "square": 45}
 CHAMFER_ANGLE_DEG = 30.0
 
 
-# ── Geometry ──────────────────────────────────────────────────────────────────
 class Nut(BaseStandardPart):
     """Hex (ISO 4032) or square (DIN 557 / +M3) nut with a smooth through-bore.
 

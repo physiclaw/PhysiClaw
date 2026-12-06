@@ -78,14 +78,9 @@ _CT_AE_MODE, _CT_EXPOSURE_ABS = 0x02, 0x04
 _CT_FOCUS_ABS, _CT_FOCUS_AUTO = 0x06, 0x08
 # bmRequestType: direction | class request | interface recipient.
 _OUT, _IN = 0x21, 0xA1
-# Camera-terminal entity ids to try, in order. The UVC spec only requires
-# ids to be unique — 1 is the near-universal convention (Linux gadget
-# defaults, most firmware), but `probe` verifies rather than assumes: the
-# exposure controls must answer with their exact camera-terminal byte
-# sizes (AE mode 1, exposure-time 4). The size check is what makes
-# probing ids beyond 1 safe — a Processing Unit reached by mistake maps
-# these selectors to brightness/contrast (2 bytes each) and is rejected
-# by the wLenDone mismatch instead of being silently mis-driven.
+# UVC terminal IDs vary. Require exact lengths for AE mode (1 byte) and exposure
+# time (4 bytes) to reject processing units whose selectors control brightness
+# and contrast (2 bytes each).
 _CAMERA_TERMINAL_CANDIDATES = (1, 2, 3, 4)
 
 

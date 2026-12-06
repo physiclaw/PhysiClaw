@@ -210,15 +210,8 @@ def _infer_numpad(key_a: str, pos_a: tuple, key_b: str, pos_b: tuple) -> dict:
     }
 
 
-# Distinct single-digit reads required before the elements are believed
-# to BE a keypad — the same minimum the grid-inference path needs, so
-# no documented capability sits unreachable below the gate. A lone "1"
-# is noise — a dark lock screen's clock fragment or a widget number —
-# and tapping it types on whatever is actually showing (observed: a
-# "passcode" entered on the sleeping lock-screen cover). Not higher
-# than 2: marginal OCR (glare band, dim night keypad, digits merged
-# with their letter subtitles) can legitimately yield few clean reads,
-# and a false None here burns the whole keypad window.
+# One digit could be a clock or widget. Two suffice for grid inference when
+# glare obscures the rest of the keypad.
 NUMPAD_MIN_DIGITS = 2
 
 

@@ -154,15 +154,9 @@ class McpClient:
             self._reconnect_pending = self._session is None
 
     async def _connect(self) -> "McpClient":
-        # Hand the transport our own httpx2 client so `trust_env` follows the
-        # same per-platform proxy policy as every other localhost client (the
-        # status poll, phone-watch hook, doctor). The MCP server is this
-        # runtime's parent on 127.0.0.1; with httpx2's default trust_env=True a
-        # configured system proxy (common on Windows) hijacks that localhost
-        # request and the initialize() handshake hangs forever. We own the
-        # client, so our stack closes it — entered first so it outlives the
-        # transport's terminate-on-close DELETE. Other kwargs match mcp's
-        # create_mcp_http_client defaults.
+        # A system proxy can stall the localhost handshake on Windows. Apply the
+        # shared proxy policy and open the client first so it survives the
+        # transport's final DELETE.
         await self._probe()  # legible error before the transport swallows it
         checkpoint()
         http_client = await self._stack.enter_async_context(

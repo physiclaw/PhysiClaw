@@ -1,79 +1,24 @@
-"""A macro file (`macros/<name>.yml`) → a validated `Macro`.
+"""Parse and validate macro files and inline playbook macros.
 
-The file shape follows GitHub Actions conventions at the top (``name`` /
-``description`` / ``inputs.<id>.{description, default}``); each step is
-one ``verb: object`` line plus its qualifiers. Parsed with a YAML 1.2
-loader so ``yes/no/on/off`` stay strings. What 1.2 still coerces
-(unquoted ``true``/``false``, bare numbers like ``007``) is caught by
-the strict type check here: every string-position value that arrives as
-a bool/int/float raises a MacroError naming the YAML gotcha and the
-quoted fix — silent type flips become loud ``macros check`` failures.
+Files require kind, schema, name, description, and steps. The name must
+match the filename stem. The playbook supplies the name for an inline
+macro, which accepts only steps and optional inputs.
 
-The grammar, top-down — the functions below follow it in this order,
-recursive-descent style, sharing the scalar terminals at the bottom:
+Steps use a bare verb or a mapping with one verb and its qualifiers. Presses
+pair a label with a target box. Swipes pair a direction with the box to
+swipe across. The runner uses the authored coordinates.
 
-    macro     ::= name description [enabled] [inputs] steps
-    inputs    ::= {id: {description, [default], [example]}}     # ≤ MAX_INPUTS
-    steps     ::= [step, ...]                                   # 1–MAX_STEPS
-    step      ::= verb                                          # argless, bare word
-                | {verb: object, [at], [when | skip_when],
-                   [require], [forbid], [expect [hint]]}
-                | {if_page: name, goto: mark}                # a jump, forward
-                | {mark: mark}                                  # where it lands
-                | {run: name, [with: {id: text}], [when | skip_when]}
-                                                                # a macro of the same folder
-    verb      ::= tap | double_tap | long_press    object = label, at REQUIRED
-                | swipe                            object = up|down|left|right, at REQUIRED,
-                                                  [size] [speed] off the ladder
-                | send_to_clipboard                object = text
-                | wait                             object = seconds  (expect lives here)
-                | home_screen | go_back | force_quit | peek       no object
-    label     ::= "text" | ["text", ...]          # ≤ MAX_LABEL_READINGS readings of ONE target
-    at        ::= [left, top, right, bottom]      # unit floats, l<r, t<b
-    check     ::= clause          # require / forbid / expect / when / skip_when
-    clause    ::= "text"                          # whole-screen substring
-                | ["text", ...]                   # any of them
-                | {text: "t" | [alts], within: band | bbox}   # element-granular
-                | {and|or: [clause × 2+]} | {not: clause}     # may carry within
-                  # combinators nest ≤ MAX_CLAUSE_DEPTH levels
-    band      ::= top | bottom | left | right     # common.bbox.BANDS
+A guard checks require and forbid before a step runs. A wait can check
+expect afterward. A hint requires at least one of these checks. Combining
+expect with when or skip_when would let a skip bypass the postcondition.
 
-The `at:` box never travels alone: the verb's object says what the
-coordinates ARE — the element's on-screen text, or a description — so
-the file and the run log read as annotated targets. The box fires as
-written.
+Page jumps require a page resolver. They can share a forward destination
+but cannot nest. A run step needs a macro resolver and may call a sibling
+one level deep. Step handles derive from the position, verb, and object.
 
-Validation is all-or-nothing (a file failing ANY check is excluded
-whole, never partially loaded), so the runner never meets an unknown
-tool, a bad guard shape, or a dangling placeholder mid-replay. The
-format is deliberately logic-free — fixed linear steps, string-only
-inputs, ``{name}`` substitution, and per-step checks that pass or
-abort — plus one sanctioned conditional, ``when`` / ``skip_when``, an
-idempotence postcondition rather than general branching, and its one
-span-sized form, the jump: ``if_page: X`` / ``goto: m`` skips forward
-to ``mark: m`` while the pack's page X already reads, so the steps
-between — the ones that reach X — are not replayed onto X. Jumps come in
-sequence (a span closes at its mark before the next opens — never one
-span inside another, though several gotos may land on one mark when
-they name its page: exits along one road), forward only, a page (never
-a text) as the condition; the mark checks, when walked to, that the
-span did reach the page. A page is the
-pack's to read, so ``if_page`` parses only through the ``pages`` resolver a
-pack loader supplies. The one reuse is ``run: <name>``: a macro of the
-same folder runs as one step, its inputs under ``with:``, resolved
-through the ``macros`` resolver the folder's scan supplies — one level
-deep, so a reader follows at most one hop. A macro's robustness comes
-from staying a dumb replay of a rehearsed path.
-
-A step carries no name: its handle (`idx3-tap-paste`) is derived here
-from its position and its verb line (`model.step_handle`), so every
-step is addressable and nothing in the file exists for the address.
-One rule exists for reasons outside this module. The
-prose fields — ``description`` and each input's ``description`` /
-``example`` — are single-line and length-capped because
-`store.render_section` renders them verbatim into the CACHED system
-prefix; YAML anchors/aliases are rejected outright so no consumer has
-to be alias-safe.
+The YAML loader rejects aliases. Inline data gets a separate identity check
+before recursive validation. Descriptions and examples must fit on one line
+because they appear verbatim in the cached system prompt.
 """
 
 import io
@@ -288,13 +233,7 @@ def parse_macro(
     )
 
 
-# What only a FILE carries, and an embedded body must not: `schema` and
-# `kind` (a body is no file, so nothing versions or places it), `name`
-# (the caller synthesizes it), `description`
-# (the node it sits on is the context), `enabled` (an inline macro goes
-# live with its playbook, never on its own). The inline vocabulary is
-# derived by subtraction so a key added to the macro-file grammar
-# reaches the inline form without a second edit.
+# Share new step and input options without exposing file metadata inline.
 _FILE_ONLY_KEYS = frozenset({"schema", "kind", "name", "description", "enabled"})
 _INLINE_KEYS = frozenset(_TOP_KEYS) - _FILE_ONLY_KEYS
 
@@ -463,8 +402,6 @@ def _parse_step(
             "each other — a skipped step never runs its `expect`. Split "
             "them into two steps."
         )
-    # The one place the DSL's two step kinds are chosen. Everything
-    # downstream is polymorphic, so this `if` has no siblings.
     if tool == WAIT:
         return WaitStep(
             name=name,
@@ -815,10 +752,11 @@ def _check_jump(steps: list[Step]) -> list[Step]:
 
 
 def _check_wait_budget(steps: list[Step]) -> None:
-    """Declared sleep alone must fit the run budget. `MAX_WAIT_SECONDS` x
-    `MAX_STEPS` is 1500s against a 300s cap, and the cap is only checked
-    BETWEEN steps — so without this a macro can be authored that always
-    times out, after physically executing half its gestures."""
+    """Reject macros whose declared waits reach or exceed the run budget.
+
+    Gesture time also counts toward the deadline. Checking waits at load time
+    avoids starting a run that cannot fit even before gestures are counted.
+    """
     total = sum(s.declared_seconds for s in steps)
     if total >= MAX_RUN_SECONDS:
         raise MacroError(
@@ -1028,16 +966,11 @@ def _check_clause_placeholders(
 
 
 def _check_placeholders(value: Any, input_names: set[str], where: str) -> None:
-    """Validate every `{name}` in a step's arguments, walking each
-    container at most once.
+    """Validate placeholders in strings, list items, and mapping values.
 
-    A repeat is REJECTED, not skipped: sharing identity means an alias (two
-    look-alike nodes parse to two distinct objects), aliases buy a flat
-    20-step step list nothing, and refusing them keeps every later consumer
-    a plain tree walk instead of making each one alias-safe —
-    `inputs.substitute` walks this same structure at replay time and would
-    blow up identically, on the phone, mid-run. `_reject_aliases` already
-    refused anchors document-wide, so this walk only checks names."""
+    Report undeclared inputs and flag unquoted placeholders that YAML parsed as
+    mappings. Callers reject aliases before this traversal.
+    """
     if isinstance(value, str):
         undeclared = sorted(_names_in(value, where) - input_names)
         if undeclared:
@@ -1134,32 +1067,12 @@ def _opt_prose(value: Any, where: str) -> str | None:
 def reject_aliases(
     value: Any, seen: dict[int, Any] | None = None, path: str = ""
 ) -> None:
-    """Refuse YAML anchors/aliases anywhere in the document, once.
+    """Reject shared or recursive lists and dictionaries in inline macro data.
 
-    Load-bearing, not tidiness. An alias makes one object reachable by many
-    paths, so a naive walk treats a DAG as a tree — and clause parsing
-    MATERIALIZES a `Clause` per path, so a 792-byte file nested 20 deep
-    built 8.4M clauses in 30s and 24 deep is an OOM. That happens on the
-    session-startup path (`store.scan` → `discover_enabled` →
-    `build_prompt_bundle`), where `store.scan`'s broad `except` cannot help
-    because nothing is raised.
-
-    Done here, before validation, rather than at each recursive site: the
-    invariant is file-wide, so making it opt-in per call site meant every
-    new nested construct was a new place to forget it — `inputs:` was
-    already uncovered. Keyed by id, but `seen` holds the reference, which is
-    what keeps the key stable: some containers are temporaries, and a freed
-    one could otherwise have its address recycled into the next.
-
-    Rejected rather than skipped: sharing identity means an alias (two
-    look-alike nodes parse to two distinct objects), aliases buy a
-    20-step file nothing, and refusing them keeps every later consumer a
-    plain tree walk instead of making each one alias-safe.
-
-    The YAML loaders reject aliases before construction (`common.yaml`),
-    including merge aliases that disappear during construction. This
-    identity check guards `parse_inline_macro`'s Python-data door, which
-    can receive a shared or recursive object graph without a YAML load."""
+    YAML loading rejects aliases before construction. Inline callers can supply
+    Python objects directly, so check their identities before recursive parsing
+    can expand shared subtrees. Keep references in seen to prevent ID reuse.
+    """
     if not isinstance(value, (dict, list)):
         return
     seen = {} if seen is None else seen

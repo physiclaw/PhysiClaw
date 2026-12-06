@@ -54,11 +54,8 @@ def test_input_with_default_is_optional() -> None:
     assert MacroInput(name="msg", description="d", default="hi").required is False
 
 
-# ---------- check_name ----------
-
-
 def test_check_name_accepts_kebab_case() -> None:
-    check_name("notify-user-wechat")  # must not raise
+    check_name("notify-user-wechat")
 
 
 @pytest.mark.parametrize("name", ["nul", "aux", "prn", "con", "com1", "lpt9"])

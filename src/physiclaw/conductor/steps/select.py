@@ -58,14 +58,8 @@ class SelectStep(Step[SelectNode]):
         return self._request()
 
     def landed(self, kind: str) -> Turn:
-        # The history scroll landed: its result view is the thread one
-        # notch up — re-ask over the seamed listing. Check it IS the
-        # thread first: the swipe is blind, and every other read of this
-        # screen is gated (`open`'s enter check, `speak.sent_landed`,
-        # the ask's own peek). Whatever a stray landing shows — the chat
-        # list, a banner from another chat — would otherwise be merged
-        # in and handed to the model as "the user's message thread",
-        # then settled into the thread every later call replays.
+        # A blind swipe can leave the thread. Verify the landing before merging
+        # unrelated text into the history replayed on later calls.
         wrong = speak.thread_mismatch(self.walk)
         if wrong is not None:
             return self.walk.handover(

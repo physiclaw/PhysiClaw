@@ -166,20 +166,10 @@ async def dispatch(
         if local is not None:
             result = await local.handler(session, call.arguments)
             if local.returns_blocks:
-                # A local tool DECLARING raw MCP-style blocks (run_macro's
-                # step log + final view) — same verdict + observer path as
-                # an MCP call, so the screen it carries supersedes and the
-                # observers see its verdict. It IS a gesture turn to
-                # StuckReflection and KeyboardBelief, but invisible to
-                # stuck.py's same-target and cycle detectors (no bbox
-                # centers, no signature) — so its loop protection is
-                # `policy.BurnedMacro`, one abort burning the macro for the
-                # session, rather than the same-target tiers.
+                # Process local block results like MCP replies so observers see
+                # the verdict and the latest screen replaces the previous one.
                 if not isinstance(result, list):
-                    # The flag and the handler's return type state one fact
-                    # twice, and nothing else checks they agree — a str here
-                    # would silently become a list of characters. Raising
-                    # lands in the except below, a normal tool error.
+                    # A string would be processed one character at a time.
                     raise TypeError(
                         f"{call.name} declares returns_blocks but returned "
                         f"{type(result).__name__}"
@@ -188,10 +178,7 @@ async def dispatch(
                     run, session, call, result, turn, elapsed_ms=_ms_since(t0)
                 )
             if not isinstance(result, str):
-                # The mirror mismatch: blocks from a handler that never
-                # declared them would be serialized as their repr. Same
-                # landing as above — and this narrows the Handler union for
-                # the text path below.
+                # The text path would expose the Python repr of the blocks.
                 raise TypeError(
                     f"{call.name} returned {type(result).__name__} but does "
                     "not declare returns_blocks"
@@ -353,12 +340,8 @@ def _blocks_result(
     """Raw MCP-style blocks → observed ToolResultMessage — the shared tail
     of the MCP path and the local block-returning path (run_macro)."""
     if run.debug_intercept is not None:
-        # The e2e debug harness (debug mode, env-only): the call RAN for
-        # real — a gate's send genuinely reaches the phone — and only its
-        # observation may be rewritten to the virtual thread. Success path
-        # only (errors never reach this tail), riding the same verdict /
-        # observer / trace machinery — marked, so a forensic read can
-        # never mistake a virtual thread for a real one.
+        # Debug mode can replace only the observation. The action still reaches
+        # the phone, so mark simulated observations in the trace.
         try:
             faked = run.debug_intercept(
                 call,
@@ -405,10 +388,7 @@ def _blocks_result(
             "elapsed_ms": elapsed_ms,
             "changed": changed,
             "is_error": False,
-            # The content as the model receives it (scaled frames, the
-            # observer's verdict line) — the trace keeps its text whole
-            # and files its frames once, and the wire log's scrub of a
-            # later request finds those same bytes already on disk.
+            # Store the frames the model saw so later wire logs can reuse them.
             "blocks": content,
         }
     )

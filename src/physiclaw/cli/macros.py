@@ -230,16 +230,9 @@ def run(
         # Already recorded as bad_input by run_and_record.
         exit_error(str(e))
     except ConnectionError as e:
-        # Connection-level failure (no server, refused) — nothing executed,
-        # so no stats: this rehearses the environment, not the macro.
-        # Narrow on purpose: `McpClient.__aenter__` raises exactly this and
-        # names the URL. A blanket `except Exception` here told the user to
-        # start a server that was already running, for any bug in the runner.
-        #
-        # `mcp`, not `server`: both serve the same MCP endpoint, but `server`
-        # also spawns the agent runtime, which would wake on its own hooks
-        # and drive the phone between the steps being rehearsed. A rehearsal
-        # wants the rig to itself (`START_HINT` says so once for all).
+        # Limit the startup hint to connection failures. Recommend `mcp`
+        # because `server` also starts an agent that could move the
+        # phone during rehearsal.
         exit_error(f"{e}. {START_HINT}")
 
     # The composed header + step log is always block 0 (runner contract).

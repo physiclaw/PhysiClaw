@@ -91,9 +91,6 @@ def _write_skill(
     return skill_dir
 
 
-# ---------- discover ----------
-
-
 def test_discover_defaults_load_packaged_skills_and_empty_isolated_home(
     discovery_defaults, monkeypatch
 ) -> None:
@@ -702,9 +699,6 @@ def test_builtin_always_on_alongside_clashing_on_demand(_skill_roots) -> None:
     assert set(merged) == {"jd-official", "jd-user"}
 
 
-# ---------- render_builtin ----------
-
-
 def test_render_builtin_empty_when_no_skills() -> None:
     assert render_builtin({}) == ""
 
@@ -733,9 +727,6 @@ def test_skill_dataclass_holds_required_fields() -> None:
     assert s.description == "y"
     assert s.body == "z"
     assert s.dir == Path("/tmp")
-
-
-# ---------- dispatch ----------
 
 
 def test_dispatch_returns_body_for_known_skill(_skill_roots) -> None:
@@ -816,9 +807,6 @@ def test_dispatch_loads_reference_when_reference_arg_present(
     assert out == "spec contents here"
 
 
-# ---------- _load_reference ----------
-
-
 def test_load_reference_returns_file_contents(_skill_roots) -> None:
     home, _ = _skill_roots
     _write_skill(
@@ -855,9 +843,6 @@ def test_load_reference_raises_when_target_missing(_skill_roots) -> None:
         match=r"^reference 'gone\.md' not found in skill 'foo'$",
     ):
         _load_reference(skills["foo"], "gone.md")
-
-
-# ---------- parse_frontmatter ----------
 
 
 def test_parse_frontmatter_returns_empty_when_no_leading_dashes() -> None:
@@ -900,9 +885,6 @@ def test_parse_frontmatter_strips_leading_newlines_from_body() -> None:
     fm, body = parse_frontmatter("---\nname: foo\n---\n\n\nbody\n")
 
     assert body == "body\n"
-
-
-# ---------- render_section ----------
 
 
 def test_render_section_empty_when_no_skills() -> None:

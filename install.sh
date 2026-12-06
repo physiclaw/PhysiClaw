@@ -16,20 +16,10 @@
 #   PHYSICLAW_PYTHON=3.14     select Python (default: 3.12)
 #   NO_COLOR=1                plain output
 #
-# What it does (hardware setup is still a separate step at the end):
-#   1. Checks you're on macOS or Linux.
-#   2. Installs `uv` if missing (hardened fetch of https://astral.sh/uv/install.sh).
-#   3. Ensures the selected Python is available (default: 3.12).
-#   4. Installs `physiclaw` (small — no heavy ML deps in the package).
-#   5. Runs `physiclaw setup local-vision-model` to install the icon-detector
-#      model. By default it fetches a prebuilt ONNX (fast, no extra deps); if
-#      that's unreachable it falls back to downloading the upstream PyTorch
-#      weights and converting them in an ephemeral `uv run --with` env.
-#      Idempotent; no-ops if the ONNX is already cached.
+# Installs uv, Python, PhysiClaw and the vision model. Hardware setup is separate.
 
 set -euo pipefail
 
-# --- Colors: respect NO_COLOR and whether stdout is a TTY. ------------------
 if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then
   B=$'\033[1m'; G=$'\033[32m'; Y=$'\033[33m'; R=$'\033[31m'; D=$'\033[2m'; N=$'\033[0m'
 else
@@ -40,8 +30,6 @@ warn() { printf '%s%s!%s %s\n'   "$B" "$Y" "$N" "$*" >&2; }
 err()  { printf '%s%s✗%s %s\n'   "$B" "$R" "$N" "$*" >&2; }
 die()  { err "$@"; exit 1; }
 
-# Scratch files (the downloaded uv installer) are tracked and removed on exit,
-# success or failure.
 TMPFILES=()
 cleanup() { local f; for f in "${TMPFILES[@]:-}"; do rm -f "$f" 2>/dev/null || true; done; }
 trap cleanup EXIT
@@ -67,13 +55,11 @@ Environment:
 EOF
 }
 
-# --- Args. ------------------------------------------------------------------
 VERSION="${PHYSICLAW_VERSION:-}"
 INSTALL_PYTHON="${PHYSICLAW_PYTHON:-3.12}"
 DRY_RUN=0
 [[ "${PHYSICLAW_DRY_RUN:-}" == "1" ]] && DRY_RUN=1
-# A bad invocation exits 2 (usage error) and prints help — distinct from die's
-# exit 1, which signals a runtime failure mid-install.
+# Reserve exit 2 for usage errors and exit 1 for installation failures.
 usage_err() { err "$*"; usage >&2; exit 2; }
 while (( $# > 0 )); do
   case "$1" in
@@ -89,7 +75,6 @@ while (( $# > 0 )); do
     *) usage_err "unknown option: $1" ;;
   esac
 done
-# In --dry-run, announce a mutating action instead of running it.
 would() { printf '%s%s[dry-run]%s would %s\n' "$B" "$D" "$N" "$*"; }
 
 case "$(uname -s)" in
@@ -98,11 +83,8 @@ case "$(uname -s)" in
   *) die "install.sh is for macOS and Linux. On Windows, use install.ps1 (iwr -useb <url>/install.ps1 | iex)." ;;
 esac
 
-# Detect the distro's package manager and echo an install command for the
-# given per-manager package lists, so the hint shows the ONE command that
-# works here rather than a wall of apt/dnf/pacman lines. Args: <apt> <dnf>
-# <pacman> (zypper maps to dnf names, apk to apt names — close enough for a
-# hint). Falls back to apt syntax when nothing is detected.
+# Pass package lists in apt, dnf, pacman order. Use dnf names for zypper and apt names
+# for apk or unknown systems.
 pkg_install_hint() {
   local apt="$1" dnf="$2" pacman="$3"
   if   command -v apt-get >/dev/null 2>&1; then echo "sudo apt install $apt"
@@ -115,9 +97,7 @@ pkg_install_hint() {
   fi
 }
 
-# Hardened download: pin HTTPS + TLS 1.2, retry transient failures, prefer
-# curl and fall back to wget so minimal Linux images (which often ship only
-# one) still work. Args: <url> <output-path>.
+# Minimal Linux images may ship only one downloader.
 fetch() {
   if   command -v curl >/dev/null 2>&1; then
     curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --retry-delay 1 --retry-connrefused -o "$2" "$1"
@@ -131,9 +111,7 @@ fetch() {
 # uv drops its tool shims under ~/.local/bin.
 export PATH="$HOME/.local/bin:$PATH"
 
-# git is only needed by `physiclaw skills install` (clones a repo with
-# skills/<name>/SKILL.md layout). Warns-and-continues on miss so users
-# without git can still finish the physiclaw install.
+# Only skills installation requires Git, so a missing executable is nonfatal.
 if ! command -v git >/dev/null 2>&1; then
   if [[ "$PLATFORM" == mac ]]; then
     # Escalation: native CLT installer (ships git) → brew if already present
@@ -191,11 +169,7 @@ fi
 
 SPEC_PLAIN="physiclaw${VERSION:+==$VERSION}"
 
-# Step 4: install physiclaw. No [vision] extra — conversion deps live in
-# a uv-managed ephemeral env, not in the physiclaw install. `--refresh`
-# invalidates uv's cached PyPI metadata so re-runs always resolve to the
-# actual latest version of physiclaw, not whatever was in the cache from
-# the last `uv tool install` an hour ago.
+# Refresh PyPI metadata on reinstall. Model conversion uses a separate uv environment.
 info "Installing ${SPEC_PLAIN}…"
 if [[ $DRY_RUN == 1 ]]; then
   would "uv tool install $SPEC_PLAIN --python $INSTALL_PYTHON --force --refresh"
@@ -211,28 +185,21 @@ else
   info "Installed: $(physiclaw --version)"
 fi
 
-# OpenCV's manylinux wheel links libGL + glib and imports them eagerly, so
-# `import cv2` fails on a minimal Linux without them (PhysiClaw itself uses no
-# cv2 GUI — these are pure load-time libs). Desktop installs almost always
-# have them; warn-and-instruct (no auto-sudo) if not. `physiclaw doctor` runs
-# the same check with a real import.
+# OpenCV loads libGL and glib even without a GUI. Warn on minimal Linux installs and
+# leave system package changes to the user.
 if [[ "$PLATFORM" == linux ]] && ! ldconfig -p 2>/dev/null | grep -q 'libGL\.so\.1'; then
   warn "OpenCV needs system graphics libs that aren't installed. If you later"
   warn "see a 'libGL.so.1' import error, install them:"
   warn "    $(pkg_install_hint 'libgl1 libglib2.0-0' 'mesa-libGL glib2' 'libglvnd glib2')"
 fi
 
-# Step 5: install the icon-detector model — fetch the prebuilt ONNX, or
-# fall back to download + convert. No-op if already cached.
 info "Installing the vision model (one-time)…"
 if [[ $DRY_RUN == 1 ]]; then
   would "physiclaw setup local-vision-model"
   printf '\n%s%s✓ Dry run complete.%s No changes made.\n' "$B" "$G" "$N"
   exit 0
 fi
-# Non-fatal: physiclaw itself is installed by now. The model download needs
-# huggingface.co, which a locked-down network may block — warn and point to
-# the re-run rather than aborting an otherwise-complete install.
+# A blocked model download can be retried independently after installation.
 if ! physiclaw setup local-vision-model; then
   warn "Vision model not set up — the download or convert step failed (see above)."
   warn "physiclaw itself is installed. Re-run this once your machine can reach"

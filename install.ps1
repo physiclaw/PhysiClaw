@@ -16,17 +16,7 @@
 # Use .Content here - iwr returns a response object, not a string:
 #   & ([scriptblock]::Create((iwr -useb https://physiclaw.ai/install.ps1).Content)) -Version 0.0.5 -DryRun
 #
-# What it does (hardware setup is still a separate step at the end):
-#   1. Checks you're on Windows.
-#   2. Installs `uv` if missing (via astral.sh installer, run in a child shell
-#      so its `exit 1` on failure never reaches your session).
-#   3. Ensures the selected Python is available (default: 3.12).
-#   4. Installs `physiclaw` (small - no heavy ML deps in the package).
-#   5. Runs `physiclaw setup local-vision-model` to install the icon-detector
-#      model. By default it fetches a prebuilt ONNX (fast, no extra deps); if
-#      that's unreachable it falls back to downloading the upstream PyTorch
-#      weights and converting them in an ephemeral `uv run --with` env.
-#      Idempotent; no-ops if the ONNX is already cached.
+# Installs uv, Python, PhysiClaw and the vision model. Hardware setup is separate.
 #
 # Prerequisites:
 #   - PowerShell 5.1+ (ships with Windows 11) or PowerShell 7+.
@@ -41,19 +31,15 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-# Windows PowerShell 5.1 can default to TLS 1.0, which astral.sh and PyPI
-# refuse - force TLS 1.2+ before any web request. No-op on PowerShell 7+,
-# which already negotiates TLS 1.2/1.3 from the OS.
+# Windows PowerShell 5.1 may default to TLS 1.0, which astral.sh and PyPI reject.
 try {
     [Net.ServicePointManager]::SecurityProtocol =
         [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 } catch {}
 
-# Env var mirrors the -DryRun flag (handy when invoking via ``iwr | iex``,
-# where passing a switch needs the scriptblock wrapper).
+# The environment flag also works when piping to iex.
 if (-not $DryRun -and $env:PHYSICLAW_DRY_RUN -eq '1') { $DryRun = $true }
 
-# --- Colors: respect NO_COLOR and whether the host is interactive. ---------
 $useColor = -not $env:NO_COLOR -and $Host.UI.RawUI -ne $null
 function Info($msg) { if ($useColor) { Write-Host "-> $msg" -ForegroundColor Green } else { Write-Host "-> $msg" } }
 function Warn($msg) { if ($useColor) { Write-Host "! $msg" -ForegroundColor Yellow } else { Write-Host "! $msg" } }

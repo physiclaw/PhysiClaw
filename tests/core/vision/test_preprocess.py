@@ -52,9 +52,6 @@ def test_to_hsv_matches_cv2() -> None:
     assert tuple(hsv[0, 0]) == (120, 255, 255)
 
 
-# ---------- gaussian_blur ----------
-
-
 def test_gaussian_blur_matches_cv2_square_kernel() -> None:
     rng = np.random.default_rng(3)
     gray = rng.integers(0, 255, size=(32, 32), dtype=np.uint8)
@@ -70,9 +67,6 @@ def test_gaussian_blur_matches_cv2_square_kernel() -> None:
             np.testing.assert_array_equal(gaussian_blur(gray, 5), expected)
     finally:
         cv2.setNumThreads(previous_threads)
-
-
-# ---------- resize_to_max_edge ----------
 
 
 def test_resize_to_max_edge_downscales_keeping_aspect() -> None:
@@ -99,9 +93,6 @@ def test_resize_to_max_edge_truncates_short_edge() -> None:
     assert out.shape == (int(1001 * 1024 / 3000), 1024, 3)
 
 
-# ---------- resize_to_width ----------
-
-
 def test_resize_to_width_downscales_wide_frames() -> None:
     frame = np.zeros((100, 960), dtype=np.uint8)
 
@@ -125,9 +116,6 @@ def test_resize_to_width_rounds_height() -> None:
     out = resize_to_width(frame, 480)
 
     assert out.shape == (round(101 * 480 / 960), 480)
-
-
-# ---------- phone_screen_crop_box ----------
 
 
 def test_phone_screen_crop_box_returns_none_when_transforms_missing() -> None:
@@ -173,9 +161,6 @@ def test_crop_box_rejects_changed_camera_aspect():
 
     with pytest.raises(ValueError, match="Camera aspect changed"):
         phone_screen_crop_box(frame, transforms)
-
-
-# ---------- crop_to_phone_screen ----------
 
 
 def test_crop_to_phone_screen_returns_frame_unchanged_when_transforms_none() -> None:

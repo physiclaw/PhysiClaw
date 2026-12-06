@@ -84,7 +84,6 @@ wire_x_offset = 4 * MM  # half-spacing → wires at x = ±wire_x_offset
 wire_z = -outer_h / 2 + 4 * MM  # height up from the shell bottom
 
 
-# ── Geometry ──────────────────────────────────────────────────────────────────
 class Solenoid(BaseStandardPart):
     def _build(self):
         with BuildPart() as p:

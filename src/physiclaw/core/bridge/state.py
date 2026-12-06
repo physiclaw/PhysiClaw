@@ -29,17 +29,9 @@ UPLOAD_WINDOW_GRACE_SECONDS = 5.0
 # taps land before wait_screenshot() arms, so entering calibrate mode opens
 # a wider window up front (see PageState.set_mode).
 CAL_UPLOAD_WINDOW_SECONDS = 120.0
-# Upload-eligible IP freshness: an IP that polled /api/bridge/state (or had
-# an upload accepted) within this window may upload. A TTL'd SET, not a
-# single "last poller wins" pin: pinning the most recent poller flip-flopped
-# whenever a second /bridge tab (a leftover laptop tab) polled alongside the
-# phone, 403ing the real phone's screenshot roughly every other upload — and
-# the iOS Shortcut doesn't retry, so each rejection became a 60s screenshot
-# timeout. Expiry doubles as the DHCP heal: an address that goes quiet ages
-# out, and once nothing fresh remains the next armed uploader is admitted
-# trust-on-first-use. While the phone is active its entry stays fresh, so a
-# hijack needs the phone (and every other poller) silent this long AND an
-# armed window — the off-path attacker the gate targets doesn't get both.
+# Track all recent pollers and accepted uploaders so a second bridge tab cannot
+# displace the phone. Once every address expires, the next armed upload
+# establishes trust again after a DHCP change.
 PHONE_IP_TTL_SECONDS = 180.0
 
 
@@ -270,17 +262,18 @@ class BridgeState:
     def receive_screenshot(
         self, data: bytes, *, upload_token: int | None = None
     ) -> bool:
-        """Store an uploaded screenshot and signal waiters.
+        """Store a screenshot, consume the upload window, and notify waiters.
 
-        Called from the async route handler when the iOS Shortcut POSTs
-        the image. Writes data under lock, then signals the event so
-        ``wait_screenshot()`` sees consistent data. Disarms the upload
-        window — one armed window admits one upload. HTTP callers must
-        pass their admission token; False means that window expired or was
-        superseded while reading the body. Direct device callers may omit it.
-        When
-        ``PHYSICLAW_SAVE_SCREENSHOTS`` is set, also dumps the raw bytes
-        to ``data/screenshots/``.
+        PHYSICLAW_SAVE_SCREENSHOTS saves accepted uploads in the screenshots
+        directory under the PhysiClaw data root.
+
+        Args:
+            data: Uploaded image bytes.
+            upload_token: Window token obtained before reading the HTTP body.
+                Direct device callers may omit it.
+
+        Returns:
+            True on success. An expired or superseded token returns False.
         """
         with self.lock:
             # HTTP uploads retain the window they entered before streaming.

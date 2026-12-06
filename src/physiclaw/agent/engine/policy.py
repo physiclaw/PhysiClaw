@@ -1,32 +1,12 @@
-"""Behavioral policies — the judgment layer of the engine loop.
+"""Policies for assistant turns, tool calls, and result handling.
 
-`agent.llm.producer` owns conversation shape, corrective turns and provider retries.
-`loop.py` arbitrates producers; `dispatch.py` validates and executes their
-calls and records receipts. These callers apply each policy's decision
-and emit its trace events. Everything that is a product decision — WHEN
-to reject a turn, WHEN to refuse a call, WHAT to warn about — lives here
-as a policy object. Three interception shapes:
+Turn gates can reject a proposed turn. Dispatch guards can block individual
+calls before or after argument validation. Result observers can add advice to a
+tool result.
 
-- `TurnGate` — inspects a well-formed assistant turn before dispatch and
-  may reject it (the engine pops the turn, injects the gate's corrective
-  as a UserMessage, and re-runs the turn). Gates own their one-shot
-  state: constructed fresh per session, "reject once then fail open" is
-  structural rather than a flag someone must remember to check.
-- `DispatchGuard` — inspects a single tool call before execution and may
-  block it (the engine returns the guard's text as an error ToolResult
-  without actuating).
-- `ResultObserver` — sees each executed call's outcome and may return an
-  advisory the engine appends to the tool result.
-
-Ordering is load-bearing and declared exactly once, in
-`default_policies()`: gates run in list order and the first rejection
-wins; observers run in list order and share the parsed screen-change
-verdict (keyboard belief must update before the stuck guard records).
-A new behavior = one new class here + one line in `default_policies()`,
-plus a `Session` field when it needs state outliving the call — the one
-current case is `BurnedMacro`, which reads `session.failed_macros` as
-written by the run_macro handler. `loop.py` and `dispatch.py` stay
-untouched either way.
+Each session gets a fresh policy set from default_policies(). Order matters
+within each phase. The first rejection wins, and keyboard state must update
+before the stuck guard records a result.
 """
 
 import logging
@@ -441,22 +421,12 @@ class LayoutLint(DispatchGuard):
 
 
 class BurnedMacro(DispatchGuard):
-    """Refuse a macro that already aborted this session.
+    """Block retries if an aborted macro attempted a gesture.
 
-    A macro is a rehearsed path, not a retryable action: when it aborts, the
-    screen stopped matching the rehearsal, and the completed steps already
-    moved the phone. Re-running replays those steps against a state we know
-    has diverged. `MACRO.md` and the abort header both say so; this is the
-    enforcement, because stuck.py's same-target and cycle detectors cannot
-    see `run_macro` (no press centers, no signature) — only StuckReflection's
-    turn-level check does — and a warning the model may ignore is the exact
-    failure mode `stuck.py` exists for.
-
-    One strike, whole session, `start_at` included — a resumed run is still
-    the same stale rehearsal. `bad_input` never gets here: it raises before a
-    result exists, so a malformed call cannot burn a healthy macro.
-
-    All producers use the same protection against stale rehearsals."""
+    Even a failed gesture may have changed the screen. The block applies to
+    the called name for the rest of the session, including start_at resumes.
+    Input errors and aborts before the first gesture remain retryable.
+    """
 
     def check(self, session, call, *, turn):
         if call.name != RUN_MACRO:

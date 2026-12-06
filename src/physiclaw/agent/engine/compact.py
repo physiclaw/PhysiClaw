@@ -97,21 +97,8 @@ STUB_NOTE = " — labels only, in order"
 
 # ---------- summary collapse (turn-age pruning) ----------
 
-# Three pre-allocated slots, allocated at session bootstrap right after
-# `[system, trigger]`, so `collapse_old_turns` always knows where to
-# write — no "find existing slot" lookup, no shifting positions when
-# the slots fill:
-#
-#   messages[2]  summary slot     `note(summary=...)` bullets
-#   messages[3]  memory slot      `read_memory` / `read_logs` results
-#   messages[4]  skills slot      `Skill(...)` results (bodies + refs)
-#
-# Memory and skill loads are durable artifacts the agent loaded
-# specifically for persistent reference — summarizing them would
-# defeat the load. They get carried through collapse as full
-# tool_call args + result text. Multiple loads concat with `\n\n`
-# (no dedup; if the agent reloaded the same skill, both copies
-# survive — keeps the implementation predictable).
+# Reserve messages[2:5] for the summary, memory, and skills. Preserve the
+# arguments and text of successful loads so later turns can reuse them.
 SUMMARY_HEADER = "[earlier turns]"
 SUMMARY_INITIAL = f"{SUMMARY_HEADER}\n(none yet)"
 
@@ -121,15 +108,9 @@ MEMORY_INITIAL = f"{MEMORY_HEADER}\n(none yet)"
 SKILLS_HEADER = "[loaded skills]"
 SKILLS_INITIAL = f"{SKILLS_HEADER}\n(none yet)"
 
-# Tool calls whose results are durable artifacts. Their tool_results
-# would otherwise be dropped by the slice; the collapse harvests them
-# into the dedicated slots so subsequent turns can still see what the
-# agent loaded earlier.
 MEMORY_TOOL_NAMES = frozenset({"read_memory", "read_logs"})
 SKILL_TOOL_NAMES = frozenset({"Skill"})
 
-# First message index after the three pre-allocated slots. The collapse
-# range is `[_FIRST_TURN_INDEX:cut]`.
 _FIRST_TURN_INDEX = 5
 
 
@@ -294,15 +275,12 @@ def collapse_old_turns(
 
     cut = turn_starts[-policy.keep]
 
-    # Carry forward existing slot bodies so running history stays
-    # continuous across multiple collapse events.
+    # Preserve earlier loads across repeated collapses.
     summary_lines = _carry_items(messages[2].content, SUMMARY_HEADER, sep="\n")
     memory_entries = _carry_items(messages[3].content, MEMORY_HEADER, sep="\n\n")
     skill_entries = _carry_items(messages[4].content, SKILLS_HEADER, sep="\n\n")
 
-    # Pair tool_call ids with their results within the collapsed range.
-    # The cut is at a turn boundary, so every AssistantMessage in
-    # [..cut] has its ToolResultMessage in [..cut].
+    # Cutting at a turn boundary keeps each call and its result together.
     result_by_id: dict[str, ToolResultMessage] = {
         m.tool_call_id: m
         for m in messages[_FIRST_TURN_INDEX:cut]
@@ -322,9 +300,8 @@ def collapse_old_turns(
             continue
         for tc in m.context_calls or m.tool_calls:
             if tc.name == "note":
-                # Rejected calls remain in history. Salvage a string summary
-                # even when another argument failed validation; never coerce
-                # malformed summaries into permanent history.
+                # Rejected calls can still contain a valid summary. Never coerce
+                # malformed values into permanent history.
                 summary = (
                     tc.arguments.get("summary")
                     if isinstance(tc.arguments, dict)

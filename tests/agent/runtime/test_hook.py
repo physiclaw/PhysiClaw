@@ -22,9 +22,6 @@ def _reset_hooks() -> None:
     clear()
 
 
-# ---------- Trigger ----------
-
-
 def test_trigger_dataclass_is_frozen() -> None:
     t = Trigger(description="x")
 
@@ -34,9 +31,6 @@ def test_trigger_dataclass_is_frozen() -> None:
 
 def test_trigger_default_source_is_empty_string() -> None:
     assert Trigger(description="x").source == ""
-
-
-# ---------- register ----------
 
 
 def test_register_appends_hook() -> None:
@@ -214,9 +208,6 @@ def test_clear_removes_all_hooks() -> None:
     assert hook._hooks_loaded is False
 
 
-# ---------- load_hooks ----------
-
-
 def test_load_hooks_is_idempotent(mocker) -> None:
     fake_pkg = mocker.MagicMock()
     fake_pkg.__path__ = ["/fake/path"]
@@ -311,7 +302,7 @@ def test_load_hooks_logs_but_continues_on_module_import_failure(
     mocker.patch.object(hook.pkgutil, "iter_modules", return_value=fake_modinfos)
 
     with caplog.at_level(logging.ERROR, logger="physiclaw.agent.runtime.hook"):
-        hook.load_hooks()  # must not raise
+        hook.load_hooks()
 
     expected = f"failed to load hook module: {hook.HOOKS_PACKAGE}.broken"
     assert any(r.getMessage() == expected for r in caplog.records)

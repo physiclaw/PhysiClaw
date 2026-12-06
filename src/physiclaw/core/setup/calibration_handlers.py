@@ -51,9 +51,6 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
-# ─── Helpers ────────────────────────────────────────────────
-
-
 def _ok(payload: dict) -> JSONResponse:
     return JSONResponse({"status": "ok", **payload})
 

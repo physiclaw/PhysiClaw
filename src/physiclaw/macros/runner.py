@@ -1,43 +1,12 @@
-"""Macro runner — drive a validated `Macro`'s steps and compose the reply.
+"""Replay validated macros and return one step log with the best available view.
 
-One macro run produces ONE tool result: a compact step log followed by
-only the LAST step's view (image + listing). Intermediate views are
-dropped here, never sent — that is the token win the whole feature
-exists for. Because the result ends with a normal fused view and carries
-a single verdict marker in its first text block, `engine.dispatch`
-treats it exactly like any gesture result (verdict parse, observers,
-screen supersede) with no special-casing.
+The engine and CLI supply an MCP caller. A nested run shares the caller's
+deadline, screen, and gesture count. Forward jumps and caller-selected step
+ranges leave skipped steps in the log.
 
-The split, top to bottom: `model` holds the pure clause algebra, `steps`
-holds one class per kind of action with its own `execute` (plus the
-run-wide state, `RunContext`, kept beside the steps that mutate it), and
-this module owns what neither can — the loop that walks the steps and
-the composition of the one result (`_completed` / `_aborted`). So
-`_run_step` reads as the macro doctrine itself (budget, idempotence,
-gate, act) with no per-tool branching left in it.
-
-An unsatisfied guard or a tool error stops the run
-and reports where, and recovery is the agent's job with the returned
-screen to work from. Forward page jumps (`if_page` / `goto` / `mark`,
-see `parse`) skip spans, reported here exactly like a `start_at` prefix —
-not executed, one event per step. A `run` step
-walks its macro's steps here too, in the same run context (`_walk`
-recurses once), each reported under the run step's number (`3.2`);
-its abort is the run step's abort. `start_at` begins at a step (by
-handle), reporting the skipped prefix as NOT
-executed. Server-side safety (bbox validation,
-AssistiveTouch guards, the hardware lock, auto-park) applies per step
-unchanged; this module cannot bypass it.
-
-Every result ends with the CURRENT screen, success or abort, so the
-agent never spends a follow-up turn peeking: a fresh view rides along
-as-is, and when the held one may be stale (a `wait` slept past it, or a
-failed gesture may have actuated) it does ONE recovery `peek` instead.
-If even that peek fails the header says so explicitly.
-
-Takes the MCP caller as a parameter (`McpCaller` protocol) so the engine
-passes its process singleton, the CLI passes its own client, and tests
-pass a fake — no engine imports here.
+The first result block carries the last gesture verdict. If the retained view is
+missing or stale, the runner tries one recovery peek. The header identifies
+stale or missing views when recovery fails.
 """
 
 import logging
@@ -83,10 +52,8 @@ class MacroRunResult:
     aborted_step: int | None = None  # 1-based; None on success
     reason: str | None = None
     detail: str = ""
-    # Attempted actuating calls, including failures that may have moved
-    # the phone. Waits, peeks, and failures before dispatch are excluded.
-    # Zero on abort means no action could be replayed, so the engine's
-    # one-strike rule stands down (`builtin_tool`).
+    # Count gesture attempts at dispatch. A failed call may already have moved
+    # the phone. Waits, peeks and failed guards do not count.
     gestures: int = 0
     # `macro-run-<hex6>`, set by `run_and_record`. Returned rather than left
     # for the caller to scrape back out of the composed header — that would
@@ -170,18 +137,24 @@ async def run(
     start_at: str = "",
     stop_after: str = "",
 ) -> MacroRunResult:
-    """Replay the steps in order. Raises MacroError (from input resolution
-    or an unresolvable `start_at`) before any gesture fires; after the first
-    gesture it always returns a result — a mid-run failure is a substantive
-    outcome the agent must read, not an error to retry. `rlog` (threaded in
-    by `run_and_record`) receives one event per step; None keeps the replay
-    silent for unit tests.
+    """Replay an inclusive range of macro steps.
 
-    `start_at` is the handle of the step to begin at (see `_step_index`),
-    for when the caller already did the leading steps by hand. The skipped prefix is NOT executed and is
-    reported as such. `stop_after` names the last step to run — a
-    rehearsal inspecting one gesture stops there and the rest is
-    reported as not run, the same way."""
+    Args:
+        spec: Validated macro to replay.
+        provided: Input values to resolve before dispatch.
+        mcp: Client for gesture and screen requests.
+        rlog: Optional per-step logger.
+        start_at: First step handle. An empty string starts at the beginning.
+        stop_after: Last step handle. An empty string runs through the end.
+
+    Returns:
+        A result with the step log, gesture count, and available screen data,
+        including when a guard, expectation, or tool call aborts the run.
+
+    Raises:
+        MacroError: Inputs or step handles are invalid, or stop_after precedes
+            start_at.
+    """
     values = resolve_inputs(spec, provided)
     start_at, stop_after = start_at.strip(), stop_after.strip()
     start = _step_index(spec, start_at, "start_at") if start_at else 1
@@ -573,12 +546,8 @@ async def _aborted(
     start: int,
 ) -> MacroRunResult:
     reason = outcome.reason or ""
-    # Steer the recovery: completed steps already moved the phone, so a
-    # whole-macro re-run would replay them — say so explicitly instead of
-    # trusting the model to infer it from "aborted". Counted from `start`,
-    # not from 1: a start_at prefix was never executed by this run, and
-    # telling the agent otherwise sends it to recover from a state it is
-    # not actually in.
+    # Exclude steps before start_at and steps skipped by jumps when reporting
+    # what this run completed.
     before = ctx.ran - 1  # the loop judged the aborting step too
     if before == 0:
         completed = "no steps executed by this run"
@@ -593,10 +562,7 @@ async def _aborted(
     # view can be stale; a failed check fired nothing, so it stays current.
     view, view_note = await _current_view(ctx, stale=reason == REASON_TOOL_ERROR)
     if ctx.gestures == 0:
-        # "Failed before acting" is not "burned": nothing moved, so the
-        # steering flips — clearing the blocker makes a retry safe. The
-        # marker is one spelling (`model.NO_GESTURES_NOTE`); the
-        # conductor's move-retry reads it off this very text.
+        # The conductor uses this marker to distinguish retryable aborts.
         steer = (
             f"{NO_GESTURES_NOTE} — the phone did not move; clear the "
             "blocker and a re-run is safe."
@@ -620,11 +586,11 @@ async def _aborted(
 async def _current_view(
     ctx: RunContext, *, stale: bool = False
 ) -> tuple[list[dict], str]:
-    """The view to ship with the result, guaranteed-current when possible.
-    The last step's own fused view (image present, not stale) rides free;
-    otherwise ONE recovery `peek` fetches the current screen — so the
-    agent never needs a peek turn after a macro. Returns the blocks plus
-    the header phrase describing them."""
+    """Return screen blocks and a description of their freshness.
+
+    Reuse a current image or try one recovery peek. If the peek fails, return
+    any retained blocks with a warning, or an empty list if no view exists.
+    """
     stale = stale or ctx.view_stale
     if ctx.has_view and not stale:
         return ctx.last_view, "the view below is the current screen"

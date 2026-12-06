@@ -25,14 +25,8 @@ def _dir_fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return cache_root
 
 
-# ---------- cache_path ----------
-
-
 def test_cache_path_lives_under_underscore_DIR(_dir_fixture: Path) -> None:
     assert discovery.cache_path("openai") == _dir_fixture / "openai.json"
-
-
-# ---------- save ----------
 
 
 def test_save_writes_models_with_fetched_at_timestamp(_dir_fixture: Path) -> None:
@@ -100,7 +94,7 @@ def test_save_is_idempotent_when_called_twice(_dir_fixture: Path) -> None:
     # a second save doesn't raise FileExistsError on the existing dir.
     discovery.save("openai", [{"id": "first"}])
 
-    discovery.save("openai", [{"id": "second"}])  # must not raise
+    discovery.save("openai", [{"id": "second"}])
 
     assert discovery.load("openai") == [{"id": "second"}]
 
@@ -131,9 +125,6 @@ def test_save_swallows_oserror_and_logs_warning(
         r.getMessage().startswith("failed to write discovered cache for openai:")
         for r in caplog.records
     )
-
-
-# ---------- load ----------
 
 
 def test_load_returns_empty_list_when_cache_file_missing() -> None:
@@ -200,9 +191,6 @@ def test_load_returns_empty_and_logs_on_oserror(
         r.getMessage().startswith("failed to read discovered cache for openai:")
         for r in caplog.records
     )
-
-
-# ---------- model_ids ----------
 
 
 def test_model_ids_returns_set_of_ids(_dir_fixture: Path) -> None:

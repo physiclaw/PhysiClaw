@@ -136,9 +136,6 @@ def test_format_call_result_truncates_other_tools_at_80() -> None:
     assert len(out) == 80
 
 
-# ---------- brief_content ----------
-
-
 def test_brief_content_string() -> None:
     assert brief_content("hello") == "hello"
 
@@ -406,9 +403,6 @@ def test_summarize_tool_result_without_text_uses_brief_content_on_blocks() -> No
     assert "→ ok" in out
 
 
-# ---------- Trace ----------
-
-
 def test_trace_creates_only_the_session_directory(
     _trace_dirs: Path,
 ) -> None:
@@ -446,7 +440,7 @@ def test_trace_write_skips_silent_events(_trace_dirs: Path) -> None:
 def test_trace_close_is_idempotent(_trace_dirs: Path) -> None:
     t = Trace("s1", Images("s1"))
     t.close()
-    t.close()  # must not raise
+    t.close()
 
 
 def test_trace_writes_per_turn_note_history(_trace_dirs: Path) -> None:
@@ -495,9 +489,6 @@ def test_trace_publishes_and_clears_active_session_marker(_trace_dirs: Path) -> 
 
     t.close()
     assert not marker.exists()  # cleared on close
-
-
-# ---------- RawLog ----------
 
 
 def test_rawlog_writes_session_start_line(_trace_dirs: Path) -> None:
@@ -804,9 +795,6 @@ def test_rawlog_empty_data_field_returns_unreadable_stub(
 
     url = out[0]["content"][0]["image_url"]["url"]
     assert "unreadable" in url
-
-
-# ---------- _purge_old ----------
 
 
 def test_purge_old_returns_silently_when_dir_missing() -> None:
@@ -1139,9 +1127,6 @@ def test_purge_old_spares_session_dir_with_a_recent_file(_trace_dirs: Path) -> N
     trace.store._purge_old()
 
     assert d.exists()
-
-
-# ---------- new_sid ----------
 
 
 def test_new_sid_shape_and_uniqueness() -> None:

@@ -23,9 +23,7 @@ from physiclaw.common import gesture_vocab
 from physiclaw.common.bbox import Bbox, center_of, inside
 from physiclaw.common.filenames import is_portable_name
 
-# Screen/BLANK_SCREEN moved to common.listing (they are a listing codec,
-# not macro behavior); re-exported here so macro-side imports read
-# unchanged. `label_hit` is the shared base text-match rule.
+# Re-export the shared screen types for existing macro imports.
 from physiclaw.common.listing import (
     BLANK_SCREEN as BLANK_SCREEN,
 )
@@ -40,65 +38,32 @@ from physiclaw.macros.template import TemplateError, fill
 MAX_STEPS = 50
 MAX_INPUTS = 8
 MAX_NAME_LEN = 64
-# `description` / input `description` / `example` are rendered verbatim into
-# the cached SYSTEM prefix, so they are bounded like any other prompt input.
+# Descriptions and examples go directly into the cached system prompt.
 MAX_PROSE_LEN = 200
-# One `wait` step's ceiling. A settle is a pause between rehearsed
-# gestures, not a way to sit on the rig: anything longer than this is the
-# agent's problem, not a macro's.
 MAX_WAIT_SECONDS = 30
-# Whole-run wall-clock ceiling, and the only bound that actually holds.
-# Declared waits are exact now, but they are not the whole cost: every
-# gesture step spends real arm-and-camera time (measured 5-8s per tap on the
-# reference rig), which no per-step cap covers. Nothing else in the stack
-# catches a long run either — the MCP client's read timeout is per request,
-# and the session deadline is only checked between turns, so a macro this
-# long blocks the engine task and an incoming IM cannot land a turn. One
-# macro must never own half a session.
+# Per-request timeouts miss cumulative gesture time (5–8 seconds per tap on the
+# reference rig). Session deadlines apply only between turns.
 MAX_RUN_SECONDS = 300
-# How deep the combinators may nest inside ONE check. Two, because that is
-# where real macros already sit: the shipped `init` scaffold and the docs
-# example both top out at ONE level, and `{not: {or: ["Upgrade", "Update"]}}`
-# — no language variant of the popup — is the deepest idiom worth writing.
-# Three means tracing brackets, and an unreadable check is one nobody
-# verifies against the screen; the failure mode is a guard that silently
-# always passes, which reads exactly like a guard that passed.
-#
-# The cap costs authors nothing because the format flattens for them: a
-# guard conjoins `require` and `forbid` for free, `forbid: X` IS
-# `require: {not: X}`, and `within` scopes a whole subtree so alternatives
-# need no wrapper each. What is left over belongs in two steps.
-#
-# `not` counts like the binary operators: exempting it would leave
-# `{not: {not: ...}}` as an unbounded escape hatch around the cap. The cap
-# is on NESTING only — an `or` may list as many alternatives as it likes.
+# Two levels allow a negated disjunction while keeping guards readable.
+# Count `not` to prevent unlimited nesting. Alternatives at the same
+# depth are unrestricted.
 MAX_CLAUSE_DEPTH = 2
 
-# A macro is one file, `macros/<name>.yml`: the stem is its identity and
-# the `name:` inside must agree. Nothing else in a macros dir is read, so
-# a README.md or the machine-written stats.json can never parse as one.
+# The declared name must match the filename stem.
 MACRO_SUFFIX = ".yml"
 
-# Abort reasons. They live in the leaf module rather than in `runner`
-# because `stats` needs to tell them apart (a `bad_input` run never reached
-# the screen, so it must not move the re-rehearse streak) and `runner`
-# already imports `stats`. `runner` re-exports these under the same names.
+# Define reasons here to avoid a runner/stats import cycle. Bad input leaves the
+# rehearsal streak unchanged.
 REASON_TOOL_ERROR = "tool_error"
 REASON_GUARD_FAILED = "guard_failed"
-# A step's `expect` postcondition did not hold. Distinct from
-# `guard_failed` because the two say different things to whoever reads the
-# stats: a guard means the macro was not safe to CONTINUE, an expect means
-# the step did not DO what it was written to do.
+# Guards check whether to proceed. Expectations check whether the
+# step succeeded.
 REASON_EXPECT_FAILED = "expect_failed"
 REASON_BAD_INPUT = "bad_input"
 REASON_TIMEOUT = "timeout"
 
-# The gesture target's two halves: a `bbox` never travels alone — the
-# REQUIRED `label` beside it says what the coordinates ARE, for the
-# reader of the file and of the run log. Full rules live in
-# the format README (`scaffold.README_CONTENT`). The cap is the ONE
-# alts-per-target number — page anchors read it through `checked_readings`
-# (the `_spec` doctrine: the macro layer is the rules' true home).
+# Page anchors and macro targets share the reading limit through
+# checked_readings.
 TARGET_LABEL = "label"
 TARGET_BBOX = "bbox"
 MAX_LABEL_READINGS = 4
@@ -142,54 +107,27 @@ def checked_readings(
     return tuple(seen)
 
 
-# The macro-local settle step. NOT an MCP tool — the runner sleeps
-# in-process rather than paying a round trip to block the arm server — and
-# NOT in the shared gesture vocabulary: no classifier outside this package
-# names it, and the engine has an unrelated LOCAL tool that also answers to
-# "wait", so a vocab constant would be ambiguous in the very module that
-# exists to disambiguate names. It exists because a guard should be a pure
-# predicate: waiting is a separate concern from checking, and fusing them
-# into `wait_seconds` made a duration that was really a poll count.
+# Wait locally to avoid blocking the arm server. The engine has
+# its own wait tool.
 WAIT = "wait"
-# The `wait` argument shape: {"seconds": N}. `expect`/`hint` are step-level
-# keys, not arguments — see `parse`.
 WAIT_SECONDS_ARG = "seconds"
 
-# A macro's jumps: `- if_page: <name>` / `goto: <mark>` skips forward
-# to `- mark: <mark>` while the pack's page already reads, so the span
-# between them — the steps that REACH that page — is not replayed onto
-# it. Spans come one after another, never one inside another; several
-# jumps may land on one mark when they name its page. Neither
-# line is an MCP tool; both are step kinds of their own
-# (`steps.GotoStep` / `steps.MarkStep`), named here so the parser, the
-# runner's log and the CLI's step listing spell them once.
+# Skip steps that lead to an already visible page. Forward jumps may share a
+# destination but cannot nest.
 IF_PAGE = "if_page"
 GOTO = "goto"
 MARK = "mark"
 JUMP_KEYS = frozenset({IF_PAGE, GOTO, MARK})
 
-# A macro's one reuse: `- run: <name>` runs a macro of the same folder
-# as one step, its inputs under `with:` (the rules: `parse`'s module
-# docstring; the walk: `runner._run_callee`). Neither key is an MCP
-# tool; the step is a kind of its own (`steps.RunStep`).
 RUN = "run"
 WITH = "with"
 
-# Abort-header marker for a run that stopped before ANY gesture actuated
-# (a first-guard miss, a wait that timed out): the phone did not move, so
-# a retry replays nothing. One spelling, three consumers: the runner
-# composes it, the engine's burn rule reads the structural field beside
-# it (`MacroRunResult.gestures`), and the conductor's move-retry reads
-# THIS marker off the transcript text (its only channel).
+# The conductor reads this retry marker from the transcript. Keep it consistent
+# with the engine's zero-gesture check.
 NO_GESTURES_NOTE = "stopped before any gesture ran"
 
-# The gesture/perception surface a step may call — rehearsable physical
-# actions only, composed from the shared tool-name vocabulary (no private
-# name copies). Session control, memory, jobs (local tools) and
-# `unlock_phone` / `sequence` / `screenshot` stay with the agent: unlock is
-# security-sensitive, `sequence` is the anonymous server-side batch this
-# layer replaces, and `screenshot` rides the slow AssistiveTouch upload
-# path.
+# Reserve unlock for the agent, avoid nested server batches, and keep slow
+# AssistiveTouch uploads out of rehearsals.
 ALLOWED_STEP_TOOLS = frozenset(
     gesture_vocab.PRESS_TOOLS
     | gesture_vocab.NAV_TOOLS
@@ -201,17 +139,9 @@ ALLOWED_STEP_TOOLS = frozenset(
     }
 )
 
-# `wait` never reaches the MCP server — the runner sleeps in-process. Every
-# other allowed step is a real server tool, which `tests/macros/
-# test_parse.py` pins against the live registration.
 LOCAL_STEP_TOOLS = frozenset({WAIT})
 
-# The step grammar is `verb: object` — the ONE table of what each verb's
-# object IS on the wire: a press names its target's label (the box rides
-# beside it as `at:`), a swipe its direction (with `at:` the box to
-# stroke across), `wait` its seconds, `send_to_clipboard` its text. A
-# verb absent here takes no object and is a bare word in the step list
-# (the whole-screen navigations and the perception peek).
+# Unlisted verbs take no object. Pass target coordinates separately in `at`.
 OBJECT_ARG: dict[str, str] = {
     **dict.fromkeys(gesture_vocab.PRESS_TOOLS, TARGET_LABEL),
     gesture_vocab.SWIPE: "direction",
@@ -221,13 +151,7 @@ OBJECT_ARG: dict[str, str] = {
 ARGLESS_TOOLS = ALLOWED_STEP_TOOLS - OBJECT_ARG.keys()
 BOXED_TOOLS = frozenset(gesture_vocab.PRESS_TOOLS | {gesture_vocab.SWIPE})
 
-# A step's handle is derived at parse, never written: `idx<N>-<verb>` plus
-# the object's slug (`idx8-tap-paste`, `idx3-wait-2`, `idx1-home_screen`).
-# Unique by construction (the position), readable by construction (the
-# verb line), and the one string the step log, the run log, the agent's
-# `steps:` list and `start_at` share. The object part is capped so a
-# descriptive label ("close (X) on the coupon overlay") does not make an
-# unwieldy handle; the cut falls on a word boundary.
+# Keep long target labels from dominating step handles in logs.
 HANDLE_OBJECT_CHARS = 24
 
 
@@ -294,12 +218,7 @@ if TYPE_CHECKING:  # `Macro` names its steps; `steps` imports this module.
     from physiclaw.macros.steps import Step
 
 
-# The YAML keys for the three combinators. They name the GRAMMAR; the
-# classes below carry the behaviour, so there is no runtime tag to switch
-# on. `COMBINATORS` (defined under the classes) is the one map from key to
-# constructor, so a new operator is a class plus one entry — never a
-# dispatch edited in several places, and never an error message listing
-# operators by hand.
+# COMBINATORS maps YAML keys to constructors for both parsing and diagnostics.
 AND, OR, NOT = "and", "or", "not"
 
 
@@ -352,8 +271,7 @@ class TextClause(Clause):
             if not self._label_matches(row.label):
                 continue
             c = center_of(row.bbox)
-            # margin=0.0: a rehearsed region clause is exact — the lint's
-            # re-transcription slack has no business here.
+            # Rehearsed regions require exact bounds.
             if c is not None and inside(c, list(self.within), margin=0.0):
                 return True
         return False
@@ -440,11 +358,8 @@ class NotClause(Clause):
         return replace(self, child=self.child.substituted(values))
 
 
-# key → (constructor over the parsed children, minimum children). `NOT`
-# takes exactly one child; the binary operators need two, since one child
-# would just be the child. One uniform signature — children in, clause
-# out — so `parse` builds every operator the same way and a new one is
-# still a class plus one entry.
+# Each entry pairs a constructor with its minimum arity. Only negation takes
+# exactly one child.
 COMBINATORS: dict[str, tuple[Callable[[tuple[Clause, ...]], Clause], int]] = {
     AND: (lambda kids: AndClause(children=kids), 2),
     OR: (lambda kids: OrClause(children=kids), 2),
@@ -514,9 +429,7 @@ class MacroTap:
 
 @dataclass(frozen=True)
 class Macro:
-    """One validated macro. `parse.parse_macro` is the only producer, so a
-    Macro is correct by construction: the runner never meets an unknown
-    tool, a bad clause shape, or a dangling placeholder mid-replay."""
+    """A validated macro parsed from a file or an inline playbook step."""
 
     name: str
     description: str
@@ -567,13 +480,8 @@ class Macro:
         return self.live_gap is None
 
 
-# A reference inside a pack, `[app.]<kind>.<name>`: `macros.<n>` or
-# `prompts.<n>` beside the referring file, or `app.<kind>.<n>` for what
-# the pack declares or ships — `app.macros.launch`, `app.prompts.pick`,
-# `app.landmarks.close`, `app.pages.home` (APP.yml and the folders
-# beside it). A bare name (one part) is a sibling by name. The one parse
-# every reader shares — the route compiler, the pack loader, a macro
-# file's `run:` and `if_page:` — so the shape has one spelling.
+# Bare names and kind.name resolve beside the referring file. The app.kind.name
+# form resolves from the pack root.
 APP_ROOT = "app"
 MACROS_KIND = "macros"
 PROMPTS_KIND = "prompts"

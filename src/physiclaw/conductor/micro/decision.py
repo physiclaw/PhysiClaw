@@ -49,23 +49,9 @@ SUMMARY_DONE = "done"
 # episode's scroll verb, one spelling.
 SCROLL_UP = ACT_SCROLL_UP
 
-# The playbook `agent` step's two calls. `agent_fields` is the
-# pure-text form: the authored prompt in, the declared return fields
-# out. `agent_act` is one EPISODE turn: the model sees the screen as
-# the frame plus its element listing and answers a TOOL CALL the way
-# its own turns would — one envelope, `action` + `args`, for every
-# tool: `tap {label, at}` (what the box is; the box
-# `[left, top, right, bottom]`, copied off the listing or a granted
-# landmark or read off the screenshot), `scroll {direction}`, `back
-# {}`, `run_macro {name}`, `done {return fields}`, `escalate {}`. A tap
-# fires at the box the model sent and is journaled by the label it
-# gave — nothing is matched or renamed under the hood. Episode
-# context rides
-# `MicroRequest.history`,
-# append-only and uncompressed (every earlier frame and listing stays),
-# so every call's prefix is byte-identical to the previous call's whole
-# request (the provider prefix cache pays for all but the newest
-# block). The verbs and `done` are `calls.py`'s episode vocabulary.
+# Use agent_fields for text extraction and agent_act for one screen
+# action. Preserve the supplied tap box and label. Append full turns to
+# keep the cached prefix stable.
 AGENT_FIELDS = "agent_fields"
 
 AGENT_ACT = "agent_act"

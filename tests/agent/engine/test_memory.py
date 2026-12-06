@@ -80,9 +80,6 @@ def test_bootstrap_log_entries_is_a_positive_integer() -> None:
     assert memory.BOOTSTRAP_LOG_ENTRIES > 0
 
 
-# ---------- load_user ----------
-
-
 def test_load_user_returns_empty_string_when_file_missing() -> None:
     assert memory.load_user() == ""
 
@@ -105,9 +102,6 @@ def test_load_user_returns_empty_string_for_whitespace_only_file(
     assert memory.load_user() == ""
 
 
-# ---------- load_persistent ----------
-
-
 def test_load_persistent_returns_empty_string_when_file_missing() -> None:
     assert memory.load_persistent() == ""
 
@@ -119,9 +113,6 @@ def test_load_persistent_returns_stripped_content(_memory_paths: Path) -> None:
     )
 
     assert memory.load_persistent() == "fact one\nfact two"
-
-
-# ---------- load_recent_entries ----------
 
 
 def test_load_recent_entries_returns_empty_string_when_no_logs() -> None:
@@ -280,9 +271,6 @@ def test_load_recent_entries_uses_default_n_when_omitted(
     assert out == "[2026-04-28 09:00] entry"
 
 
-# ---------- append_log ----------
-
-
 def test_append_log_creates_file_with_date_header(_memory_paths: Path) -> None:
     with freeze_time("2026-04-28T10:30:00"):
         memory.append_log("[10:30] first entry")
@@ -346,9 +334,6 @@ def test_append_log_empty_or_whitespace_only_is_noop(
         memory.append_log(entry)
 
     assert not _memory_paths.exists()
-
-
-# ---------- save_fact ----------
 
 
 def test_save_fact_appends_to_memory_md(_memory_paths: Path) -> None:
@@ -422,9 +407,6 @@ def test_regression_save_fact_after_update_removed_final_newline(_memory_paths):
     memory.save_fact("drinks tea")
 
     assert memory.load_persistent() == "prefers imperial units\ndrinks tea"
-
-
-# ---------- update_fact ----------
 
 
 def test_update_fact_replaces_single_occurrence(_memory_paths: Path) -> None:

@@ -117,9 +117,6 @@ def test_arm_double_rejects_nonexistent_methods(rig, wire_rig) -> None:
         rig._arm.frombuffer(b"\x00")
 
 
-# ---------- status ----------
-
-
 def test_status_includes_calibration_summary(rig, wire_rig) -> None:
     wire_rig(rig)
     rig._arm.MOVE_DIRECTIONS = None  # alignment not set
@@ -240,9 +237,6 @@ def test_layout_learned_round_trips_with_screen_layout_record(physiclaw_home) ->
     assert rig_mod._layout_learned() is True
 
 
-# ---------- require_hardware ----------
-
-
 def test_require_hardware_raises_when_not_ready() -> None:
     r = HardwareRig()
 
@@ -253,7 +247,7 @@ def test_require_hardware_raises_when_not_ready() -> None:
 def test_require_hardware_passes_when_ready(rig, wire_rig) -> None:
     wire_rig(rig)
 
-    rig.require_hardware()  # no raise
+    rig.require_hardware()
 
 
 def test_require_arm_and_cam_raise_before_setup() -> None:
@@ -353,9 +347,6 @@ def test_sync_clipboard_timeout_without_fetch_returns_false(
         rig.release()
 
     bridge.expire_text.assert_called_once_with()
-
-
-# ---------- assert_locked ----------
 
 
 def test_assert_locked_raises_when_lock_not_held(rig, wire_rig) -> None:
@@ -540,15 +531,12 @@ def test_disconnect_camera_clears_ready(cam_double) -> None:
 
 def test_apply_bundle_to_arm_noop_when_no_arm() -> None:
     r = HardwareRig()
-    r._apply_bundle_to_arm()  # no raise
-
-
-# ---------- park ----------
+    r._apply_bundle_to_arm()
 
 
 def test_park_noop_when_arm_none() -> None:
     r = HardwareRig()
-    r.park()  # no raise
+    r.park()
 
 
 def test_park_noop_when_pct_to_grbl_unset(rig, wire_rig) -> None:
@@ -567,9 +555,6 @@ def test_park_moves_arm_to_off_screen(rig, wire_rig) -> None:
 
     rig._arm.rapid_to.assert_called_once_with(5.0, 6.0)
     rig._arm.wait_idle.assert_called_once()
-
-
-# ---------- move_to_bbox_center ----------
 
 
 def test_move_to_bbox_center_raises_when_uncalibrated() -> None:
@@ -611,9 +596,6 @@ def test_arm_and_assistive_touch_properties(rig, arm_double) -> None:
 
     assert rig.arm is rig._arm
     assert rig.assistive_touch is rig._assistive_touch
-
-
-# ---------- shutdown ----------
 
 
 def test_shutdown_closes_arm_and_camera(rig, arm_double, cam_double) -> None:
@@ -793,7 +775,7 @@ def test_status_reports_origin_pinned(rig, wire_rig) -> None:
 def test_shutdown_handles_no_hardware() -> None:
     r = HardwareRig()
 
-    r.shutdown()  # no raise
+    r.shutdown()
 
 
 def test_shutdown_continues_when_coil_release_fails(
@@ -832,7 +814,7 @@ def test_shutdown_swallows_camera_close_failure(rig, cam_double) -> None:
     rig._cam = cam_double()
     rig._cam.close.side_effect = RuntimeError("camera busy")
 
-    rig.shutdown()  # no raise
+    rig.shutdown()
 
 
 def test_connect_camera_seeds_bundle_focus_into_the_camera(mocker, cam_double) -> None:

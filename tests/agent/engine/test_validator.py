@@ -110,9 +110,6 @@ def test_unknown_property_does_not_short_circuit_later_known_validation() -> Non
         validate_arguments({"unknown": 1, "known": 42}, schema)
 
 
-# ---------- bbox special path (mirrors validate_bbox in core/vision/util.py) ----------
-
-
 @pytest.mark.parametrize(
     "bbox",
     [
@@ -193,9 +190,6 @@ def test_bbox_absent_skips_special_check() -> None:
     # No "bbox" key — special-case is bypassed entirely; ordinary schema
     # rules still apply.
     validate_arguments({"x": 1}, {"type": "object", "properties": {}})
-
-
-# ---------- enum ----------
 
 
 def test_enum_value_not_in_list_raises_with_offending_value() -> None:
@@ -403,9 +397,6 @@ def test_property_with_no_type_passes_anything() -> None:
     schema = {"type": "object", "properties": {"v": {}}}
 
     validate_arguments({"v": object()}, schema)
-
-
-# ---------- array ----------
 
 
 def test_array_items_schema_recurses_and_raises_on_bad_element() -> None:

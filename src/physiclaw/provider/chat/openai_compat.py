@@ -77,23 +77,13 @@ log = logging.getLogger(__name__)
 
 
 class OpenAICacheMarkers(CacheMarkers):
-    """OpenAI-shape marker mechanics, split by anchor mobility.
+    """Apply cache markers without changing the shape of moving stubs.
 
-    The system entry is marked on EVERY request, so `mark_system` may
-    rewrap its string content into a cache-controlled text block — the
-    wrapped shape is simply what every request carries. The stub anchor
-    MOVES (a newer stub takes it most screen turns), so `mark_stub`
-    must be additive: `_encode_message` guarantees a superseded stub is
-    a one-element text-block list, and marking only adds the
-    `cache_control` key to a copy of that block. Marked and unmarked
-    stubs therefore serialize byte-identically apart from that key —
-    the invariant vendors with strict anchor semantics (DashScope/Qwen)
-    depend on, and the same contract `AnthropicCacheMarkers` keeps.
-    Moonshot K3 is measured indifferent to both the key and the shape —
-    see `vendors/moonshot.py`. The template's third hook, `mark_tail`,
-    stays identity here: OpenAI-shape caches extend over stable
-    prefixes on their own (Moonshot measured; markers add nothing),
-    unlike Anthropic's strict-breakpoint cache which needs it."""
+    The system entry can be wrapped consistently on every request. A superseded
+    result may gain or lose its marker as the anchor moves, so only the
+    cache_control key may change. The inherited tail hook leaves entries
+    unchanged.
+    """
 
     def mark_system(self, entry: dict) -> dict:
         return _with_cache_marker(entry)
@@ -194,8 +184,8 @@ class OpenAICompatibleProvider(HTTPChatProvider):
 
     # ---------- serialize_history hooks (called by BaseChatProvider) ----------
 
-    # Return type stays as wide as `BaseChatProvider`'s contract so vendor
-    # overrides (google.py splits one DTO into several wire dicts) conform.
+    # Gemini may split a tool result into a receipt and a user message for
+    # images.
     def _encode_message(self, msg: Message) -> dict | list[dict] | None:
         if isinstance(msg, OutputResultMessage):
             return self._encode_message(output_result_to_message(msg))

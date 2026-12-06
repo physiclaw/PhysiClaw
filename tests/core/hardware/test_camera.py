@@ -35,9 +35,6 @@ def fixed_frame_clock(monkeypatch):
     )
 
 
-# ---------- silenced_stderr ----------
-
-
 def test_silenced_stderr_swallows_block_output(capfd: pytest.CaptureFixture) -> None:
     # Print to fd 2 directly via os.write so the redirect catches it.
     with silenced_stderr():
@@ -67,9 +64,6 @@ def test_silenced_stderr_serializes_concurrent_redirects() -> None:
         stat_before.st_dev,
         stat_before.st_ino,
     )
-
-
-# ---------- FakeVideoCapture ----------
 
 
 class FakeVideoCapture:
@@ -422,9 +416,6 @@ def test_camera_warmup_raises_after_repeated_read_failures(mocker) -> None:
         Camera(index=0)
 
 
-# ---------- fixtures ----------
-
-
 def _ready_camera(mocker) -> tuple[Camera, FakeVideoCapture]:
     """Build a Camera ready for manual frame publications."""
     vc = FakeVideoCapture(
@@ -432,9 +423,6 @@ def _ready_camera(mocker) -> tuple[Camera, FakeVideoCapture]:
         read_results=[(True, _frame())] * 200,
     )
     return _open_camera_no_thread(mocker, vc=vc), vc
-
-
-# ---------- _reopen ----------
 
 
 def test_reopen_rejects_zero_buffers_before_publishing_recovery(mocker):

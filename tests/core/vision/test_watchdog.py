@@ -38,9 +38,6 @@ def clock():
         yield frozen
 
 
-# ---------- _check_content ----------
-
-
 def test_check_content_no_change() -> None:
     a = np.full((20, 20, 3), 100, dtype=np.uint8)
 
@@ -117,9 +114,6 @@ def test_check_content_no_wake_on_brightness_collapse_despite_std_jump() -> None
     assert out["wake"] is False  # so no wake
 
 
-# ---------- _check_badge ----------
-
-
 def test_check_badge_wake_on_red_pixel_increase() -> None:
     slow = np.zeros((20, 20, 3), dtype=np.uint8)
     fast = slow.copy()
@@ -164,9 +158,6 @@ def test_check_badge_no_change() -> None:
 
     assert out["wake"] is False
     assert out["warm_delta"] == 0
-
-
-# ---------- _ema_update ----------
 
 
 def test_ema_update_blends_frames() -> None:

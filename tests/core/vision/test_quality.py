@@ -33,9 +33,6 @@ def _flat(h: int = 200, w: int = 100, value: int = 128) -> np.ndarray:
     return np.full((h, w, 3), value, dtype=np.uint8)
 
 
-# ---------- laplacian_variance ----------
-
-
 def test_laplacian_variance_for_uniform_image_is_zero() -> None:
     img = _flat()
 

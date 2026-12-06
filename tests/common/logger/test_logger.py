@@ -20,8 +20,6 @@ from physiclaw.common.logger.logger import (
     setup_logging,
 )
 
-# ---------- _colorize ----------
-
 
 def test_colorize_true_when_tty_and_no_color_unset(
     mocker,
@@ -139,9 +137,6 @@ def test_formatter_indents_continuation_lines() -> None:
     # Continuation indent matches the prefix length.
     assert "line one" in lines[0]
     assert lines[1] == " " * lines[0].index("line one") + "line two"
-
-
-# ---------- setup_logging ----------
 
 
 def test_setup_logging_force_replaces_handlers(mocker) -> None:
@@ -457,9 +452,6 @@ def test_session_sidecars_marker_encoding_failure_is_nonfatal(tmp_path, mocker) 
     assert logging.getLogger().handlers == previous_handlers
 
 
-# ---------- make_tagged_logger ----------
-
-
 def test_make_tagged_logger_is_standalone_and_tagged(mocker) -> None:
     mocker.patch.object(logger_mod, "_colorize", return_value=False)
 
@@ -526,9 +518,6 @@ def test_regression_line_log_stream_flush_emits_partial_line_once() -> None:
     stream.flush()
 
     logger.info.assert_called_once_with("last line without newline")
-
-
-# ---------- _format_args ----------
 
 
 def test_format_args_send_to_clipboard_redacts_text() -> None:
@@ -809,7 +798,7 @@ def test_setup_logging_with_unwritable_dir_falls_back_to_stderr(tmp_path) -> Non
     blocker = tmp_path / "blocked"
     blocker.write_text("a file where a dir must go", encoding="utf-8")
 
-    setup_logging("runtime", logging.INFO, file_dir=blocker / "sub")  # no raise
+    setup_logging("runtime", logging.INFO, file_dir=blocker / "sub")
 
     root = logging.getLogger()
     assert len(root.handlers) == 1  # stream only

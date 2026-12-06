@@ -24,9 +24,6 @@ def component_rows(*group_sizes: int) -> list[dict]:
     ]
 
 
-# ── assign_page_numbers ───────────────────────────────────────────────────────
-
-
 def test_assign_page_numbers_numbers_pages_by_position():
     pages = [{"type": "cover", "page": "cover"}, {"type": "back", "page": "back"}]
 

@@ -197,9 +197,6 @@ def test_transforms_returns_screen_transforms_with_passed_through_fields() -> No
     assert t.cam_size == (800, 600)
 
 
-# ---------- pct_to_grbl_mm ----------
-
-
 def test_pct_to_grbl_mm_returns_none_when_affine_unset() -> None:
     assert Calibration().pct_to_grbl_mm(0.5, 0.5) is None
 
@@ -263,9 +260,6 @@ def test_summary_omits_validated_key_when_only_one_mapping_is_set() -> None:
 
     assert "mapping_a" in summary
     assert "validated" not in summary
-
-
-# ---------- effective_rotation ----------
 
 
 def test_effective_rotation_returns_set_value() -> None:
@@ -640,9 +634,6 @@ def test_save_logs_info_message_with_path(
         r.getMessage() == f"Saved calibration bundle → {bundle_path}"
         for r in caplog.records
     )
-
-
-# ---------- reconcile_cam_size ----------
 
 
 def test_reconcile_cam_size_true_when_sizes_equal() -> None:

@@ -26,9 +26,6 @@ def _steps(spec: Macro) -> tuple[Step, ...]:
     return spec.steps
 
 
-# ---------- render_init ----------
-
-
 def test_render_init_parses_clean_and_disabled() -> None:
     # The template IS the format documentation and must pass `check`
     # unedited — with `enabled: false` so it can't go live by accident.

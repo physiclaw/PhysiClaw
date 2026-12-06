@@ -93,12 +93,16 @@ class CalibrationState:
         self._screenshot_nonce: list[int] | None = None  # NONCE_COUNT bits for Step 7
 
     def set_phase(self, phase: str, **kwargs):
-        """Set the calibration display phase.
+        """Set the calibration display phase and clear pending touches.
 
         Args:
-            phase: one of self.PHASES
-            dot_x, dot_y: position for "dot" phase (0-1 decimals)
-            nonce_bits: binary sequence for "assistive_touch", or None
+            phase: A display mode from PHASES.
+            **kwargs: For dot, dot_x and dot_y are coordinates from 0 to 1 and
+                default to 0.5. For assistive_touch, nonce_bits is a list or
+                tuple of binary integers, or None.
+
+        Raises:
+            ValueError: The phase or its parameters are invalid.
         """
         if not isinstance(phase, str) or phase not in self.PHASES:
             raise ValueError(f"Unknown phase: {phase}. Must be one of {self.PHASES}")

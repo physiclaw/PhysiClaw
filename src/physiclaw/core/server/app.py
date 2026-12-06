@@ -59,17 +59,18 @@ class ServerBundle:
 def build_server(
     mcp_instance: "MCPServer | None" = None, *, rig: "HardwareRig | None" = None
 ) -> ServerBundle:
-    """Construct and wire a complete server assembly.
+    """Assemble server state, MCP tools, and phone routes.
 
-    Each call returns a fresh, isolated wiring (state objects + tool and
-    route registrations), so tests can assemble a server without
-    touching the module-level default. ``mcp_instance`` lets the default
-    assembly reuse the ``core.server.mcp`` singleton; omitted, a fresh
-    MCPServer is built (registering twice on one instance would collide).
+    By default each call creates an isolated server with empty calibration. Warm
+    and hot starts restore saved geometry separately.
 
-    Calibration starts empty. Only explicit warm or hot starts restore
-    saved geometry. Plain startup leaves the wizard available even when
-    an older calibration file needs replacing.
+    Args:
+        mcp_instance: Existing server to register tools and control routes on.
+            Register only once per instance.
+        rig: Optional hardware rig to use in place of a new rig.
+
+    Returns:
+        The assembled server bundle.
     """
     mcp_ = mcp_instance if mcp_instance is not None else build_mcp()
     pl = PhysiClaw(rig=rig)

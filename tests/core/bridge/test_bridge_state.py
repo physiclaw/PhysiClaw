@@ -51,9 +51,6 @@ def bs() -> BridgeState:
     return BridgeState()
 
 
-# ---------- init ----------
-
-
 def test_init_starts_with_no_text_and_no_screenshot(bs: BridgeState) -> None:
     assert bs.current_text() is None
     assert bs._screenshot_data is None
@@ -128,9 +125,6 @@ def test_connected_false_at_exactly_500ms_boundary(bs: BridgeState, mocker) -> N
     assert bs.connected is False
 
 
-# ---------- wait_for_connection ----------
-
-
 def test_wait_for_connection_returns_true_after_settle_period(
     bs: BridgeState, mocker
 ) -> None:
@@ -202,15 +196,8 @@ def test_wait_for_connection_default_settle_seconds_is_one() -> None:
 def test_wait_for_connection_returns_true_at_exact_settle_boundary(
     bs: BridgeState, mocker
 ) -> None:
-    # `>= settle_seconds` (inclusive). Crafted timeline:
-    #   call 1: deadline   = 0.0 + 10 = 10.0
-    #   iter 1 while       = 0.1  (in deadline)
-    #   iter 1 stable_since= 0.2
-    #   sleep ×1
-    #   iter 2 while       = 0.3
-    #   iter 2 elif        = 0.4   →  0.4 − 0.2 = 0.2 == settle_seconds
-    # Original `>=` returns True here. Mutating to `>` requires a 3rd
-    # iteration — at least one extra sleep call would land.
+    # Stability starts at 0.2 and reaches the exact 0.2-second threshold at 0.4.
+    # A strict comparison would add another sleep.
     sleep = mocker.patch.object(state_mod.time, "sleep")
     mocker.patch.object(BridgeState, "connected", new=True)
     times = iter([0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7])
@@ -245,9 +232,6 @@ def test_clear_text_resets_text_to_none_and_clears_event(bs: BridgeState) -> Non
     assert bs._clipboard_copied.is_set() is False
 
 
-# ---------- fetch_text ----------
-
-
 def test_fetch_text_returns_text_and_marks_clipboard_copied(bs: BridgeState) -> None:
     bs.send_text("payload")
 
@@ -264,9 +248,6 @@ def test_fetch_text_when_no_text_returns_none_and_does_not_set_event(
 
     assert text is None
     assert bs._clipboard_copied.is_set() is False
-
-
-# ---------- expire_text ----------
 
 
 def test_expire_text_clears_unfetched_text(bs: BridgeState) -> None:
@@ -293,9 +274,6 @@ def test_expire_text_after_fetch_reports_late_success(bs: BridgeState) -> None:
 def test_expire_text_with_nothing_queued_returns_false(bs: BridgeState) -> None:
     assert bs.expire_text() is False
     assert bs.is_copied() is False
-
-
-# ---------- is_copied ----------
 
 
 def test_is_copied_false_before_any_copy(bs: BridgeState) -> None:
@@ -366,9 +344,6 @@ def test_wait_clipboard_default_timeout_is_30_seconds() -> None:
 
     sig = inspect.signature(BridgeState.wait_clipboard)
     assert sig.parameters["timeout"].default == 30.0
-
-
-# ---------- poll ----------
 
 
 def test_poll_updates_last_seen_to_current_time(bs: BridgeState, mocker) -> None:

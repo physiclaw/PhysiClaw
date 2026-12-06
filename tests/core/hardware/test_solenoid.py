@@ -83,9 +83,6 @@ def test_calibrated_assistive_touch_duration_is_allowed(rec, sol, method):
     assert rec.sends[-1] == "M5"
 
 
-# ---------- configure ----------
-
-
 def test_configure_sets_pwm_mode_and_range_optionally_then_coil_off(
     rec: Recorder, sol: Solenoid
 ) -> None:
@@ -372,9 +369,3 @@ def test_tap_safe_duration_preserves_contact_and_finishes_with_rebound(
 
     assert rec.calls[:2] == [("send", "M3 S1000", False), ("dwell", duration)]
     assert rec.calls[-2:] == _RELEASE
-
-
-# Accepted mutation survivors: diagnostic text can change without changing the
-# exception contract; False -> None in the completion flag is equivalent because
-# it is only tested for truth. Do not couple safety tests to either spelling.
-# Callable type-alias mutations affect annotations, outside runtime behavior.

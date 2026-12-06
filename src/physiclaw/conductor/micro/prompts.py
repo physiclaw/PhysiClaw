@@ -75,15 +75,8 @@ PARSE_TASK_LEGEND = (
     "for (follow its e.g. example when shown)."
 )
 
-# agent_act — what the screen block IS, said once in the system prompt:
-# the screenshot the phone showed and the element listing read off it,
-# the same pair the model's own turns see. Text rows are OCR boxes: a
-# title breaks across rows, its price sits on the row below, a bundle's
-# ×4 on another row than its brand; a model that reads rows as whole
-# items taps a continuation row or a bundle it never saw. Icon rows
-# carry no label — the picture says what they are. Written for a model
-# that answers: with hidden thinking on, the sentence is one more thing
-# to ruminate about.
+# OCR rows can split one item across several boxes, and icons may have no label.
+# Explain the frame and listing once in the system prompt.
 SCREEN_ROWS_NOTE = (
     "Each screen block is the phone's screenshot (when one is attached; "
     "icon boxes are drawn on it) followed by its element listing, one row "

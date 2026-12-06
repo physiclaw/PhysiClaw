@@ -812,9 +812,6 @@ async def test_run_without_rlog_stays_silent() -> None:
     assert "[macro-run-" not in result.blocks[0]["text"]
 
 
-# ---------- run_and_record ----------
-
-
 async def test_run_and_record_success_folds_into_stats() -> None:
     mcp = FakeCaller([_gesture("went home"), _gesture("copied")])
 
@@ -1265,13 +1262,8 @@ async def test_no_start_at_runs_the_whole_macro() -> None:
     assert "skipped" not in result.blocks[0]["text"]
 
 
-# ---------- whole-run wall-clock budget ----------
-#
-# Declared waits are exact, but they are not the whole cost: every gesture
-# step spends real arm-and-camera time that no per-step cap covers. Nothing
-# else catches a long run — the MCP read timeout is per request and the
-# session deadline is only checked between turns — so a slow app could block
-# the engine task for half a session.
+# Per-request timeouts miss cumulative gesture time, even with no
+# explicit waits.
 
 BUDGET_STEPS = "name: demo\ndescription: d\nsteps:\n" + (
     "  - tap: t\n    at: [0.1, 0.1, 0.2, 0.2]\n" * 10

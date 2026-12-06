@@ -121,14 +121,9 @@ def lint_sequence(actions, *, keyboard_up: bool = False) -> str | None:
             f"{visible} (SYSTEM § Screen layout)."
         )
 
-    # Reused-paste-box guard: the batch taps the learned chat Paste box but
-    # long-presses a box OTHER than the chat input it belongs to. chat_paste
-    # only exists above chat_input_kb_visible after long-pressing IT; copying
-    # the `im` bundled sequence into another app (a search field in Meituan /
-    # JD / …) long-presses THAT app's box, so the reused chat_paste coord lands
-    # on empty screen and the paste silently no-ops — the batch still "ok"s and
-    # the agent loops. The correct im template long-presses chat_input_kb_visible,
-    # so it never trips this.
+    # The learned Paste position belongs to the chat input.
+    # Long-pressing another field can put the menu elsewhere even if the
+    # batch reports success.
     if isinstance(paste, list):
         last_long_press = None
         for step in actions:

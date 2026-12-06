@@ -59,9 +59,6 @@ def _session(records: list[dict], events: list[dict] | None = None):
 _ok = agent_reply  # the fixtures' records are agent calls
 
 
-# ---------- load ----------
-
-
 def test_load_turns_a_micro_record_back_into_messages() -> None:
     d = _session([{"kind": "session_start"}, _micro_record()])
 

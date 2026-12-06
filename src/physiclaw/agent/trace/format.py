@@ -14,12 +14,8 @@ from physiclaw.common import gesture_vocab
 from physiclaw.common.log_style import redact_tool_arguments
 from physiclaw.common.text import clip
 
-# Events that are internal bookkeeping — don't surface in the human log.
-# Add here when silencing a new event is cheaper than adding a dedicated
-# summary branch.
-# Data-only events: recorded for analysis, omitted from the readable narrative
-# (`walk_read` is per gesture — the walk's process line covers a human
-# following along).
+# Keep individual screen readings in the trace. The process log already
+# summarizes the walk.
 _SILENT_EVENTS = frozenset({"prefix_pinned", "finish_length_warning", "walk_read"})
 
 

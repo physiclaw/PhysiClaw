@@ -74,13 +74,8 @@ class LocalTool:
     description: str
     input_schema: dict[str, Any]
     handler: Handler
-    # Whether the handler returns raw MCP-style blocks rather than text, and
-    # so takes the gesture-result path in `dispatch` (verdict parse, result
-    # observers, screen supersede). DECLARED here rather than sniffed from
-    # the returned value: the two pipelines differ in what they let a result
-    # do to session state, and that is a property of the tool, not of one
-    # call's return type. `dispatch` enforces the declaration in both
-    # directions — a mismatched return type becomes a normal tool error.
+    # Only tools declared to return blocks may update gesture state. Validate
+    # return types so individual calls cannot override that policy.
     returns_blocks: bool = False
 
 
@@ -276,17 +271,13 @@ def _handle_run_macro_factory(
     macro_registry: dict[str, Macro],
     pack_macros: dict[str, Macro] | None = None,
 ) -> Handler:
-    """Execute one enabled macro over the process MCP singleton.
-    `run_and_record` owns the stats fold (shared with CLI rehearsal, so a
-    successful rehearsal resets `consecutive_aborts` too). Raises on an
-    unknown name or bad inputs (dispatch marks is_error); a mid-run abort
-    returns normally — the step log + current screen are a substantive
-    result the model must read, not an error to retry.
+    """Build a handler for user macros and the active plugin's private macros.
 
-    `pack_macros` are plugin-private macros under qualified `app/name`
-    keys. They resolve only while their registering plugin dispatches; a model
-    turn naming one gets the same unknown-macro error as any typo, and
-    the available-list never mentions them."""
+    Only the active plugin can resolve its qualified macro names. Unknown names
+    and invalid inputs raise errors. An aborted run returns its step log and
+    available view. The handler blocks the name for the session only if the run
+    attempted a gesture.
+    """
     hidden = pack_macros or {}
 
     async def _handle(session: Session, args: dict) -> str | list[dict]:
@@ -320,16 +311,8 @@ def _handle_run_macro_factory(
         )
         if not result.ok:
             if result.gestures:
-                # One strike — but only when the run ACTED. The rehearsed
-                # path stopped matching this screen, so every later call
-                # would replay completed steps against a state we already
-                # know diverged — which is exactly what the abort header
-                # tells the agent not to do. `policy.BurnedMacro` enforces
-                # it from here (keyed by the CALLED name, so a burned pack
-                # macro can never shadow a healthy user macro); bad_input
-                # can't reach this line (it raised). A zero-gesture abort
-                # (first-guard miss under a popup) moved nothing: the
-                # header says a retry is safe, so it must not burn.
+                # Even a failed gesture may have changed the screen. Block
+                # retries only for the name the caller used.
                 session.failed_macros.add(name)
             _maybe_halt_on_macro_failure(name, result)
         return result.blocks

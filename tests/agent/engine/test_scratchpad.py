@@ -24,9 +24,6 @@ def test_max_chars_tracks_config() -> None:
     assert MAX_CHARS == CONFIG.engine.scratchpad_max_chars == 8192
 
 
-# ---------- write ----------
-
-
 def test_write_stores_content_and_returns_updated_status() -> None:
     session = SimpleNamespace(scratchpad="")
 

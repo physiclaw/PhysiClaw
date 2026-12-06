@@ -24,9 +24,6 @@ def test_loc_resolves_language_with_english_fallback(value, lang, expected):
     assert common.loc(value, lang) == expected
 
 
-# ── _rowspans ─────────────────────────────────────────────────────────────────
-
-
 def test_rowspans_marks_group_starts_with_size_and_rest_with_zero():
     rows = [{"k": "a"}, {"k": "a"}, {"k": "b"}, {"k": "a"}]
 

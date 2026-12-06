@@ -17,8 +17,6 @@ from physiclaw.core.setup.camera_selection import (
     resolve_auto_index,
 )
 
-# ---------- camera_preview ----------
-
 
 def test_camera_preview_returns_jpeg_bytes(mocker) -> None:
     fake_frame = np.zeros((10, 10, 3), dtype=np.uint8)
@@ -66,9 +64,6 @@ def test_camera_preview_raises_when_snapshot_returns_none(mocker) -> None:
         camera_preview(0)
 
     fake_cam.close.assert_called_once()
-
-
-# ---------- _capture_raw ----------
 
 
 def test_capture_raw_returns_frame(mocker) -> None:
@@ -175,9 +170,6 @@ def test_auto_pick_camera_skips_when_corners_not_detected(
 
     assert out is None
     assert any("corners not detected" in r.getMessage() for r in caplog.records)
-
-
-# ---------- resolve_auto_index ----------
 
 
 def test_resolve_auto_index_happy_path(mocker) -> None:

@@ -14,16 +14,11 @@ import pytest
 
 from physiclaw.port.backends import darwin
 
-# ---------- TRUST_PROXY_ENV ----------
-
 
 def test_trust_proxy_env_is_true_on_darwin() -> None:
     # macOS proxy bypass list reliably excludes localhost, so urllib /
     # httpx can trust env-derived proxy settings on loopback.
     assert darwin.TRUST_PROXY_ENV is True
-
-
-# ---------- ensure_camera_permission ----------
 
 
 def test_ensure_camera_permission_calls_imagesnap(mocker) -> None:
@@ -39,7 +34,7 @@ def test_ensure_camera_permission_calls_imagesnap(mocker) -> None:
 def test_ensure_camera_permission_swallows_missing_imagesnap(mocker) -> None:
     mocker.patch.object(darwin.subprocess, "run", side_effect=FileNotFoundError)
 
-    darwin.ensure_camera_permission()  # must not raise
+    darwin.ensure_camera_permission()
 
 
 def test_ensure_camera_permission_swallows_timeout(mocker) -> None:
@@ -49,7 +44,7 @@ def test_ensure_camera_permission_swallows_timeout(mocker) -> None:
         side_effect=subprocess.TimeoutExpired(cmd="imagesnap", timeout=5),
     )
 
-    darwin.ensure_camera_permission()  # must not raise
+    darwin.ensure_camera_permission()
 
 
 def test_regression_camera_permission_probe_tolerates_execution_denied(mocker) -> None:
@@ -70,9 +65,6 @@ def test_regression_hostname_falls_back_after_scutil_failure(error, mocker) -> N
     hostname = darwin.local_hostname()
 
     assert hostname == "rig"
-
-
-# ---------- local_hostname ----------
 
 
 def test_local_hostname_returns_scutil_value_when_present(mocker) -> None:
@@ -148,9 +140,6 @@ def test_quit_camera_aim_app_runs_osascript_and_settles(mocker) -> None:
     assert args[0] == "osascript"
     assert "Photo Booth" in args[-1]
     sleep_spy.assert_called_once_with(0.5)
-
-
-# ---------- open_image_files ----------
 
 
 def test_open_image_files_runs_open_with_paths(mocker) -> None:

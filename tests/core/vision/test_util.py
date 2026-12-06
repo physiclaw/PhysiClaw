@@ -28,8 +28,6 @@ from physiclaw.core.vision.util import (
     validate_bbox,
 )
 
-# ---------- helpers ----------
-
 
 def _solid_square(color_bgr: tuple[int, int, int], size: int = 200) -> np.ndarray:
     img = np.zeros((size, size, 3), dtype=np.uint8)
@@ -109,9 +107,6 @@ def test_bbox_on_screen_true_for_valid_bbox() -> None:
 )
 def test_bbox_on_screen_false_for_invalid_bbox(bad_bbox: Any) -> None:
     assert bbox_on_screen(bad_bbox) is False
-
-
-# ---------- compact_json ----------
 
 
 def test_compact_json_empty_list() -> None:

@@ -28,9 +28,6 @@ def _observations(n: int = 5):
     return obs
 
 
-# ---------- mine_anchors ----------
-
-
 def test_mine_anchors_positions_variants_and_rare_drop() -> None:
     anchors, warnings = capture.mine_anchors(DECL, _observations())
 
@@ -40,9 +37,6 @@ def test_mine_anchors_positions_variants_and_rare_drop() -> None:
     assert "综台" in a.variants
     assert "罕见" not in anchors  # 1/5 < MIN_FREQ
     assert any("罕见" in w for w in warnings)
-
-
-# ---------- capture_app ----------
 
 
 def test_capture_app_reports_how_the_whole_rule_fares() -> None:
@@ -95,9 +89,6 @@ def test_capture_report_impostor_none_without_negatives() -> None:
 
     assert reports[0].impostor_pass is None
     assert reports[0].separable
-
-
-# ---------- propose_anchors ----------
 
 
 def test_propose_anchors_keeps_chrome_shaped_labels() -> None:

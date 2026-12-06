@@ -76,15 +76,8 @@ class AgentStep(Step[AgentNode]):
 
     def __init__(self, walk: Walk, node: AgentNode) -> None:
         super().__init__(walk, node)
-        # Episode state. `history` is the append-only transcript of
-        # settled (user content, model reply) pairs — replayed verbatim
-        # on every call; `lead` and `elements` are the pending user turn
-        # the next call sends (what happened or the brief, then the
-        # screen: the walk's frame between them, the listing after);
-        # `sent` is the request in flight, settled whole at resolve.
-        # `consented` is a payment episode's bound, stashed at open so
-        # the per-tap predicates keep checking after the gate's consent
-        # is consumed by the first fire.
+        # Replay settled turns verbatim. Keep the payment limit for later taps
+        # after the first consumes consent.
         self.lead = ""
         self.sent: MicroRequest | None = None
         self.history: list[tuple[str, Content]] = []

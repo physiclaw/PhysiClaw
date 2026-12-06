@@ -425,9 +425,6 @@ def test_dim_screen_stuck_at_ceiling_defers_with_recorded_median() -> None:
     assert "crop still dark" in res.detail
 
 
-# ---------- wants_retry ----------
-
-
 def test_wants_retry_fires_on_dark_view_without_deferral() -> None:
     assert exposure.wants_retry(None, _r(10.0)) is True
     assert exposure.wants_retry(None, _r(120.0)) is False

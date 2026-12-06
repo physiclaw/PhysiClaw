@@ -76,9 +76,6 @@ def test_cli_browser_default_and_override(tmp_path, monkeypatch, arguments, brow
     )
 
 
-# ── figure_alt ────────────────────────────────────────────────────────────────
-
-
 def test_figure_alt_prefers_a_pinned_alt():
     assert build_manual.figure_alt({"src": "x.svg", "alt": "the frame"}) == "the frame"
 

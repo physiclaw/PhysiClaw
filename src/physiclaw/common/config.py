@@ -101,17 +101,10 @@ class CameraConfig:
     width: int = 3840
     height: int = 2160
     fourcc: str = "MJPG"
-    # Exposure control. Windows/Linux go through OpenCV capture props;
-    # macOS AVFoundation exposes none, so there the keys apply only when
-    # the UVC/IOKit channel controls the camera (see platform.uvc) and
-    # are ignored otherwise. Default is manual (`auto_exposure = False`): a
-    # held value keeps one exposure regime for the screen-filming rig,
-    # where firmware AE drifts and thrashes as the agent flips between dark
-    # and white screens. `exposure` is then the held value (calibrate phone
-    # brightness so white renders just below clipping); flip to True to let
-    # firmware AE drive, with the tune stepping from `exposure` if it fails.
-    # Log2-seconds scale within exposure.py's -8..-4 band (-5 ceiling on
-    # rigs whose lens isn't pinned; see UNPINNED_MAX_EXPOSURE).
+    # Manual exposure avoids firmware drift between dark and bright screens.
+    # Values are log2 seconds, also used to start tuning if auto exposure
+    # fails. macOS requires UVC control because AVFoundation exposes no
+    # OpenCV exposure settings.
     auto_exposure: bool = False
     exposure: int = -6
 
@@ -978,13 +971,8 @@ def set_dotted(dotted: str, raw_value: str, path: Path | None = None) -> None:
 
 SERVER_ENV_VAR = "PHYSICLAW_SERVER"
 
-# The debug-harness switches — deliberately env-only, never config
-# fields: `physiclaw debug` exports them in the server process it
-# starts, the runtime subprocess inherits them, and they die with the
-# run — debug mode can't be left armed in a deployment. DEBUG
-# virtualizes the user's side of the IM thread (`--task --reply`
-# scripts it); MACRO_FAILURE halts on the first macro abort for
-# inspection (the debug default; `--no-macro-failure` opts out).
+# Keep debug switches in the child process environment so they expire with the
+# run and cannot persist in deployment config.
 DEBUG_ENV_VAR = "PHYSICLAW_DEBUG"
 MACRO_FAILURE_ENV_VAR = "PHYSICLAW_MACRO_FAILURE"
 
@@ -1036,16 +1024,8 @@ def unset_dotted(dotted: str, path: Path | None = None) -> bool:
     return _edit_override(path, section, field_name, None)
 
 
-# Module-level singleton, evaluated once at import. See CONFIG usage in the
-# consumers (engine, runtime, plan, compact, memory, trace,
-# warm_start, job_store).
-#
-# Catch ConfigError at import-time so a corrupted ~/.physiclaw/config.toml
-# doesn't brick the entire CLI — without this, ``physiclaw uninstall`` and
-# even ``physiclaw config edit`` would crash with a stack trace before they
-# ever start, leaving the user no in-band recovery path. We fall back to
-# defaults only to finish imports; CLI/runtime entry points validate before
-# running. Recovery commands remain available without running on defaults.
+# Defaults let imports finish so config repair and uninstall still work. CLI and
+# runtime entry points validate the file before normal use.
 try:
     CONFIG: Config = load()
 except ConfigError:

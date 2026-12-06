@@ -119,7 +119,6 @@ cap_center_z = (block_bottom_z + cap_top_z) / 2
 slider_total_length = slider_main_length + 2 * cap_length
 
 
-# ── Geometry ──────────────────────────────────────────────────────────────────
 class MGN9H(BaseStandardPart):
     """HIWIN MGN9H linear guideway — 9 mm rail + sliding carriage.
 

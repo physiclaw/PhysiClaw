@@ -80,14 +80,9 @@ LOG_DIR: Path = HOME / "log"
 # Tests toggle it with monkeypatch.setattr, like HOME itself.
 SOURCE_LAYER: bool = "PHYSICLAW_HOME" not in os.environ
 
-# The pack layout's fixed names. A folder with APP.yml is a pack (the
-# app's manifest: what its playbooks share); a folder inside it with
-# PLAYBOOK.yml is an ENTRY: the whole workflow the boot may offer for a
-# request. Any other `<name>.yml` beside it is one of the playbooks that
-# entry runs, walked by its `run:` and never offered. The two reserved
-# subfolders hold leaf files — recorded hands and the model's prose — at
-# either level, and are never mistaken for a playbook; an entry's leaf
-# folders serve the playbooks beside it too.
+# APP.yml identifies a pack. Only PLAYBOOK.yml entries are offered at
+# boot. Sibling playbooks run through `run:` and share the entry's
+# macro and prompt folders.
 PACK_FILENAME = "APP.yml"
 PLAYBOOK_FILENAME = "PLAYBOOK.yml"
 PLAYBOOK_SUFFIX = ".yml"
@@ -97,13 +92,8 @@ RESERVED_PACK_DIRS = frozenset({PACK_MACROS_DIRNAME, PACK_PROMPTS_DIRNAME})
 PROMPT_SUFFIX = ".md"
 
 
-# What a file IS, declared by its first line and checked against where
-# it sits (`kind_gap`): the pack's manifest, an entry (the workflow the
-# boot may offer), one of the playbooks that entry runs, or a recorded
-# hand. Position still decides how a file is parsed — `kind:` is the
-# file saying so itself, so a misplaced one names the folder it wants.
-# (Not the studio job kind or an agent grant's kind — those name other
-# things in other layers; this one names a FILE.)
+# Location selects the parser. Checking the declared kind against it lets us
+# report misplaced files.
 KIND_MANIFEST = "manifest"
 KIND_ENTRY = "entry"
 KIND_PLAYBOOK = "playbook"
@@ -120,13 +110,8 @@ KIND_HOMES = {
 FILE_KINDS = tuple(KIND_HOMES)
 
 
-# The pack grammar this physiclaw reads. Every pack file says which
-# grammar it is written in, beside `kind:`, so a file and the engine
-# that reads it can never disagree in silence: the number is what lets a
-# refusal say "older", "newer" or "not numbered at all" instead of
-# naming a key the author never typed. It moves ONLY when a change makes
-# an existing file invalid or quietly changes its meaning — never for a
-# key that is merely added.
+# Bump the schema only when existing files become invalid or change meaning. The
+# version lets the loader distinguish incompatible files from unversioned ones.
 PACK_SCHEMA = 1
 
 
@@ -522,10 +507,7 @@ def live_session_id() -> str | None:
 
 
 def learned_dismiss_dir() -> Path:
-    """Machine-learned popup dismissals per app — ``<app>.json``, labels
-    the rescue micro tier (`clear_overlay`) successfully tapped, so the
-    free vocabulary tier handles the same popup next time. Deny-list
-    gated at USE, not just at write; deleting a file resets the app."""
+    """Return the directory for learned popup dismissals."""
     return HOME / "learned" / "dismiss"
 
 

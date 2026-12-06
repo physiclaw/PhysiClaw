@@ -284,15 +284,9 @@ def _apply_focus(cap: Capture, value: float, controls: CameraControls) -> bool:
                 )
 
 
-# Fallback requests when a high-resolution negotiation misbehaves.
-# Linux V4L2 guarantees nearest-match adjustment (VIDIOC_S_FMT rounds
-# down and reports back) and macOS AVFoundation snaps to the closest
-# supported mode, but Windows MSMF can fail stream selection outright
-# or fall back to 640×480 when asked for a mode the camera lacks
-# (opencv/opencv#25243, #12822). `Camera._warmup` steps down this
-# ladder until a frame arrives at ≥ BASELINE_LONG_EDGE; the last rung
-# equals the pre-4K-default fixed request, so no camera negotiates
-# worse than it did before the default moved.
+# Windows MSMF may reject unsupported modes or fall back to 640×480
+# (opencv/opencv#25243, #12822). Step down until a frame meets
+# BASELINE_LONG_EDGE.
 RESOLUTION_FALLBACKS = [(2560, 1440), (1920, 1080)]
 BASELINE_LONG_EDGE = 1920
 
@@ -312,23 +306,15 @@ def _has_image(frame: np.ndarray | None) -> bool:
 
 
 class Camera:
-    """Persistent camera handle for fast repeated frame grabs.
+    """Manage a persistent camera and its background frame reader.
 
-    A composed :class:`FrameReader` continuously calls ``cap.read()`` on
-    a background daemon thread so the macOS AVFoundation pipeline never
-    goes idle (cv2 stalls indefinitely on the next read after tens of
-    seconds of inactivity — reproduced on the bench rig; no matching
-    issue exists on OpenCV's tracker). Callers get the latest frame via
-    ``peek()`` / ``snapshot()`` / ``_fresh_frame()`` without blocking on
-    cv2. The reader's stale-reconnect / fatal-drought supervisor policy
-    lives in ``frame_reader.py``; this class owns the cv2 handle, the
-    negotiation ladder, and the remembered device state.
+    FrameReader keeps capture active to avoid stalls after idle periods. It
+    handles frame freshness and reconnects. Camera owns the device handle,
+    capture settings, and rotation.
 
-    Holds the software rotation code applied to raw frames. Default is
-    ``-1`` (no rotation) — calibration step 3 (`pick_frame_rotation`)
-    writes the detected ``cv2.ROTATE_*`` code via ``cam.rotation = code``.
-    Callers that need a rotated frame should always use
-    ``peek()``/``snapshot()`` rather than calling ``cv2.rotate`` themselves.
+    Calibration or a restored bundle sets the rotation. A value of -1 leaves
+    frames unchanged. Use peek() or snapshot() for rotated frames and
+    raw_frame() for unrotated data.
     """
 
     # close(): how long to wait for the cap lock after stopping the
@@ -350,7 +336,7 @@ class Camera:
     ) -> None:
         self.index = index
         self._backend = backend
-        self.rotation: int = -1  # no rotation until calibration step 3 sets it
+        self.rotation: int = -1
         # cv2.VideoCapture is not thread-safe for concurrent read()+set():
         # this lock serializes the reader's cap.read() against exposure
         # setters, _reopen, and close. Non-reentrant, never nested; _open
@@ -768,11 +754,14 @@ class Camera:
     def snapshot(
         self, bbox: tuple[tuple[int, int], tuple[int, int]] | None = None
     ) -> np.ndarray | None:
-        """Return a fresh BGR frame with the calibrated rotation applied.
+        """Return a fresh, rotated BGR frame or None if no frame is available.
 
-        If ``bbox`` is provided as ``((x1,y1), (x2,y2))``, a green rectangle
-        is drawn on the returned frame. When ``PHYSICLAW_SAVE_SNAPSHOTS``
-        is set, every frame is also written to ``data/snapshots/``.
+        PHYSICLAW_SAVE_SNAPSHOTS enables JPEG copies in the snapshots directory
+        under the PhysiClaw data root.
+
+        Args:
+            bbox: Optional pair of opposite corners, ((x1, y1), (x2, y2)),
+                for a green rectangle drawn on the frame.
         """
         sample = self.snapshot_with_time(bbox)
         return sample.frame if sample is not None else None

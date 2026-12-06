@@ -53,15 +53,9 @@ class Solenoid:
 
     # Electrical / mechanical parameters (PWM duty on a 0..PWM_MAX scale).
     HIT_S = 1000  # peak strike duty — pulls the iron core in (brief only!)
-    # Hold duty after the strike — the level the coil drops to once the core is
-    # pulled in, for both a long-press and the slide of a swipe. Must stay below
-    # HIT_S (validated in __init__) or a sustained hold overheats the coil.
-    # S750 (~75% duty) keeps the tip pressed firmly enough that a *stationary*
-    # long-press holds continuous capacitive contact. At the cooler S500 the tip
-    # eased off at the strike→hold transition and the panel read the touch as
-    # lifting, so a long-press registered as a single tap; S500 was fine for a
-    # swipe (the slide keeps re-establishing contact) but not for a still hold.
-    # Lower it only if your coil keeps a still touch registered at less.
+    # Keep hold duty below HIT_S to prevent overheating. S500 maintained contact
+    # during swipes but released stationary touches after the strike. S750
+    # sustained both on the reference rig.
     HOLD_S = 750
     SETTLE_MS = 80  # dwell after the strike before dropping to the hold level
     # Spring rebound after M5: the coil de-energizes instantly but the spring
@@ -70,13 +64,9 @@ class Solenoid:
     # (which would drag a line across the screen). Increase if you still see
     # dragging; decrease only if your spring snaps back faster.
     RELEASE_MS = 200
-    # Lift between the two strikes of a double-tap. Only long enough to break
-    # capacitive contact so the screen sees two distinct touches — NOT the full
-    # RELEASE_MS spring-clear dwell (that exists to stop the tip dragging during
-    # a following XY move, of which there is none mid-double-tap). Short keeps
-    # down-to-down (the tap duration + this) well under the iOS ~300ms double-tap
-    # window; chaining two full taps pushed it to ~280ms, so timing jitter
-    # intermittently split the gesture into two single taps.
+    # Break contact without waiting for full spring clearance. No XY move
+    # intervenes, and two full taps took about 280 ms, too close to the iOS
+    # double-tap limit of roughly 300 ms.
     DOUBLE_TAP_GAP_MS = 100
     # The longest strike-only contact used by calibration/AssistiveTouch.
     # Longer contacts must use hit-and-keep rather than sustain peak current.

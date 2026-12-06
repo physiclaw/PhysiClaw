@@ -82,9 +82,6 @@ def test_ui_element_to_dict_rounds_values() -> None:
     }
 
 
-# ---------- elements_to_json ----------
-
-
 def test_elements_to_json_dispatches_to_to_dict() -> None:
     items = [
         UIElement(id=0, kind="icon", label="", bbox=[0, 0, 0.1, 0.1], conf=0.9),
@@ -96,9 +93,6 @@ def test_elements_to_json_dispatches_to_to_dict() -> None:
     assert out[0]["kind"] == "icon"
     assert out[1]["label"] == "x"
     assert len(out) == 2
-
-
-# ---------- _iou ----------
 
 
 def test_iou_identical_boxes_is_one() -> None:
@@ -205,9 +199,6 @@ def test_clean_dedupes_overlapping_boxes() -> None:
     assert out[0].conf == 0.9
 
 
-# ---------- _dedupe ----------
-
-
 def test_dedupe_drops_overlapping_lower_conf() -> None:
     items = [
         _ui("icon", 0.9, [0.0, 0.0, 0.5, 0.5]),
@@ -229,9 +220,6 @@ def test_dedupe_keeps_disjoint_boxes() -> None:
     out = _dedupe(items)
 
     assert len(out) == 2
-
-
-# ---------- _detect_icons ----------
 
 
 def test_detect_icons_uses_supplied_detector(mocker) -> None:
@@ -272,9 +260,6 @@ def test_detect_icons_handles_missing_model(
 
     assert out == []
     assert any("icon detection unavailable" in r.getMessage() for r in caplog.records)
-
-
-# ---------- _detect_texts ----------
 
 
 def test_detect_texts_uses_supplied_reader(mocker) -> None:
@@ -355,9 +340,6 @@ def test_detect_texts_degrades_on_runtime_failure(
 
     assert out == []
     assert any("OCR unavailable" in r.getMessage() for r in caplog.records)
-
-
-# ---------- detect_ui_elements ----------
 
 
 def test_detect_ui_elements_combines_and_sorts(mocker) -> None:

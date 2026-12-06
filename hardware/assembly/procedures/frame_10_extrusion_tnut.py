@@ -69,26 +69,10 @@ SHORT_TOP_POSITIONS = [
     SHORT_LENGTH - SHORT_TOP_END_GAP,
 ]
 
-# 2 nuts per long extrusion: top nut LONG_TOP_GAP from the frame's
-# top edge, bottom nut LONG_BOT_GAP from the frame's bottom edge.
-# Layout is chiral because long_left is placed with local Z flipped
-# (z_dir=(0,0,-1)) so its local-Z=0 lands at the frame TOP, while
-# long_right uses z_dir=(0,0,+1) so its local-Z=0 lands at the frame
-# BOTTOM. The two _LEFT / _RIGHT position lists are reflections of
-# each other across LONG_LENGTH/2 and yield identical world Z's on
-# both sides (top tnut at world z = LONG_LENGTH - LONG_TOP_GAP,
-# bottom tnut at world z = LONG_BOT_GAP).
-#
-# These two gaps also fix the idler-mount blocks that bolt to the
-# nuts (LU/RU motor mount on the top nut, LD/RD front-idler mount on
-# the bottom nut — see idler_12_lu / idler_31_ld), and the Y rail is
-# centered in the free span between those blocks (linear_11_y). So the
-# gap sum is constrained by the rail: free span = LONG_LENGTH -
-# LONG_TOP_GAP - LONG_BOT_GAP - 37 must stay >= Y_RAIL_LENGTH (240) or
-# the rail penetrates the blocks. With LONG_LENGTH 355->345 the sum had
-# to drop 10 (76->67); split so neither the rail-end clearance nor
-# either block's clearance to its corner joining plate (frame_31) goes
-# to zero: span 241 (rail +0.5 mm/side), both brackets +2 mm.
+# The left and right extrusions have opposite Z axes. Mirror nut positions to
+# keep world heights equal. Allow at least Y_RAIL_LENGTH between blocks and
+# check both corner plate clearances. The available span in mm is LONG_LENGTH -
+# LONG_TOP_GAP - LONG_BOT_GAP - 37.
 LONG_TOP_GAP = 42
 LONG_BOT_GAP = 25
 LONG_POSITIONS_LEFT = [LONG_TOP_GAP, LONG_LENGTH - LONG_BOT_GAP]

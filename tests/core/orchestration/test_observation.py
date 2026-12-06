@@ -58,9 +58,6 @@ def _observer(frames: list, *, detect=None, fix=None) -> GestureObserver:
     return obs
 
 
-# ---------- grab_screen ----------
-
-
 def test_grab_screen_parks_before_grabbing() -> None:
     order = []
     obs = GestureObserver(
@@ -269,9 +266,6 @@ def test_grab_screen_fails_open_when_park_raises() -> None:
     assert obs.grab_screen() == observation.Grab(
         frame=None, report=None, sharp=False, retuned=False
     )
-
-
-# ---------- peek_frame ----------
 
 
 def test_peek_frame_returns_sharp_frame_without_retry(mocker) -> None:

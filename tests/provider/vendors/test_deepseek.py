@@ -1,9 +1,7 @@
-"""Tests for `physiclaw.provider.vendors.deepseek.chat` — DeepSeek (V4.1
-Flash) declaration.
+"""Test DeepSeek registration, cache markers, and thinking settings.
 
-Pure pins plus the declared knobs: cache markers OFF and the thinking
-table — rationale in `vendors/deepseek.py`. Usage parsing rides the
-base `_parse_usage` fallback, exercised in `test_openai_compat.py`.
+The shared OpenAI-compatible parser handles usage counters. Its fallback tests
+live in test_openai_compat.py.
 """
 
 from __future__ import annotations
@@ -37,8 +35,7 @@ def test_inherits_openai_compat() -> None:
 
 
 def test_constructs_with_key_set() -> None:
-    """No longer a stub — with a credential present, construction
-    succeeds. The model id passes through verbatim."""
+    """Construction preserves the requested model ID."""
 
     p = DeepSeekChatProvider(model="deepseek-flash")
 
@@ -49,9 +46,7 @@ def test_constructs_with_key_set() -> None:
 
 
 def test_cache_markers_disabled() -> None:
-    """DeepSeek's prefix cache is automatic and marker-free — see
-    `vendors/deepseek.py`. (The null-object template path itself is
-    pinned in `test_provider_base.py`.)"""
+    """DeepSeek uses automatic prefix caching without explicit markers."""
     assert DeepSeekChatProvider.CACHE_MARKERS is NO_CACHE_MARKERS
 
 

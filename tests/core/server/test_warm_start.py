@@ -617,9 +617,6 @@ def test_try_resume_parks_before_release_once_repinned(mocker) -> None:
     )
 
 
-# ---------- _sanity ----------
-
-
 def test_sanity_passes_when_all_taps_within_tolerance(mocker) -> None:
     fake_validate = mocker.patch(
         "physiclaw.core.calibration.calibrate.validate_calibration",

@@ -13,8 +13,6 @@ import pytest
 
 from physiclaw.core.bridge import lan
 
-# ---------- get_lan_ip ----------
-
 
 def test_get_lan_ip_returns_local_ip_on_success(mocker) -> None:
     fake_sock = MagicMock()
@@ -41,9 +39,6 @@ def test_get_lan_ip_falls_back_to_loopback_on_timeout(mocker) -> None:
     mocker.patch.object(lan.socket, "socket", return_value=fake_sock)
 
     assert lan.get_lan_ip() == "127.0.0.1"
-
-
-# ---------- get_mdns_host ----------
 
 
 def test_get_mdns_host_returns_lowercased_local_when_platform_provides_name(

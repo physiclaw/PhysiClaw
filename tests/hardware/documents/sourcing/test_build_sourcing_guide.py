@@ -23,9 +23,6 @@ def bom_row(pid: str) -> dict:
     }
 
 
-# ── sync_entries ──────────────────────────────────────────────────────────────
-
-
 def test_sync_entries_adds_bare_entries_for_missing_rows():
     rows = [bom_row("p1"), bom_row("p2")]
 

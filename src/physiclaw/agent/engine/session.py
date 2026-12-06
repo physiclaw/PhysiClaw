@@ -30,44 +30,26 @@ class Session:
     sentinel_status: str | None = None
     sentinel_recap: str = ""
     created_job_ids: set[str] = field(default_factory=set)
-    # Set by report_screen_layout when it completes first-run setup: the
-    # engine ends this session and re-runs the same triggers from scratch so
-    # the fresh SYSTEM prompt carries the learned layout for the real task.
+    # Restart with the original triggers so the system prompt includes
+    # the newly learned layout.
     restart_for_setup: bool = False
-    # Set by `loop._close_budget_exhausted` when the session's wall-clock
-    # budget runs out: the STUCK it closes with must not be retried (the
-    # outcome contract reads this as `retryable=False`).
+    # A session that exhausted its wall-clock budget cannot retry.
     budget_exhausted: bool = False
-    # Set by the LLM producer when `compact.collapse_old_turns`
-    # actually folds; threads back into the collapse threshold so
-    # first-vs-subsequent cadence is explicit state, never inferred from
-    # slot byte-forms (an all-empty-summaries fold re-renders the summary
-    # slot to its placeholder bytes, which would look like "never
-    # collapsed" to a content sniff).
+    # Empty summaries can leave the placeholder unchanged. Track the first
+    # collapse explicitly to select the next threshold.
     collapsed_once: bool = False
-    # Set by `add_pitfall` (also triggers post-session curation); read by the
-    # pre-close pitfalls gate (policy.PitfallCheckpoint). `stuck_events`
-    # (loop-guard tally) only enriches the capture corrective's seed.
+    # Only add_pitfall satisfies the checkpoint. The stuck count
+    # helps tailor the prompt.
     added_pitfalls: bool = False
     stuck_events: int = 0
-    # Macros that aborted this session — `run_macro` refuses them from then
-    # on (policy.BurnedMacro). A macro is a REHEARSED path: once the screen
-    # stops matching it, the rehearsal no longer describes what is in front
-    # of us, and a re-run replays every already-completed step. One strike,
-    # then the agent finishes by hand. Written by the run_macro handler;
-    # bad_input never lands here — it raises before a result exists and says
-    # nothing about the macro.
+    # Record only macros that aborted after attempting a gesture.
     failed_macros: set[str] = field(default_factory=set)
-    # Memory-cue gate inputs (policy.MemoryCueCheckpoint): `memory_cues` =
-    # "remember this"/"记住" snippets scanned per turn; `saved_memory` set by
-    # save/update_memory.
+    # At close, prompt once if memory cues accumulated without a save.
     memory_cues: list[str] = field(default_factory=list)
     saved_memory: bool = False
     plan: Plan = field(default_factory=Plan)
     scratchpad: str = ""
-    # Turn-tagged plan + scratchpad history (trajectory.record) fed to the
-    # reflect corrective at a hard close — reflect on the whole run, not just
-    # the final state.
+    # At forced close, reflection needs the entire plan and scratchpad history.
     plan_log: list[tuple[int, str]] = field(default_factory=list)
     scratchpad_log: list[tuple[int, str]] = field(default_factory=list)
     guard: StuckGuard = field(default_factory=StuckGuard)
@@ -82,7 +64,6 @@ class Session:
     context_receipts: dict[str, dict[str, ToolResultMessage]] = field(
         default_factory=dict
     )
-    # Turns the main LLM produced (plugin turns excluded) — the meter
-    # gates like PlanGate read, so a long playbook prefix never leaves
-    # the model instantly overdue on its first real turn.
+    # Exclude plugin turns so a long playbook cannot trigger a
+    # premature plan check.
     model_turns: int = 0

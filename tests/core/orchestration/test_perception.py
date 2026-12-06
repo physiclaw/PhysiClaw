@@ -100,9 +100,6 @@ def test_icon_detector_lazy_caches(mocker, per: Perception) -> None:
     spy.assert_called_once()
 
 
-# ---------- camera_view ----------
-
-
 def test_camera_view_raises_when_snapshot_none(rig, per: Perception) -> None:
     rig._cam.snapshot.return_value = None
 
@@ -301,9 +298,6 @@ def test_wait_for_numpad_digit_gives_up_at_timeout(
     assert ocr.called
 
 
-# ---------- watch ----------
-
-
 def test_watch_returns_no_wake_when_frame_none(rig, per: Perception) -> None:
     rig._cam.peek.return_value = None
 
@@ -445,7 +439,7 @@ def test_tune_exposure_swallows_converge_crash(mocker, rig, per: Perception) -> 
         side_effect=RuntimeError("boom"),
     )
 
-    per.tune_exposure()  # no raise
+    per.tune_exposure()
 
     rig.acquire()  # and the lock is not leaked
     rig.release()
@@ -684,9 +678,6 @@ def test_blurry_views_schedule_nothing(mocker, rig, per: Perception) -> None:
     per.on_quality_report(_blurry_report(), streak=10)
 
     sched.assert_not_called()
-
-
-# ---------- settle_camera ----------
 
 
 def test_settle_camera_tunes_under_the_rig_hold_and_releases(

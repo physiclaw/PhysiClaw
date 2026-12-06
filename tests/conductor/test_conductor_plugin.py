@@ -168,7 +168,7 @@ async def test_aclose_survives_both_closers_failing(mocker) -> None:
     plug._micro = mocker.Mock()
     plug._micro.aclose = mocker.AsyncMock(side_effect=OSError("transport"))
 
-    await plug.aclose()  # no raise
+    await plug.aclose()
 
     plug._conductor.abandon.assert_called_once()
     plug._micro.aclose.assert_awaited_once()

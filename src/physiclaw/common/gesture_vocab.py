@@ -65,14 +65,9 @@ UNLOCK_PHONE = "unlock_phone"
 # These MCP tools attach a camera view.
 CAMERA_VIEW_TOOLS = PRESS_TOOLS | NAV_TOOLS | {PEEK, SWIPE, SEQUENCE, UNLOCK_PHONE}
 
-# The one LOCAL engine tool the classifiers must name. NOT an MCP tool, so
-# it is deliberately outside the registration ⊇ vocabulary pin — the test
-# asserts that exclusion, so the distinction is stated rather than assumed.
-# It belongs here anyway: a macro replays real gestures, so the classifiers
-# that reason about gesture names have to reason about it too. (The macro
-# settle step `wait` deliberately does NOT live here: nothing outside
-# `physiclaw.macros` names it, and the engine has an unrelated local tool that
-# also answers to "wait" — see `macros.model.WAIT`.)
+# Gesture classifiers must recognize local macro replays even though
+# MCP never registers them. Keep macro waits separate from the
+# engine's unrelated wait tool.
 RUN_MACRO = "run_macro"
 
 # A local macro can return its last camera view. A screenshot comes from the phone.

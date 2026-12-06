@@ -31,9 +31,6 @@ def _resp(payload: dict | bytes) -> io.BytesIO:
     return io.BytesIO(body)
 
 
-# ---------- api ----------
-
-
 def test_api_get_no_body(mocker) -> None:
     spy = mocker.patch.object(
         _http._OPENER,
@@ -115,9 +112,6 @@ def test_api_returns_none_on_connection_error(mocker) -> None:
     )
 
     assert _http.api(BASE, "GET", "/api/x") is None
-
-
-# ---------- fetch_json ----------
 
 
 def test_fetch_json_returns_parsed_body(mocker) -> None:

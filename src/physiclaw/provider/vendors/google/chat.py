@@ -140,20 +140,9 @@ class GoogleChatProvider(OpenAICompatibleProvider):
             return {}
         return {"extra_body": {"google": {"thinking_config": config}}}
 
-    # Cache markers: disabled. Gemini's shim ignores Anthropic-style
-    # `cache_control`. The bigger reason for stripping is that the stub
-    # marker tracks the *latest* superseded tool_result, whose position
-    # shifts forward every screen-obs turn — even the additive key the
-    # base `mark_stub` now toggles on/off is a byte delta at exactly
-    # the prefix position Gemini's implicit cache wants to anchor on,
-    # with zero upside when the shim ignores the field anyway. Hits
-    # surface via standard
-    # `usage.prompt_tokens_details.cached_tokens`; the base usage parser
-    # reads it, and the override below normalizes paid output thinking.
-    # Implicit caching itself is non-deterministic
-    # across both Flash and Pro (intermittent zero-hit turns on stable
-    # prefixes; see issue googleapis/python-genai#2064 and
-    # tests/probe_google_cache_*) — don't bank on the theoretical 75%.
+    # Gemini ignores cache_control. Moving a marker to each newly superseded
+    # result changes the prefix and can break implicit caching. Even stable
+    # prefixes can miss (googleapis/python-genai#2064).
     CACHE_MARKERS = NO_CACHE_MARKERS
 
     async def list_models(self) -> list[dict]:
@@ -208,9 +197,6 @@ class GoogleChatProvider(OpenAICompatibleProvider):
         if sig:
             asst.vendor_extra.setdefault("google", {})["thought_signature"] = sig
         return asst
-
-
-# ---------- helpers ----------
 
 
 def _extract_thought_signature(raw: dict) -> str | None:

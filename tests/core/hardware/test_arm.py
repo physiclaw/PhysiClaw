@@ -18,8 +18,6 @@ import pytest
 from physiclaw.core.hardware import arm as arm_mod
 from physiclaw.core.hardware.arm import StylusArm
 
-# ---------- FakeSerial ----------
-
 
 class FakeSerial:
     """Minimal in-memory replacement for `serial.Serial`.
@@ -169,9 +167,6 @@ def test_invalid_relative_swipe_never_makes_contact(mocker, value):
     assert serial.writes == []
 
 
-# ---------- __init__ ----------
-
-
 def test_init_uses_detect_grbl_when_port_omitted(mocker) -> None:
     fake = FakeSerial()
     detect_spy = mocker.patch.object(
@@ -271,9 +266,6 @@ def test_regression_serial_open_uses_device_error_taxonomy(mocker) -> None:
         StylusArm(port="/dev/cu.fake")
 
 
-# ---------- _send ----------
-
-
 def test_send_writes_command_with_lf_not_crlf(mocker) -> None:
     # LF only: a trailing CR makes FluidNC ack an extra empty line, desyncing
     # the reply stream. Lock in the single-LF terminator.
@@ -294,7 +286,7 @@ def test_send_returns_immediately_when_wait_ok_false(mocker) -> None:
 def test_send_skips_blank_lines_until_ok(mocker) -> None:
     arm, _ = _arm(mocker, responses=[b"\n", b"ok\n"])
 
-    arm._send("G0 X0 Y0")  # must not raise
+    arm._send("G0 X0 Y0")
 
 
 def test_send_raises_after_too_many_empty_lines(mocker) -> None:
@@ -336,9 +328,6 @@ def test_send_optional_error_does_not_desync_next_command(mocker) -> None:
     arm._send("M5")  # must not raise — skips the stray [MSG], reads its ok
 
 
-# ---------- _query_status ----------
-
-
 def test_query_status_returns_status_line(mocker) -> None:
     arm, _ = _arm(
         mocker,
@@ -356,16 +345,13 @@ def test_query_status_returns_empty_when_no_response(mocker) -> None:
     assert arm._query_status() == ""
 
 
-# ---------- wait_idle ----------
-
-
 def test_wait_idle_returns_when_idle(mocker) -> None:
     arm, _ = _arm(
         mocker,
         status_replies=[b"<Idle|WPos:0.000,0.000>\n"],
     )
 
-    arm.wait_idle()  # no raise
+    arm.wait_idle()
 
 
 @pytest.mark.parametrize(
@@ -474,9 +460,7 @@ def test_position_raises_when_unparseable(mocker) -> None:
 
 
 def test_setup_unlocks_when_alarm_present(mocker) -> None:
-    # Setup runs: VERSION → status → SET_ORIGIN → MM → ABS → F → IDLE →
-    # $10=0 → $32 → $30 → M5. If alarm detected, also unlock between
-    # status and SET_ORIGIN.
+    # Clear the startup alarm before setting the origin.
     arm, fake = _arm(
         mocker,
         # $I + $X (unlock) + 6 base + $32 + $30 + M5 = 11 ok's
@@ -530,7 +514,7 @@ def test_setup_swallows_optional_pwm_errors(mocker) -> None:
         status_replies=[b"<Idle|WPos:0,0>\n"],
     )
 
-    arm.setup()  # must not raise
+    arm.setup()
 
     assert fake.writes[-1] == b"M5\n"
 
@@ -814,9 +798,6 @@ def test_swipe_to_end_dwell_holds_endpoint_before_release(mocker) -> None:
     assert written.find(b"G4 P0.6") < written.rfind(b"M5")
 
 
-# ---------- move ----------
-
-
 def test_move_emits_relative_fast_move(mocker) -> None:
     arm, fake = _arm(
         mocker,
@@ -853,9 +834,6 @@ def test_move_raises_when_directions_unset(mocker) -> None:
 
     with pytest.raises(RuntimeError, match="MOVE_DIRECTIONS not set"):
         arm.move("right")
-
-
-# ---------- close ----------
 
 
 def test_close_releases_coil_and_closes_serial(mocker) -> None:

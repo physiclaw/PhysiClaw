@@ -140,9 +140,6 @@ def test_render_slot_empty_items_uses_none_yet() -> None:
     assert out == f"{MEMORY_HEADER}\n(none yet)"
 
 
-# ---------- _format_artifact_text ----------
-
-
 def test_format_artifact_text_renders_args_as_sorted_json() -> None:
     out = _format_artifact_text("read_logs", {"entries": 5}, "log line")
 
@@ -191,9 +188,6 @@ def test_has_image_true_when_image_block_present() -> None:
 
 def test_has_image_false_when_only_text_blocks() -> None:
     assert _has_image([TextBlock(text="x")]) is False
-
-
-# ---------- _stub_body ----------
 
 
 def test_stub_body_keeps_text_rows_drops_icon_rows() -> None:
@@ -401,9 +395,6 @@ def test_drop_stale_screens_idempotent_on_second_pass() -> None:
     drop_stale_screens(msgs)
 
     assert [(m.__class__, getattr(m, "content", None)) for m in msgs] == snapshot
-
-
-# ---------- collapse_old_turns ----------
 
 
 def test_collapse_old_turns_warns_when_slots_missing(

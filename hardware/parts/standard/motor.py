@@ -53,7 +53,6 @@ plug_pin_length = 3 * MM  # protrusion from the -Y face
 body_chamfer = 5 * MM
 
 
-# ── Geometry ──────────────────────────────────────────────────────────────────
 class Nema17Motor(BaseStandardPart):
     def __init__(self, height: float = default_height, qty: int = 1):
         super().__init__(qty=qty)

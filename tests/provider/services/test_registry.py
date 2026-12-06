@@ -63,9 +63,6 @@ def test_provider_classes_each_id_maps_to_its_vendor_class(
     assert registry._VENDORS[provider_id].chat is cls
 
 
-# ---------- chat_provider_ids ----------
-
-
 def test_chat_provider_ids_returns_tuple() -> None:
     out = chat_provider_ids()
 
@@ -90,18 +87,12 @@ def test_is_known_false_for_other_ids(unknown: str) -> None:
     assert is_known(unknown) is False
 
 
-# ---------- provider_class ----------
-
-
 def test_provider_class_returns_class_for_known_id() -> None:
     assert provider_class("openai") is OpenAIChatProvider
 
 
 def test_provider_class_returns_none_for_unknown_id() -> None:
     assert provider_class("mystery") is None
-
-
-# ---------- provider_key_status ----------
 
 
 def test_provider_key_status_returns_none_for_unknown_provider_id() -> None:
@@ -136,9 +127,6 @@ def test_provider_key_status_returns_none_source_when_unset(
 
     assert masked is None
     assert source is None
-
-
-# ---------- make_chat_provider ----------
 
 
 def test_make_chat_provider_instantiates_known_provider_class(

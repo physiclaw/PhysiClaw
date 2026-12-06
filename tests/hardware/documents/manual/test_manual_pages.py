@@ -6,8 +6,6 @@ from hardware.documents import BuildError
 from hardware.documents.bom import loader as bom
 from hardware.documents.manual import pages as manual_pages
 
-# ── load_pages ────────────────────────────────────────────────────────────────
-
 
 def test_load_pages_concatenates_content_files_in_filename_order(tmp_path, monkeypatch):
     monkeypatch.setattr(manual_pages, "CONTENT_DIR", tmp_path)
