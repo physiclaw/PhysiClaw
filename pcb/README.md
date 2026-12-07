@@ -139,9 +139,11 @@ Check position, rotation, pin 1 and polarity.
 - **USB-C stencil.** Use the supplied paste layer for the SMT contacts.
   Ask CAM to add component-side stencil openings for all four shell tabs
   on J1 (C165948). Verify the openings on the production stencil.
-- **U4 solder mask.** The board uses 0.02 mm expansion per side, below the
-  CP2102N datasheet’s 0.06 mm minimum. Confirm that CAM can preserve this
-  expansion and the 0.137 mm mask bridges at the package corners.
+- **U4 solder mask.** Confirm that 0.02 mm expansion per side keeps the
+  lands clear of mask. The [CP2102N minimum of 0.06 mm](https://www.silabs.com/documents/public/data-sheets/cp2102n-datasheet.pdf#page=40)
+  would narrow the corner bridges from 0.137 to 0.057 mm, below
+  [JLCPCB’s 0.10 mm minimum](https://jlcpcb.com/capabilities/Capabilities?type=1)
+  for green mask on 1 oz copper.
 
 ## First-article checks
 
@@ -170,13 +172,18 @@ to 3.386 V nominal. Feedback limits and ±0.1% resistors give 3.295–3.477 V
 before drift, trace losses and transients. C2 (220 pF) across R2 sets
 the feedforward zero at 32.9 kHz.
 
-- With 12 V at J3, measure startup overshoot and settling time at U3.
-  Check the rail during motor starts, solenoid switching and radio bursts.
+- At U3, measure startup overshoot and settling time. Record the minimum
+  `V3V3` as both motors start during solenoid switching and Wi-Fi transmission.
+- Capture `V3V3` and `ESP_EN` together during slow power ramps, brief
+  interruptions and rapid restarts. Check [ESP32 reset timing](https://docs.espressif.com/projects/esp-hardware-design-guidelines/en/latest/esp32/schematic-checklist.html).
+  After each reset, both drivers and J2 must stay off until firmware
+  reasserts `ACTUATOR_ARM`.
 - On power loss, monitor `V3V3` (TP1), `ESP_EN` (TP3), `ACT_OE_N` (TP10),
   `DRIVERS_DISABLE` (TP14) and J2. Both drivers and the solenoid must turn
   off before the logic supply falls below its operating range.
-- Record the effective capacitance of C5 at 12 V and C8 at 3.3 V. Compare
-  C5 with TI’s recommendation of more than 10 µF of input decoupling.
+- Account for DC bias and tolerance when checking effective capacitance.
+  TI recommends more than 10 µF at the regulator input (C5 at 12 V).
+  Espressif recommends 10 µF at the ESP32 supply (C8 at 3.3 V).
 - Measure L1 peak current at startup and full load. Check for saturation
   at the highest operating temperature. U1’s high-side current limit can
   reach 6 A. The [FXL0630-6R8-M datasheet](https://datasheet.lcsc.com/datasheet/pdf/cdeaf11c37761d852f97ebb5746bffdf.pdf?productCode=C167221)
@@ -221,9 +228,18 @@ With the [TMC2209 pin defaults](https://www.analog.com/media/en/technical-docume
 
 ### USB-C
 
-Inspect solder wetting on all four J1 shell tabs and check retention.
-With 12 V connected at J3, verify USB enumeration and ESP32 programming
-in both plug orientations.
+- Inspect U4 for solder bridges and open joints. Check solder wetting on
+  all four J1 shell tabs and verify that the connector is secure.
+- With USB alone, measure `V3V3` at TP1. The ESP32 must stay off.
+- For each plug orientation, connect USB before and after applying 12 V.
+  Verify enumeration and ESP32 programming in each case, then repeat
+  after cycling 12 V with USB attached.
+- At the lowest VBUS in the test range, power the board through J3 and
+  measure U4 pins 5 (VIO) and 8 (VBUS sense). Pin 8 must read at least
+  [VIO − 0.6 V](https://www.silabs.com/documents/public/data-sheets/cp2102n-datasheet.pdf#page=13).
+- U5 protects D+, D− and VBUS. CC1 and CC2 have only 5.1 kΩ pull-downs.
+  Include both CC pins in ESD testing and record any reset, USB disconnect
+  or unintended actuator operation.
 
 ## Build tools
 

@@ -87,7 +87,7 @@
           )
         )
       )
-      (property "ki_fp_filters" "USB*C*Receptacle*"
+      (property "ki_fp_filters" "Connector_USB_USB_C_Receptacle_HRO_TYPE-C-31-M-12"
         (at 0 0 0)
         (show_name no)
         (do_not_autoplace no)
@@ -815,7 +815,7 @@
           )
         )
       )
-      (property "ki_fp_filters" "C_*"
+      (property "ki_fp_filters" "Capacitor_SMD_C_*Metric"
         (at 0 0 0)
         (show_name no)
         (do_not_autoplace no)
@@ -970,7 +970,7 @@
           )
         )
       )
-      (property "ki_fp_filters" "R_*"
+      (property "ki_fp_filters" "Resistor_SMD_R_*Metric FOJAN_FRM_1206_3216Metric"
         (at 0 0 0)
         (show_name no)
         (do_not_autoplace no)
@@ -1369,7 +1369,7 @@
           )
         )
       )
-      (property "ki_fp_filters" "USON*2.5x1.0mm*P0.5mm*"
+      (property "ki_fp_filters" "Texas_DQA0010_USON-10"
         (at 0 0 0)
         (show_name no)
         (do_not_autoplace no)
@@ -2153,7 +2153,7 @@
           )
         )
       )
-      (property "ki_fp_filters" "QFN*4x4mm*P0.5mm*"
+      (property "ki_fp_filters" "SiliconLabs_CP2102N_QFN24"
         (at 0 0 0)
         (show_name no)
         (do_not_autoplace no)

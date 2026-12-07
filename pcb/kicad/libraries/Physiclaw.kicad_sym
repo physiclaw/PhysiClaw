@@ -723,7 +723,7 @@
         )
       )
     )
-    (property "ki_fp_filters" "USB*C*Receptacle*"
+    (property "ki_fp_filters" "Connector_USB_USB_C_Receptacle_HRO_TYPE-C-31-M-12"
       (at 0 0 0)
       (show_name no)
       (do_not_autoplace no)
@@ -1447,7 +1447,7 @@
         )
       )
     )
-    (property "ki_fp_filters" "Connector*:*_1x??_*"
+    (property "ki_fp_filters" "TerminalBlock_KEFA_KF301-5.0-2P"
       (at 0 0 0)
       (show_name no)
       (do_not_autoplace no)
@@ -1605,7 +1605,7 @@
         )
       )
     )
-    (property "ki_fp_filters" "Connector*:*_1x??_*"
+    (property "ki_fp_filters" "Connector_JST_JST_XH_B4B-XH-A_1x04_P2.50mm_Vertical"
       (at 0 0 0)
       (show_name no)
       (do_not_autoplace no)
@@ -1825,7 +1825,7 @@
         )
       )
     )
-    (property "ki_fp_filters" "C_*"
+    (property "ki_fp_filters" "Capacitor_SMD_C_*Metric"
       (at 0 0 0)
       (show_name no)
       (do_not_autoplace no)
@@ -1982,7 +1982,7 @@
         )
       )
     )
-    (property "ki_fp_filters" "CP_*"
+    (property "ki_fp_filters" "Capacitor_THT_CP_Radial_D8.0mm_P3.50mm"
       (at 0 0 0)
       (show_name no)
       (do_not_autoplace no)
@@ -2160,7 +2160,7 @@
         )
       )
     )
-    (property "ki_fp_filters" "TO-???* *_Diode_* *SingleDiode* D_*"
+    (property "ki_fp_filters" "Diode_SMD_D_SMA"
       (at 0 0 0)
       (show_name no)
       (do_not_autoplace no)
@@ -2335,7 +2335,7 @@
         )
       )
     )
-    (property "ki_fp_filters" "TO-???* *_Diode_* *SingleDiode* D_*"
+    (property "ki_fp_filters" "Diode_SMD_D_SMB Diode_SMD_D_SOD-123"
       (at 0 0 0)
       (show_name no)
       (do_not_autoplace no)
@@ -2660,7 +2660,7 @@
         )
       )
     )
-    (property "ki_fp_filters" "Choke_* *Coil* Inductor_* L_*"
+    (property "ki_fp_filters" "Cjiang_FXL0630"
       (at 0 0 0)
       (show_name no)
       (do_not_autoplace no)
@@ -3051,7 +3051,7 @@
         )
       )
     )
-    (property "ki_fp_filters" "R_*"
+    (property "ki_fp_filters" "Resistor_SMD_R_*Metric FOJAN_FRM_1206_3216Metric"
       (at 0 0 0)
       (show_name no)
       (do_not_autoplace no)
@@ -3811,7 +3811,7 @@
         )
       )
     )
-    (property "ki_fp_filters" "SOT?23*"
+    (property "ki_fp_filters" "Texas_DDC0006A"
       (at 0 0 0)
       (show_name no)
       (do_not_autoplace no)
@@ -4351,7 +4351,7 @@
         )
       )
     )
-    (property "ki_fp_filters" "SOT?23*"
+    (property "ki_fp_filters" "Package_TO_SOT_SMD_SOT-23"
       (at 0 0 0)
       (show_name no)
       (do_not_autoplace no)
@@ -4943,7 +4943,7 @@
         )
       )
     )
-    (property "ki_fp_filters" "SOT?23* Texas?R-PDSO-G5?DCK* Texas?R-PDSO-N5?DRL* Texas?X2SON*0.8x0.8mm*P0.48mm*"
+    (property "ki_fp_filters" "Package_TO_SOT_SMD_SOT-23-5"
       (at 0 0 0)
       (hide yes)
       (effects
@@ -6248,7 +6248,7 @@
         )
       )
     )
-    (property "ki_fp_filters" "QFN*4x4mm*P0.5mm*"
+    (property "ki_fp_filters" "SiliconLabs_CP2102N_QFN24"
       (at 0 0 0)
       (show_name no)
       (do_not_autoplace no)
@@ -6802,7 +6802,7 @@
         )
       )
     )
-    (property "ki_fp_filters" "USON*2.5x1.0mm*P0.5mm*"
+    (property "ki_fp_filters" "Texas_DQA0010_USON-10"
       (at 0 0 0)
       (show_name no)
       (do_not_autoplace no)

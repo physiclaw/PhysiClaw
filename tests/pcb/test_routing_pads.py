@@ -5,7 +5,15 @@ from xml.etree import ElementTree as ET
 import pytest
 
 from pcb.tools.board_explorer import footprint_pads, routing_art, routing_ruler
-from pcb.tools.inspection_views import SVG, boxes_overlap, component_boxes, place_labels
+from pcb.tools.inspection_views import (
+    SVG,
+    board_bounds,
+    board_edges,
+    boxes_overlap,
+    component_boxes,
+    component_reference,
+    place_labels,
+)
 from pcb.tools.kicad_board import Footprint
 
 
@@ -46,6 +54,36 @@ def test_reference_labels_respect_package_bodies_and_offset_connector(pcb_board)
         "C9",
         "R13",
     }
+
+
+@pytest.mark.slow
+def test_component_map_labels_and_usb_bank(pcb_board, tmp_path):
+    fab = tmp_path / "outline.svg"
+    fab.write_text('<svg xmlns="http://www.w3.org/2000/svg"/>', encoding="utf-8")
+    bounds = board_bounds(board_edges(pcb_board))
+    component_reference(
+        tmp_path, pcb_board, bounds, fab, "PCW-MC-01", pcb_board.revision
+    )
+    svg = ET.parse(tmp_path / "component-reference.svg")
+    groups = svg.findall(".//*[@data-label]")
+    labels = {g.get("data-label"): g for g in groups}
+    assert len(labels) == len(groups)
+    assert set(labels) == {
+        fp.ref
+        for fp in pcb_board.footprints
+        if "board_only" not in fp.attributes and not fp.ref.startswith("TP")
+    }
+    boxes = []
+    for ref, group in labels.items():
+        assert group.findtext(SVG + "text") == ref
+        assert group.findtext(SVG + "title").startswith(ref + " · ")
+        box = tuple(map(float, group.get("data-box").split()))
+        assert not any(boxes_overlap(box, other) for other in boxes), ref
+        boxes.append(box)
+    bank = [labels[ref].find(SVG + "text") for ref in ("C10", "C11", "C12")]
+    assert len({t.get("x") for t in bank}) == 1
+    top, middle, bottom = (float(t.get("y")) for t in bank)
+    assert top < middle < bottom
 
 
 @pytest.mark.parametrize("axis", ["x", "y"])

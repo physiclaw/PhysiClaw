@@ -3,7 +3,7 @@
 import csv
 import math
 import re
-from itertools import pairwise
+from itertools import chain, pairwise
 from xml.etree import ElementTree as ET
 
 from PIL import Image, ImageDraw, ImageFont
@@ -27,14 +27,22 @@ LABEL_OFFSETS = sorted(
     ((i * 0.2, j * 0.2) for i in range(-22, 23) for j in range(-22, 23)),
     key=lambda point: point[0] ** 2 + point[1] ** 2,
 )
+# Bias component captions toward the package axes, then the nearest free space.
+REFERENCE_OFFSETS = sorted(
+    LABEL_OFFSETS, key=lambda p: math.hypot(*p) + (0.6 if all(p) else 0)
+)
+REFERENCE_COLOURS = {"R": "#914009", "C": "#006d70"}
+CAPTION_SIZE = 1.55
 
 
-def draw(parent, tag, **attributes):
-    return ET.SubElement(
-        parent,
-        SVG + tag,
-        {name.replace("_", "-"): str(value) for name, value in attributes.items()},
-    )
+def draw(parent, tag, *, behind=False, **attributes):
+    attrs = {name.replace("_", "-"): str(value) for name, value in attributes.items()}
+    element = ET.Element(SVG + tag, attrs)
+    if behind:
+        parent.insert(0, element)
+    else:
+        parent.append(element)
+    return element
 
 
 def text(parent, x, y, message, *, size=1.6, colour=TEXT, **attributes):
@@ -101,16 +109,23 @@ def place_labels(
     artwork,
     leader_obstacles=None,
     footprint_boxes=None,
+    preferred_offsets=None,
+    captions=None,
 ):
     """Place horizontal captions inside their package or in clear space nearby."""
+    captions = captions or {}
+    preferred_offsets = preferred_offsets or {}
+    leader_obstacles = leader_obstacles or {}
     left, top, width, height = bounds
     frame = left, top, left + width, top + height
     leaders = draw(panel, "g", stroke="#64748b", stroke_width=size * 0.1)
     labels = draw(panel, "g", font_weight="bold")
     if footprint_boxes is not None:
+        grid = REFERENCE_OFFSETS
         labels.set("font-family", "Arial, Helvetica, sans-serif")
         occupied = footprint_boxes
     else:
+        grid = LABEL_OFFSETS
         occupied = {
             label: (x - clearance, y - clearance, x + clearance, y + clearance)
             for x, y, label in anchors
@@ -134,6 +149,9 @@ def place_labels(
                 + 0.2 * label.count("W")
             )
             h = size * 1.02
+        if caption := captions.get(label):
+            w = max(CAPTION_SIZE * w / size, 0.78 * len(caption))
+            h = 2.9
         rx, ry = 4.4 + w / 2, 4.4 + h / 2
         extent = x - rx, y - ry, x + rx, y + ry
         extents[label] = extent
@@ -145,12 +163,14 @@ def place_labels(
         ink = [box for box in artwork if boxes_overlap(extent, box)]
         leader_boxes = neighbours + [
             box
-            for box in (leader_obstacles or {}).get(label, ())
+            for box in leader_obstacles.get(label, ())
             if boxes_overlap(extent, box, spacing) and not box_inside((x, y, x, y), box)
         ]
         choices = []
         free = close = 0
-        for dx, dy in LABEL_OFFSETS:
+        preferred = preferred_offsets.get(label)
+        offsets = chain((preferred,), grid) if preferred else grid
+        for dx, dy in offsets:
             a, b = x + dx - w / 2, y + dy - h / 2
             box = a, b, a + w, b + h
             if not box_inside(box, frame) or any(
@@ -160,7 +180,10 @@ def place_labels(
             if any(boxes_overlap(box, stroke) for stroke in ink):
                 continue
             if body is not None and box_inside(box, body, clearance):
-                # An internal caption needs no leader; all other captions avoid its package.
+                # A corner label tucked against a symbol is harder to identify
+                # than an external label with a leader.
+                if math.hypot(dx, dy) > size / 2:
+                    continue
                 choices = [(box, None)]
                 break
             if boxes_overlap(box, occupied[label], spacing):
@@ -193,9 +216,7 @@ def place_labels(
         box, line = choices[0]
         a, b, c, d = box
         x, y = centers[label]
-        baseline = (
-            b + size * 0.97 if footprint_boxes is None else (b + d) / 2 + size * 0.36
-        )
+        cx, cy = (a + c) / 2, (b + d) / 2
         item = draw(
             labels,
             "g",
@@ -203,7 +224,20 @@ def place_labels(
             data_anchor=f"{x:g} {y:g}",
             data_box=f"{a:.6f} {b:.6f} {c:.6f} {d:.6f}",
         )
-        text(item, (a + c) / 2, baseline, label, size=size, text_anchor="middle")
+        if caption := captions.get(label):
+            text(item, cx, cy - 0.12, label, size=CAPTION_SIZE, text_anchor="middle")
+            text(
+                item,
+                cx,
+                cy + 1.23,
+                caption,
+                size=1.0,
+                colour="#45617b",
+                text_anchor="middle",
+            )
+        else:
+            baseline = b + size * 0.97 if footprint_boxes is None else cy + size * 0.36
+            text(item, cx, baseline, label, size=size, text_anchor="middle")
         if line is None:
             continue
         (sx, sy), (ex, ey) = line
@@ -594,9 +628,13 @@ def component_reference(out, board, bounds, fab, board_name, version):
         height + 22,
     )
     # Keep the print scale and give the standalone SVG a readable screen width.
-    draw(
-        svg, "style"
-    ).text = "@media screen { :root { width: min(100%, 1200px); height: auto; } }"
+    draw(svg, "style").text = """
+        @media screen {
+            :root { width: min(100%, 1360px); height: auto; }
+            [data-label]:hover .package { fill: #fcd34d; fill-opacity: .65; }
+            [data-label]:hover text { fill: #0f172a; paint-order: stroke; stroke: #fde68a; stroke-width: .23; }
+        }
+    """
     panel = plot_panel(
         svg,
         fab,
@@ -607,6 +645,11 @@ def component_reference(out, board, bounds, fab, board_name, version):
         f"-5 -4 {width + 10:g} {height + 8:g}",
         "#8a97a8",
     )
+    draw(panel, "rect", behind=True, width=width, height=height, fill="white")
+    for x, kind, name in ((51, "R", "Resistors"), (66, "C", "Capacitors")):
+        colour = REFERENCE_COLOURS[kind]
+        text(svg, x, 8, kind, size=1.65, colour=colour, font_weight="bold")
+        text(svg, x + 2, 8, name, size=1.35, colour=colour)
     for pad in mounting_pads(board):
         x, y = pad.xy
         draw(
@@ -622,21 +665,82 @@ def component_reference(out, board, bounds, fab, board_name, version):
 
     bodies = component_boxes(board, bounds)
     anchors = []
+    parts = {}
     for fp in board.footprints:
-        if "board_only" not in fp.attributes and not fp.ref.startswith("TP"):
+        if "board_only" in fp.attributes and fp.pads:
+            # Only the drill is visible inside the mounting hardware keepout.
+            pad = fp.pads[0]
+            a, b, c, d = pad.bounds(pad.drill)
+            bodies[fp.ref] = a - x0, b - y0, c - x0, d - y0
+        elif "board_only" not in fp.attributes and not fp.ref.startswith("TP"):
+            parts[fp.ref] = fp
             a, b, c, d = bodies[fp.ref]
             anchors.append(((a + c) / 2, (b + d) / 2, fp.ref))
+    # Align the exposed top-edge references on a common baseline.
+    top_row = {
+        ref: (-0.4 if ref == "C8" else 0, -0.95 - y)
+        for _, y, ref in anchors
+        if ref in {"SW1", "C8", "C9", "Q1", "R11", "D1"}
+    }
     place_labels(
         panel,
         anchors,
         (-4.8, -3.8, width + 9.6, height + 7.6),
         size=1.10,
         clearance=0.12,
-        spacing=0.24,
+        spacing=0.26,
+        preferred_offsets={
+            **top_row,
+            **dict.fromkeys(("C10", "C11", "C12"), (2.48, -0.12)),
+            "R1": (-0.28, 1.8),
+            "R2": (0.28, 1.8),
+        },
+        captions={
+            "U3": "ESP32",
+            "J1": "USB-C",
+            "J3": "12 V IN",
+            "J4": "X MOTOR",
+            "J5": "Y MOTOR",
+            "U9": "X AXIS",
+            "U10": "Y AXIS",
+        },
         artwork=list(artwork_boxes(panel)),
         footprint_boxes=bodies,
     )
+    style_component_reference(panel, bodies, parts)
     save(svg, out / "component-reference.svg")
+
+
+def style_component_reference(panel, bodies, parts):
+    for line in panel.findall(".//*[@data-for]"):
+        colour = REFERENCE_COLOURS.get(line.get("data-for")[0], "#475569")
+        line.set("stroke", colour)
+        draw(
+            panel, "circle", cx=line.get("x1"), cy=line.get("y1"), r=0.105, fill=colour
+        )
+    for group in panel.findall(".//*[@data-label]"):
+        ref = group.get("data-label")
+        colour = REFERENCE_COLOURS.get(ref[0])
+        fp = parts[ref]
+        a, b, c, d = bodies[ref]
+        if colour:
+            group.find(SVG + "text").set("fill", colour)
+        # Keep each footprint and its caption in one hover target.
+        body = draw(
+            group,
+            "rect",
+            behind=True,
+            x=a,
+            y=b,
+            width=c - a,
+            height=d - b,
+            fill=colour or "transparent",
+            fill_opacity=0.12 if colour else 0,
+        )
+        body.set("class", "package")
+        if "CP_Radial" in fp.land:
+            body.set("rx", str((c - a) / 2))
+        draw(group, "title").text = f"{ref} · {fp.fields['Value']}"
 
 
 def mask_and_paste(out, pcb, work, board, bounds, plot):

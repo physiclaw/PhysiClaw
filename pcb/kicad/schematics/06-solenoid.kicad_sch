@@ -80,7 +80,7 @@
           )
         )
       )
-      (property "ki_fp_filters" "R_*"
+      (property "ki_fp_filters" "Resistor_SMD_R_*Metric FOJAN_FRM_1206_3216Metric"
         (at 0 0 0)
         (show_name no)
         (do_not_autoplace no)
@@ -222,7 +222,7 @@
           )
         )
       )
-      (property "ki_fp_filters" "C_*"
+      (property "ki_fp_filters" "Capacitor_SMD_C_*Metric"
         (at 0 0 0)
         (show_name no)
         (do_not_autoplace no)
@@ -378,7 +378,7 @@
           )
         )
       )
-      (property "ki_fp_filters" "TO-???* *_Diode_* *SingleDiode* D_*"
+      (property "ki_fp_filters" "Diode_SMD_D_SMA"
         (at 0 0 0)
         (show_name no)
         (do_not_autoplace no)
@@ -550,7 +550,7 @@
           )
         )
       )
-      (property "ki_fp_filters" "Connector*:*_1x??_*"
+      (property "ki_fp_filters" "TerminalBlock_KEFA_KF301-5.0-2P"
         (at 0 0 0)
         (show_name no)
         (do_not_autoplace no)
@@ -1548,7 +1548,7 @@
           )
         )
       )
-      (property "ki_fp_filters" "SOT?23*"
+      (property "ki_fp_filters" "Package_TO_SOT_SMD_SOT-23"
         (at 0 0 0)
         (show_name no)
         (do_not_autoplace no)

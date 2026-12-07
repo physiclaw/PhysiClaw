@@ -78,7 +78,7 @@
           )
         )
       )
-      (property "ki_fp_filters" "Connector*:*_1x??_*"
+      (property "ki_fp_filters" "Connector_JST_JST_XH_B4B-XH-A_1x04_P2.50mm_Vertical"
         (at 0 0 0)
         (show_name no)
         (do_not_autoplace no)
@@ -298,7 +298,7 @@
           )
         )
       )
-      (property "ki_fp_filters" "C_*"
+      (property "ki_fp_filters" "Capacitor_SMD_C_*Metric"
         (at 0 0 0)
         (show_name no)
         (do_not_autoplace no)
@@ -455,7 +455,7 @@
           )
         )
       )
-      (property "ki_fp_filters" "CP_*"
+      (property "ki_fp_filters" "Capacitor_THT_CP_Radial_D8.0mm_P3.50mm"
         (at 0 0 0)
         (show_name no)
         (do_not_autoplace no)
@@ -632,7 +632,7 @@
           )
         )
       )
-      (property "ki_fp_filters" "R_*"
+      (property "ki_fp_filters" "Resistor_SMD_R_*Metric FOJAN_FRM_1206_3216Metric"
         (at 0 0 0)
         (show_name no)
         (do_not_autoplace no)

@@ -6,7 +6,7 @@ import math
 import re
 from collections import Counter, defaultdict
 from dataclasses import replace
-from itertools import pairwise
+from itertools import combinations, pairwise
 from pathlib import Path
 
 import pytest
@@ -19,7 +19,12 @@ from pcb.tools.board_data import (
     read_drill,
     write_via_fill_layer,
 )
-from pcb.tools.inspection_views import board_edges, line_intersects_box, lines_intersect
+from pcb.tools.inspection_views import (
+    board_edges,
+    line_intersects_box,
+    lines_intersect,
+    nearest_point,
+)
 from pcb.tools.kicad_board import Board, Footprint, Point, children, read_kicad, values
 from pcb.tools.routing_labels import bounds
 
@@ -278,6 +283,11 @@ class TestPlacementGeometry:
 
     def nearest_via(self, net, point):
         return min(self.through_vias[net], key=lambda at: math.dist(point, at))
+
+    def assert_passive(self, ref, value, net1, net2):
+        part = self.footprints[ref]
+        assert part.fields["Value"] == value, ref
+        assert {p.number: p.net for p in part.pads} == {"1": net1, "2": net2}, ref
 
     def single_pad(self, ref, pin):
         (pad,) = (p for p in self.footprints[ref].pads if p.number == pin)
@@ -849,7 +859,9 @@ class TestPlacementGeometry:
             ("USB_CC2", "B5", "R15"),
         ):
             with subtests.test(net=net):
+                self.assert_passive(resistor, "5.1k", net, "GND")
                 pads = [self.single_pad("J1", contact), self.single_pad(resistor, "1")]
+                assert pads[0].net == net
                 start, end = (p.xy for p in pads)
                 assert not self.through_via_positions(net)
                 # A centring segment wholly inside an SMT land adds no exposed bend.
@@ -897,6 +909,27 @@ class TestPlacementGeometry:
             assert pad.size == (1.7, 1.8)
             assert {"F.Cu", "F.Mask", "F.Paste"} <= set(pad.layers)
         assert math.dist(sense.xy, ground.xy) - sense.size[0] == pytest.approx(1.6)
+
+    def test_shunts_have_separate_local_ground_returns(self):
+        # TMC2209 §21.2. Preserve the two direct L2 connections per shunt.
+        used = set()
+        for ref in ("R32", "R33", "R37", "R38"):
+            pad = self.single_pad(ref, "2")
+            assert pad.net == "GND"
+            assert self.footprints[ref].fields["MPN"] == "FRM121WFR100TM"
+            returns = {
+                via
+                for via in self.through_vias["GND"]
+                if math.dist(via, pad.xy) < 1.5
+                and in_fill(via, self.ground_fills["In1.Cu"])
+                and all(
+                    in_fill(point, self.ground_fills["F.Cu"])
+                    for point in copper_strip_samples(pad.xy, via, 0.4)
+                )
+            }
+            assert len(returns) >= 2, ref
+            assert used.isdisjoint(returns), ref
+            used.update(returns)
 
     def test_x_driver_shunt_paths_match_at_each_track_width(self):
         paths = []
@@ -1370,14 +1403,16 @@ class TestPlacementGeometry:
         base_probe = self.pad_xy("TP7", "1")
         ground_probe = self.pad_xy("TP8", "1")
         assert emitter[1] == self.top_trace_contact("Q3", "1")[1]
-        assert emitter[0] == ground[0] and emitter[1] > ground[1]
+        assert emitter == self.pad_xy("Q3", "2")
+        assert ground == self.pad_xy("R17", "2")
+        assert emitter[1] > ground[1]
         assert ground_probe[1] == ground[1] == base_probe[1]
         assert ground[0] < base_probe[0] < ground_probe[0]
         assert ground_probe[0] - base_probe[0] == pytest.approx(2.54)
         (via,) = (
             p
             for p in self.through_via_positions("GND")
-            if p[0] == ground[0] and 0 < ground[1] - p[1] < 1.5
+            if p[1] == ground[1] and 0 < ground[0] - p[0] < 1.5
         )
         for end in (emitter, via):
             self.assert_shortest_top_route(
@@ -1634,7 +1669,42 @@ class TestPlacementGeometry:
                 "ESP_EN", start, end, min_width=0.18, max_length=limit
             )
 
+    def test_actuator_reset_and_default_bias(self):
+        # U6 and U8 stay high-impedance until ESP_EN and ACTUATOR_ARM are high.
+        gate = self.footprints["U7"]
+        assert gate.fields["MPN"] == "SN74LVC1G132DBVR"
+        assert {p.number: p.net for p in gate.pads} == {
+            "1": "ESP_EN",
+            "2": "ACTUATOR_ARM",
+            "3": "GND",
+            "4": "ACT_OE_N",
+            "5": "V3V3",
+        }
+        for ref, first, second in (
+            ("R4", "V3V3", "ESP_EN"),
+            ("R20", "SOL_CMD", "GND"),
+            ("R23", "ACTUATOR_ARM", "GND"),
+            ("R24", "V3V3", "DRV_DISABLE_CMD"),
+            ("R25", "V3V3", "ACT_OE_N"),
+            ("R35", "V3V3", "DRIVERS_DISABLE"),
+        ):
+            self.assert_passive(ref, "10k", first, second)
+        assert self.footprints["R17"].fields["Value"] == "47k"
+        for driver in ("U9", "U10"):
+            assert self.single_pad(driver, "2").net == "DRIVERS_DISABLE"
+
+    def test_esp32_local_decoupling(self):
+        supply = self.pad_xy("U3", "2")
+        for ref, value, limit in (("C8", "22u / 10V", 4), ("C9", "100n / 50V", 2)):
+            self.assert_passive(ref, value, "V3V3", "GND")
+            assert self.top_trace_length("V3V3", supply, self.pad_xy(ref, "1")) < limit
+            ground = self.pad_xy(ref, "2")
+            via = self.nearest_via("GND", ground)
+            assert self.top_trace_length("GND", ground, via) < 2
+            assert in_fill(via, self.ground_fills["In1.Cu"])
+
     def test_reset_pullup_and_capacitor_share_the_enable_trace(self):
+        assert self.footprints["C7"].fields["Value"] == "1u / 16V"
         pullup = self.top_trace_contact("R4", "2")
         capacitor = self.top_trace_contact("C7", "1")
         enable = self.pad_xy("U3", "3")
@@ -2048,10 +2118,16 @@ class TestPlacementGeometry:
             for at in self.through_via_positions(net)
         )
 
+    def test_jlc_mask_clearance_rules(self):
+        settings = self.project["board"]["design_settings"]
+        assert settings["rules"]["solder_mask_to_copper_clearance"] >= 0.09
+        assert settings["rule_severities"]["solder_mask_bridge"] == "error"
+
     def test_cp2102n_qfn24_land_pattern_and_mask_expansion(self):
         chip = self.footprints["U4"]
+        margin = 0.02
         for node in (self.footprint_nodes["U4"], self.library_footprint("U4")):
-            assert values(node, "solder_mask_margin") == [0.02]
+            assert values(node, "solder_mask_margin") == [margin]
             assert not any(
                 children(pad, "solder_mask_margin") for pad in children(node, "pad")
             )
@@ -2063,6 +2139,14 @@ class TestPlacementGeometry:
         center = next(p for p in chip.pads if p.number == "25")
         assert center.size == (2.55, 2.55)
         assert not center.on_layer("F.Paste")
+        # The mask expands radially from each rectangular land, including corners.
+        lands = [*leads, center]
+        for pad in lands:
+            assert pad.shape == "rect" and pad.on_layer("F.Mask")
+        boxes = [(pad, pad.bounds(pad.size)) for pad in lands]
+        for (a, _), (b, box) in combinations(boxes, 2):
+            gap = a.edge_distance(nearest_point(box, *a.xy))
+            assert gap - 2 * margin >= 0.10, (a.number, b.number)
         windows = [p for p in chip.pads if not p.number and p.on_layer("F.Paste")]
         assert len(windows) == 4
         assert {p.size for p in windows} == {(0.9, 0.9)}
@@ -2070,6 +2154,46 @@ class TestPlacementGeometry:
             tuple(round(a - b, 2) for (a, b) in zip(p.xy, center.xy, strict=True))
             for p in windows
         } == {(x, y) for x in (-0.6, 0.6) for y in (-0.6, 0.6)}
+
+    @pytest.mark.parametrize(
+        ("driver", "output", "vs1", "vs2", "filter_cap"),
+        [
+            ("U9", "X_5VOUT", "C23", "C26", "C25"),
+            ("U10", "Y_5VOUT", "C30", "C33", "C32"),
+        ],
+    )
+    def test_driver_supply_filtering(self, driver, output, vs1, vs2, filter_cap):
+        # TMC2209 §21.3. Keep the VS ceramics local and each 5VOUT isolated.
+        for pin, ref, net, value in (
+            ("22", vs1, "V12", "100n / 50V"),
+            ("28", vs2, "V12", "100n / 50V"),
+            ("8", filter_cap, output, "4.7u / 25V"),
+        ):
+            assert self.single_pad(driver, pin).net == net
+            self.assert_passive(ref, value, net, "GND")
+            start, end = self.pad_xy(driver, pin), self.pad_xy(ref, "1")
+            assert self.top_trace_length(net, start, end) < 3.5
+        assert not self.through_vias[output]
+        assert {
+            (part.ref, p.number)
+            for part in self.board.footprints
+            for p in part.pads
+            if p.net == output
+        } == {(driver, "8"), (filter_cap, "1")}
+        # The return crosses grounded MS2 and continues into the exposed pad.
+        ground = self.pad_xy(filter_cap, "2")
+        exposed = next(
+            p
+            for p in self.footprints[driver].pads
+            if p.number == "29" and p.size == (3.7, 3.7)
+        )
+        assert exposed.net == "GND"
+        assert any(
+            exposed.edge_distance(end) < 0
+            and self.top_trace_length("GND", ground, end, min_width=0.35) < 3
+            for segment in self.segments["F.Cu", "GND"]
+            for end in segment_ends(segment)
+        )
 
     @pytest.mark.parametrize(("driver", "bypass"), [("U9", "C24"), ("U10", "C31")])
     def test_driver_takes_power_between_pin_and_bypass_capacitor(self, driver, bypass):

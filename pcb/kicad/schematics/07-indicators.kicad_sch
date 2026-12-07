@@ -294,7 +294,7 @@
           )
         )
       )
-      (property "ki_fp_filters" "R_*"
+      (property "ki_fp_filters" "Resistor_SMD_R_*Metric FOJAN_FRM_1206_3216Metric"
         (at 0 0 0)
         (show_name no)
         (do_not_autoplace no)
