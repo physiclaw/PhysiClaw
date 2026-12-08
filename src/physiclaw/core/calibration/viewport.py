@@ -1,16 +1,8 @@
-"""Pre-cal: screenshot coordinate mapping (viewport CSS → screenshot 0-1).
+"""Map viewport CSS pixels to screenshot coordinates before calibrating the arm or camera.
 
-The phone page draws an orange square at a known viewport CSS position;
-the user uploads a phone screenshot (tap AssistiveTouch once) and the
-server locates the square in it. Square size vs known CSS size yields
-the device pixel ratio; expected vs detected center yields the status
-bar / safe-area offset. Everything downstream (arm grid, camera grid,
-validation) converts viewport coordinates through this ViewportShift,
-so this step must run before arm calibration.
-
-The measured screenshot is cached on disk at ``paths.viewport_cache()`` so
-non-interactive reruns skip the manual upload; interactive setup passes
-``fresh=True`` to force a real measurement.
+A square drawn at a known position gives two measurements. Its size in the
+screenshot gives the pixel scale. Its location gives the offset between
+the viewport and screenshot origins.
 """
 
 import logging
@@ -162,24 +154,11 @@ def measure_viewport_shift(
     *,
     fresh: bool = False,
 ) -> ViewportShift:
-    """Measure the viewport→screenshot pixel offset and DPR.
+    """Measure the viewport scale and offset, store them on ``cal``, and return them.
 
-    Shows an orange square at a known viewport CSS position. User takes a
-    phone screenshot (tap AssistiveTouch once). Server detects the square
-    in the screenshot and derives:
-      - dpr (device pixel ratio)
-      - offset_x, offset_y (status bar / safe-area shift)
-
-    This must run before arm calibration so that all subsequent touch
-    coordinates are correctly converted from viewport space to
-    screenshot 0-1 space.
-
-    `fresh=True` bypasses the disk cache at `paths.viewport_cache()` and
-    always waits for a fresh screenshot — interactive setup defaults to
-    this so the operator gets a real measurement, not a cached one
-    from a possibly-stale rig position.
-
-    Returns the ViewportShift and stores it on cal.viewport_shift.
+    Prefer a usable screenshot uploaded during the current phase. If none is
+    available, try the disk cache, then wait for an upload. Set ``fresh=True``
+    to skip the disk cache when the phone or browser layout may have changed.
     """
     log.info(
         "═══ Pre-cal: Screenshot coordinate mapping ═══",

@@ -148,6 +148,14 @@ def _dependency_versions() -> dict[str, str | None]:
     return versions
 
 
+def _result_failed(result: Any) -> bool:
+    """A setup step may report failure without raising an exception."""
+    return isinstance(result, dict) and (
+        result.get("status") == "error"
+        or any(result.get(key) is False for key in ("passed", "calibrated", "ready"))
+    )
+
+
 def _failure_status(error: BaseException) -> str:
     if isinstance(error, ManualPositionRequired):
         return "waiting_for_input"
@@ -429,8 +437,7 @@ class SetupAttempt:
 
 
 class SetupRecorder:
-    # Bounds apply only to setup evidence, never to the camera reader. Missing
-    # evidence is counted and reported rather than silently dropping images.
+    # An exhausted image budget marks the recording incomplete and leaves capture running.
     MAX_IMAGE_BYTES = 512 * 1024 * 1024
 
     def __init__(self, snapshot: Callable[[], dict]) -> None:
@@ -510,10 +517,10 @@ class SetupRecorder:
         log.info("Setup evidence: %s", self.directory, extra={"console": True})
 
     def begin(self) -> None:
-        """Explicit setup intent starts observation, including phone connection.
+        """Start recording before the first setup step so early phone activity is captured.
 
-        A refresh of a completed wizard is observational; only another setup
-        operation starts a new run after readiness.
+        Repeated calls leave the existing run alone. After completion, the next
+        setup operation starts a new run.
         """
         with self.lock:
             if self.run_id is None and not self.stopped:
@@ -621,6 +628,7 @@ class SetupRecorder:
     def operation(
         self, step: str, parameters: dict | None = None
     ) -> Iterator[SetupAttempt | None]:
+        """Record one attempt, including its result, images and final hardware state."""
         with self.lock:
             stopped = self.stopped
             if not stopped:
@@ -648,16 +656,10 @@ class SetupRecorder:
                     self._write_summary("in_progress")
                 yield attempt
                 result = attempt.result
-                failed = isinstance(result, dict) and (
-                    result.get("status") == "error"
-                    or any(
-                        result.get(key) is False
-                        for key in ("passed", "calibrated", "ready")
-                    )
-                )
-                status = "failed" if failed else "succeeded"
-                if failed:
+                if _result_failed(result):
                     failure = {"result": result}
+                else:
+                    status = "succeeded"
                 attempt.event("step.result", status=status, result=result)
             except BaseException as exc:
                 failure = {"exception_type": type(exc).__name__, "message": str(exc)}
@@ -670,85 +672,98 @@ class SetupRecorder:
                 )
                 raise
             finally:
-                # The physical operation/cleanup has finished before waiting
-                # for encoding. Never flush images before parking the stylus.
-                work_duration_ms = round((time.monotonic() - started) * 1000)
-                for future in attempt.futures:
-                    try:
-                        future.result()
-                    except Exception as exc:
-                        self.recording_failure(exc)
-                attempt.event(
-                    "step.ended",
-                    status=status,
-                    state=self._state(),
-                    work_duration_ms=work_duration_ms,
-                    duration_ms=round((time.monotonic() - started) * 1000),
+                self._finish_attempt(
+                    attempt, step, number, parameters, status, failure, started
                 )
-                with self.lock:
-                    outcome = self._json_details({"result": attempt.result, **failure})
-                    result = outcome.get("result")
-                    entry = {
-                        "attempt": number,
-                        "status": status,
-                        "warnings": attempt.warnings,
-                        "warning_messages": attempt.warning_messages,
-                        "issues": result.get("issues", [])
-                        if isinstance(result, dict)
-                        else [],
-                        **attempt.paths,
-                        **(
-                            self._json_details({"diagnostics": attempt.diagnostics})
-                            if attempt.diagnostics
-                            else {}
-                        ),
-                        **(outcome if failure else {}),
-                    }
-                    self._update_attempt(
-                        attempt,
-                        entry,
-                        **outcome,
-                        parameters=parameters or {},
-                        work_duration_ms=work_duration_ms,
-                        duration_ms=round((time.monotonic() - started) * 1000),
-                    )
-                    self.active -= 1
-                    self.completion_requested |= (
-                        step == "finish.ready"
-                        and status == "succeeded"
-                        and isinstance(attempt.result, dict)
-                        and attempt.result.get("ready") is True
-                    )
-                    complete = (
-                        self.completion_requested
-                        and self.active == 0
-                        and not self.stopped
-                    )
-                    if complete:
-                        # Check AFTER all tracked workers finish. Another
-                        # worker can invalidate readiness after finish.ready
-                        # releases the rig lock but before its images flush.
-                        hardware = self._state().get("hardware", {})
-                        complete = (
-                            isinstance(hardware, dict) and hardware.get("ready") is True
-                        )
-                        self.completion_requested = False
-                        if complete:
-                            self.closed = True
-                            self.emit("setup.completed")
-                            if self.handler is not None:
-                                logging.getLogger().removeHandler(self.handler)
-                                self.handler.close()
-                        else:
-                            self.emit("setup.completion_deferred", state=hardware)
-                    self._write_summary(
-                        "interrupted"
-                        if self.stopped
-                        else "succeeded"
-                        if complete
-                        else "in_progress"
-                    )
                 reset_log_context(token)
+
+    def _finish_attempt(
+        self,
+        attempt: SetupAttempt,
+        step: str,
+        number: int,
+        parameters: dict | None,
+        status: str,
+        failure: dict,
+        started: float,
+    ) -> None:
+        # Measure the completed step separately from the wait for pending image writes.
+        work_duration_ms = round((time.monotonic() - started) * 1000)
+        for future in attempt.futures:
+            try:
+                future.result()
+            except Exception as exc:
+                self.recording_failure(exc)
+        attempt.event(
+            "step.ended",
+            status=status,
+            state=self._state(),
+            work_duration_ms=work_duration_ms,
+            duration_ms=round((time.monotonic() - started) * 1000),
+        )
+        with self.lock:
+            outcome = self._json_details({"result": attempt.result, **failure})
+            result = outcome.get("result")
+            entry = {
+                "attempt": number,
+                "status": status,
+                "warnings": attempt.warnings,
+                "warning_messages": attempt.warning_messages,
+                "issues": result.get("issues", []) if isinstance(result, dict) else [],
+                **attempt.paths,
+            }
+            if attempt.diagnostics:
+                entry.update(self._json_details({"diagnostics": attempt.diagnostics}))
+            if failure:
+                entry.update(outcome)
+            self._update_attempt(
+                attempt,
+                entry,
+                **outcome,
+                parameters=parameters or {},
+                work_duration_ms=work_duration_ms,
+                duration_ms=round((time.monotonic() - started) * 1000),
+            )
+            self.active -= 1
+            if (
+                step == "finish.ready"
+                and status == "succeeded"
+                and isinstance(attempt.result, dict)
+                and attempt.result.get("ready") is True
+            ):
+                self.completion_requested = True
+            complete = self._finish_run_if_ready()
+            run_status = (
+                "interrupted"
+                if self.stopped
+                else "succeeded"
+                if complete
+                else "in_progress"
+            )
+            self._write_summary(run_status)
+
+    def _finish_run_if_ready(self) -> bool:
+        """Close the run if its last attempt left the hardware ready. Caller holds the lock."""
+        if not self.completion_requested or self.active or self.stopped:
+            return False
+
+        # Another worker can invalidate readiness while finish.ready flushes images.
+        hardware = self._state().get("hardware", {})
+        ready = isinstance(hardware, dict) and hardware.get("ready") is True
+        self.completion_requested = False
+        if not ready:
+            self.emit("setup.completion_deferred", state=hardware)
+            return False
+
+        self.closed = True
+        self.emit("setup.completed")
+        self._detach_handler()
+        return True
+
+    def _detach_handler(self) -> None:
+        if self.handler is not None:
+            logging.getLogger().removeHandler(self.handler)
+            self.handler.close()
 
     def _json_details(self, details: dict) -> dict:
         try:
@@ -764,16 +779,14 @@ class SetupRecorder:
                 self.emit("setup.interrupted", reason="server_shutdown")
                 self._write_summary("interrupted")
                 self.closed = True
-            if self.handler is not None:
-                logging.getLogger().removeHandler(self.handler)
-                self.handler.close()
+            self._detach_handler()
         self.writer.shutdown(wait=False)
 
 
 def run_setup_step(
     rig: Any, step: str, call: Callable[[], Any], *, parameters: dict | None = None
 ) -> Any:
-    """Bracket the actual worker, so a client timeout cannot end its journal."""
+    """Record the step around its worker call so recording continues if the HTTP client leaves."""
     recorder = getattr(rig, "setup_recording", None)
     if recorder is None:
         return call()
@@ -785,7 +798,7 @@ def run_setup_step(
 
 
 def record_rejection(rig: Any, step: str, message: str, http_status: int = 400) -> None:
-    """Record admission failures too, without treating them as server crashes."""
+    """Record a rejected setup request and its HTTP status as a failed step."""
     run_setup_step(
         rig,
         step,

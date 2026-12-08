@@ -59,17 +59,11 @@ def require_same_camera_aspect(
 
 @dataclasses.dataclass(frozen=True)
 class ViewportShift:
-    """Viewport CSS pixels → screenshot 0-1 coordinates.
+    """Convert positions in the browser viewport to normalized screenshot coordinates.
 
-    Produced by the pre-calibration step: server shows an orange square at
-    a known CSS position, user uploads a screenshot, server detects the
-    square and derives (dpr, offset_x, offset_y) from the mismatch.
-
-    Fields:
-        offset_x, offset_y: screenshot-pixel offset caused by iOS status
-            bar / safe area (viewport origin is not at screenshot origin).
-        dpr: device pixel ratio — CSS px → screenshot px scale factor.
-        screenshot_width, screenshot_height: screenshot image size in px.
+    ``dpr`` is the number of screenshot pixels per CSS pixel. The offsets give
+    the viewport origin in screenshot pixels. The screenshot width and height
+    are also in pixels.
     """
 
     offset_x: float
@@ -79,7 +73,7 @@ class ViewportShift:
     screenshot_height: int
 
     def css_to_pct(self, css_x: float, css_y: float) -> tuple[float, float]:
-        """Convert viewport CSS pixel coords to screenshot 0-1 coords."""
+        """Scale and offset a CSS pixel position, then divide by the screenshot dimensions."""
         sx = (css_x * self.dpr + self.offset_x) / self.screenshot_width
         sy = (css_y * self.dpr + self.offset_y) / self.screenshot_height
         return (sx, sy)
@@ -93,10 +87,7 @@ SQUARE_CSS_X, SQUARE_CSS_Y, SQUARE_CSS_SIZE = 100, 200, 50
 UP_MARKER_PCT = (0.50, 0.12)
 RIGHT_MARKER_PCT = (0.82, 0.50)
 
-# Calibration dot grid, viewport 0-1 (must match bridge.html and the
-# calibration plan): 3 columns × 5 rows = 15 dots. Tuples on purpose —
-# render and measurement share these objects, so an in-place mutation
-# would silently rewrite the contract for both sides at once.
+# Viewport fractions shared by the page that draws the dots and the calibration fit.
 GRID_COLS_PCT = (0.25, 0.50, 0.75)
 GRID_ROWS_PCT = (0.20, 0.40, 0.50, 0.60, 0.80)
 
@@ -106,12 +97,8 @@ AT_CSS_X = 39
 AT_CSS_Y = 260  # hardcoded vertical position
 AT_RADIUS = 28
 
-# Nonce grid layout (see core/bridge/nonce.py for generation/verify):
-# NONCE_COUNT grey squares of NONCE_SQUARE_SIZE CSS px in a
-# NONCE_GRID_COLS-wide row-major grid, horizontally centered on the
-# viewport (nonce_css_x), top edge at NONCE_CSS_Y. Greys lie on the
-# achromatic axis where Display P3 and sRGB agree, so the iOS screenshot
-# ICC profile shift can't fool the verifier.
+# The page and screenshot verifier share this grid of light and dark squares.
+# Grayscale limits sensitivity to color differences between the screen and screenshot.
 NONCE_CSS_X = 180  # fallback left edge — used only when viewport width unknown
 NONCE_CSS_Y = 300
 NONCE_GRID_COLS = 8  # squares per row — NONCE_COUNT/NONCE_GRID_COLS rows

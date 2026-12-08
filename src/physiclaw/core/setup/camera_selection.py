@@ -1,12 +1,4 @@
-"""Camera identification and preview — setup-flow algorithms.
-
-Owns the "which USB index is the overhead camera?" logic: one-shot
-previews for the wizard's manual pick, and the RGBM-corner auto-pick
-that probes indices until it finds the camera that can actually see
-the phone. Setup composes hardware + vision here — the hardware package
-itself knows nothing about vision, and the HTTP layer
-(`core/setup/hardware_routes.py`) stays a thin adapter over these functions.
-"""
+"""Preview cameras for manual selection or identify one by the bridge page's corner markers."""
 
 import logging
 import time
@@ -40,7 +32,7 @@ AUTO_PICK_BRIDGE_SETTLE = CONFIG.auto_pick.bridge_settle_seconds
 
 @contextmanager
 def _camera_for(index: int, connected: Camera | None):
-    """Borrow the rig's matching handle; close only handles opened here."""
+    """Reuse the connected camera if its index matches. Close only cameras opened here."""
     if connected is not None and connected.index == index:
         yield connected
     else:
@@ -51,15 +43,10 @@ def _camera_for(index: int, connected: Camera | None):
 def camera_preview(
     index: int, watermark: bool = False, *, connected: Camera | None = None
 ) -> bytes:
-    """Capture one frame from a camera, optionally watermark the index.
+    """Return an unrotated JPEG, optionally labeled with the camera index.
 
-    Returns an unrotated frame as JPEG. Reuses a matching ``connected``
-    camera (caller holds the rig lock); otherwise opens and closes its own.
-    Used by /api/camera-preview/{index} during /setup so the user can pick
-    the right camera index by previewing each one without committing to a
-    connection.
-
-    Raises RuntimeError if the camera can't be opened or returns no frame.
+    Callers that supply a connected camera must hold the rig lock. A matching
+    camera stays open after the preview.
     """
     with _camera_for(index, connected) as cam:
         frame = cam.raw_frame()
@@ -72,13 +59,8 @@ def camera_preview(
 
 
 def _capture_raw(idx: int, connected: Camera | None = None) -> np.ndarray | None:
-    """Open camera ``idx``, return one raw unrotated frame or None.
-
-    Logs the reason on failure so a silent None doesn't mask a real issue.
-    """
+    """Read one unrotated frame, or return None if the camera cannot provide one."""
     try:
-        # Constructor inside the try: a missing index raises here, and
-        # the auto-pick loop must move on to the next index, not crash.
         with _camera_for(idx, connected) as cam:
             return cam.raw_frame()
     except (OSError, RuntimeError) as e:
@@ -93,21 +75,13 @@ def _capture_raw(idx: int, connected: Camera | None = None) -> np.ndarray | None
 
 
 def _auto_pick_camera_index(connected: Camera | None = None) -> int | None:
-    """Identify the overhead camera by the RGBM corner markers on /bridge.
+    """Try camera indices 0 through 7 and return the first that sees a bridge marker.
 
-    Caller must first put the phone page into the ``corners`` phase so
-    bridge.html draws the four colored squares. We then iterate USB
-    indices 0..7 and pick the camera whose frame contains all four
-    markers arranged clockwise — only the camera actually pointing at
-    the phone can possibly see them, so the match is unambiguous.
-
-    Returns None when frames lack the markers; raises DeviceNotFound
-    when no camera supplies a frame at all.
+    The phone must be displaying the corners phase. Return None if cameras
+    supply frames but none shows an intact marker. Raise DeviceNotFound if
+    no camera supplies a frame.
     """
-    # macOS Continuity Camera + iPhone Webcam can occupy low indices,
-    # pushing the actual USB camera to 4+. Probing 0..7 covers the
-    # typical configurations without measurably slowing the loop —
-    # missing-index opens fail fast on macOS.
+    # Other video devices can occupy the first few indices.
     captured = False
     for idx in range(8):
         record_event("camera.probe_started", camera_index=idx)
@@ -137,15 +111,10 @@ def _auto_pick_camera_index(connected: Camera | None = None) -> int | None:
 
 
 def resolve_auto_index(rig: "HardwareRig", phone: "PageState") -> int:
-    """Run the auto-pick flow and return the found index, or raise.
+    """Show corner markers on an actively polling phone and return a matching camera index.
 
-    Waits for the phone /bridge tab to be actively polling before
-    flipping to the corners phase — if the screen is asleep or the tab
-    is backgrounded, set_mode would update server state but the canvas
-    would never paint the RGBM markers, and auto-pick would always
-    fail. (warm-start uses the same gate.) The phone is restored to
-    bridge mode before returning, even on failure. Caller holds the rig lock
-    so an existing camera can be borrowed without a duplicate device open.
+    The caller holds the rig lock so the scan can reuse an open camera. Restore
+    the phone to bridge mode after the scan, including when no camera matches.
     """
     rig.assert_locked()
     bridge = rig.require_bridge()

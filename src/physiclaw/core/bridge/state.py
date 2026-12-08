@@ -36,42 +36,15 @@ PHONE_IP_TTL_SECONDS = 180.0
 
 
 class BridgeState:
-    """Shared state for the LAN bridge between server and phone browser.
+    """Coordinate clipboard delivery and screenshot uploads across server threads.
 
-    The phone opens /bridge in Safari and polls GET /api/bridge/state every
-    250ms. The server returns the current state; the phone renders it.
-    The phone is stateless — it always renders from the latest server response.
+    For clipboard text, the bridge accepts either a fetch by the iOS Shortcut
+    or a copy acknowledgement from the phone page for the current text ID.
+    Setup can require the shortcut fetch specifically. A fetch shows that the
+    server received the request. The server cannot read the iOS clipboard.
 
-    Three data flows use this state:
-
-    1. Text → clipboard via tap (page must be open):
-       - Agent calls send_text("hello") → sets self.text
-       - Phone polls, sees text, displays it large on screen
-       - Agent's arm physically taps the phone screen
-       - Phone JS copies text to clipboard on touch event
-       - Phone POSTs /api/bridge/tapped with the polled text_id
-         → mark_clipboard_copied(text_id) confirms only that queued item
-       - Agent's bridge_tap() tool was blocking on wait_clipboard(),
-         now unblocks and returns success
-
-    2. Text → clipboard via iOS Shortcut (no page needed):
-       - Agent calls send_text("hello") → sets self.text
-       - User long-presses AssistiveTouch (or any trigger) to run the
-         "PhysiClaw Clipboard" Shortcut
-       - Shortcut GETs /api/bridge/clipboard → server returns the text
-         and atomically marks that fetched text copied
-       - Shortcut writes the response into the iOS clipboard directly
-       - This path bypasses the bridge page and the physical tap entirely.
-
-    3. Screenshot upload:
-       - Agent taps AssistiveTouch on phone (via arm)
-       - iOS Shortcut fires: takes screenshot, POSTs image bytes
-         to /api/bridge/screenshot → receive_screenshot()
-       - Agent's phone_screenshot() tool was blocking on
-         wait_screenshot(), now unblocks and returns the image
-
-    Thread-safe: accessed from async Starlette route handlers and
-    blocking MCP tool threads concurrently.
+    Screenshot callers wait for an upload from the phone. The bridge also
+    retains a bounded history of recent uploads for other readers.
     """
 
     def __init__(self):
@@ -85,9 +58,7 @@ class BridgeState:
             0  # wall timestamp of last phone poll, retained for diagnostics
         )
         self._last_poll: float | None = None
-        self._clipboard_copied = (
-            threading.Event()
-        )  # set when phone confirms tap-to-copy
+        self._clipboard_copied = threading.Event()
         self._screenshot_data: bytes | None = (
             None  # PNG/JPEG bytes from iOS Shortcut upload
         )
@@ -117,14 +88,11 @@ class BridgeState:
             )
 
     def connectivity_hint(self) -> str | None:
-        """Possible cause for an upload/fetch that never arrived.
+        """Suggest a possible Wi-Fi issue when the bridge page has not polled recently.
 
-        ``connected`` only carries signal one way: a live poll PROVES the
-        network is fine (return None — the Shortcut path is the suspect,
-        not Wi-Fi). A silent page proves nothing — mid-task the /bridge
-        page is backgrounded and never polls, and both Shortcut channels
-        hit the server directly without it — so the Wi-Fi cause is worded
-        as a possibility, never a diagnosis."""
+        A backgrounded page may be quiet while the iOS Shortcuts still work.
+        A recent poll suppresses this hint.
+        """
         if self.connected:
             return None
         return (
@@ -133,14 +101,10 @@ class BridgeState:
         )
 
     def wait_for_connection(self, timeout: float, settle_seconds: float = 1.0) -> bool:
-        """Block until the phone has been polling steadily for
-        `settle_seconds` continuously, or `timeout` elapses.
+        """Return whether polling remained recent for the required interval.
 
-        Sustained polling implies the page is foreground and actively
-        repainting; `connected` alone could be a tab that briefly opened
-        and got backgrounded. Any dropout resets the clock. Used before
-        operations that require active canvas rendering on the phone
-        (auto-pick RGBM corners, warm-start sanity tap).
+        A lapse in polling restarts the interval. Startup uses sustained polling
+        as an indication that the bridge page is active before displaying targets.
         """
         deadline = time.monotonic() + timeout
         stable_since: float | None = None
@@ -179,12 +143,7 @@ class BridgeState:
             return self._text
 
     def is_copied(self) -> bool:
-        """True once the queued text has been copied to the phone clipboard
-        — via the clipboard Shortcut fetch (:meth:`fetch_text`) or a
-        confirmed tap (:meth:`mark_clipboard_copied`). Cleared whenever new
-        text is queued or the text is cleared, so it always refers to the
-        CURRENT text. Drives the phone's on-screen "copied — paste to
-        verify" confirmation (see ``PageState.get_state``)."""
+        """Return whether the current text has a shortcut fetch or page acknowledgement."""
         return self._clipboard_copied.is_set()
 
     def clipboard_state(self) -> dict:
@@ -198,14 +157,10 @@ class BridgeState:
             }
 
     def fetch_text(self) -> str | None:
-        """Atomically read the queued text and mark it as copied.
+        """Return the queued text and confirm the fetch under the same lock.
 
-        Used by /api/bridge/clipboard so the iOS Shortcut can fetch the text
-        in one round trip — no separate confirm-tap is needed. Returns None
-        if no text is queued; in that case the clipboard event is not set.
-        The copied event is set in the SAME lock hold as the read, so
-        :meth:`expire_text` can atomically distinguish "already fetched"
-        from "never fetched" on the sync-timeout path.
+        An empty queue returns None. A waiting caller can distinguish a fetch
+        just before timeout from a request that arrived after the text expired.
         """
         with self.lock:
             text = self._text
@@ -214,18 +169,10 @@ class BridgeState:
         return text
 
     def expire_text(self) -> bool:
-        """Retire the queued text after a sync timeout. Returns True if it
-        had in fact already been copied — the caller should treat the sync
-        as a (late) success.
+        """Return true if delivery was already confirmed, otherwise clear the text.
 
-        The check-and-clear shares one lock hold with :meth:`fetch_text`'s
-        read-and-mark: a late Shortcut fetching in the gap between the
-        caller's ``wait_clipboard`` timing out and a plain ``clear_text()``
-        would put the text on the phone clipboard while the caller reports
-        it didn't — and leave the copied event set with no text queued.
-        On the copied path the text stays queued (matching a confirmed
-        sync); otherwise it is cleared so a later fetch can never deliver
-        it after the caller reported failure.
+        Checking and clearing under the fetch lock prevents a late shortcut
+        from receiving text after the caller has reported a timeout.
         """
         with self.lock:
             if self._clipboard_copied.is_set():
@@ -242,7 +189,7 @@ class BridgeState:
             return True
 
     def wait_clipboard(self, timeout: float = 30.0) -> bool:
-        """Block until phone confirms clipboard copy, or timeout."""
+        """Wait up to the timeout for a shortcut fetch or page copy acknowledgement."""
         return self._clipboard_copied.wait(timeout=timeout)
 
     def poll(self):
@@ -375,14 +322,11 @@ class BridgeState:
         }
 
     def upload_ip_allowed(self, ip: str | None) -> bool:
-        """Gate an upload by source IP: any IP seen recently — a live
-        /api/bridge/state poll or a prior accepted upload within
-        `PHONE_IP_TTL_SECONDS` — is accepted. When no fresh IP is known,
-        the first non-loopback uploader is admitted trust-on-first-use.
-        Loopback is always allowed (the host itself is trusted). The gate
-        is risk reduction, not authentication: it excludes only the
-        *off-path* LAN sender (e.g. a compromised IoT device) — an
-        on-path attacker on the same Wi-Fi can spoof an admitted address.
+        """Check the sender against recently seen phone addresses on the trusted LAN.
+
+        An empty list admits and remembers the first sender. Local requests and
+        requests with no reported address pass this check. The address list does
+        not authenticate the phone.
         """
         if ip is None or ip in LOOPBACK_IPS:
             return True

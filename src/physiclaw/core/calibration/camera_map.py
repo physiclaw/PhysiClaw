@@ -277,17 +277,11 @@ def _fit_grid_mapping(
 def compute_camera_mapping(
     cam: Camera, cal: CalibrationState, rotation: int
 ) -> tuple[np.ndarray, tuple[int, int], float | None]:
-    """Detect 15 red dots, compute screen 0-1 → camera 0-1 mapping.
+    """Fit a mapping from normalized screenshot positions to normalized camera positions.
 
-    Returns (pct_to_cam homography (3,3), cam_size (w, h), cam_focus).
-    Both coordinate spaces are normalized to 0-1. ``cam_focus`` is the absolute lens
-    position pinned on the calibration page (None when the rig can't
-    lock or the pin didn't verify — see `_pin_focus`).
-
-    Robustness: the screen is first fenced off via the RGBM corner blocks so an
-    off-screen reflection can't masquerade as a dot, and every candidate fit is
-    checked against the measured dots and the full-screen corners. A poor fit
-    is retried before the step fails.
+    Return the 3×3 mapping, rotated frame size (width, height) and verified
+    lens position. The lens position is None if focus could not be locked
+    and verified. Retry poor grid fits before reporting failure.
     """
     log.info(
         "═══ Camera ↔ Screen mapping (Mapping B) ═══",

@@ -1,9 +1,4 @@
-"""Tests for `physiclaw.core.server.warm_start` — the `try_resume`
-happy-path / early-return branches with elaborate mocking. The `_sanity`
-helper is integration-only and lives behind hardware fakes. `wait_for_port`
-now lives in `core.server.net` (tested in test_net.py); we only pin the
-re-export here.
-"""
+"""Verify calibration restoration, startup ordering and failure recovery with simulated devices."""
 
 from __future__ import annotations
 
@@ -141,6 +136,7 @@ def _ready_app(cal) -> MagicMock:
     wire_locked(app.rig)
     app.rig.calibration = cal
     app.rig.assistive_touch = MagicMock()
+    app.rig.restore_park_origin.return_value = True
     # try_resume reaches the bridge via require_bridge(); alias it to the
     # same mock the tests pin as `app.rig.bridge`.
     app.rig.require_bridge.return_value = app.rig.bridge
@@ -150,8 +146,8 @@ def _ready_app(cal) -> MagicMock:
     return app
 
 
-def _patch_resume_env(mocker, cal, app, sanity: bool = True) -> MagicMock:
-    """Install the try_resume environment patches; returns the _sanity mock."""
+def _patch_resume_env(mocker, cal, *, sanity: bool = True) -> MagicMock:
+    """Load the supplied bundle and stub the non-interactive verification."""
     mocker.patch(
         "physiclaw.core.calibration.state.Calibration.load",
         return_value=cal,
@@ -174,13 +170,8 @@ def _resume(app, cam_index_override=None, calib=None, **kwargs) -> bool:
 def test_try_resume_succeeds_on_clean_path(mocker) -> None:
     cal = _ready_bundle()
     app = _ready_app(cal)
-    mocker.patch(
-        "physiclaw.core.calibration.state.Calibration.load",
-        return_value=cal,
-    )
+    _patch_resume_env(mocker, cal)
     fake_calib_state = CalibrationState()
-    mocker.patch.object(warm_start, "_sanity", return_value=True)
-    mocker.patch.object(warm_start.sys.stdin, "isatty", return_value=False)
 
     result = _resume(app, calib=fake_calib_state)
 
@@ -205,12 +196,7 @@ def test_try_resume_succeeds_on_clean_path(mocker) -> None:
 def test_try_resume_uses_cam_index_override(mocker) -> None:
     cal = _ready_bundle()
     app = _ready_app(cal)
-    mocker.patch(
-        "physiclaw.core.calibration.state.Calibration.load",
-        return_value=cal,
-    )
-    mocker.patch.object(warm_start, "_sanity", return_value=True)
-    mocker.patch.object(warm_start.sys.stdin, "isatty", return_value=False)
+    _patch_resume_env(mocker, cal)
 
     _resume(app, cam_index_override=3)
 
@@ -221,12 +207,7 @@ def test_try_resume_falls_back_to_cam_index_zero(mocker) -> None:
     cal = _ready_bundle()
     cal.cam_index = None
     app = _ready_app(cal)
-    mocker.patch(
-        "physiclaw.core.calibration.state.Calibration.load",
-        return_value=cal,
-    )
-    mocker.patch.object(warm_start, "_sanity", return_value=True)
-    mocker.patch.object(warm_start.sys.stdin, "isatty", return_value=False)
+    _patch_resume_env(mocker, cal)
 
     _resume(app)
 
@@ -280,7 +261,7 @@ def test_try_resume_no_verify_skips_everything_that_touches_the_phone(
     # is re-pinned from the park spot, and ready flips immediately.
     cal = _ready_bundle()
     app = _ready_app(cal)
-    sanity = _patch_resume_env(mocker, cal, app)
+    sanity = _patch_resume_env(mocker, cal)
     mocker.patch.object(warm_start.sys.stdin, "isatty", return_value=True)
 
     result = _resume(app, verify=False)
@@ -303,7 +284,7 @@ def test_try_resume_no_verify_still_requires_a_complete_bundle(
     cal = _ready_bundle()
     cal.complete = False
     app = _ready_app(cal)
-    _patch_resume_env(mocker, cal, app)
+    _patch_resume_env(mocker, cal)
 
     with caplog.at_level(logging.ERROR, logger="physiclaw.core.server.warm_start"):
         result = _resume(app, verify=False)
@@ -402,7 +383,7 @@ def test_unvalidated_saved_geometry_is_rejected_before_hot_start(mocker) -> None
     cal = _ready_bundle()
     cal.validated = False
     app = _ready_app(cal)
-    _patch_resume_env(mocker, cal, app)
+    _patch_resume_env(mocker, cal)
 
     assert not _resume(app, verify=False)
     app.rig.connect_arm.assert_not_called()
@@ -414,7 +395,7 @@ def test_saved_pending_shortcut_verification_cannot_resume(mocker, verify):
     cal = _ready_bundle()
     cal.assistive_touch_verified = False
     app = _ready_app(cal)
-    _patch_resume_env(mocker, cal, app)
+    _patch_resume_env(mocker, cal)
     assert not _resume(app, verify=verify)
     app.rig.connect_arm.assert_not_called()
 
@@ -425,17 +406,47 @@ def test_resume_rejects_offscreen_shortcut_before_connecting(mocker, verify):
     saved.viewport_shift = ViewportShift(-150, 0, 3, 1170, 2532)
     app = _ready_app(saved)
     app.rig.assistive_touch = AssistiveTouch()
-    _patch_resume_env(mocker, saved, app)
+    _patch_resume_env(mocker, saved)
 
     assert not _resume(app, verify=verify)
     app.rig.connect_arm.assert_not_called()
     app.rig.restore_park_origin.assert_not_called()
 
 
+@pytest.fixture
+def saved_bundle(tmp_path, monkeypatch):
+    """Exercise the real persisted verdict in an isolated bundle."""
+    path = tmp_path / "bundle.json"
+    load, save = state.Calibration.load, state.Calibration.save
+    monkeypatch.setattr(state, "BUNDLE_PATH", path)
+    monkeypatch.setattr(
+        state.Calibration, "load", classmethod(lambda cls, path=path: load(path))
+    )
+    monkeypatch.setattr(state.Calibration, "save", lambda self: save(self, path))
+    _verified_calibration().save()
+    return path
+
+
+def test_bridge_timeout_with_successful_park_preserves_saved_calibration(
+    mocker, saved_bundle
+):
+    app = _ready_app(None)
+    app.rig.cam.peek.return_value = np.zeros((200, 100, 3), dtype=np.uint8)
+    mocker.patch.object(warm_start.sys.stdin, "isatty", return_value=True)
+    app.rig.bridge.wait_for_connection.return_value = False
+    original = saved_bundle.read_bytes()
+
+    assert not _resume(app)
+
+    app.rig.park.assert_called_once_with()
+    assert saved_bundle.read_bytes() == original
+    assert _resume(app, verify=False)
+
+
 def test_resume_park_failure_keeps_restored_calibration_unpublished(mocker):
     cal = _ready_bundle()
     app = _ready_app(cal)
-    _patch_resume_env(mocker, cal, app)
+    _patch_resume_env(mocker, cal)
     app.rig.park.side_effect = OSError("disconnected")
     assert not _resume(app)
     assert not cal.validated and not cal.assistive_touch_verified
@@ -450,7 +461,7 @@ def test_try_resume_reconciles_live_resolution_with_bundle(mocker) -> None:
     cal = _ready_bundle()
     app = _ready_app(cal)
     app.rig.cam.peek.return_value = np.zeros((2160, 3840, 3), dtype=np.uint8)
-    _patch_resume_env(mocker, cal, app)
+    _patch_resume_env(mocker, cal)
 
     result = _resume(app)
 
@@ -462,7 +473,7 @@ def test_try_resume_reconciles_live_resolution_with_bundle(mocker) -> None:
 def test_resume_preserves_phone_report_and_rejects_changed_viewport(mocker, verify):
     saved = _ready_bundle()
     app = _ready_app(_ready_bundle())
-    _patch_resume_env(mocker, saved, app)
+    _patch_resume_env(mocker, saved)
     state = CalibrationState()
     reported = {"viewport_width": 844, "viewport_height": 390}
     state.screen_dimension = reported
@@ -476,7 +487,7 @@ def test_resume_preserves_phone_report_and_rejects_changed_viewport(mocker, veri
 def test_resume_keeps_extra_fields_reported_by_current_phone(mocker):
     saved = _ready_bundle()
     app = _ready_app(saved)
-    _patch_resume_env(mocker, saved, app)
+    _patch_resume_env(mocker, saved)
     state = CalibrationState()
     reported = {**saved.screen_dimension, "width": 390, "height": 844}
     state.screen_dimension = reported
@@ -489,7 +500,7 @@ def test_resize_during_sanity_cannot_publish_readiness(mocker):
     saved = _ready_bundle()
     app = _ready_app(saved)
     state = CalibrationState()
-    sanity = _patch_resume_env(mocker, saved, app)
+    sanity = _patch_resume_env(mocker, saved)
 
     def resize_phone(*args):
         state.screen_dimension = {"viewport_width": 844, "viewport_height": 390}
@@ -505,7 +516,7 @@ def test_try_resume_returns_false_when_aspect_changed(mocker) -> None:
     cal = _ready_bundle()
     cal.reconcile_cam_size.return_value = False
     app = _ready_app(cal)
-    sanity = _patch_resume_env(mocker, cal, app)
+    sanity = _patch_resume_env(mocker, cal)
 
     result = _resume(app)
 
@@ -518,7 +529,7 @@ def test_try_resume_returns_false_when_camera_has_no_frame(mocker) -> None:
     cal = _ready_bundle()
     app = _ready_app(cal)
     app.rig.cam.peek.return_value = None
-    _patch_resume_env(mocker, cal, app)
+    _patch_resume_env(mocker, cal)
 
     result = _resume(app)
 
@@ -536,7 +547,7 @@ def test_try_resume_holds_lock_from_connect_through_origin_repin(mocker) -> None
     # require_hardware() and drive the arm in the mis-pinned G92 frame.
     cal = _ready_bundle()
     app = _ready_app(cal)
-    _patch_resume_env(mocker, cal, app)
+    _patch_resume_env(mocker, cal)
 
     assert _resume(app, verify=False) is True
 
@@ -550,7 +561,7 @@ def test_regression_resume_busy_leaves_live_calibration_untouched(mocker):
     loaded = _ready_bundle()
     app = _ready_app(old_cal)
     app.rig.acquire.side_effect = RuntimeError("busy")
-    _patch_resume_env(mocker, loaded, app)
+    _patch_resume_env(mocker, loaded)
     calib = MagicMock()
     old_shift = calib.viewport_shift
 
@@ -592,7 +603,7 @@ def test_try_resume_auto_parks_before_release_even_on_early_failure(
     cal = _ready_bundle()
     app = _ready_app(cal)
     app.rig.cam.peek.return_value = None
-    _patch_resume_env(mocker, cal, app)
+    _patch_resume_env(mocker, cal)
 
     assert _resume(app) is False
 
@@ -605,7 +616,7 @@ def test_try_resume_parks_before_release_once_repinned(mocker) -> None:
     # resting spot (engaged()-style auto-park) before releasing the lock.
     cal = _ready_bundle()
     app = _ready_app(cal)
-    _patch_resume_env(mocker, cal, app, sanity=False)
+    _patch_resume_env(mocker, cal, sanity=False)
 
     assert _resume(app) is False
 
@@ -642,7 +653,7 @@ def test_regression_resume_does_not_report_success_when_readiness_skips(mocker, 
     cal = _ready_bundle()
     app = _ready_app(cal)
     app.become_ready.return_value = False
-    _patch_resume_env(mocker, cal, app)
+    _patch_resume_env(mocker, cal)
 
     result = _resume(app, verify=False)
 

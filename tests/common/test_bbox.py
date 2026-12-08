@@ -14,6 +14,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from physiclaw.common.bbox import (
+    bbox_on_screen,
     center_of,
     inside,
     near,
@@ -26,22 +27,30 @@ from physiclaw.common.bbox import (
 
 @pytest.mark.parametrize(
     "bbox",
-    [None, "0,0,1,1", [0.1, 0.2, 0.9], [0.1, 0.2, 0.9, 1.0, 0.5], {}, 0.5],
+    [None, "0,0,1,1", [0.1, 0.2, 0.9], [0.1, 0.2, 0.9, 1.0, 0.5], (), {}, 0.5],
 )
 def test_wrong_shape_raises(bbox: Any) -> None:
     with pytest.raises(
         ValueError, match=r"^bbox: must be \[left, top, right, bottom\];"
     ):
         validate_bbox(bbox)
+    assert bbox_on_screen(bbox) is False
 
 
 @pytest.mark.parametrize(
     "bbox",
-    [[0.1, "0.2", 0.9, 1.0], [0.1, None, 0.9, 1.0], [0.1, [0.2], 0.9, 1.0]],
+    [
+        ["x", 0, 1, 1],
+        [0.1, "0.2", 0.9, 1.0],
+        [0.1, None, 0.9, 1.0],
+        [0.1, [0.2], 0.9, 1.0],
+        [0.1, 0.2, 0.3, [0.4]],
+    ],
 )
 def test_non_number_coord_raises(bbox: list) -> None:
     with pytest.raises(ValueError, match=r"^bbox: each coord must be a number;"):
         validate_bbox(bbox)
+    assert bbox_on_screen(bbox) is False
 
 
 @pytest.mark.parametrize(
@@ -51,6 +60,7 @@ def test_non_number_coord_raises(bbox: list) -> None:
 def test_out_of_unit_range_raises(bbox: list[float]) -> None:
     with pytest.raises(ValueError, match=r"^bbox: each coord must be in \[0, 1\];"):
         validate_bbox(bbox)
+    assert bbox_on_screen(bbox) is False
 
 
 @pytest.mark.parametrize(
@@ -65,16 +75,19 @@ def test_out_of_unit_range_raises(bbox: list[float]) -> None:
 def test_inverted_or_degenerate_raises(bbox: list[float]) -> None:
     with pytest.raises(ValueError, match=r"^bbox: left < right, top < bottom;"):
         validate_bbox(bbox)
+    assert bbox_on_screen(bbox) is False
 
 
 def test_valid_bbox_returned_unchanged() -> None:
     bbox = [0.1, 0.2, 0.9, 1.0]
     assert validate_bbox(bbox) is bbox
+    assert bbox_on_screen(bbox) is True
 
 
 def test_tuple_accepted() -> None:
     bbox = (0.0, 0.0, 1.0, 1.0)
     assert validate_bbox(bbox) is bbox
+    assert bbox_on_screen(bbox) is True
 
 
 @pytest.mark.parametrize(
@@ -142,6 +155,7 @@ def test_core_reexport_is_the_same_object() -> None:
     from physiclaw.core.vision import util
 
     assert util.validate_bbox is validate_bbox
+    assert util.bbox_on_screen is bbox_on_screen
 
 
 @pytest.mark.parametrize(

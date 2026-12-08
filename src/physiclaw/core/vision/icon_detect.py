@@ -1,26 +1,8 @@
-"""
-OmniParser icon detection — find interactable UI elements on a phone screen.
+"""Locate UI icons with the OmniParser V2 model using OpenCV.
 
-Uses the OmniParser V2 icon detection model (YOLO11m, finetuned by Microsoft)
-via OpenCV DNN from an ONNX export. No torch dependency at runtime.
-
-Usage:
-    from physiclaw.core.vision.icon_detect import IconDetector, annotate
-
-    detector = IconDetector()
-    elements = detector.detect(screen_image)
-    for e in elements:
-        print(f"{e.bbox}  conf={e.confidence:.2f}")
-
-Best practices:
-    - Crop the phone screen before detection. Raw camera frames contain desk,
-      cables, etc. that waste resolution. The model was trained on clean phone
-      screenshots. Cropping gives each UI element 2-3x more pixels and
-      significantly improves recall. Use ScreenTransforms transforms to crop.
-    - Lower the confidence threshold for camera frames. Dark icons (TikTok,
-      Spotify) on dark backgrounds score 0.2-0.3 in camera frames but 0.6+
-      in clean screenshots. A threshold of 0.2 recovers these without adding
-      much noise.
+Pass a screenshot or a camera image cropped to the phone. Cropping keeps
+desk objects out of the input and gives small controls more pixels during
+detection. Returned boxes use pixel coordinates in the supplied image.
 """
 
 import dataclasses
@@ -66,14 +48,9 @@ class IconDetector:
     def detect(
         self, frame: np.ndarray, confidence: float = MIN_CONFIDENCE
     ) -> list[Element]:
-        """Detect UI elements in a phone screen image.
+        """Return detections that meet the confidence threshold in a BGR phone-screen image.
 
-        Args:
-            frame: BGR image (numpy array) of the phone screen.
-            confidence: minimum confidence threshold.
-
-        Returns:
-            List of Element with bbox in original image coordinates.
+        Each detection includes a confidence score and a box in original image pixels.
         """
         h, w = frame.shape[:2]
 

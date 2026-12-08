@@ -57,19 +57,11 @@ class OCRReader:
         crop_box: tuple[int, int, int, int] | None = None,
         max_edge: int | None = None,
     ) -> list[TextResult]:
-        """Detect and read all text in an image.
+        """Read text in the whole frame or within ``crop_box``.
 
-        When ``crop_box`` is given, OCR only inside that rectangle but
-        report bboxes in the original frame's coordinate space — lets
-        callers skip off-screen pixels without rewriting coordinates.
-
-        ``max_edge`` downscales the (cropped) image so its long edge is at
-        most that many pixels before OCR — recognition cost scales with
-        pixels, so a 4K crop OCRs many times slower than a screen-sized
-        one. Reported bboxes are scaled back to the original frame's
-        coordinates, so callers are unaffected.
-
-        Returns TextResults sorted top-to-bottom, left-to-right.
+        Set ``max_edge`` to limit the image size used for recognition. Result boxes
+        use original frame pixels even after cropping or resizing. Results are
+        sorted top to bottom, then left to right.
         """
         if crop_box is None:
             image = frame
@@ -135,11 +127,9 @@ class OCRReader:
 
 
 def results_to_elements(results: list[TextResult], transforms) -> list[dict]:
-    """Convert OCR results to element dicts with screen 0-1 bboxes.
+    """Convert camera-pixel text boxes to normalized phone-screen element boxes.
 
-    Uses transforms.pixel_to_pct() to map camera pixel bboxes to
-    phone screen coordinates. Output matches the screenshot() JSON
-    schema: {id, kind, label, bbox, conf}.
+    Detections outside the phone can have coordinates outside the 0 to 1 range.
     """
     elements = []
     for i, r in enumerate(results):

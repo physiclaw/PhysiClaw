@@ -1,13 +1,8 @@
-"""Arm calibration — screen↔arm affine (Mapping A) + tilt diagnostic.
+"""Calibrate arm positions in millimeters against normalized screen coordinates.
 
-Bootstrap first, then refine: a 3-tap probe triangle at known arm
-offsets yields a rough screen→arm affine, which is only good enough to
-*predict* where the 15 grid positions land in arm mm; the final affine
-is refit from all 18 (arm mm, screen 0-1) pairs. Each tap fires the
-solenoid — there is no Z depth to find. The fitted linear part also
-yields a tilt diagnostic (how far arm travel is rotated from the phone
-axes), and the step ends by re-origining the arm at screen center so
-every later move is relative to a physically meaningful zero.
+Three probe taps estimate where to reach the calibration grid. Grid taps
+refine the mapping and measure the tilt between the screen and arm axes.
+The final move sets the fitted screen center as the arm's work origin.
 """
 
 import logging
@@ -79,20 +74,11 @@ def calibrate_arm(
     arm: StylusArm,
     cal: CalibrationState,
 ) -> tuple[np.ndarray, float, list[dict]]:
-    """Arm calibration — screen↔arm affine + tilt diagnostic.
+    """Fit arm positions to screen coordinates and set the work origin at screen center.
 
-    1. Probe triangle: 3 taps at arm (0,0), (+10,0), (0,+10), re-firing on
-       a miss. Yields a bootstrap screen→arm affine.
-    2. Grid: for each of the 15 viewport grid positions predicted via the
-       bootstrap affine, tap (re-fire on miss).
-    3. Fit the final affine from all 18 (arm mm, screen 0-1) pairs, derive
-       the tilt ratio, re-origin the arm at screen center.
-
-    Each tap fires the solenoid — there is no Z depth to find or bump.
-
-    Returns ``(pct_to_grbl, tilt_ratio, grid_touches)``. Tilt
-    ``< TILT_ALIGNED_THRESHOLD`` means arm and phone axes are aligned;
-    higher means the phone is rotated relative to arm travel.
+    The stylus starts over the screen center. Return the screen-to-arm affine
+    mapping, the tilt ratio and the touches collected on the grid. A ratio below
+    ``TILT_ALIGNED_THRESHOLD`` means the arm and screen axes are aligned.
     """
     log.info(
         "═══ Arm calibration — screen↔arm mapping ═══",

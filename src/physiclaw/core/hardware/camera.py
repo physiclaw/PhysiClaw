@@ -1,16 +1,4 @@
-"""
-Camera capture, negotiation, and remembered device state.
-
-Usage as library:
-    from physiclaw.core.hardware.camera import Camera
-    cam = Camera(index=0)
-    frame = cam.snapshot()
-    cam.close()
-
-Note: On macOS, OpenCV won't trigger the camera permission dialog.
-If the camera returns blank frames, run `imagesnap` once first to
-grant camera access to your terminal app, then retry.
-"""
+"""Open and configure the overhead camera, capture frames and restore settings after a reconnect."""
 
 import contextlib
 import logging
@@ -132,20 +120,11 @@ NATIVE_CAMERA = CameraBackend(_open_capture, platform)
 
 @contextlib.contextmanager
 def silenced_stderr() -> Iterator[None]:
-    """Redirect OS-level stderr (fd 2) to /dev/null for the block.
+    """Temporarily suppress native camera diagnostics written to file descriptor 2.
 
-    OpenCV/AVFoundation/ffmpeg print things like ``out device of bound``
-    and ``camera failed to properly initialize`` via C-level fprintf,
-    bypassing Python's logging — only an fd-level redirect catches them.
-    Wrap any code that probes or opens a ``cv2.VideoCapture`` whose index
-    might not exist.
-
-    Process-global: fd 2 is shared, so any other thread logging to
-    stderr inside the ``with`` block drops to /dev/null too. Keep the
-    wrapped region short. Serialized by ``_STDERR_REDIRECT_LOCK`` —
-    without it, two threads redirecting fd 2 concurrently (a camera
-    reopen racing a preview/auto-pick open) can save each other's
-    /dev/null as the "real" stderr and leave it permanently silenced.
+    The redirect affects every thread in the process. Keep the block short.
+    Redirects share a lock so overlapping probes cannot restore the wrong
+    file descriptor.
     """
     with _STDERR_REDIRECT_LOCK:
         sys.stderr.flush()
@@ -165,13 +144,7 @@ def silenced_stderr() -> Iterator[None]:
 def apply_size_cap(
     size: tuple[int, int], *, controls: CameraControls = platform
 ) -> tuple[int, int]:
-    """Clamp a capture request to the platform's safe maximum, if any.
-
-    On macOS without a UVC exposure channel, high-res modes risk a
-    firmware AE that overexposes with no way to correct it, so requests
-    drop to the largest mode whose AE behaves. Camera remembers the
-    capped size on open. Standalone probes and fallback requests also
-    enforce it in `configure_capture`."""
+    """Limit the requested resolution when the camera backend specifies a maximum."""
     size_cap = controls.camera_size_cap()
     if size_cap is None or size[0] * size[1] <= size_cap[0] * size_cap[1]:
         return size
@@ -194,23 +167,11 @@ def configure_capture(
     focus_value: float | None = None,
     controls: CameraControls = platform,
 ) -> bool:
-    """Configure capture size, exposure, and focus; return focus acceptance.
+    """Negotiate the capture format and dimensions, then apply exposure and focus.
 
-    Set FOURCC before dimensions, then reassert it for DirectShow, whose
-    dimension writes can switch MJPG back to uncompressed YUY2. Apply
-    exposure and focus after all negotiation because it can reset controls.
-
-    ``size`` overrides CONFIG for warmup's resolution fallback ladder;
-    `apply_size_cap` enforces platform limits. ``focus_value`` restores the
-    saved position, or None requests AF explicitly: reopening does not
-    reset the camera's previous manual-focus mode.
-
-    True means the driver accepted the focus apply. False means no saved
-    position or a refused apply. This is neither optical verification nor
-    overall configuration success; callers check the resulting frames.
-
-    Used for camera startup, reconnect, resolution fallback, and the
-    doctor's deep camera probe.
+    ``size`` overrides the configured resolution. With no saved focus value,
+    request autofocus. Return True only if the driver accepts a saved manual
+    position. Check actual frames to verify resolution and sharpness.
     """
     width, height = apply_size_cap(
         size
@@ -223,8 +184,6 @@ def configure_capture(
     )
     # AVFoundation (macOS) ignores this; V4L (Linux) honors it.
     cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-    # VideoWriter.fourcc is the stub-visible spelling of VideoWriter_fourcc
-    # (same function at runtime since OpenCV 3).
     fourcc = cv2.VideoWriter.fourcc(*CONFIG.camera.fourcc)
     cap.set(cv2.CAP_PROP_FOURCC, fourcc)
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
@@ -292,13 +251,7 @@ BASELINE_LONG_EDGE = 1920
 
 
 def _has_image(frame: np.ndarray | None) -> bool:
-    """Reject empty/all-zero capture buffers without rejecting a dim scene.
-
-    Drivers can return success with a zero-filled buffer after a USB or
-    capture failure. Publishing it would keep the stale-stream supervisor
-    healthy forever. Test the entire raw frame: a black phone-screen crop
-    alone is not evidence of a capture failure. Any nonzero pixel is valid.
-    """
+    """Accept a raw frame only if it contains at least one nonzero pixel."""
     return frame is not None and bool(frame.any())
 
 
@@ -306,16 +259,7 @@ def _has_image(frame: np.ndarray | None) -> bool:
 
 
 class Camera:
-    """Manage a persistent camera and its background frame reader.
-
-    FrameReader keeps capture active to avoid stalls after idle periods. It
-    handles frame freshness and reconnects. Camera owns the device handle,
-    capture settings, and rotation.
-
-    Calibration or a restored bundle sets the rotation. A value of -1 leaves
-    frames unchanged. Use peek() or snapshot() for rotated frames and
-    raw_frame() for unrotated data.
-    """
+    """Manage the capture device, its background reader and calibrated image rotation."""
 
     # close(): how long to wait for the cap lock after stopping the
     # reader. A reader wedged inside a blocking native cap.read() (USB
@@ -466,8 +410,7 @@ class Camera:
         ]
 
     def _acquire_first_frame(self) -> np.ndarray | None:
-        """Discard initial auto-exposure frames and read one; on failure
-        release + perm-prompt + reopen once. Returns the frame or None."""
+        """Discard initial frames, then check for a usable image. Reopen after a failed read."""
         for _ in range(2):
             for _ in range(15):
                 self.cap.read()
@@ -481,14 +424,11 @@ class Camera:
         return None
 
     def _warmup(self) -> None:
-        """Verify reads work, stepping the resolution request down when
-        the negotiation misbehaves.
+        """Publish the first usable frame, trying smaller capture modes when necessary.
 
-        A frame smaller than BASELINE_LONG_EDGE while a larger mode was
-        requested — or no frame at all — means the driver mishandled the
-        over-ask (Windows MSMF; see RESOLUTION_FALLBACKS). Renegotiate
-        down the ladder; the last rung accepts whatever arrives, which
-        matches the behavior of the old fixed 1920×1080 request.
+        Prefer a frame at least ``BASELINE_LONG_EDGE`` pixels on its long edge.
+        Accept a smaller image from the last mode. Raise DeviceTimeout if no
+        mode supplies a usable frame.
         """
         ladder = self._request_ladder()
         for rung, size in enumerate(ladder):
@@ -564,10 +504,7 @@ class Camera:
 
     @property
     def exposure_tunable(self) -> bool:
-        """Whether exposure can be controlled on this rig. Always true on
-        Linux/Windows (V4L2/DirectShow); on macOS true only when the vendored
-        UVC helper compiled and unambiguously controls the camera —
-        AVFoundation itself ignores exposure properties."""
+        """Return whether this camera backend supports exposure adjustment."""
         return self._controls.camera_exposure_tunable()
 
     def set_auto_exposure(self) -> None:
@@ -611,20 +548,12 @@ class Camera:
 
     @property
     def focus_lockable(self) -> bool:
-        """Whether focus locking can be attempted.
-
-        Linux/Windows expose the AF toggle; macOS needs a live UVC channel
-        answering focus controls. Acceptance and sharpness are checked later.
-        """
+        """Return whether the backend supports a focus lock attempt."""
         return self._controls.camera_focus_lockable()
 
     @property
     def focus_pinned(self) -> bool:
-        """Whether the current capture accepted an absolute focus apply.
-
-        Exposure tuning permits -4 only with an accepted pin; its ~16fps
-        slows AF convergence, so unpinned rigs use the -5 ceiling.
-        """
+        """Return whether the current capture accepted a manual focus position."""
         return self._focus_applied
 
     def lock_focus(self) -> bool:
@@ -652,11 +581,7 @@ class Camera:
             )
 
     def read_focus(self) -> float | None:
-        """Driver-reported focus value, or None when unavailable.
-
-        During AF some backends report a cached manual-focus register rather
-        than the physical lens position. Calibration must verify sharpness.
-        """
+        """Return the driver's reported focus value, which may be stale during autofocus, or None."""
         with self._cap_lock:
             self._require_open()
             return self._controls.camera_read_focus(self.cap)
@@ -686,9 +611,7 @@ class Camera:
             return self._focus_applied
 
     def wait_frames(self, n: int, timeout: float = 5.0) -> bool:
-        """Block until the reader publishes `n` MORE frames (or timeout).
-        See ``FrameReader.wait_frames`` — the settle primitive for
-        exposure tuning."""
+        """Wait for the reader to publish the requested number of additional frames."""
         settled = self._reader.wait_frames(n, timeout=timeout)
         record_event(
             "camera.frames_waited", count=n, timeout_seconds=timeout, settled=settled
@@ -737,11 +660,7 @@ class Camera:
         return cv2.rotate(frame, self.rotation)
 
     def peek(self) -> np.ndarray | None:
-        """Return a fresh BGR frame with the calibrated rotation applied.
-
-        Used for high-frequency polling (e.g. the phone-watch runtime) where
-        writing a JPEG to disk every tick would be wasteful.
-        """
+        """Return a recent frame with calibrated rotation, or None if capture is unavailable."""
         frame = self._fresh_frame()
         if frame is None:
             return None

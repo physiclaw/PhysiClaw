@@ -1,11 +1,8 @@
-"""Calibration — the typed container for all values learned during setup.
+"""Store calibration measurements and their verification status.
 
-One object, one source of truth. Each field is ``None`` until its step runs.
-``complete`` flips True when every required field is filled, and
-``transforms()`` returns the :class:`ScreenTransforms` used by MCP tools.
-
-Hardware-side mutable state (``arm.MOVE_DIRECTIONS``, ``cam.rotation``)
-is still set imperatively by each step, but its source of truth lives here.
+``Calibration`` holds the viewport shift, arm and camera mappings, and
+device settings. Setup records the geometry and AssistiveTouch checks
+separately so startup can require both before reusing the measurements.
 """
 
 from __future__ import annotations
@@ -134,14 +131,10 @@ class Calibration:
     pct_to_grbl: np.ndarray | None = None  # 2×3 affine: screen 0-1 → arm mm
     pct_to_cam: np.ndarray | None = None  # 3×3 homography, normalized
     cam_size: tuple[int, int] | None = None  # (width, height) in camera pixels
-    cam_index: int | None = None  # USB camera index (for warm-restart)
-    screen_dimension: dict | None = None  # width, height, viewport_w/h in CSS pt
-    # Absolute lens position pinned during the camera-mapping step, in
-    # the driver's native units. None on rigs that can't lock (fixed-
-    # focus camera, macOS without the UVC channel) or when the pin
-    # didn't verify end-to-end (see `camera_map._pin_focus`) — those
-    # request AF where supported. Deliberately NOT part of `complete`: a rig
-    # without it is degraded, not broken.
+    cam_index: int | None = None  # Camera to reopen when restoring calibration.
+    # Phone screen and viewport sizes in CSS pixels.
+    screen_dimension: dict | None = None
+    # Optional verified lens position in driver units. Fixed-focus cameras need no value.
     cam_focus: float | None = None
     validated: bool = False  # full-chain tap check passed for the current mappings
     assistive_touch_verified: bool = False
@@ -153,7 +146,7 @@ class Calibration:
 
     @property
     def transforms_ready(self) -> bool:
-        """Cheap existence check — true iff transforms() would return non-None."""
+        """Return whether both mappings and the camera frame size are present."""
         return (
             self.pct_to_grbl is not None
             and self.pct_to_cam is not None
@@ -162,7 +155,7 @@ class Calibration:
 
     @property
     def complete(self) -> bool:
-        """True when every field (including pre-req ones) is set."""
+        """Return whether all required geometry and viewport dimensions are present."""
         return (
             self.viewport_shift is not None
             and self.cam_rotation is not None
@@ -185,21 +178,11 @@ class Calibration:
         )
 
     def reconcile_cam_size(self, live_size: tuple[int, int]) -> bool:
-        """Adopt the live camera's frame size when it differs from the
-        calibrated one but keeps the aspect ratio (the same camera
-        negotiated a different mode — e.g. the requested capture
-        resolution changed between calibrations).
+        """Update the stored frame size if the rotated live frame has the same aspect ratio.
 
-        ``pct_to_cam`` maps screen 0-1 to camera 0-1, so it holds across
-        any same-FOV mode switch; only ``cam_size`` (the pixel boundary)
-        needs updating. A camera that crops its FOV at some modes breaks
-        the 0-1 mapping despite matching aspect. The warm-start target
-        checks can detect that change.
-
-        Returns True when compatible (updated in place, or already
-        equal); False on an aspect mismatch — the mapping can't be
-        salvaged, recalibrate. ``live_size`` is the ROTATED frame size,
-        the same space ``cam_size`` was measured in.
+        Return False on an aspect mismatch. If no size was stored, leave it unset
+        and return True. A matching ratio alone cannot confirm that the camera
+        kept the same field of view.
         """
         if self.cam_size is None or tuple(live_size) == tuple(self.cam_size):
             return True

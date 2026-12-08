@@ -1,14 +1,7 @@
-"""SerialTransport — the GRBL line protocol over one owned serial port.
+"""Send GRBL commands and read their replies over one serial port.
 
-Owns the send/ok handshake, the ``?`` status query, and the port lock.
-The lock makes reply-stream integrity a property of the transport
-itself: two threads interleaving writes would desync GRBL's one-reply-
-per-command stream (a later command then reads a stale error), so every
-wire interaction serializes here instead of relying on each caller to
-hold the rig-level busy lock.
-
-``StylusArm`` composes this the same way it composes ``Solenoid`` —
-gesture/G-code logic stays in the arm, wire mechanics live here.
+The wire lock keeps each command and its acknowledgement together, even
+when status queries and shutdown requests arrive from different threads.
 """
 
 import logging
@@ -203,13 +196,11 @@ class SerialTransport:
             self._buffer.clear()
 
     def send_bounded(self, cmd: str, *, lock_timeout: float) -> bool:
-        """``send``, but give up if the wire lock can't be won in
-        ``lock_timeout`` — for teardown, where a holder abandoned inside a
-        blocking read (a daemon killed at interpreter exit) must not hang
-        an atexit handler (``Camera.close``'s bounded-acquire precedent).
-        Returns whether the command was sent. The port close remains the
-        true backstop: it unblocks the stuck reader, and the DTR drop
-        resets the board."""
+        """Send a command if the wire lock becomes available within ``lock_timeout`` seconds.
+
+        Return False if the wait expires. Once the lock is acquired, normal send
+        timeouts and errors apply.
+        """
         if not self._lock.acquire(timeout=lock_timeout):
             log.warning(
                 "[GRBL] wire lock held > %.1fs — skipping %r", lock_timeout, cmd

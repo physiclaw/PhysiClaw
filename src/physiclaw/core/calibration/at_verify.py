@@ -1,15 +1,8 @@
-"""AssistiveTouch verification — single-tap and long-press end-to-end.
+"""Check the screenshot and clipboard shortcuts assigned to AssistiveTouch.
 
-The runtime depends on two iOS Shortcuts wired to AssistiveTouch
-gestures; this step proves each one actually fires from an arm-driven
-press. Single-tap captures and uploads the current screen — the
-uploaded image must contain the grey nonce grid the server generated,
-so a stale photo from the camera roll can't pass. Long-press makes the
-phone fetch the server's queued clipboard text; the fetch event (plus
-the operator paste-verifying the random text) proves the clipboard
-pipeline. The step re-establishes its own nonce grid on entry and
-leaves the phone on the plain bridge page, so it is self-sufficient
-and idempotent across re-runs.
+A single tap should produce a screenshot containing the newly displayed
+nonce grid. A long press should fetch a fresh clipboard value from the
+bridge. The returned text lets the operator check the paste separately.
 """
 
 import logging
@@ -30,7 +23,7 @@ log = logging.getLogger(__name__)
 
 
 def _failed(reason: str) -> dict:
-    """The screenshot-sub-step failure record: nothing matched, no clipboard."""
+    """Report a missing or undecodable screenshot before the clipboard check runs."""
     return {
         "passed": False,
         "reason": reason,
@@ -47,28 +40,15 @@ def verify_assistive_touch(
     pct_to_grbl: np.ndarray,
     phone: PageState,
 ) -> dict:
-    """Verify both AT shortcuts end-to-end.
+    """Test the shortcuts with the button positioned at its calibrated target.
 
-    1. Single-tap → "PhysiClaw Upload Screenshot" captures and uploads the screen.
-       Verify the uploaded image contains the grey nonce grid.
-    2. Long-press → "PhysiClaw Clipboard" Shortcut GETs /api/bridge/clipboard.
-       Verify the server's clipboard-copied event fires within the timeout.
-       Return the queued text so the user can paste-verify downstream.
+    The phone must have a measured viewport shift. The screenshot check uses
+    a fresh nonce grid. For the clipboard check, switch the page to bridge
+    mode and wait for the shortcut to fetch the queued text.
 
-    Requires:
-    - assistive-touch/show has positioned the button — this call generates
-      a fresh nonce grid, so the phone may be in any mode on entry
-    - User has positioned AT at the orange circle
-    - cal.viewport_shift is set (from pre-cal)
-
-    Leaves the phone on the plain bridge page after the clipboard confirmation.
-
-    Returns:
-        {
-          "passed": bool,  # True iff both sub-checks passed
-          "screenshot": {"passed": bool, "matched": int, "total": int},
-          "clipboard":  {"fetched": bool, "text": str | None},
-        }
+    The result includes the screenshot match count and clipboard fetch status.
+    The overall check passes only when both succeed. The operator can paste
+    the returned text to verify the clipboard write.
     """
     if at.at_screen is None:
         raise RuntimeError("AT position not set — call compute_at_screen_pos first")

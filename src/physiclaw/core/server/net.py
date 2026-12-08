@@ -1,12 +1,4 @@
-"""Server networking helpers.
-
-``wait_for_port`` lives here — not in ``warm_start`` — so both the warm-start
-thread and the ``physiclaw auto`` setup worker can share it. The module body
-is light (stdlib + config only), but note it sits under the ``core.server``
-package: importing it runs ``core.server.__init__`` (which builds the app
-singletons), so callers outside the server process (e.g. the setup CLI)
-import it lazily.
-"""
+"""Wait for the server to accept TCP connections during startup."""
 
 import socket
 import time
@@ -21,14 +13,10 @@ PORT_WAIT_INTERVAL = CONFIG.warm_start.port_wait_interval_seconds
 
 
 def wait_for_port(host: str, port: int, timeout: float = PORT_WAIT_TIMEOUT) -> bool:
-    """Block until something is accepting TCP connections on (host, port).
+    """Return True once a TCP connection succeeds, or False when time runs out.
 
-    Returns True on first successful connect, False if ``timeout`` elapses.
-    All resolved addresses share one connection/retry deadline. DNS lookup
-    itself uses the OS resolver and can outlast this deadline; no socket is
-    opened after an overdue lookup returns.
-    Used to synchronize with uvicorn startup — signalling SIGINT mid-startup
-    leaks CancelledError tracebacks through the lifespan machinery.
+    All resolved addresses share one deadline. DNS resolution can outlast it,
+    in which case no connection is attempted after the lookup returns.
     """
     probe_host = "127.0.0.1" if host in ("0.0.0.0", "") else host
     if host == "::":

@@ -1,28 +1,23 @@
-"""Phone-control stack, independent of the agent's reasoning loop.
+"""Control a phone through a camera, a stylus and a phone-side bridge.
 
-Start with ``server.app.build_server`` for assembly or ``PhysiClaw`` for
-the action API. Responsibilities follow the request through these layers:
+Start with ``PhysiClaw`` for Python actions or ``server.app.build_server`` to
+see how the MCP tools, HTTP routes and devices are connected.
 
-* ``server`` validates HTTP/MCP requests and wires the two network planes.
-* ``orchestration`` coordinates actions and observations. ``HardwareRig``
-  owns devices, calibration and the lock; ``Perception`` acquires views.
-* ``hardware`` implements device protocols and physical motion.
-* ``calibration`` measures and persists coordinate mappings; ``geometry``
-  supplies the shared coordinate math.
-* ``bridge`` owns phone-page state, screenshot uploads and clipboard handoff.
-* ``vision`` processes images without owning the hardware lifecycle.
-
-Gesture calls hold ``rig.engaged()`` through action, observation and parking.
-Setup/calibration hold ``rig.locked()`` because they run before the hardware
-is ready. Reject invalid inputs before acquiring devices or pressing the tip.
+* ``server`` exposes the control API and the phone's LAN routes.
+* ``setup`` connects devices, runs calibration steps and records diagnostics.
+* ``orchestration`` holds the rig lock across each gesture and its camera captures.
+* ``hardware`` controls the camera, arm and stylus.
+* ``calibration`` measures and saves coordinate mappings.
+* ``geometry`` defines coordinate transforms and on-screen target positions.
+* ``bridge`` tracks phone-page state, clipboard transfers and screenshot uploads.
+* ``vision`` detects screen elements and measures image quality and change.
 """
 
 __all__ = ["PhysiClaw"]
 
 
 def __getattr__(name: str):
-    # Same lazy-import trick as `physiclaw/__init__.py` — touching the
-    # class is the only thing that should pay the cv2/numpy/pyserial cost.
+    # Defer the camera and serial imports until a caller requests the action API.
     if name == "PhysiClaw":
         from physiclaw.core.orchestration import PhysiClaw as _P
 

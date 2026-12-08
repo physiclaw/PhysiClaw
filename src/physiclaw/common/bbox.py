@@ -1,20 +1,7 @@
-"""Bbox validation + geometry primitives — the shared contract between
-core and agent.
+"""Validate normalized screen boxes and compare their geometry.
 
-Both layers police the same `[left, top, right, bottom]` 0-1 screen
-box: the engine validator rejects malformed LLM tool arguments before
-dispatch, and the orchestrator re-checks at gesture time as
-defense-in-depth before any GRBL move. One implementation here means
-the agent sees the same diagnostic regardless of which layer catches
-the violation.
-
-The primitives (`center_of` / `near` / `inside`) are tolerance-neutral:
-callers own their slack and pass it in — policy knobs stay with the
-policy, only the math lives here.
-
-Dependency-free on purpose: raises plain ValueError; each layer wraps
-or re-exports into its own error surface (`agent.engine.validator`
-converts to ValidationError; `core.vision.util` re-exports as-is).
+The agent checks tool arguments before dispatch. The core repeats the same
+check before a gesture. Callers supply tolerances for comparisons.
 """
 
 import math
@@ -36,12 +23,11 @@ BANDS: dict[str, Bbox] = {
 }
 
 
-def validate_bbox(bbox: list[float]) -> list[float]:
-    """Raise ValueError if bbox is malformed; return `bbox` unchanged.
+def validate_bbox[Box](bbox: Box) -> Box:
+    """Return the original list or tuple, or raise ValueError for an invalid box.
 
-    Checks run in a fixed order — shape, element type, range, ordering —
-    and the messages are pinned by tests on both sides of the MCP
-    boundary; reword only with a coordinated change.
+    Report the first failure, checking shape, coordinate type, range and
+    edge ordering in that order.
     """
     if not isinstance(bbox, (list, tuple)) or len(bbox) != 4:
         raise ValueError(f"bbox: must be [left, top, right, bottom]; got {bbox!r}")
@@ -57,6 +43,15 @@ def validate_bbox(bbox: list[float]) -> list[float]:
             f"bbox: left < right, top < bottom; got [{left}, {top}, {right}, {bottom}]"
         )
     return bbox
+
+
+def bbox_on_screen(bbox: object) -> bool:
+    """Return whether the input is a valid normalized screen box."""
+    try:
+        validate_bbox(bbox)
+        return True
+    except ValueError:
+        return False
 
 
 def format_bbox(bbox) -> str:

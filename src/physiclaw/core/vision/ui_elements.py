@@ -209,7 +209,7 @@ def _clean(
         try:
             validate_bbox(e.bbox)
             # Listing precision can collapse an otherwise usable box.
-            validate_bbox(list(e.to_element().bbox))
+            validate_bbox(e.to_element().bbox)
         except (TypeError, ValueError):
             continue
         w = e.bbox[2] - e.bbox[0]

@@ -1,11 +1,7 @@
-"""Tests for `physiclaw.core.server.types` — Pydantic-Annotated tool types.
+"""Check the MCP schema constraints on bounding boxes and clipboard text.
 
-`Bbox` and `ClipboardText` are `Annotated` aliases that MCPServer
-propagates into JSONSchema. The constraints (ge/le/min_length/
-max_length) are validated at the tool boundary by MCPServer's Pydantic
-adapter. Per-element constraints (left < right, top < bottom) live in
-`agent/engine/validator.py` and `core/vision/util.validate_bbox` —
-those are tested separately.
+The agent and core use ``physiclaw.common.bbox.validate_bbox`` to check
+edge ordering separately.
 """
 
 from __future__ import annotations

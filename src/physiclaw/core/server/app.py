@@ -1,12 +1,7 @@
-"""Application assembly: construct singletons and wire registrations.
+"""Assemble the hardware rig, shared bridge state, MCP tools and HTTP routes.
 
-``build_server()`` is the one assembly function: it constructs a fresh
-set of state objects (orchestrator, bridge, calibration page, phone
-page, MCP instance, phone-plane app) and binds every tool/route module
-to them. The module-level ``default_bundle = build_server(...)`` keeps the
-historical import-time singletons — `physiclaw.core.server.__init__`
-re-exports the public surface — while tests can call ``build_server()``
-for an isolated wiring.
+Use ``default_bundle`` for the process-wide server or call ``build_server()``
+to create an independent instance.
 """
 
 import dataclasses

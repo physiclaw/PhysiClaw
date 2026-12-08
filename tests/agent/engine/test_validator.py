@@ -4,8 +4,7 @@ Validates JSONSchema-shaped tool arguments coming back from an LLM.
 Coverage targets:
 
   - top-level: arguments must be a JSON object; required fields present
-  - bbox special-case: 5 distinct error families, identical to
-    `core/vision/util.validate_bbox` (the validator runs first)
+  - bbox errors preserve the messages from ``physiclaw.common.bbox.validate_bbox``
   - per-property: enum, number bounds, string lengths, type matching
     (including bool ≠ integer/number), type-list, unknown types
   - array: per-item recursion, minItems

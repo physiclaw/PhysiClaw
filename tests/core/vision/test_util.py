@@ -1,16 +1,8 @@
-"""Tests for `physiclaw.core.vision.util` — codecs, bbox validation,
-numpad inference, and the phone-in-frame diagnostic.
-
-All tests use synthetic BGR `np.ndarray` images — no real photos
-required. `check_phone_in_frame` writes a debug JPEG under
-`tempfile.gettempdir()` as a side effect; tests mock `write_image` to
-keep the host clean.
-"""
+"""Image codecs, bounding boxes and phone framing diagnostics."""
 
 from __future__ import annotations
 
 import logging
-from typing import Any
 
 import cv2
 import numpy as np
@@ -19,13 +11,10 @@ import pytest
 from physiclaw.common.image import read_image
 from physiclaw.core.vision import util
 from physiclaw.core.vision.util import (
-    bbox_on_screen,
     check_phone_in_frame,
     compact_json,
     decode_image,
     encode_jpeg,
-    find_numpad_digit,
-    validate_bbox,
 )
 
 
@@ -41,72 +30,11 @@ def _draw_rect(
     img[y1:y2, x1:x2] = color_bgr
 
 
-# ---------- validate_bbox / bbox_on_screen ----------
+def test_util_preserves_keypad_imports() -> None:
+    from physiclaw.core.vision import keypad
 
-
-@pytest.mark.parametrize(
-    "bbox",
-    ["not list", [0, 0, 1], [0, 0, 1, 1, 0], (), {"l": 0}],
-)
-def test_validate_bbox_wrong_shape_raises(bbox: Any) -> None:
-    with pytest.raises(
-        ValueError, match=r"^bbox: must be \[left, top, right, bottom\];"
-    ):
-        validate_bbox(bbox)
-
-
-@pytest.mark.parametrize(
-    "bbox",
-    [["a", 0.5, 0.6, 0.7], [0.1, None, 0.6, 0.7], [0.1, 0.2, 0.3, [0.4]]],
-)
-def test_validate_bbox_non_number_coord_raises(bbox: list) -> None:
-    with pytest.raises(ValueError, match=r"^bbox: each coord must be a number;"):
-        validate_bbox(bbox)
-
-
-@pytest.mark.parametrize(
-    "bbox",
-    [[-0.1, 0, 0.5, 0.5], [0, 0, 1.1, 0.5]],
-)
-def test_validate_bbox_out_of_unit_range_raises(bbox: list[float]) -> None:
-    with pytest.raises(ValueError, match=r"^bbox: each coord must be in \[0, 1\];"):
-        validate_bbox(bbox)
-
-
-@pytest.mark.parametrize(
-    "bbox",
-    [[0.5, 0, 0.4, 1], [0, 0.5, 1, 0.4], [0.5, 0, 0.5, 1], [0, 0.5, 1, 0.5]],
-)
-def test_validate_bbox_inverted_or_degenerate_raises(bbox: list[float]) -> None:
-    with pytest.raises(ValueError, match=r"^bbox: left < right, top < bottom;"):
-        validate_bbox(bbox)
-
-
-def test_validate_bbox_valid_returns_input_unchanged() -> None:
-    bbox = [0.0, 0.0, 1.0, 1.0]
-
-    assert validate_bbox(bbox) is bbox
-
-
-def test_validate_bbox_accepts_tuple_form() -> None:
-    validate_bbox((0.1, 0.2, 0.3, 0.4))
-
-
-def test_bbox_on_screen_true_for_valid_bbox() -> None:
-    assert bbox_on_screen([0.0, 0.0, 1.0, 1.0]) is True
-
-
-@pytest.mark.parametrize(
-    "bad_bbox",
-    [
-        [0, 0, 1],  # wrong shape
-        ["x", 0, 1, 1],  # non-number
-        [-0.1, 0, 1, 1],  # out of range
-        [0.5, 0, 0.4, 1],  # inverted
-    ],
-)
-def test_bbox_on_screen_false_for_invalid_bbox(bad_bbox: Any) -> None:
-    assert bbox_on_screen(bad_bbox) is False
+    assert util.find_numpad_digit is keypad.find_numpad_digit
+    assert util.NUMPAD_MIN_DIGITS == keypad.NUMPAD_MIN_DIGITS
 
 
 def test_compact_json_empty_list() -> None:
@@ -290,78 +218,6 @@ def test_check_phone_in_frame_flags_aspect_ratio_outside_2to1_tolerance(
     assert any("Camera may be tilted" in s for s in result["issues"])
 
 
-# ---------- find_numpad_digit ----------
-
-
-def _pad_element(digit: str, x: float, y: float) -> dict:
-    half = 0.05
-    return {
-        "id": int(digit),
-        "kind": "text",
-        "label": digit,
-        "bbox": [x - half, y - half, x + half, y + half],
-        "conf": 0.9,
-    }
-
-
-def test_find_numpad_digit_direct_match_returns_bbox() -> None:
-    elements = [
-        _pad_element("5", 0.5, 0.5),
-        _pad_element("1", 0.3, 0.3),
-        _pad_element("9", 0.7, 0.7),
-    ]
-
-    bbox = find_numpad_digit(elements, "5")
-
-    assert bbox == [0.45, 0.45, 0.55, 0.55]
-
-
-def test_find_numpad_digit_rejects_a_lone_digit() -> None:
-    # A lone "1" is a clock fragment or widget number — a dark lock
-    # screen, not a keypad; tapping it types on whatever is showing.
-    # NUMPAD_MIN_DIGITS gates both paths.
-    assert find_numpad_digit([_pad_element("1", 0.3, 0.4)], "1") is None
-
-
-def test_find_numpad_digit_returns_none_when_no_digits_visible() -> None:
-    assert find_numpad_digit([], "5") is None
-
-
-def test_find_numpad_digit_infers_layout_from_two_diagonal_keys() -> None:
-    # "1" at top-left and "9" at center-right — different rows + columns.
-    # Expected: "5" (center, row 1 col 1) lands at midpoint.
-    elements = [
-        _pad_element("1", 0.30, 0.30),
-        _pad_element("9", 0.70, 0.50),
-        _pad_element("3", 0.70, 0.30),  # keypad context (≥3 digits)
-    ]
-
-    bbox = find_numpad_digit(elements, "5")
-
-    assert bbox is not None
-    cx = (bbox[0] + bbox[2]) / 2
-    cy = (bbox[1] + bbox[3]) / 2
-    assert cx == pytest.approx(0.50)
-    assert cy == pytest.approx(0.40)
-
-
-def test_find_numpad_digit_skips_elements_outside_keypad_y_band() -> None:
-    # A "5" at y=0.1 is above the [0.2, 0.8] keypad band → ignored.
-    elements = [_pad_element("5", 0.5, 0.1)]
-
-    assert find_numpad_digit(elements, "5") is None
-
-
-def test_find_numpad_digit_skips_two_keys_on_same_row_or_column() -> None:
-    # "1" and "3" — same row → not usable for inference.
-    elements = [
-        _pad_element("1", 0.30, 0.30),
-        _pad_element("3", 0.70, 0.30),
-    ]
-
-    assert find_numpad_digit(elements, "5") is None
-
-
 def test_encode_view_jpeg_caps_long_edge_at_compact_config(monkeypatch) -> None:
     from physiclaw.core.vision.util import CONFIG, decode_image, encode_view_jpeg
 
@@ -381,59 +237,3 @@ def test_encode_view_jpeg_leaves_small_frames_at_native_size() -> None:
     out = decode_image(encode_view_jpeg(img))
 
     assert out.shape == (300, 200, 3)
-
-
-@pytest.mark.parametrize("label", ["²", "١", "１"])
-def test_find_numpad_digit_unsupported_unicode_does_not_form_keypad(label):
-    unsupported = {**_pad_element("1", 0.3, 0.3), "label": label}
-    elements = [unsupported, _pad_element("5", 0.5, 0.5)]
-
-    result = find_numpad_digit(elements, "1")
-
-    assert result is None
-
-
-@pytest.mark.parametrize("target", ["x", "١", ""])
-def test_find_numpad_digit_unsupported_target_returns_none(target):
-    elements = [_pad_element("1", 0.3, 0.3), _pad_element("9", 0.7, 0.5)]
-
-    result = find_numpad_digit(elements, target)
-
-    assert result is None
-
-
-@pytest.mark.parametrize(
-    "first,second",
-    [
-        ((0.25, 0.35), (0.5, 0.5)),
-        ((0.5, 0.35), (0.5, 0.5)),
-        ((0.7, 0.5), (0.5, 0.35)),
-        ((0.7, 0.5), (0.5, 0.5)),
-    ],
-)
-def test_find_numpad_digit_rejects_reversed_or_zero_spacing(first, second):
-    elements = [_pad_element("3", *first), _pad_element("5", *second)]
-
-    result = find_numpad_digit(elements, "1")
-
-    assert result is None
-
-
-def test_find_numpad_digit_continues_after_invalid_pair():
-    elements = [
-        _pad_element("3", 0.1, 0.35),
-        _pad_element("5", 0.5, 0.45),
-        _pad_element("9", 0.7, 0.55),
-    ]
-
-    result = find_numpad_digit(elements, "1")
-
-    assert result == pytest.approx([0.25, 0.3, 0.35, 0.4])
-
-
-def test_find_numpad_digit_rejects_offscreen_inferred_box():
-    elements = [_pad_element("5", 0.2, 0.4), _pad_element("9", 0.7, 0.6)]
-
-    result = find_numpad_digit(elements, "1")
-
-    assert result is None

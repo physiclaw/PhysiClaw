@@ -1,23 +1,8 @@
-"""
-GRBL stylus arm controller for phone touch automation.
+"""Move the stylus on the X/Y gantry and use the solenoid to touch the phone.
 
-The arm owns the GRBL serial transport and the X/Y gantry, and exposes the
-high-level touch gestures (tap, double-tap, long-press, swipe, move). The
-touch (Z) itself is a solenoid driven through the spindle PWM pin — that
-actuator lives in :class:`physiclaw.core.hardware.solenoid.Solenoid`, which
-this class composes and drives. There is no stepper Z axis and no Z depth to
-calibrate — the solenoid stroke is mechanical.
-
-IMPORTANT: The arm must be calibrated before use (`physiclaw setup hardware`).
-Calibration determines only the X/Y mapping: which arm axis maps to
-which phone axis (e.g. arm X+ = phone right, arm Y+ = phone down).
-Place the phone aligned with the arm axes, no rotation — portrait or
-landscape both work.
-
-During calibration, the user manually positions the stylus right above
-the center orange circle on the phone — this becomes arm position (0, 0).
-After calibration, phone directions (right/left/up/down) are mapped
-to arm axes automatically.
+GRBL work coordinates are in millimeters. Hardware setup measures how those
+coordinates correspond to the phone screen. The solenoid controls contact
+duration at a fixed mechanical height.
 """
 
 import logging
@@ -171,9 +156,7 @@ class StylusArm:
         return self.transport.query_status()
 
     def health(self) -> bool:
-        """Live check: does the board answer a status query right now?
-        Distinguishes a cable pulled mid-session from 'was connected once'
-        (see the Device protocol in ``device.py``)."""
+        """Return whether the controller answers a live status query."""
         try:
             return self._query_status() != ""
         except Exception:
@@ -191,12 +174,11 @@ class StylusArm:
         raise DeviceTimeout(f"Arm not idle after {timeout}s")
 
     def position(self) -> tuple[float, float]:
-        """Return current (x, y) in work coordinates (WPos).
+        """Return the reported (x, y) position in millimeters.
 
-        GRBL reports MPos (machine position) and/or WPos (work position).
-        All G-code moves use WPos (set by G92), so we must return WPos.
-        If GRBL reports WPos directly, use it. Otherwise compute from
-        MPos - WCO (work coordinate offset).
+        Prefer work coordinates. If only machine coordinates are available and
+        the controller omits the work offset, log a warning and return the machine
+        coordinates unchanged.
         """
         status = self._query_status()
 
@@ -277,12 +259,7 @@ class StylusArm:
         }
 
     def unlock(self) -> None:
-        """Clear alarm lock.
-
-        Uses $X (kill alarm) instead of $H (homing cycle) because
-        this pen plotter has no limit switches — $H would run the
-        axes into the frame and stall.
-        """
+        """Clear the alarm with $X. The gantry has no limit switches for a homing cycle."""
         self._send(GCODE_UNLOCK)
 
     def set_origin(self) -> None:
@@ -291,12 +268,7 @@ class StylusArm:
         log.debug("Origin set to current position")
 
     def set_work_position(self, x: float, y: float) -> None:
-        """Declare the current physical position to be work coordinate (x, y).
-
-        G92 shifts the work coordinate system without moving the arm. Used on
-        warm-start reconnect to re-pin the calibrated frame from the known
-        park-spot resting position (see ``HardwareRig.restore_park_origin``).
-        """
+        """Assign work coordinates to the current position without moving the arm."""
         require_finite(x=x, y=y)
         self._send(GCODE_SET_WORK_POS.format(x=x, y=y))
         log.debug("Work position set to (%.3f, %.3f)", x, y)
@@ -317,9 +289,7 @@ class StylusArm:
         self._send(GCODE_DWELL.format(s=seconds))
 
     def rapid_to(self, x: float, y: float, speed: int = 8000) -> None:
-        """Rapid move to a work coordinate without touching the screen (G0).
-        Pen must be up first. Public: the orchestration and calibration
-        layers drive every calibrated-coordinate positioning move with it."""
+        """Move to an absolute work position in millimeters. The caller must lift the tip first."""
         validate_move(x, y, speed)
         self._send(GCODE_FAST_MOVE.format(x=x, y=y, f=speed))
 
@@ -330,15 +300,11 @@ class StylusArm:
         self._send(GCODE_LINEAR_MOVE.format(x=x, y=y, f=speed))
 
     def jog(self, dx: float, dy: float) -> None:
-        """Relative rapid move of (dx, dy) mm, then wait for it to settle.
+        """Move by (dx, dy) millimeters along the arm axes and wait for motion to finish.
 
-        The relative-move primitive: `move()` routes its calibrated
-        direction vectors through it, and `physiclaw testdrive` drives it
-        directly — raw arm axes, before any direction mapping exists.
-        Restores absolute mode so the relative G91 can't leak into later
-        absolute moves — in a finally, because the G91 may have latched
-        even when the ack was lost (DeviceTimeout), and a later bare
-        absolute move would then execute as a ~30mm relative one."""
+        Attempt to restore absolute positioning even if the move fails. The
+        controller may have accepted relative mode before its reply was lost.
+        """
         require_finite(dx=dx, dy=dy)
         try:
             self._send(GCODE_REL_FAST.format(x=dx, y=dy))
@@ -368,13 +334,7 @@ class StylusArm:
         self.wait_idle()
 
     def double_tap(self) -> None:
-        """Double tap at current position.
-
-        One solenoid double-tap: two strikes separated only by a brief
-        contact-breaking lift (not the full spring-clear release), so
-        down-to-down stays well under the iOS ~300ms double-tap window and the
-        pair registers as one double-tap instead of two single taps.
-        """
+        """Tap twice at the current position using the short inter-tap release."""
         self.solenoid.double_tap(self.TAP_DURATION)
         self.wait_idle()
 
@@ -397,15 +357,13 @@ class StylusArm:
         dy = my / mag * d
         f = self.SWIPE_SPEEDS[speed]
         validate_move(dx, dy, f)
-        # pressed() holds the tip down (at HOLD_S) for the slide and guarantees
-        # release even on error, so a failed slide can't leave the coil hot.
+        # The hold context attempts to release the tip even if the slide fails.
         with self.solenoid.held():
             try:
                 self._send(GCODE_REL_LINEAR.format(x=dx, y=dy, f=f))  # XY slide
             finally:
-                # Same modal guarantee as jog(): restore absolute mode even
-                # when the slide's ack was lost, or a later bare absolute
-                # move executes as a relative one.
+                # The controller may have started the relative slide even if its reply
+                # was lost. Restore absolute mode before the next move.
                 self._send(GCODE_ABSOLUTE)
 
     def swipe_to(
@@ -416,22 +374,12 @@ class StylusArm:
         start_dwell: float = 0.0,
         end_dwell: float = 0.0,
     ) -> None:
-        """Swipe to an absolute work-coordinate (x, y) in mm: press, slide,
-        release. Unlike :meth:`swipe` (relative cardinal direction), this
-        slides to a caller-computed endpoint — used by the orchestrator with
-        calibrated screen→arm mm coordinates.
+        """Press, slide to the absolute work coordinates (x, y) in millimeters, then release.
 
-        `start_dwell` (s) holds the tip stationary at the start AFTER contact,
-        before the slide — so iOS registers a touch-down at that point before
-        the drag. Needed for the left-edge back gesture: the interactive-pop
-        recognizer only arms if the touch is seen at the edge first; a fast
-        slide that starts moving on contact skips past the narrow edge zone.
-
-        `end_dwell` (s) holds the tip pressed at the endpoint AFTER the slide,
-        before release — iOS reads a bottom swipe-up-and-hold as "open the app
-        switcher", while releasing on arrival reads as "go home". G4 is a sync
-        barrier, so the dwell runs after the slide finishes and the release
-        M-code queues after the dwell."""
+        Both dwell times are in seconds. A pause at the start lets iOS recognize
+        an edge touch before the slide. A pause at the endpoint keeps the finger
+        down for gestures such as opening the app switcher.
+        """
         feed = self.SWIPE_SPEEDS[speed]
         validate_move(x, y, feed)
         validate_dwell(start_dwell)
@@ -445,11 +393,7 @@ class StylusArm:
         self.wait_idle()
 
     def lift_stylus(self) -> None:
-        """Lift the stylus tip off the screen (release the Z actuator).
-
-        The arm-level name for "release contact" — callers don't need to know
-        Z is a solenoid. Used by teardown to clear the glass before homing.
-        """
+        """Release the solenoid and allow the tip to lift clear of the screen."""
         self.solenoid.release()
 
     # Bounded backstop-release wait at close — never deadlock a teardown
@@ -457,13 +401,11 @@ class StylusArm:
     CLOSE_LOCK_TIMEOUT_SECONDS = 2.0
 
     def close(self) -> None:
-        """Release the coil (bounded, best-effort) and close the serial port.
+        """Attempt to release the coil and close the serial port.
 
-        The M5 uses a bounded wire-lock acquire so a holder abandoned
-        mid-read can't hang an atexit teardown. Sent or skipped, the port
-        close is the real backstop: it unblocks any stuck reader and the
-        DTR drop resets the board, coil included. No rebound dwell here —
-        close queues no XY motion after the release."""
+        The release has a bounded wait for the wire lock so a stalled reader
+        cannot prevent the port from closing. No lateral move follows.
+        """
         try:
             self.transport.send_bounded(
                 self.solenoid.GCODE_OFF,

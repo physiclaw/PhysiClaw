@@ -1,18 +1,10 @@
-"""Calibrate a fixed focus position for the fixed-distance camera/phone rig.
+"""Measure and verify a manual lens position during camera calibration.
 
-`camera_map._pin_focus` searches the device's manual range on the checkerboard,
-then reapplies the peak and verifies it against the measured best score.
-Without a usable manual range, calibration leaves autofocus enabled.
-
-`Camera` restores the position at startup and reconnect. A failed apply
-selects AF for that camera session, including later reconnects. Persistent
-blur calls for checking the rig and recalibrating; there is no runtime
-focus search.
-
-Driver acceptance and sharp pixels are both required, but cannot prove
-that firmware honored AF-off. Missing frames or persistently soft verification
-fail calibration and request AF again. Injected callbacks keep both search
-and the diagnostic freeze helper testable without hardware.
+``search`` samples the device's focus range, then reapplies the best
+candidate to check that it stays sharp. Camera mapping can continue
+without a saved focus position if the search rejects the candidate.
+``lock`` checks whether a lens that has already autofocused can hold
+its current position.
 """
 
 import logging
@@ -26,20 +18,18 @@ from physiclaw.core.vision.quality import BLUR_THRESHOLD
 
 log = logging.getLogger(__name__)
 
-# Fresh frames to wait between a lens write and sharpness measurement.
+# Camera mapping waits for this many new frames before measuring sharpness.
 SETTLE_FRAMES = 5
 
-# Bound settling after a focus change; require two consecutive sharp reads.
+# Maximum readings while waiting for autofocus to settle before a freeze.
 CONFIRM_METERS = 4
 
-# Only calibration invokes this search, and only when the platform advertises
-# a manual range. There is no runtime focus hunt on Windows, macOS, or Linux.
-# Leave headroom for page changes and grid detection in the setup request.
+# Limit the sweep so the setup request has time for confirmation and grid detection.
 SEARCH_SECONDS = 35.0
 SEARCH_SAMPLES = 64
 SEARCH_MIN_GAIN = 1.5
-# Both full-range moves share up to 20 seconds. Reserve eight after the
-# sweep deadline; camera reads that return after the deadline are rejected.
+# The lens-response check and final verification share a deadline.
+# The reserve leaves time for both when the sweep uses its full budget.
 SEARCH_CONFIRM_SECONDS = 20.0
 SEARCH_CONFIRM_RESERVE_SECONDS = 8.0
 SEARCH_CONFIRM_METERS = 8
@@ -53,15 +43,12 @@ def search(
     apply: Callable[[float], bool],
     unfreeze: Callable[[], None],
 ) -> float | None:
-    """Find and verify a replayable MF position without trusting AF readback.
+    """Return a verified focus position in device units, or None if the search is rejected.
 
-    Sample at most 17 coarse positions, then refine the best neighborhood in
-    control-step units, remeasuring it at each pass so exposure drift cannot
-    preserve an obsolete peak. All writes and meters must succeed. Two fresh
-    readings of the final re-applied position must clear the gate and retain
-    at least 80% of the measured peak. A multi-position search rechecks the worst
-    position to distinguish lens response from settling exposure. Failure
-    restores AF and never saves a candidate.
+    ``bounds`` gives the minimum, maximum and step size. Start with autofocus
+    enabled. Invalid bounds leave the lens untouched. With valid bounds, an
+    unsuccessful search requests autofocus again. Unexpected driver errors
+    and interruptions propagate after cleanup.
     """
     low, high, step = bounds
     thresholds = {
@@ -91,191 +78,30 @@ def search(
             reason="invalid_focus_bounds",
             **search_settings,
         )
-        return None  # caller has already selected AF
-    last = (high - low) // step
-    started = time.monotonic()
-    sweep_deadline = started + SEARCH_SECONDS
-    scores: dict[int, float] = {}
-    observations: dict[int, dict] = {}
-    peak_sample: dict | None = None
-    worst_sample: dict | None = None
-    last_sample: dict | None = None
-    verification_samples: list[dict] = []
-    response_samples: list[dict] = []
-    samples = 0
-    reads = 0
-    search_pass = 0
-    phase = "coarse"
-    position: float | None = None
-    reason = "exception"
-    error: dict = {}
-    verified = False
-
-    def read(deadline: float) -> float | None:
-        nonlocal reads, last_sample, reason
-        if time.monotonic() >= deadline:
-            reason = "deadline_exceeded"
-            return None
-        score = meter()
-        reads += 1
-        sample = {
-            "sample": reads,
-            "phase": phase,
-            "search_pass": search_pass,
-            "position": position,
-            "sharpness": score,
-        }
-        reference = record_event(
-            "camera.focus_sample",
-            **sample,
-            **({"frame_id": None, "input_artifact_id": None} if score is None else {}),
-        )
-        last_sample = {**sample, **(reference or {})}
-        if score is None:
-            reason = "measurement_unavailable"
-        elif not math.isfinite(score):
-            reason = "invalid_sharpness"
-        elif time.monotonic() >= deadline:
-            reason = "deadline_exceeded"
-        else:
-            return score
         return None
-
+    run = _FocusSearch(bounds, meter, apply)
+    error: dict = {}
+    selected = None
     try:
-        left, right = 0, last
-        stride = max(1, math.ceil(last / 16))
-        seconds_per_point = 0.0
-        while True:
-            points = [*range(left, right, stride), right]
-            pass_start = time.monotonic()
-            estimated_seconds = len(points) * seconds_per_point
-            # After one refinement, verify the current peak if another pass won't fit.
-            if search_pass >= 2 and (
-                samples + len(points) > SEARCH_SAMPLES
-                or pass_start + estimated_seconds >= sweep_deadline
-            ):
-                record_event("camera.focus_refinement_limited", search_pass=search_pass)
-                break
-            search_pass += 1
-            phase = "coarse" if search_pass == 1 else "refinement"
-            for point in points:
-                if samples >= SEARCH_SAMPLES:
-                    reason = "sample_budget_exhausted"
-                    return None
-                if time.monotonic() >= sweep_deadline:
-                    reason = "deadline_exceeded"
-                    return None
-                position = float(low + point * step)
-                if not apply(position):
-                    reason = "driver_rejected_focus"
-                    return None
-                score = read(sweep_deadline)
-                if score is None:
-                    return None
-                scores[point] = score
-                observations[point] = last_sample or {}
-                samples += 1
-            # Compare this pass only: earlier exposure may have been brighter.
-            best = max(points, key=lambda point: scores[point])
-            peak_sample = observations[best]
-            record_event(
-                "camera.focus_pass",
-                phase=phase,
-                search_pass=search_pass,
-                stride=step * stride,
-                compared_samples=[observations[point] for point in points],
-                peak_sample=peak_sample,
-                comparison="current_pass_only",
-            )
-            if stride == 1:
-                break
-            seconds_per_point = (time.monotonic() - pass_start) / len(points)
-            left, right = max(0, best - stride), min(last, best + stride)
-            stride = max(1, stride // 4)
-        peak = scores[best]
-        if peak < BLUR_THRESHOLD:
-            reason = "peak_below_minimum_sharpness"
-            return None
-        sweep_finished = time.monotonic()
-        if sweep_finished >= sweep_deadline:
-            reason = "deadline_exceeded"
-            return None
-        confirm_deadline = min(
-            sweep_finished + SEARCH_CONFIRM_SECONDS,
-            started + total_seconds,
-        )
-        thresholds["verification_minimum_sharpness"] = max(
-            BLUR_THRESHOLD, peak * SEARCH_MIN_PEAK_RATIO
-        )
-        thresholds["response_maximum_sharpness"] = peak / SEARCH_MIN_GAIN
-
-        def confirm(accept: Callable[[float], bool], consecutive: int) -> bool:
-            nonlocal reason
-            checks = (
-                response_samples if phase == "lens_response" else verification_samples
-            )
-            agreed = 0
-            for _ in range(SEARCH_CONFIRM_METERS):
-                score = read(confirm_deadline)
-                if score is None:
-                    return False
-                accepted = accept(score)
-                agreed = agreed + 1 if accepted else 0
-                check = {
-                    **(last_sample or {}),
-                    "accepted": accepted,
-                    "consecutive": agreed,
-                }
-                checks.append(check)
-                record_event(
-                    "camera.focus_check",
-                    sample=check,
-                    required_consecutive=consecutive,
-                )
-                if agreed == consecutive:
-                    return True
-            reason = (
-                "lens_response_not_reproduced"
-                if phase == "lens_response"
-                else "verification_not_stable"
-            )
-            return False
-
-        if len(scores) > 1:
-            phase = "lens_response"
-            worst = min(scores, key=lambda point: scores[point])
-            worst_sample = observations[worst]
-            if peak < scores[worst] * SEARCH_MIN_GAIN:
-                reason = "insufficient_lens_response"
-                return None
-            position = float(low + worst * step)
-            if not apply(position):
-                reason = "driver_rejected_focus"
-                return None
-            if not confirm(lambda score: peak >= score * SEARCH_MIN_GAIN, 1):
-                return None
-        phase = "verification"
-        value = float(low + best * step)
-        position = value
-        if not apply(value):
-            reason = "driver_rejected_focus"
-            return None
-        if not confirm(
-            lambda score: score >= thresholds["verification_minimum_sharpness"],
-            SEARCH_REQUIRED_CONSECUTIVE,
-        ):
-            return None
-        verified = True
+        best = run.sweep()
+        selected = run.verify(best, thresholds, run.started + total_seconds)
         reason = "verified_peak"
-        log.info("Manual focus calibrated @ %g (peak sharpness %.0f)", value, peak)
-        return value
+        log.info(
+            "Manual focus calibrated @ %g (peak sharpness %.0f)",
+            selected,
+            run.scores[best],
+        )
+        return selected
+    except _FocusRejected as exc:
+        reason = str(exc)
+        return None
     except BaseException as exc:
         error = {"exception_type": type(exc).__name__, "message": str(exc)}
         reason = "exception" if isinstance(exc, Exception) else "interrupted"
         raise
     finally:
-        rollback: dict = {"requested": not verified}
-        if not verified:
+        rollback: dict = {"requested": selected is None}
+        if selected is None:
             try:
                 unfreeze()
                 rollback["call_succeeded"] = True
@@ -285,30 +111,216 @@ def search(
         record_event(
             "camera.focus_search_result",
             summarize=True,
-            status="succeeded" if verified else "failed",
+            status="succeeded" if selected is not None else "failed",
             reason=reason,
             **search_settings,
-            phase=phase,
-            attempted_position=position,
-            selected_position=position if verified else None,
-            peak_sample=peak_sample,
-            worst_sample=worst_sample,
-            last_sample=last_sample,
-            response_samples=response_samples,
-            verification_samples=verification_samples,
-            search_samples=samples,
-            elapsed_ms=round((time.monotonic() - started) * 1000),
+            phase=run.phase,
+            attempted_position=run.position,
+            selected_position=selected,
+            peak_sample=run.peak_sample,
+            worst_sample=run.worst_sample,
+            last_sample=run.last_sample,
+            response_samples=run.response_samples,
+            verification_samples=run.verification_samples,
+            search_samples=run.samples,
+            elapsed_ms=round((time.monotonic() - run.started) * 1000),
             autofocus_restore=rollback,
             **error,
         )
 
 
+class _FocusRejected(Exception):
+    """An expected search failure. Its message is the recorded reason code."""
+
+
+class _FocusSearch:
+    """Measurements and evidence for one calibration, indexed by device step."""
+
+    def __init__(
+        self,
+        bounds: tuple[int, int, int],
+        meter: Callable[[], float | None],
+        apply: Callable[[float], bool],
+    ):
+        self.low, high, self.step = bounds
+        self.last = (high - self.low) // self.step
+        self.meter = meter
+        self.apply = apply
+        self.started = time.monotonic()
+        self.sweep_deadline = self.started + SEARCH_SECONDS
+        self.scores: dict[int, float] = {}
+        self.observations: dict[int, dict] = {}
+        self.peak_sample: dict | None = None
+        self.worst_sample: dict | None = None
+        self.last_sample: dict | None = None
+        self.verification_samples: list[dict] = []
+        self.response_samples: list[dict] = []
+        self.samples = 0
+        self.reads = 0
+        self.search_pass = 0
+        self.phase = "coarse"
+        self.position: float | None = None
+
+    def _move(self, point: int) -> float:
+        self.position = float(self.low + point * self.step)
+        if not self.apply(self.position):
+            raise _FocusRejected("driver_rejected_focus")
+        return self.position
+
+    def _read(self, deadline: float) -> tuple[float, dict]:
+        """Return a sharpness reading and its evidence. Keep failed readings for diagnostics."""
+        if time.monotonic() >= deadline:
+            raise _FocusRejected("deadline_exceeded")
+        score = self.meter()
+        self.reads += 1
+        sample = {
+            "sample": self.reads,
+            "phase": self.phase,
+            "search_pass": self.search_pass,
+            "position": self.position,
+            "sharpness": score,
+        }
+        reference = record_event(
+            "camera.focus_sample",
+            **sample,
+            **({"frame_id": None, "input_artifact_id": None} if score is None else {}),
+        )
+        self.last_sample = {**sample, **(reference or {})}
+        if score is None:
+            raise _FocusRejected("measurement_unavailable")
+        if not math.isfinite(score):
+            raise _FocusRejected("invalid_sharpness")
+        if time.monotonic() >= deadline:
+            raise _FocusRejected("deadline_exceeded")
+        return score, self.last_sample
+
+    def _measure_pass(self, points: list[int], stride: int) -> int:
+        self.search_pass += 1
+        self.phase = "coarse" if self.search_pass == 1 else "refinement"
+        for point in points:
+            if self.samples >= SEARCH_SAMPLES:
+                raise _FocusRejected("sample_budget_exhausted")
+            if time.monotonic() >= self.sweep_deadline:
+                raise _FocusRejected("deadline_exceeded")
+            self._move(point)
+            self.scores[point], self.observations[point] = self._read(
+                self.sweep_deadline
+            )
+            self.samples += 1
+
+        # Compare this pass only. Exposure may have changed since the last pass.
+        best = max(points, key=self.scores.__getitem__)
+        self.peak_sample = self.observations[best]
+        record_event(
+            "camera.focus_pass",
+            phase=self.phase,
+            search_pass=self.search_pass,
+            stride=self.step * stride,
+            compared_samples=[self.observations[point] for point in points],
+            peak_sample=self.peak_sample,
+            comparison="current_pass_only",
+        )
+        return best
+
+    def sweep(self) -> int:
+        """Start with at most 17 points, then narrow the grid around each peak."""
+        stride = max(1, math.ceil(self.last / 16))
+        points = [*range(0, self.last, stride), self.last]
+        pass_start = time.monotonic()
+        best = self._measure_pass(points, stride)
+        while stride > 1:
+            seconds_per_point = (time.monotonic() - pass_start) / len(points)
+            left, right = max(0, best - stride), min(self.last, best + stride)
+            stride = max(1, stride // 4)
+            points = [*range(left, right, stride), right]
+            pass_start = time.monotonic()
+            estimated_seconds = len(points) * seconds_per_point
+            # After one refinement, keep the last complete pass if another won't fit.
+            if self.search_pass >= 2 and (
+                self.samples + len(points) > SEARCH_SAMPLES
+                or pass_start + estimated_seconds >= self.sweep_deadline
+            ):
+                record_event(
+                    "camera.focus_refinement_limited", search_pass=self.search_pass
+                )
+                break
+            best = self._measure_pass(points, stride)
+        return best
+
+    def _confirm(
+        self,
+        deadline: float,
+        accept: Callable[[float], bool],
+        *,
+        consecutive: int,
+        checks: list[dict],
+        failure: str,
+    ) -> None:
+        agreed = 0
+        for _ in range(SEARCH_CONFIRM_METERS):
+            score, sample = self._read(deadline)
+            accepted = accept(score)
+            agreed = agreed + 1 if accepted else 0
+            check = {
+                **sample,
+                "accepted": accepted,
+                "consecutive": agreed,
+            }
+            checks.append(check)
+            record_event(
+                "camera.focus_check", sample=check, required_consecutive=consecutive
+            )
+            if agreed == consecutive:
+                return
+        raise _FocusRejected(failure)
+
+    def verify(self, best: int, thresholds: dict, deadline: float) -> float:
+        """Reapply the best position and verify sharpness within the confirmation deadline."""
+        peak = self.scores[best]
+        if peak < BLUR_THRESHOLD:
+            raise _FocusRejected("peak_below_minimum_sharpness")
+        sweep_finished = time.monotonic()
+        if sweep_finished >= self.sweep_deadline:
+            raise _FocusRejected("deadline_exceeded")
+        confirm_deadline = min(sweep_finished + SEARCH_CONFIRM_SECONDS, deadline)
+        minimum = max(BLUR_THRESHOLD, peak * SEARCH_MIN_PEAK_RATIO)
+        thresholds["verification_minimum_sharpness"] = minimum
+        thresholds["response_maximum_sharpness"] = peak / SEARCH_MIN_GAIN
+
+        # Exposure changes also affect sharpness. Recheck the lowest-scoring position.
+        if len(self.scores) > 1:
+            self.phase = "lens_response"
+            worst = min(self.scores, key=self.scores.__getitem__)
+            self.worst_sample = self.observations[worst]
+            if peak < self.scores[worst] * SEARCH_MIN_GAIN:
+                raise _FocusRejected("insufficient_lens_response")
+            self._move(worst)
+            self._confirm(
+                confirm_deadline,
+                lambda score: peak >= score * SEARCH_MIN_GAIN,
+                consecutive=1,
+                checks=self.response_samples,
+                failure="lens_response_not_reproduced",
+            )
+
+        self.phase = "verification"
+        value = self._move(best)
+        self._confirm(
+            confirm_deadline,
+            lambda score: score >= minimum,
+            consecutive=SEARCH_REQUIRED_CONSECUTIVE,
+            checks=self.verification_samples,
+            failure="verification_not_stable",
+        )
+        return value
+
+
 @dataclass(frozen=True)
 class LockResult:
-    """Outcome of one lock attempt — for the log, and for tests."""
+    """Result of freezing autofocus, with a diagnostic message for the caller."""
 
-    locked: bool  # True = driver accepted the freeze and the frame metered sharp
-    detail: str  # human line for the lock log
+    locked: bool  # The driver accepted the freeze and the next reading was sharp.
+    detail: str
 
 
 def lock(
@@ -316,12 +328,11 @@ def lock(
     freeze: Callable[[], bool],
     unfreeze: Callable[[], None],
 ) -> LockResult:
-    """Wait for two consecutive sharp readings, freeze, and verify once more.
+    """Freeze the current lens position after two consecutive sharp readings.
 
-    The caller must first request AF and clear any remembered pin. Settling
-    is bounded by CONFIRM_METERS; a missing frame fails immediately. After
-    attempting a freeze, any failure or interruption requests AF again.
-    Recovery is best-effort when the driver is unavailable.
+    The caller must first request autofocus and clear any saved focus position.
+    After a freeze attempt, a refused write, a poor verification reading or an
+    interruption triggers a best-effort request to restore autofocus.
     """
     prev: float | None = None
     for _ in range(CONFIRM_METERS):

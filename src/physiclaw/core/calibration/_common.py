@@ -1,15 +1,7 @@
-"""Shared tap plumbing for the calibration steps.
+"""Shared calibration helpers for grid targets, prerequisites and stylus taps.
 
-Every hardware calibration step drives the same primitive: move the
-arm, fire the solenoid, read back the touch the phone reported. The
-grid geometry is equally shared — arm calibration taps the 15 points,
-camera mapping detects red dots at the same 15 points, and both must
-iterate them in the identical canonical order or the point pairs
-mis-correspond. Keeping the tap cycle and the grid generator in one
-leaf module means the steps can't drift apart.
-
-No green flash. Touch events for contact detection; each tap fires the
-solenoid — there is no Z depth to find or bump.
+Arm calibration and camera mapping enumerate targets in the same row-major
+order so each measurement is paired with the correct screen position.
 """
 
 import logging
@@ -24,17 +16,11 @@ log = logging.getLogger(__name__)
 
 
 class PreconditionError(RuntimeError):
-    """A calibration step can't run yet — hardware missing or an earlier
-    step not done. A client-state problem (the HTTP layer maps it to
-    409), not a server fault (500): the wizard shows the message as the
-    actionable fix."""
+    """A setup prerequisite is missing. Calibration handlers report HTTP 409."""
 
 
 def require_viewport_shift(cal) -> None:
-    """Hard precondition shared by the arm and camera fits and validation:
-    without the shift, a fit would silently land in raw viewport 0-1
-    instead of the canonical screenshot 0-1 space — numerically valid
-    and wrong."""
+    """Require the offset that maps a viewport position to the screenshot."""
     if cal.viewport_shift is None:
         raise PreconditionError(
             "Viewport shift not measured — run the pre-cal step first"
@@ -42,12 +28,7 @@ def require_viewport_shift(cal) -> None:
 
 
 def require_screen_dimension(cal) -> None:
-    """Hard precondition for the steps that convert grid positions via
-    ``viewport_pct_to_screenshot_pct`` (the fits and validation) — its
-    mid-step RuntimeError('Screen dimension not set') would surface as a
-    generic 500; checking up front turns it into the actionable 409 the
-    sibling preconditions get. Steps that only need the shift (e.g. the
-    AT positioning) deliberately don't require this."""
+    """Require the phone dimensions before converting viewport coordinates."""
     if cal.screen_dimension is None:
         raise PreconditionError(
             "Screen dimension not received — open /bridge on the phone first"
@@ -60,9 +41,7 @@ CAL_STRIKE_DURATION = 0.15
 
 
 def grid_positions(cal: "CalibrationState") -> Iterator[tuple[float, float]]:
-    """Yield (col_pct, row_pct) for each of the 15 grid positions in
-    canonical outer-rows / inner-cols order. Used by arm calibration,
-    camera mapping, and any downstream code that rebuilds the same grid."""
+    """Yield each target as (column, row) in normalized viewport coordinates, row by row."""
     for row in cal.GRID_ROWS_PCT:
         for col in cal.GRID_COLS_PCT:
             yield col, row
@@ -90,11 +69,10 @@ def _tap_and_read(
     gy: float,
     max_retries: int = 3,
 ) -> dict | None:
-    """Move to (gx, gy), tap, return the touch dict (or None on failure).
+    """Move to the arm coordinates in millimeters and return the last touch reported for a tap.
 
-    On a miss (no touch registered) the solenoid is simply re-fired — the
-    stroke is fixed, so there's no depth to deepen; misses are just flaky
-    contact or a brief unresponsive screen.
+    Discard old events before each attempt. If the phone reports no touch,
+    retry at the same position up to ``max_retries`` times, then return None.
     """
     arm.rapid_to(gx, gy)
     arm.wait_idle()

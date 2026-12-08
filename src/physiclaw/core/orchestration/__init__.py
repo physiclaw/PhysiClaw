@@ -1,10 +1,8 @@
-"""Orchestration layer for PhysiClaw.
+"""Coordinate phone actions and camera observations.
 
-Three parts, one lock: :class:`HardwareRig` owns devices, calibration,
-lifecycle, and the busy lock; :class:`Perception` owns detectors and
-frame acquisition; :class:`PhysiClaw` is the facade composing both and
-exposing the agent-facing tool operations. Image-output helpers
-(drawing, encoding, watermarking) live in physiclaw.core.vision.render.
+``HardwareRig`` owns the connected devices, calibration and hardware lock.
+``Perception`` acquires frames and detects screen elements. ``PhysiClaw``
+combines them to perform gestures and report the outcome.
 """
 
 from physiclaw.core.orchestration.observation import GestureResult, ViewResult

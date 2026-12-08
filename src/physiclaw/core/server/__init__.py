@@ -1,13 +1,8 @@
-"""
-PhysiClaw MCP Server.
+"""Expose the PhysiClaw MCP server and its HTTP applications.
 
-The MCPServer instance lives in `physiclaw.core.server.mcp`; assembly (singletons,
-tool/route registration) lives in `physiclaw.core.server.app`. This package
-re-exports the public surface — `mcp`, `physiclaw`, `shutdown` — so callers
-can keep doing `from physiclaw.core.server import mcp, shutdown`.
-
-Started by physiclaw.main. The server starts instantly without hardware.
-Run /setup to connect and calibrate.
+``server.app`` assembles the tools and routes. The server can start before
+devices are connected. Open ``/setup-hardware`` on the control server to
+connect and calibrate the rig.
 """
 
 from physiclaw.core.server.app import build_apps, physiclaw, shutdown

@@ -1,32 +1,10 @@
-"""Gesture observation — the "see" half of every mutating gesture.
-
-`GestureObserver` owns the observation pipeline that brackets a gesture:
-park (clearing the arm from the lens) → grab the cropped phone-screen
-frame with a blur/blown-retry (the exposure settles after screen flips
-— and, on an unpinned lens, autofocus after the arm's move),
-escalating a persistently blown grab —
-or a stale failed-tune hold met by an in-band view — to an inline exposure
-re-tune so the agent gets a corrected view, not a warning → re-settle
-the after-grab when the before/after median jump says the screen
-flipped brightness class (mid-flip white-outs are invisible to luma
-statistics; see FLIP_MEDIAN_DELTA) → detect UI on the after-frame →
-assess camera quality → attach the screen-change verdict. Gesture
-bodies stay thin callables; a new diagnostic plugs in here without
-touching gesture code.
-
-The observer doesn't touch hardware directly — it takes `park`, `grab`,
-and `detect` callables from the orchestrator, so its logic is testable
-without an arm or camera.
-
-Careful: the verdict marker text (`physiclaw.common.verdict`) is a shared
-vocabulary with the agent engine's stuck guard — byte-stable.
-"""
+"""Capture camera views and report whether the screen changed after a gesture."""
 
 import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 from physiclaw.common import verdict
 from physiclaw.common.listing import KINDS, LISTING_HEADER, DetectionKinds, ElementKind
@@ -51,10 +29,10 @@ class ViewResult:
 
 @dataclass(frozen=True)
 class GestureResult:
-    """Action text and the view of the same after-frame used for the verdict.
+    """Action text and the optional view captured after the gesture.
 
-    A successful view has a JPEG and an element listing, even with zero rows.
-    Both are absent if capture or rendering fails.
+    When available, the JPEG and listing come from the same frame used for
+    the screen-change comparison. A rendering failure leaves both absent.
     """
 
     text: str
@@ -67,16 +45,10 @@ class GestureResult:
 
 @dataclass(frozen=True)
 class Grab:
-    """One acquisition attempt's outcome, from ``grab_screen``.
+    """A captured frame, its quality report and its publication time.
 
-    ``frame``/``report`` are None on failure (the report always describes
-    the returned frame, so quality judgment reuses it). ``sharp`` is False
-    when the frame stayed below the blur threshold even after the retry.
-    ``retuned`` is True when an inline exposure fix was INVOKED on this
-    grab — not necessarily succeeded: a tune that crashed mid-run or whose
-    regrab failed may still have moved the exposure, and a pair diffed
-    across two exposures reads as "changed everywhere", so callers must
-    treat the grab as retuned either way.
+    Missing frames have no report. A retune attempt can change exposure
+    even if it fails, so exclude either outcome from comparisons.
     """
 
     frame: Any | None
@@ -86,12 +58,7 @@ class Grab:
     observed_after: float | None = None
 
     def comparable_to(self, other: "Grab") -> bool:
-        """Whether this grab and ``other`` are trustworthy for a
-        screen-change diff: both frames present, sharp and neither badly
-        exposed nor retuned. A blurry side erases edges; an exposure change
-        between the pair also reads as "changed everywhere". A False here means
-        withhold the verdict (None, the fail-open direction) rather than
-        emit a false ``changed`` that would reset the agent's stuck guard."""
+        """Return whether both frames can support a screen-change comparison."""
         return all(
             grab.frame is not None
             and grab.report is not None
@@ -104,19 +71,15 @@ class Grab:
 
 
 class GestureObserver:
-    """Before/after observation around a gesture body.
+    """Capture the screen around a gesture and assess the resulting view.
 
-    Stateful only through its `QualityMonitor` — shared across peeks and
-    gesture views so a persistent rig problem escalates to "tell your
-    user".
+    Peeks and gesture observations share a quality monitor so repeated camera
+    problems contribute to the same warning history.
     """
 
-    # Post-gesture settle before the fused view is captured: added to the
-    # ~1s of stylus retract + park, total ≈ 2s — enough for most page
-    # transitions (Anthropic's computer-use reference uses a 2.0s delay).
+    # Allow the display to settle after the stylus parks.
     GESTURE_SETTLE_SECONDS = 1.0
-    # Tune retries separately because gesture captures have already waited for
-    # the camera to settle.
+    # The first post-gesture capture has already waited. A peek has no initial delay.
     GRAB_BLUR_THRESHOLD = quality.BLUR_THRESHOLD
     GRAB_RETRY_SECONDS = 1.5
     PEEK_BLUR_THRESHOLD = quality.BLUR_THRESHOLD
@@ -144,27 +107,18 @@ class GestureObserver:
         self._detect = detect  # frame -> (element listing, annotated frame)
         self._quality = monitor if monitor is not None else quality.QualityMonitor()
         self._quality_notice: tuple[bool, bool, bool] | None = None
-        # (report, streak) after every judged view — perception hangs its
-        # re-tune policy here without observation knowing about tuning.
         self._on_quality = on_quality
-        # Synchronous exposure fix (perception.tune_now) and the
-        # predicate deciding when a grab warrants it
-        # (perception.needs_inline_fix → exposure.wants_retry: the
-        # whole fire/hold policy, one home). Fixing BEFORE the view
-        # ships beats sending the agent a mis-exposed frame with a
-        # warning attached.
+        # Perception decides when to adjust exposure and how to apply it.
         self._fix_exposure = fix_exposure
         self._needs_fix = needs_fix if needs_fix is not None else lambda r: r.blown
 
     def _fix_exposure_grab(self, source: str, report: quality.QualityReport):
-        """The injected predicate says this grab warrants a tune
-        (mis-exposed with no hold, a held scene that moved, or an
-        in-band view clearing a stale hold) — run it and grab the
-        corrected sample. Returns `(sample, report, tuned)`: `sample` is
-        None when the fix or the regrab failed (the original report is
-        kept — fail-open, the view still ships). `tuned` mirrors
-        `Grab.retuned`: True when the tune was INVOKED, not when it
-        succeeded. Pixels and their publication time stay together."""
+        """Attempt an exposure adjustment and capture a replacement frame.
+
+        Return the sample, its quality report and whether adjustment was
+        attempted. If there is no replacement sample, return the original
+        report so the caller can keep the frame it describes.
+        """
         if self._fix_exposure is None:
             return None, report, False
         cause = (
@@ -196,21 +150,11 @@ class GestureObserver:
         *,
         retuned: bool = False,
     ) -> str | None:
-        """Judge an already-assessed camera view for AF/AE failure; on a
-        bad one, warn in the log and return the agent-facing ⚠ line for
-        the caller to attach.
+        """Update the quality history and return any warning for this view.
 
-        Takes the `QualityReport` the acquisition ladder
-        (`_acquire_frame`) already computed for its retry decision — the
-        frame is never re-measured here. Runs AFTER the retry grabs, so
-        a report still failing means the retry didn't recover it. Every
-        judged view is also reported to `on_quality` (with the running
-        bad-view streak) so the owner can react — e.g. re-tune exposure
-        on a washed-out view — EXCEPT when `retuned` says the inline
-        tune already ran on this very grab: scheduling the background
-        tune then would repeat the identical probe seconds later on a
-        scene the inline run just judged. Fail-open: a crash in the
-        check never costs the view."""
+        Skip the background tuning callback if this capture already triggered
+        an exposure adjustment.
+        """
         try:
             warning = self._quality.observe(report)
         except Exception:
@@ -247,7 +191,7 @@ class GestureObserver:
                 log.exception("quality-report callback failed — ignoring")
         return warning
 
-    def _acquire_frame(self, source: str):
+    def _acquire_frame(self, source: str) -> Grab:
         """Capture and assess a frame for a peek or gesture.
 
         Retry a blurry or overexposed frame once after the configured delay.
@@ -299,27 +243,19 @@ class GestureObserver:
         )
 
     def peek_frame(self):
-        """Park, then run the acquisition ladder (`_acquire_frame`) —
-        peek's path. Returns the selected frame, quality and timing in a `Grab`.
+        """Park and capture a peek while the caller holds the rig lock.
 
-        Unlike `grab_screen`, failures propagate (a peek with no frame is
-        a tool error, not a withheld verdict). Caller must hold the lock."""
+        A parking error or failed initial capture propagates to the caller.
+        """
         self._park()
         return self._acquire_frame("peek")
 
     def grab_screen(self, settle: float = 0.0):
-        """Park (clearing the arm from the lens), let the screen —
-        and, on an unpinned lens, autofocus — settle for `settle`s,
-        then run the acquisition ladder (`_acquire_frame`) for the
-        gesture diff and fused view. Parking first means the settle
-        covers any AF hunt the arm's move triggered, so the capture is
-        usually sharp.
+        """Park and capture a gesture frame while the caller holds the rig lock.
 
-        Returns a `Grab` (frame/report/sharp/retuned) — frame is None on
-        any failure (the view is best-effort, never a reason to fail a
-        gesture). See `Grab` for what `sharp`/`retuned` mean and why the
-        caller must withhold the verdict when either is unfavorable.
-        Caller must hold the lock."""
+        Wait ``settle`` seconds after parking. Return a grab with no frame if
+        parking or capture raises an exception.
+        """
         try:
             self._park()
             if settle:
@@ -333,52 +269,24 @@ class GestureObserver:
             return Grab(frame=None, report=None, sharp=False, retuned=False)
 
     def render_view(self, frame, *, detect: DetectionKinds) -> tuple[bytes, str]:
-        """Encode these exact pixels, optionally detecting and drawing elements first."""
+        """Return a JPEG and listing, annotating detected elements when requested."""
         listing = LISTING_HEADER
         if detect:
             listing, frame = self._detect(frame, detect)
         return encode_view_jpeg(frame), listing
 
-    def with_view(self, action, *, detect: DetectionKinds = KINDS) -> GestureResult:
-        """Run a gesture body bracketed by before/after frames; return
-        the action text with the screen-change verdict attached PLUS the
-        post-gesture JPEG and any requested detections from
-        the same after-frame. One capture serves both:
+    def _after_action(self, before: Grab) -> tuple[Grab, bool]:
+        """Capture the final view, retrying once after a large brightness change.
 
-          - the verdict is the agent's only evidence for SILENT REFUSALS
-            — a toast vanishes long before the arm parks, so "the screen
-            looks exactly the same" distinguishes a refused tap from a
-            landed one;
-          - the view replaces the act-then-peek turn pair — the agent
-            reads the new screen from the gesture result itself.
-
-        Caller must hold the lock. The before-grab needs no settle (the
-        arm was already parked from the previous op, screen static); the
-        after-grab settles so the transition completes and AF recovers
-        from the gesture's arm move before capture. A brightness-class
-        flip between the pair (median jump > FLIP_MEDIAN_DELTA) marks a
-        major transition (unlock, app launch) that may still be mid-flight,
-        so the after-grab earns an extra settle + regrab — the after-frame
-        feeds the verdict, listing, and view, and any mid-transition
-        white-out it would otherwise catch is invisible to luma statistics
-        after the fact.
+        The flag is false if that retry fails. The earlier frame can still be
+        displayed, but the transition makes its comparison unreliable.
         """
-        before = self.grab_screen()
-        result = action()
         after = self.grab_screen(settle=self.GESTURE_SETTLE_SECONDS)
-        settled = True
-        if (
-            before.report is not None
-            and after.report is not None
-            # Retuning after a gesture can cause the brightness jump itself.
-            # Retuning beforehand still allows a transition during capture.
-            and not after.retuned
-            and abs(after.report.median_luma - before.report.median_luma)
-            > self.FLIP_MEDIAN_DELTA
-        ):
-            # Brightness-class flip: the after frame was likely grabbed
-            # mid-transition (see FLIP_MEDIAN_DELTA) — settle again and
-            # regrab through the full quality pipeline.
+        # A retune can cause a brightness jump even on a stationary screen.
+        if before.report is None or after.report is None or after.retuned:
+            return after, True
+        delta = abs(after.report.median_luma - before.report.median_luma)
+        if delta > self.FLIP_MEDIAN_DELTA:
             log.debug(
                 "gesture view: screen flipped brightness (median %.0f → %.0f) "
                 "— extra settle + regrab",
@@ -386,18 +294,26 @@ class GestureObserver:
                 after.report.median_luma,
             )
             time.sleep(self.FLIP_SETTLE_SECONDS)
-            flip = self.grab_screen()
-            if flip.frame is None:
-                # The only surviving after-frame may still show a transition.
-                # Keep its pixels and original time for the view, skip its verdict.
-                settled = False
-            else:
-                after = flip
+            retry = self.grab_screen()
+            if retry.frame is None:
+                # Keep the first view and its quality report, but withhold the change verdict.
+                return after, False
+            return retry, True
+        return after, True
+
+    def with_view(self, action, *, detect: DetectionKinds = KINDS) -> GestureResult:
+        """Run the action under the caller's rig lock and return its text and optional view.
+
+        The final capture supplies the image, element listing and comparison
+        with the initial capture. Rendering and comparison can fail independently.
+        An exception from the action propagates to the caller.
+        """
+        before = self.grab_screen()
+        result = action()
+        after, settled = self._after_action(before)
         changed = None
         jpeg = listing = None
         if after.frame is not None:
-            # Verdict only from a comparable pair (see Grab.comparable_to);
-            # the fused view below is best-effort either way.
             if settled and before.comparable_to(after):
                 try:
                     changed = frames_changed(before.frame, after.frame)
@@ -408,14 +324,15 @@ class GestureObserver:
             except Exception:
                 log.warning("post-gesture view failed", exc_info=True)
             warning = self.observe_quality(
-                "gesture view", after.report, retuned=after.retuned
+                "gesture view",
+                cast(quality.QualityReport, after.report),
+                retuned=after.retuned,
             )
         else:
             warning = None
         text = verdict.attach(result, changed)
         if warning is not None:
-            # The listing is a strict codec, also bound to the image by hash.
-            # Carry notices in the action text even when detection succeeds.
+            # Keep warnings in the action text so the listing remains machine-readable.
             text = f"{text}\n{warning}"
         return GestureResult(
             text=text,

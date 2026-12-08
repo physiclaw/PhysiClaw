@@ -1,14 +1,9 @@
-"""Restore the saved calibration and reconnect the hardware.
+"""Reconnect the rig using saved calibration.
 
-Warm start checks two targets. The camera must locate both and the arm
-must tap both within tolerance. Hot start trusts the saved calibration
-and skips phone interaction. Plain startup opens setup with an empty
-calibration.
-
-The arm parks at ``PARK_PCT`` between operations and on clean shutdown.
-After reconnecting, ``restore_park_origin`` uses that known position to
-restore the coordinate frame for ``pct_to_grbl``. If the arm moved while
-disconnected, the warm-start targets can reveal the resulting offset.
+Both startup modes assume the stylus is still at its off-screen park
+position when restoring the arm's coordinate origin. Warm start checks
+two targets with the camera and stylus. Hot start skips those checks, so
+it cannot detect an arm or phone that moved while disconnected.
 """
 
 import logging
@@ -17,40 +12,33 @@ from typing import TYPE_CHECKING, cast
 
 from physiclaw.common.config import CONFIG
 
-# Re-exported from core.server.net (its true home) so existing callers —
-# `warm_start.wait_for_port`, `from ...warm_start import wait_for_port` —
-# keep working. The redundant alias marks it an intentional re-export.
+# Preserve the public warm_start.wait_for_port import.
 from physiclaw.core.server.net import wait_for_port as wait_for_port
 
 if TYPE_CHECKING:
     from physiclaw.core.bridge import CalibrationState, PageState
     from physiclaw.core.calibration import ViewportShift
     from physiclaw.core.calibration.state import Calibration
-    from physiclaw.core.orchestration import PhysiClaw
+    from physiclaw.core.orchestration import HardwareRig, PhysiClaw
 
 log = logging.getLogger(__name__)
 
 
 def resume_flag(verify: bool) -> str:
-    """User-facing CLI flag for a resume mode — the single source of the
-    verify → ``--warm-start`` / ``--hot-start`` mapping, shared with
-    ``cli/server.py``'s log messages."""
+    """Return the CLI flag for startup with or without tap verification."""
     return "--warm-start" if verify else "--hot-start"
 
 
-# How long to wait for the phone to (re)load /bridge, in seconds.
+# Maximum wait for the phone to poll the bridge.
 BRIDGE_WAIT_TIMEOUT = CONFIG.warm_start.bridge_wait_timeout_seconds
-# After a /bridge load is detected, let the page finish rendering before
-# we start tapping dots at it.
+# Require sustained polling before asking the phone to display tap targets.
 BRIDGE_SETTLE_SECONDS = CONFIG.warm_start.bridge_settle_seconds
 
 
 def _sanity(
     physiclaw: "PhysiClaw", calib: "CalibrationState", phone: "PageState"
 ) -> bool:
-    """Run a compact end-to-end tap verification. Returns True iff every
-    target was observed by the camera and its tap landed within tolerance.
-    """
+    """Return whether the camera located both targets and both taps landed within tolerance."""
     from physiclaw.core.calibration.calibrate import validate_calibration
     from physiclaw.core.calibration.validate import (
         WARM_START_TARGET_COUNT,
@@ -61,8 +49,6 @@ def _sanity(
     cal = rig.calibration
     pct_to_grbl, pct_to_cam, cam_size = cal.pct_to_grbl, cal.pct_to_cam, cal.cam_size
     if pct_to_grbl is None or pct_to_cam is None or cam_size is None:
-        # try_resume gates on `loaded.complete` before calling — reaching
-        # here with a partial bundle is a programming error.
         raise RuntimeError("_sanity called without a complete calibration bundle")
     num_tests = WARM_START_TARGET_COUNT
     phone.set_mode("calibrate")
@@ -115,7 +101,7 @@ def _sanity(
 
 
 def _load_resume_calibration(verify: bool) -> "Calibration | None":
-    """Read the saved verification while the caller owns the rig lock."""
+    """Load a complete bundle with verified geometry and AssistiveTouch setup."""
     from physiclaw.core.calibration.state import BUNDLE_PATH, Calibration
 
     flag = resume_flag(verify)
@@ -151,10 +137,7 @@ def _load_resume_calibration(verify: bool) -> "Calibration | None":
         },
     )
     if not loaded.complete:
-        # Gate BEFORE any state lands in the session: an incomplete
-        # bundle must not leak a stale viewport shift / screen dimension
-        # into the live calib state the interactive wizard then runs
-        # against.
+        # Leave live setup geometry untouched if the saved bundle is incomplete.
         log.error(
             f"{flag}: bundle on disk is incomplete",
             extra={
@@ -178,7 +161,7 @@ def _load_resume_calibration(verify: bool) -> "Calibration | None":
 
 
 def _phone_dimensions_match(saved: dict | None, reported: dict | None) -> bool:
-    """Compare the viewport and physical screen fields recorded by both versions."""
+    """Return false if the saved and reported values differ for any shared dimension."""
     if saved is not None and reported is not None:
         for field in ("width", "height", "viewport_width", "viewport_height"):
             if field in saved and field in reported and reported[field] != saved[field]:
@@ -192,6 +175,116 @@ def _phone_dimensions_match(saved: dict | None, reported: dict | None) -> bool:
     return True
 
 
+def _restore_phone_geometry(
+    rig: "HardwareRig", saved: "Calibration", calib: "CalibrationState", flag: str
+) -> bool:
+    """Restore the viewport shift and AssistiveTouch target.
+
+    Keep the phone's current dimensions when available. Reject a dimension
+    mismatch or an invalid target before connecting hardware.
+    """
+    shift = cast("ViewportShift", saved.viewport_shift)
+    with calib.lock:
+        if not _phone_dimensions_match(saved.screen_dimension, calib.screen_dimension):
+            return False
+        try:
+            rig.assistive_touch.compute_at_screen_pos(shift)
+        except ValueError as exc:
+            log.error("%s: %s", flag, exc)
+            return False
+        if calib.screen_dimension is None:
+            calib.screen_dimension = saved.screen_dimension
+        calib.viewport_shift = shift
+    return True
+
+
+def _reconnect(
+    rig: "HardwareRig", cam_index: int, saved: "Calibration", flag: str
+) -> bool:
+    """Connect the devices, check the camera aspect ratio and request origin restoration."""
+    try:
+        rig.connect_arm()
+        rig.connect_camera(cam_index)
+    except Exception as e:
+        log.error(
+            f"{flag}: hardware reconnect failed: {e}",
+            exc_info=True,
+            extra={
+                "console_message": "Hardware could not reconnect — check arm and camera USB connections"
+            },
+        )
+        return False
+
+    cam = rig.cam
+    if cam is None:
+        raise RuntimeError(f"{flag}: camera missing after connect")
+    live = cam.peek()
+    if live is None:
+        log.error(
+            f"{flag}: camera produced no frame",
+            extra={
+                "console_message": "Camera returned no image — check USB and power, then restart PhysiClaw"
+            },
+        )
+        return False
+    live_h, live_w = live.shape[:2]
+    if not saved.reconcile_cam_size((live_w, live_h)):
+        log.error(
+            f"{flag}: capture aspect ratio changed since calibration "
+            "— run `physiclaw` setup again",
+            extra={
+                "console_message": "Camera framing changed — run `physiclaw setup hardware`"
+            },
+        )
+        return False
+
+    # Reconnecting reset the controller origin. Treat the current position as park.
+    rig.restore_park_origin()
+    return True
+
+
+def _verify_phone(
+    physiclaw: "PhysiClaw",
+    saved: "Calibration",
+    calib: "CalibrationState",
+    phone: "PageState",
+) -> bool:
+    """Wait for the bridge in interactive sessions, then test the saved mapping."""
+    rig = physiclaw.rig
+    if sys.stdin.isatty():
+        log.info(
+            "Open or refresh /bridge on the phone (foreground, unlocked) "
+            "— waiting up to %ss for steady polling",
+            BRIDGE_WAIT_TIMEOUT,
+            extra={"event": "bridge.waiting", "console": True},
+        )
+        if not rig.require_bridge().wait_for_connection(
+            BRIDGE_WAIT_TIMEOUT, BRIDGE_SETTLE_SECONDS
+        ):
+            log.error(
+                "--warm-start: /bridge page not polling within "
+                f"{BRIDGE_WAIT_TIMEOUT}s — open or refresh /bridge on the phone."
+            )
+            return False
+    else:
+        log.info("--warm-start: non-interactive; running sanity immediately")
+
+    if not _phone_dimensions_match(saved.screen_dimension, calib.screen_dimension):
+        return False
+    saved.begin_validation()
+    return _sanity(physiclaw, calib, phone)
+
+
+def _park_after_resume(rig: "HardwareRig", flag: str) -> bool:
+    """Return whether the park call finished normally. Interruptions propagate."""
+    try:
+        rig.park()
+    except Exception:
+        log.exception(f"{flag}: auto-park after resume failed")
+        return False
+    return True
+
+
 def try_resume(
     cam_index_override: int | None,
     *,
@@ -200,127 +293,37 @@ def try_resume(
     calib: "CalibrationState",
     phone: "PageState",
 ) -> bool:
-    """Connect hardware, run sanity, flip ready if everything holds.
+    """Restore saved calibration and return whether the rig is ready.
 
-    Camera index comes from ``--cam-index`` if provided, else from
-    ``bundle.cam_index``, else 0.
-
-    ``verify=False`` (``--hot-start``) trusts the resting-position
-    invariant outright: the bridge wait, the target checks, and the final
-    home-screen swipe are all skipped, so the phone is never touched and
-    the server is ready as soon as hardware reconnects.
-
-    The assembled state objects come in as parameters (the caller,
-    ``cli/server.py``, passes the default assembly's) — no back-import
-    into ``core.server.app``, so this runs against fakes in tests.
-
-    Returns True on success; False (with a logged reason) if the bundle
-    is incomplete, hardware reconnect fails, or sanity doesn't pass.
-    The caller exits non-zero. Plain ``physiclaw`` opens the setup wizard.
+    Warm start verifies the camera and arm against on-screen targets, then
+    sends the phone home. Hot start skips the taps and home gesture. Both
+    modes ask the rig to restore the arm origin before attempting to park.
     """
     flag = resume_flag(verify)
     rig = physiclaw.rig
     # Setup can invalidate the saved verification. Read it under the same
     # lock that protects installing the mappings and re-pinning the arm.
     with rig.locked():
-        cal = _load_resume_calibration(verify)
-        if cal is None:
+        saved = _load_resume_calibration(verify)
+        if saved is None:
             return False
         cam_index = (
-            cam_index_override
-            if cam_index_override is not None
-            else (cal.cam_index if cal.cam_index is not None else 0)
+            cam_index_override if cam_index_override is not None else saved.cam_index
         )
-        shift = cast("ViewportShift", cal.viewport_shift)
-        with calib.lock:
-            if not _phone_dimensions_match(
-                cal.screen_dimension, calib.screen_dimension
-            ):
-                return False
-            try:
-                rig.assistive_touch.compute_at_screen_pos(shift)
-            except ValueError as exc:
-                log.error("%s: %s", flag, exc)
-                return False
-            if calib.screen_dimension is None:
-                calib.screen_dimension = cal.screen_dimension
-            calib.viewport_shift = shift
-        cal.validated = False
-        cal.assistive_touch_verified = False
-        rig.calibration = cal
+        if cam_index is None:
+            cam_index = 0
+        if not _restore_phone_geometry(rig, saved, calib, flag):
+            return False
+
+        # Install the mappings now, but withhold readiness until parking succeeds.
+        saved.validated = False
+        saved.assistive_touch_verified = False
+        rig.calibration = saved
         try:
-            try:
-                rig.connect_arm()
-                rig.connect_camera(cam_index)
-            except Exception as e:
-                log.error(
-                    f"{flag}: hardware reconnect failed: {e}",
-                    exc_info=True,
-                    extra={
-                        "console_message": "Hardware could not reconnect — check arm and camera USB connections"
-                    },
-                )
+            if not _reconnect(rig, cam_index, saved, flag):
                 return False
-
-            # The camera may have negotiated a different resolution than the
-            # bundle was calibrated at (e.g. the [camera] config changed, or the
-            # default moved). Same aspect → the 0-1 mapping holds, adopt the live
-            # pixel size; different aspect → the mapping is broken, recalibrate.
-            cam = rig.cam
-            if cam is None:  # connect_camera above succeeded, so the handle is set
-                raise RuntimeError(f"{flag}: camera missing after connect")
-            live = cam.peek()
-            if live is None:
-                log.error(
-                    f"{flag}: camera produced no frame",
-                    extra={
-                        "console_message": "Camera returned no image — check USB and power, then restart PhysiClaw"
-                    },
-                )
-                return False
-            live_h, live_w = live.shape[:2]
-            if not cal.reconcile_cam_size((live_w, live_h)):
-                log.error(
-                    f"{flag}: capture aspect ratio changed since calibration "
-                    "— run `physiclaw` setup again",
-                    extra={
-                        "console_message": "Camera framing changed — run `physiclaw setup hardware`"
-                    },
-                )
-                return False
-
-            # The tip rests at the park spot, not the calibrated origin that
-            # arm.setup() just assumed — re-pin the frame from it (see
-            # restore_park_origin). The warm-start check below catches the cases where
-            # the tip didn't hold that spot (killed mid-move, power yank, arm
-            # bumped).
-            rig.restore_park_origin()
             if verify:
-                if sys.stdin.isatty():
-                    log.info(
-                        "Open or refresh /bridge on the phone (foreground, unlocked) "
-                        "— waiting up to %ss for steady polling",
-                        BRIDGE_WAIT_TIMEOUT,
-                        extra={"event": "bridge.waiting", "console": True},
-                    )
-                    if not rig.require_bridge().wait_for_connection(
-                        BRIDGE_WAIT_TIMEOUT, BRIDGE_SETTLE_SECONDS
-                    ):
-                        log.error(
-                            f"{flag}: /bridge page not polling within "
-                            f"{BRIDGE_WAIT_TIMEOUT}s — open or refresh /bridge on the phone."
-                        )
-                        return False
-                else:
-                    log.info(f"{flag}: non-interactive; running sanity immediately")
-
-                if not _phone_dimensions_match(
-                    cal.screen_dimension, calib.screen_dimension
-                ):
-                    return False
-                cal.begin_validation()
-                if not _sanity(physiclaw, calib, phone):
-                    # _sanity logged the specific diagnosis.
+                if not _verify_phone(physiclaw, saved, calib, phone):
                     return False
             else:
                 log.info(
@@ -328,44 +331,25 @@ def try_resume(
                     "target checks, and home-screen swipe"
                 )
         finally:
-            # Mirror engaged()'s exit: auto-park restores the resting spot on
-            # every path. park() itself refuses a frame that was never
-            # re-pinned (the exact hazard the lock span prevents), so no
-            # gate is needed here. locked() releases the lock after this;
-            # The return-home step below takes engaged() itself.
-            try:
-                rig.park()
-            except Exception:
-                log.exception(f"{flag}: auto-park after resume failed")
-                parked = False
-            else:
-                parked = True
+            # Even a failed check can leave the stylus over the screen.
+            # park() skips motion if reconnect never restored the origin.
+            parked = _park_after_resume(rig, flag)
         if not parked:
             if not verify:
-                cal.begin_validation()
+                saved.begin_validation()
             return False
-        if not _phone_dimensions_match(cal.screen_dimension, calib.screen_dimension):
+        if not _phone_dimensions_match(saved.screen_dimension, calib.screen_dimension):
             return False
-        cal.cam_index = cam_index
+        saved.cam_index = cam_index
         if verify:
-            # Reissue the saved verdict only after the check and park both
-            # finished. A failed or interrupted check must survive a restart.
-            cal.save_validated(assistive_touch_verified=True)
+            # Publish the new verification only after the checks and parking succeed.
+            saved.save_validated(assistive_touch_verified=True)
         else:
-            cal.validated = True
-            cal.assistive_touch_verified = True
+            saved.validated = True
+            saved.assistive_touch_verified = True
+    # Return home and settle the camera outside the lock. Each acquires it again.
     if verify:
-        # Match setup.py's final step: send the phone home (swipe from
-        # bottom), then flip ready. home_screen's engaged() context auto-parks
-        # the arm off-screen on exit, so nothing is hovering over the glass
-        # afterward.
         physiclaw.return_home_for_setup()
-    # Settle the camera, then flip ready — become_ready owns that order
-    # (under --warm-start the home screen is showing — the dark scene that
-    # exposes AE failure; under --hot-start whatever's on screen still
-    # beats not checking at all). Synchronous is fine: try_resume already
-    # runs on a background thread, and the settle half is fail-open +
-    # bounded by frame-wait timeouts.
     if not physiclaw.become_ready():
         log.warning(f"{flag}: readiness was not confirmed; retry when hardware is idle")
         return False

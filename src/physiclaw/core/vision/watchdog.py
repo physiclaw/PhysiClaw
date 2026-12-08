@@ -1,16 +1,8 @@
-"""Watchdog — detect new notifications on the phone screen.
+"""Detect possible notifications by comparing successive camera views.
 
-Watches three zones (skipping AOD clock at y 0.1–0.5):
-  - Banner (y 0.0–0.1):  notification banners from top
-  - Bottom (y 0.5–1.0):  lock-screen content, app grid
-  - Dock   (y 0.80–1.0): red badge on any dock app — FULL WIDTH, so a badge in
-                         any of the 4 dock slots counts; the top starts at 0.80
-                         (not the ~0.88 a badge sits at) for margin across
-                         iPhone models, where the dock's screen fraction varies.
-
-Content changes are measured between fast (5s) and slow (20s) averages.
-New badges are measured against the dock portion of the slow average.
-Idle fallback wakes every 30 min during work hours.
+Watch for content changes in the banner and lower screen, clear of the lock
+screen clock. Compare dock colors with their recent average to spot a new
+red badge. During work hours, prolonged inactivity also triggers a check-in.
 """
 
 import datetime as dt
@@ -28,17 +20,10 @@ from physiclaw.core.vision.preprocess import grayscale, rectify_phone_screen, to
 log = logging.getLogger(__name__)
 
 # --- Detection thresholds ---
-# Seeded from `[vision]` config (deliberate CONFIG read at import, same
-# tradeoff as preprocess.py) so a rig with a different camera/lighting
-# can re-tune the wake sensitivity without a source edit.
 STD_INCREASE = CONFIG.vision.wake_std_increase
 MEAN_INCREASE = CONFIG.vision.wake_mean_increase
-# Min new warm-pixels for a badge wake. A well-lit badge at a normal camera
-# distance is ~1000+ px, but a farther camera shrinks it (area ~ 1/distance²)
-# and dim light + MJPEG chroma-subsampling desaturate the edges, dropping the
-# count. Kept low (biased to sensitivity): a spurious wake is cheap, a missed
-# message is not. Detection is delta-based (raw vs slow baseline), so static
-# warm content — red icons, pink wallpaper — cancels and doesn't eat the budget.
+# Compare the dock with its baseline so static red icons cancel out. The area
+# threshold is low enough to detect small or dim badges.
 BADGE_MIN_AREA = CONFIG.vision.badge_min_area
 # White balance shifts red badges toward orange or pink across the hue boundary.
 # Compare with the baseline to exclude static dock colors.
@@ -52,12 +37,8 @@ BADGE_V_MIN = 70
 # threshold down with brightness and average the zone to suppress sensor noise.
 MEAN_RATIO = 0.20
 REL_FLOOR = 6.0  # keeps the proportional threshold off ~0 on a near-black frame
-# A new notification adds light/structure; it does NOT collapse the scene's
-# brightness. A big mean DROP is the opposite event — the screen dimming, an app
-# closing, auto-lock — and its transition also blips the std just over the
-# threshold, false-waking the agent to nothing. So gate the std-wake path: don't
-# fire when the mean fell by more than this. The mean-rise path is unaffected
-# (it already needs a positive delta), so a screen lighting up still wakes.
+# Dimming can briefly increase contrast. Ignore that rise if the zone also
+# gets much darker.
 MEAN_DROP_GUARD = 15.0
 
 # --- EMA parameters ---
@@ -70,19 +51,16 @@ IDLE_INTERVAL = 1800.0  # 30 min
 WORK_HOURS = [(9, 12), (14, 17)]
 
 # --- Screen zones (y0, y1); cropped full-width (x 0→1) ---
-# Dock is 0.80–1.0: a real badge sits ~0.88, but the dock's screen fraction
-# shifts across iPhone models (home-indicator vs home-button), so start higher
-# for margin. Full width covers a badge in any of the 4 dock slots. The extra
-# top strip adds no cost — detection is delta-based, so static content cancels.
+# Start the dock zone above the icons to cover badges on different iPhone models.
 ZONES = [(0.0, 0.1), (0.5, 1.0), (0.80, 1.0)]
 
 
 def _check_content(slow: np.ndarray, fast: np.ndarray) -> dict:
-    """Detect new visual content via std/mean divergence. The mean threshold
-    adapts to the scene brightness so a screen lighting up in a dim room still
-    trips it (see MEAN_RATIO); the std threshold is absolute but gated against a
-    brightness collapse (see MEAN_DROP_GUARD) so the screen dimming/off — which
-    also blips the std — doesn't false-wake."""
+    """Compare brightness and contrast between the slow and fast averages.
+
+    Use a lower brightness threshold in dim light. Ignore a contrast increase
+    during a sharp drop in brightness, as the phone may just be locking.
+    """
     sg, fg = grayscale(slow), grayscale(fast)
     s_mean = float(np.mean(sg))
     std_delta = round(float(np.std(fg)) - float(np.std(sg)), 1)
@@ -98,10 +76,7 @@ def _check_content(slow: np.ndarray, fast: np.ndarray) -> dict:
 
 
 def _check_badge(slow: np.ndarray, fast: np.ndarray) -> dict:
-    """Detect a new dock badge as an increase in warm-vivid pixels. Uses a
-    widened warm hue band + relaxed S/V so the badge is still caught when warm
-    or dim room light shifts the camera's red toward orange/pink or desaturates
-    it (see BADGE_HUE_RANGES / BADGE_S_MIN / BADGE_V_MIN)."""
+    """Count newly visible warm-colored pixels in the dock relative to its baseline."""
     ranges = [
         ([lo, BADGE_S_MIN, BADGE_V_MIN], [hi, 255, 255]) for lo, hi in BADGE_HUE_RANGES
     ]
@@ -145,7 +120,7 @@ def _crop_zones(frame, transforms, screen_size=None) -> list[np.ndarray] | None:
 
 
 class Watchdog:
-    """EMA-based wake detector. Thread-safe, 1 Hz polling."""
+    """Track changes between camera frames sampled about once per second."""
 
     def __init__(self):
         self._ema = None  # fast and slow averages for banner and bottom
@@ -155,7 +130,11 @@ class Watchdog:
         self._lock = threading.Lock()
 
     def poll(self, frame: np.ndarray, transforms, screen_size=None) -> dict:
-        """Feed a camera frame. Returns {wake, reason, banner, bottom, dock}."""
+        """Return a wake decision and its reason for the current frame.
+
+        Zone measurements are available once a baseline exists. Missing calibration,
+        changed crop dimensions or a long gap between polls can leave them absent.
+        """
         NO = {"wake": False, "reason": ""}
 
         crops = _crop_zones(frame, transforms, screen_size)
@@ -222,10 +201,7 @@ class Watchdog:
                 self._last_wake = now
 
         if result["wake"]:
-            # Log the detection values on every wake so thresholds can be tuned
-            # against a live environment (e.g. dark rooms). Goes through the
-            # tagged logger so it carries the same `HH:MM [physiclaw]` prefix as
-            # the rest of the server stream.
+            # Keep the zone measurements so wake thresholds can be checked against real views.
             log.info(
                 "watchdog WAKE — %s | banner=%s bottom=%s dock=%s",
                 result["reason"],

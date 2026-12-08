@@ -70,15 +70,11 @@ class AssistiveTouch:
         return ((sx - ax) / rx) ** 2 + ((sy - ay) / ry) ** 2 < 1.0
 
     def swipe_crosses_at(self, cx: float, cy: float, ex: float, ey: float) -> bool:
-        """True if the swipe segment (cx, cy) → (ex, ey), screen 0-1, passes
-        over the AssistiveTouch button.
+        """Return whether the swipe passes inside the AssistiveTouch button.
 
-        Segment-vs-ellipse: scaling each axis by the button's radius maps
-        the ellipse to the unit circle (and the segment to a segment), so
-        the test is the segment's closest approach to the circle center.
-        Checking the actual travel span — not just the start's row/column
-        band — is what keeps a legitimate swipe elsewhere in the button's
-        band from being blocked. Returns False if AT position is not set.
+        Both endpoints use normalized screen coordinates. Scale each axis by its
+        button radius, then find the closest point on the swipe to the button center.
+        Return False if the button position or a usable radius is missing.
         """
         if self.at_screen is None or self.at_radius_screen is None:
             return False

@@ -1,18 +1,8 @@
-"""FrameReader — keep a capture stream warm and self-healing.
+"""Publish the latest camera frame from a background thread.
 
-A background daemon thread continuously pulls frames via an injected
-``read_frame`` callable and publishes the latest one; callers get it
-through ``fresh_frame()`` / ``wait_frames()`` without blocking on the
-native capture. The supervisor policy lives here too: reconnect (via
-the injected ``reopen``) when frames go stale, give up and interrupt
-the main thread when the drought outlasts ``FATAL_AFTER_SECONDS`` —
-reopen can't revive a stream the OS has cut (display sleep, bus
-suspend), and dying cleanly beats spamming the log forever.
-
-Nothing in here knows about cv2 or PhysiClaw semantics — ``Camera``
-composes a FrameReader with a lock-wrapped ``cap.read`` and its own
-``_reopen``, which is what makes this unit testable with scripted
-callables instead of thread-timing-sensitive fakes.
+Repeated failed reads trigger a reconnect. If reads keep failing past the
+deadline, the reader interrupts the main thread. A blocked camera read
+must return before the reader can check that deadline.
 """
 
 import _thread
@@ -36,16 +26,13 @@ log = logging.getLogger(__name__)
 
 
 class FrameReader:
-    """Background frame pump + self-healing supervisor over one stream."""
+    """Publish frames from one capture stream and attempt recovery when reads stall."""
 
     # If the reader gets no frame for this long, ask the owner to
     # close+reopen the stream. Recovers from real disconnects.
     STALE_RECONNECT_SECONDS = 5.0
 
-    # If the reader gets no frame for this long, give up and raise
-    # KeyboardInterrupt in the main thread (via _thread.interrupt_main —
-    # cross-platform; os.kill(SIGINT) on Windows would TerminateProcess
-    # and skip atexit).
+    # Interrupt the main thread after a prolonged loss of frames so shutdown handlers can run.
     FATAL_AFTER_SECONDS = 60.0
 
     # Default wait when the latest frame is missing or stale.
@@ -65,18 +52,14 @@ class FrameReader:
     JOIN_TIMEOUT_SECONDS = 3.0
 
     def __init__(self, read_frame, reopen, *, label: str = "camera") -> None:
-        """``read_frame``: () -> (ok, frame) — the owner serializes it
-        against its own setters/reopen/close. ``reopen``: () -> None —
-        close and reopen the underlying stream; called on staleness."""
+        """Supply a reader returning (ok, frame) and a callback that reopens the stream."""
         self._read_frame = read_frame
         self._reopen = reopen
         self._label = label
         self._frame = None
         self._frame_time = 0.0
         self._published_at = 0.0
-        # Monotonic count of published frames — the settle primitive for
-        # exposure tuning (`wait_frames`): after a property set, "wait N
-        # frames" is deterministic where "sleep N/fps" is not.
+        # Count publications so exposure tuning can wait for new frames at any frame rate.
         self._frame_seq = 0
         # Separate from _frame_time because a reopen resets _frame_time —
         # which would otherwise postpone the FATAL_AFTER_SECONDS check
@@ -107,11 +90,7 @@ class FrameReader:
         return self._thread.is_alive()
 
     def healthy(self) -> bool:
-        """Live check: loop running, a frame published recently, and no
-        ongoing read drought. The drought check matters because a reopen
-        resets the stale clock without producing a frame — a dead stream
-        that keeps nominally reopening would otherwise read healthy for
-        most of every stale cycle."""
+        """Return whether the reader is running with a recent frame and no current read failure."""
         with self._cond:
             age = time.monotonic() - self._frame_time
             return (
@@ -157,20 +136,16 @@ class FrameReader:
                 )
 
     def note_reopened(self) -> None:
-        """Reset the stale clock after the owner rebuilt the stream, so
-        one reopen isn't immediately followed by another. Discard the old
-        frame: reopening is not evidence of a new capture."""
+        """Discard the old frame and restart the reconnect timer after reopening the stream."""
         with self._cond:
             self._frame = None
             self._frame_time = time.monotonic()
 
     def wait_frames(self, n: int, timeout: float = 5.0) -> bool:
-        """Block until `n` MORE frames are published (or timeout).
+        """Wait for ``n`` frames published after this call. Return False on timeout or shutdown.
 
-        The settle primitive for exposure tuning: drivers apply property
-        changes with latency, so "wait N fresh frames" is the
-        deterministic version of "sleep a bit". Returns False on timeout
-        (reader stalled) — callers treat that as a failed meter."""
+        Exposure tuning uses this to let new camera settings take effect.
+        """
         with self._cond:
             target = self._frame_seq + n
             reached = self._cond.wait_for(
@@ -204,11 +179,7 @@ class FrameReader:
     # ─── The loop ───────────────────────────────────────────────
 
     def _loop(self) -> None:
-        """Pull frames continuously so the native pipeline never goes idle.
-
-        ``read_frame`` blocks for the next native-FPS frame, so the loop
-        self-paces — no explicit sleep needed in the steady state.
-        """
+        """Read and publish frames until stopped, retrying when the stream stops delivering images."""
         while not self._stopped.is_set():
             try:
                 ok, frame = self._read_frame()

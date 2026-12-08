@@ -1,22 +1,12 @@
-"""Two ASGI planes, one process — the bind split that isolates the arm.
+"""Separate desktop control and phone traffic into two ASGI applications.
 
-The control plane (``/mcp`` + every setup/calibrate/watch route) binds
-``127.0.0.1`` by default, keeping arm control off the LAN. The phone
-bridge (the handful of routes Safari and the iOS
-Shortcuts touch) binds ``0.0.0.0`` on the next port up.
+The control listener defaults to loopback. It serves MCP, setup and arm
+control. An explicit wildcard bind exposes these routes on the LAN.
+ControlGate checks the Host and browser origin for every control route.
 
-Neither plane uses credentials. The phone plane assumes a trusted LAN:
-its clipboard and calibration state are available to connected clients.
-``PHONE_PLANE_PATHS`` keeps arm-control routes off that listener. Upload
-and phase guards reject unsolicited or stale data; they do not authenticate
-the sender. An explicit wildcard control bind also exposes control to LAN
-clients, while retaining the browser same-origin check.
-
-MCPServer's own ``transport_security`` covers only the ``/mcp`` route —
-``@mcp.custom_route`` routes are explicitly exempt from SDK auth.
-``ControlGate`` therefore protects every control route: the Host allowlist
-blocks DNS rebinding, and same-origin checks block browser requests from
-foreign pages. Native CLI/MCP clients may omit browser origin headers.
+The phone listener serves only the listed bridge routes and assumes a
+trusted LAN. Neither listener requires credentials. Upload and phase
+checks limit which data is accepted without verifying the sender's identity.
 """
 
 import logging
@@ -34,12 +24,8 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
-# The complete set of LAN-exposed paths — the phone page's XHRs and the
-# two iOS Shortcut endpoints, nothing else. ``PhoneApp.custom_route``
-# REFUSES any path not listed here, so a copy-paste error that would
-# put a control route (arm-driving, setup, calibrate) on the LAN plane
-# fails at assembly time instead of silently exposing it. Adding a
-# phone route is a deliberate two-step: register it AND list it here.
+# Only these routes may be registered on the phone listener. Check at
+# assembly time so a control route cannot be exposed there by mistake.
 PHONE_PLANE_PATHS = frozenset(
     {
         "/bridge",
@@ -54,13 +40,7 @@ PHONE_PLANE_PATHS = frozenset(
 
 
 class PhoneApp:
-    """Route collector with MCPServer's ``custom_route`` decorator shape.
-
-    Lets ``register_phone`` in each feature module read identically to its
-    control-plane sibling; ``build()`` turns the collected routes into the
-    LAN-facing Starlette app. Registration is gated by
-    ``PHONE_PLANE_PATHS`` — see that constant for why.
-    """
+    """Collect the allowed phone routes and build their Starlette application."""
 
     def __init__(self) -> None:
         self._routes: list[Route] = []
@@ -83,11 +63,10 @@ class PhoneApp:
 
 
 def build_control_app(mcp: "MCPServer", host: str = "127.0.0.1") -> ControlGate:
-    """The loopback ASGI app: MCPServer's Starlette app (``/mcp`` + every
-    ``custom_route``) behind the ControlGate."""
+    """Wrap the MCP and control HTTP routes with host and browser-origin checks."""
     return ControlGate(mcp.streamable_http_app(host=host), host)
 
 
 def build_bridge_app(phone_app: PhoneApp) -> Starlette:
-    """The LAN ASGI app: just the collected phone routes."""
+    """Build the application that serves the allowed phone routes."""
     return phone_app.build()

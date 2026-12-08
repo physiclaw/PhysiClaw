@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, get_args
 
 from physiclaw.common import gesture_vocab
-from physiclaw.core.vision.util import validate_bbox
+from physiclaw.common.bbox import validate_bbox
 
 if TYPE_CHECKING:
     from physiclaw.core.calibration import ScreenTransforms

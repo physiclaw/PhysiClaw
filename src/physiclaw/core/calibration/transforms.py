@@ -1,18 +1,8 @@
-"""
-Calibration results — `ScreenTransforms` (and the `ViewportShift` re-export).
+"""Convert between normalized screen coordinates, camera pixels and arm millimeters.
 
-- `ScreenTransforms` holds the final mappings produced by the
-  calibration plan: screen 0-1 → GRBL mm and screen 0-1 →
-  camera 0-1. These enable coordinate-based tapping.
-
-- `ViewportShift` (produced by `measure_viewport_shift()` in
-  `viewport.py`) now lives in `physiclaw.core.geometry` — the
-  shared render↔measure contract both bridge and calibration import —
-  and is re-exported here so existing importers keep working.
-
-Hardware-orchestration helpers that *use* these transforms (like
-edge-trace verification) live in the calibration step modules —
-see the `calibrate.py` facade for the map.
+``ScreenTransforms`` applies the calibrated arm affine transform and camera
+homography. ``ViewportShift`` converts phone viewport CSS pixels to normalized
+screenshot coordinates and is also exported here.
 """
 
 import dataclasses
@@ -20,18 +10,13 @@ import math
 
 import numpy as np
 
-# Re-exported from core.geometry (its true home) so existing
-# importers — `from ...transforms import ViewportShift` — keep working.
-# The redundant alias marks it an intentional re-export.
 from physiclaw.core.geometry import ViewportShift as ViewportShift
 from physiclaw.core.geometry import apply_affine, apply_homography, invert_homography
 from physiclaw.core.geometry.screen import require_same_camera_aspect
 from physiclaw.core.hardware.arm import X_TRAVEL, Y_TRAVEL
 
-# The canonical off-phone resting spot, in screen-pct (0-1; off-phone values
-# allowed): left of the screen, slightly above the top edge. The arm parks
-# here between every operation, on clean shutdown, and warm-start re-pins the
-# origin from it on reconnect. Single source of truth for every off-phone park.
+# Off-screen rest position, expressed as fractions of screen width and height.
+# Startup assumes the arm is still here when restoring the controller origin.
 PARK_PCT = (-0.1, -0.05)
 
 
@@ -58,14 +43,7 @@ def arm_span_reachable(points) -> bool:
 
 @dataclasses.dataclass
 class ScreenTransforms:
-    """Stores and applies grid calibration transforms.
-
-    Both mappings start in normalized screenshot coordinates, from
-    (0, 0) at the top left to (1, 1) at the bottom right.
-      - pct_to_grbl:  2×3 affine → arm position in millimeters
-      - pct_to_cam:   3×3 homography → normalized camera coordinates
-    Camera pixel conversion happens at the boundary via cam_size.
-    """
+    """Apply the arm and camera mappings to screen coordinates measured from the top left."""
 
     pct_to_grbl: np.ndarray  # (2, 3) screen 0-1 → GRBL mm
     pct_to_cam: np.ndarray  # 3×3 homography, screen 0-1 → camera 0-1

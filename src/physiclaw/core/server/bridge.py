@@ -1,15 +1,7 @@
-"""Bridge HTTP routes over bridge handlers and setup-owned pages.
+"""Register bridge HTTP routes on the control and phone listeners.
 
-The MCP tools that talk to the bridge live in server/tools.py — every
-tool in the project is registered there. This module only wires up HTTP
-routes, split across the two planes (see core/server/planes.py):
-
-- ``register`` — control-plane routes (loopback): the QR page, mode
-  switching, and the recent-uploads fetch. Callers are the desktop
-  browser and local tools, never the phone.
-- ``register_phone`` — the LAN-facing routes the phone actually touches:
-  the bridge page, its poll/touch/dimension XHRs, and the two iOS
-  Shortcut endpoints (screenshot upload, clipboard fetch).
+The control listener serves the QR page, recent uploads and mode switching.
+The phone listener serves the bridge page, calibration reports and iOS Shortcuts.
 """
 
 import logging
@@ -46,8 +38,7 @@ def register(
     phone: PageState,
     rig: "HardwareRig",
 ) -> None:
-    """Register the control-plane bridge routes (loopback callers only).
-    (No ``calib`` here — only the phone-facing routes touch it.)"""
+    """Register the desktop bridge routes on the control listener, which defaults to loopback."""
 
     @mcp.custom_route("/api/bridge/qr", methods=["GET"])
     async def _qr(request: Request) -> Response:
@@ -68,11 +59,7 @@ def register_phone(
     calib: CalibrationState,
     phone: PageState,
 ) -> None:
-    """Register the phone-facing routes on the LAN bridge app.
-
-    ``app`` exposes the same ``custom_route`` decorator shape as MCPServer
-    (see ``planes.PhoneApp``) so both planes register identically.
-    """
+    """Register the bridge page and phone-facing endpoints on the LAN listener."""
 
     @app.custom_route("/bridge", methods=["GET"])
     async def _phone_page(request: Request) -> Response:

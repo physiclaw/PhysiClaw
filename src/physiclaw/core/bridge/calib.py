@@ -1,9 +1,4 @@
-"""CalibrationState — server-controlled calibration page state.
-
-The server sets the phase (what the page displays). The page reports
-touch events back. The phase controls which visual targets appear and
-what interactions trigger a green flash.
-"""
+"""Share calibration targets and reported touches between the server and phone page."""
 
 import logging
 import math
@@ -34,20 +29,13 @@ log = logging.getLogger(__name__)
 
 
 class CalibrationState:
-    """Server-controlled calibration page state.
+    """Track the displayed target and collect touches for the current calibration step.
 
-    The server sets the phase (what the page displays). The page reports
-    touch events back. The phase controls which visual targets appear and
-    what interactions trigger a green flash.
-
-    All target geometry (square, grid, AT button, nonce layout) comes
-    from ``physiclaw.core.geometry`` — the render↔measure contract
-    shared with the calibration steps.
+    The geometry module supplies the positions used both to draw targets and to
+    interpret the measurements.
     """
 
-    # Grid dot positions (must match bridge.html and the calibration
-    # plan) — class attrs kept for the step modules and tests that read
-    # them off the state object; the source of truth is geometry.
+    # Expose the shared grid positions to calibration steps.
     GRID_COLS_PCT = geometry.GRID_COLS_PCT
     GRID_ROWS_PCT = geometry.GRID_ROWS_PCT
     # Calibration consumes the latest touch after each physical tap. Keep a
@@ -152,7 +140,7 @@ class CalibrationState:
         touch_token: int | None = None,
         phase_id: int | None = None,
     ) -> bool:
-        """Page reports a touch event. x, y are 0-1 percentages relative to screen."""
+        """Record a touch. When a token is supplied, reject stale collections or targets."""
         with self.lock:
             if touch_token is not None and (
                 touch_token != self._touch_generation or phase_id != self._phase_id
@@ -165,10 +153,10 @@ class CalibrationState:
         return True
 
     def wait_touch(self, timeout: float = 10.0) -> dict | None:
-        """Block until a touch event arrives. Returns the touch or None.
+        """Return the latest signaled touch, waiting up to ``timeout`` seconds, or None.
 
-        Caller must call flush_touches() first to clear stale events.
-        This method waits for the NEXT report_touch() call.
+        A pending touch can return immediately. Flush old touches before a new
+        physical tap when only that tap should count.
         """
         if self._touch_event.wait(timeout=timeout):
             with self.lock:
@@ -214,12 +202,10 @@ class CalibrationState:
         )
 
     def nonce_x(self) -> int:
-        """The nonce grid's left edge (CSS px) — centered on the viewport.
+        """Return the verification grid's left edge in CSS pixels.
 
-        The single source for BOTH ends of the nonce protocol: get_state
-        serves it to the page (renderer) and the AT verification step
-        passes it to verify_nonce (sampler), so they can't disagree.
-        Falls back to NONCE_CSS_X before the page reports its dimensions.
+        Center the grid if the viewport width is known. Otherwise use the default
+        left edge. The page and screenshot verifier use the same value.
         """
         dim = self.screen_dimension
         if dim and dim.get("viewport_width"):
@@ -227,18 +213,11 @@ class CalibrationState:
         return NONCE_CSS_X
 
     def get_state(self) -> dict:
-        """Get current display command for the page to render.
+        """Return the current display command, including its phase ID and target geometry.
 
-        Returns a nested dict — fields are grouped by feature so the schema
-        is self-documenting:
-            {
-              phase, phase_id, screen_dimension,
-              grid:   {cols, rows},
-              square: {x, y, size},                # only when phase=="screenshot_cal"
-              dot:    {x, y},                      # only when phase=="dot"
-              at:     {x, y, r},                   # only when phase=="assistive_touch"
-              nonce:  {colors, x, y, size, cols},  # only when phase=="assistive_touch"
-            }
+        Every phase includes the grid and reported screen dimensions. Extra fields
+        describe the active target. AssistiveTouch includes its circle and verification
+        pattern when a nonce was supplied.
         """
         with self.lock:
             d = {

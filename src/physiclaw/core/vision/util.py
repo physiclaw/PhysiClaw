@@ -1,9 +1,7 @@
-"""Image codec, bbox-validation, and one-off diagnostic utilities.
+"""Encode and decode images, normalize pixel boxes and check phone framing.
 
-Preprocessing stages (grayscale/HSV/blur/resize/crop) live in
-`physiclaw.core.vision.preprocess`; color and blob primitives in
-`colors` / `blobs`; the sharpness metric next to its thresholds in
-`quality`.
+Box validation lives in ``physiclaw.common.bbox`` and keypad detection in
+``physiclaw.core.vision.keypad``. Their earlier imports still work here.
 """
 
 import json
@@ -14,15 +12,13 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from physiclaw.common.bbox import validate_bbox
+from physiclaw.common.bbox import bbox_on_screen as bbox_on_screen
+from physiclaw.common.bbox import validate_bbox as validate_bbox
 from physiclaw.common.config import CONFIG
 from physiclaw.common.image import checked_image_size, write_image
+from physiclaw.core.vision.keypad import NUMPAD_MIN_DIGITS as NUMPAD_MIN_DIGITS
+from physiclaw.core.vision.keypad import find_numpad_digit as find_numpad_digit
 from physiclaw.core.vision.preprocess import grayscale, resize_to_max_edge
-
-# `validate_bbox` comes from `physiclaw.common.bbox` (the shared
-# core/agent contract) and is deliberately re-exported here:
-# orchestration keeps importing it from this module, and
-# `bbox_on_screen` below builds on it.
 
 log = logging.getLogger(__name__)
 
@@ -38,14 +34,7 @@ def encode_jpeg(frame: np.ndarray, quality: int = 85) -> bytes:
 
 
 def encode_view_jpeg(frame: np.ndarray) -> bytes:
-    """Encode an LLM-bound view: cap the long edge at the shared
-    ``[compact] max_image_edge_px`` knob, then JPEG-encode.
-
-    Every producer of agent-facing views (peek, screenshot, gesture
-    after-views) routes through this, so the size cap holds by
-    construction — a new producer can't ship an oversized image just
-    because its source frame wasn't pre-cropped.
-    """
+    """Encode a view as JPEG, limiting its longest edge to the configured pixel cap."""
     return encode_jpeg(resize_to_max_edge(frame, CONFIG.compact.max_image_edge_px))
 
 
@@ -61,12 +50,11 @@ def decode_image(data: bytes) -> np.ndarray:
 
 
 def check_phone_in_frame(frame: np.ndarray) -> dict:
-    """Shape/coverage/straightness diagnostic from one overhead frame.
+    """Measure phone coverage, shape and alignment in one overhead frame.
 
-    Returns ``{ok, issues, coverage, aspect_ratio, image_size, phone_region}``.
-    Setup callers display ``issues``; server logs retain them as diagnostics.
-    Saves an annotated frame to ``<tempdir>/physiclaw_camera_rotation.jpg``.
-    Raises if no bright region is detected (camera read failed or phone off).
+    Return the measurements and any setup issues. Raise RuntimeError if no
+    bright region is visible. When available, the annotated diagnostic image
+    is named ``physiclaw_camera_rotation.jpg`` in the temporary directory.
     """
     gray = grayscale(frame)
     _, mask = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
@@ -164,109 +152,6 @@ def normalized_bbox(
     """Express a pixel box as fractions of the image it was detected in."""
     left, top, right, bottom = bbox
     return [left / width, top / height, right / width, bottom / height]
-
-
-def bbox_on_screen(bbox: list[float]) -> bool:
-    """True if bbox is a valid box fully within the phone screen."""
-    try:
-        validate_bbox(bbox)
-        return True
-    except ValueError:
-        return False
-
-
-# iPhone passcode numpad grid (row, col), 0-based
-_NUMPAD_GRID = {
-    "1": (0, 0),
-    "2": (0, 1),
-    "3": (0, 2),
-    "4": (1, 0),
-    "5": (1, 1),
-    "6": (1, 2),
-    "7": (2, 0),
-    "8": (2, 1),
-    "9": (2, 2),
-    "0": (3, 1),
-}
-
-
-def _infer_numpad(key_a: str, pos_a: tuple, key_b: str, pos_b: tuple) -> dict:
-    """Infer full numpad coordinates from two detected keys.
-
-    Requires keys on different rows AND different columns.
-    Returns {digit: (cx, cy)} for all 10 digits, or {} for reversed/collapsed axes.
-    """
-    r_a, c_a = _NUMPAD_GRID[key_a]
-    r_b, c_b = _NUMPAD_GRID[key_b]
-    col_step = (pos_a[0] - pos_b[0]) / (c_a - c_b)
-    row_step = (pos_a[1] - pos_b[1]) / (r_a - r_b)
-    if col_step <= 0 or row_step <= 0:
-        return {}
-    x_origin = pos_a[0] - c_a * col_step
-    y_origin = pos_a[1] - r_a * row_step
-    return {
-        key: (x_origin + c * col_step, y_origin + r * row_step)
-        for key, (r, c) in _NUMPAD_GRID.items()
-    }
-
-
-# One digit could be a clock or widget. Two suffice for grid inference when
-# glare obscures the rest of the keypad.
-NUMPAD_MIN_DIGITS = 2
-
-
-def find_numpad_digit(elements: list[dict], digit: str) -> list[float] | None:
-    """Find a passcode digit bbox from OCR elements. Falls back to grid inference.
-
-    1. Keypad-context gate: at least NUMPAD_MIN_DIGITS distinct digits
-       must be visible — otherwise this isn't a keypad.
-    2. Direct match: look for an element whose label is exactly the digit.
-    3. Inference: if not found, use any two detected digits on different
-       rows and columns to infer the full numpad layout.
-
-    Returns [left, top, right, bottom] as 0-1 decimals, or None.
-    """
-    if digit not in _NUMPAD_GRID:
-        return None
-    # Collect supported digits in the keypad area (y ∈ [0.2, 0.8]).
-    detected: dict[str, dict] = {}
-    for e in elements:
-        label = e["label"].strip()
-        if label not in _NUMPAD_GRID or not bbox_on_screen(e["bbox"]):
-            continue
-        _, y1, _, y2 = e["bbox"]
-        if y1 >= 0.2 and y2 <= 0.8:
-            detected[label] = e
-
-    if len(detected) < NUMPAD_MIN_DIGITS:
-        return None
-
-    # Direct match
-    if digit in detected:
-        return detected[digit]["bbox"]
-
-    # Infer from any two digits on different rows and columns
-    keys = list(detected.keys())
-    for i, ka in enumerate(keys):
-        ra, ca = _NUMPAD_GRID[ka]
-        for kb in keys[i + 1 :]:
-            rb, cb = _NUMPAD_GRID[kb]
-            if ra == rb or ca == cb:
-                continue
-            ba, bb = detected[ka]["bbox"], detected[kb]["bbox"]
-            cx_a, cy_a = (ba[0] + ba[2]) / 2, (ba[1] + ba[3]) / 2
-            cx_b, cy_b = (bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2
-            grid = _infer_numpad(ka, (cx_a, cy_a), kb, (cx_b, cy_b))
-            if not grid:
-                continue
-            cx, cy = grid[digit]
-            hw = (ba[2] - ba[0]) / 2
-            hh = (ba[3] - ba[1]) / 2
-            bbox = [cx - hw, cy - hh, cx + hw, cy + hh]
-            if bbox_on_screen(bbox):
-                return bbox
-
-    return None
 
 
 def compact_json(items: list[dict]) -> str:

@@ -1,31 +1,11 @@
-"""All MCP tools — the agent's surface for controlling the phone.
+"""Expose phone actions as MCP tools and format their results for the client.
 
-Mental model: **See → Act**. Take a photo, pick a bbox, do something there.
+A tool's first sentence appears in the action catalog. The full docstring
+is its schema description, so keep parameter units and return behavior
+there. Registration order sets the order of the MCP tools in the catalog.
 
-Each docstring is consumed twice: the first sentence becomes the inline
-`## Tooling` card bullet from the session action catalog,
-and the full docstring becomes the JSONSchema action `description`
-inside the TurnOutput envelope. So the first sentence must carry "what + when" on
-its own; param semantics and return shape go in the body below.
-
-All tools are async — blocking hardware I/O runs in a thread pool via
-asyncio.to_thread() so the event loop stays free for HTTP routes.
-
-Source order here is wire order. MCPServer registers tools in decorator-
-call order (module top-to-bottom), and the MCP `list_tools()` RPC
-replays them in that order. The engine combines MCP tools with eligible
-local handlers, so this source order determines the action order in the
-TurnOutput schema and Tooling index. LLMs show mild
-position bias, so keep the most-reached-for tools (`peek`, `tap`) near
-the top and don't shuffle without reason.
-
-Layering: each tool body is ONE core call + ONE reply step (a
-`_*_reply` adapter, or a trailing hint on text-only tools) — no other
-logic. The core stays transport-agnostic (it returns
-bytes/str/GestureResult, never MCP types); this module is the MCP
-boundary, so wire shapes, the `Image` type, the hint text they carry,
-and the `ToolError` translation (`_boundary`) live here and nowhere
-deeper.
+Blocking rig calls run on worker threads. Reply helpers pair a gesture
+result with its screen view or explain how to recover a missing view.
 """
 
 import asyncio
@@ -107,23 +87,15 @@ def _gesture_reply(name: str, res: GestureResult, hint: str) -> str | list:
     return [f"{res.text} {hint}", *blocks]
 
 
-# The rig's declared failure vocabulary. `HardwareError` and
-# `ClipboardSyncError` are RuntimeErrors; `TimeoutError`, `ConnectionError`,
-# and pyserial's `SerialException` are OSErrors. Everything else that
-# escapes a tool body is a bug, not a failure the model can act on.
+# Expected hardware, input and OS failures carry messages a client can act on.
 _SURFACED = (RuntimeError, ValueError, OSError)
 
 
 def _boundary(fn):
-    """The tool boundary: log the call, then carry a failure's text out.
+    """Log the call and expose expected rig errors to the MCP client as ToolError.
 
-    The SDK forwards only `ToolError` text; a bare "Error executing tool
-    <name>" is all a client sees of anything else. The agent, the
-    conductor, and every external client read that text ("Hardware not
-    set up", "stylus offline"), so the rig's declared failures re-raise
-    verbatim. Anything else is a bug and keeps the SDK's masking: the
-    traceback is logged once at ERROR, and the model gets no fragment
-    of it to act on."""
+    Unexpected exceptions propagate to the SDK's error handler.
+    """
     logged_fn = logged(fn)
 
     @functools.wraps(fn)

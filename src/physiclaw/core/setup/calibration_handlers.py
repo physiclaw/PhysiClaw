@@ -1,11 +1,4 @@
-"""HTTP request handlers for setup calibration steps.
-
-Each handler runs the corresponding `calibrate` step in a thread
-executor, writes the result into ``rig.calibration`` (a typed
-:class:`Calibration` dataclass — the single source of truth), and
-returns a JSON response. The Starlette event loop stays responsive
-because the blocking step functions run off-thread.
-"""
+"""Run setup calibration steps outside the HTTP event loop and report their results."""
 
 import asyncio
 import dataclasses
@@ -82,21 +75,15 @@ async def _run_locked_step(
     on_failure: Callable[[], None] | None = None,
     park_on_failure: bool = True,
 ) -> JSONResponse:
-    """Run one calibration step off-thread under the hardware lock.
+    """Run a calibration step on a worker thread with exclusive access to the rig.
 
-    ``precheck`` runs BEFORE the non-blocking acquire — a raising
-    precondition (arm/camera missing, earlier step not run) must beat
-    the busy error. Checks must be read-only; they run again under the
-    lock before any step or failure cleanup may move the arm.
-    ``do`` runs with the lock held and the lock is always released,
-    even on failure; a failing step also parks (best-effort) so the
-    tip never rests mid-screen where a retry would re-pin the frame.
-    ``on_failure`` runs AFTER that park, still under the lock — for
-    step-specific cleanup that must wait until the park has used the
-    state it clears (the from_park borrow). A ``PreconditionError``
-    becomes a 409 (client state — the wizard can act on the message);
-    anything else becomes the standard 500 ``_err`` JSON (a genuine
-    fault). Page-only steps can disable failure parking.
+    Read-only prechecks run before acquiring the lock so the operator sees a
+    missing prerequisite even if the rig is busy. Repeat them under the lock
+    in case the hardware changed.
+
+    After a step fails, attempt parking if enabled, then run any cleanup while
+    still holding the lock. A request for manual positioning skips both so the
+    stylus stays where the operator expects it.
     """
 
     def _step() -> dict:
@@ -115,11 +102,7 @@ async def _run_locked_step(
                 # here would move the arm using the very mapping we rejected.
                 raise
             except BaseException:
-                # A mid-step failure must not leave the tip at the failure
-                # position — the retry's restore_park_origin would declare
-                # that spot the park frame. rig.park() is defensive: it
-                # no-ops when the arm, the affine, or the pin isn't there
-                # (each `do` owns its own success-path parking).
+                # Try to park before cleanup can discard the mapping needed to get there.
                 if park_on_failure:
                     try:
                         rig.park()
@@ -168,11 +151,10 @@ async def handle_measure_viewport_shift(
     bridge: BridgeState,
     phone: PageState,
 ) -> JSONResponse:
-    """POST /api/calibrate/viewport-shift — measure viewport→screenshot offset and DPR.
+    """Measure the scale and offset from viewport coordinates to screenshot pixels.
 
-    Body flag ``{"fresh": true}`` bypasses the disk-cached screenshot
-    and waits for a fresh upload; interactive `physiclaw setup hardware`
-    sends this so the operator gets a real measurement, not a stale one.
+    Set ``fresh`` to skip the disk cache. A valid upload from the current
+    calibration phase can still supply the measurement.
     """
     try:
         fresh = await _read_flag(request, "fresh")
@@ -190,8 +172,7 @@ async def handle_measure_viewport_shift(
         calib.viewport_shift = result
         rig.calibration.viewport_shift = result
         if result != previous:
-            # Park with the OLD affine and pin before discarding them.
-            # Parking reads the affine only, not the viewport shift.
+            # The current arm mapping is still valid for parking until it is removed.
             try:
                 rig.park()
             finally:
@@ -216,7 +197,11 @@ async def handle_measure_viewport_shift(
 
 
 def _borrow_saved_affine(rig: "HardwareRig") -> bool:
-    """Require a verified arm mapping for automatic centering, borrowing if absent."""
+    """Check for a verified mapping compatible with the current setup.
+
+    Return True if a saved mapping was installed temporarily. Raise
+    ``ManualPositionRequired`` if automatic centering cannot use a verified mapping.
+    """
     current = rig.calibration
     if current.pct_to_grbl is not None and current.validated:
         return False
@@ -243,11 +228,11 @@ def _borrow_saved_affine(rig: "HardwareRig") -> bool:
 
 
 def _center_parked_stylus(rig: "HardwareRig") -> None:
-    """Drive the parked stylus onto the screen center, so auto mode
-    needs no hand-positioning. Assumes the tip rests at ``PARK_PCT``
-    (the off-screen spot every run parks at) and that the live bundle
-    carries an affine (`_borrow_saved_affine` ran). Caller holds the
-    lock."""
+    """Move the stylus from its known park position to the screen center.
+
+    The caller holds the rig lock and supplies a verified arm mapping. The
+    tip must physically be at the park position before its origin is restored.
+    """
     cal = rig.calibration
     arm = rig.arm
     if arm is None:  # caller prechecks the arm; re-narrow here
@@ -259,12 +244,8 @@ def _center_parked_stylus(rig: "HardwareRig") -> None:
     gx, gy = center
     arm.rapid_to(gx, gy)
     arm.wait_idle()
-    # No set_origin here: every affine is center-rebased (arm_cal rebases
-    # so pct (0.5, 0.5) ≡ work (0, 0)), so the tip now rests AT the frame
-    # zero already — a G92 re-zero would be an exact no-op, and issuing
-    # one would silently invalidate the pin restore_park_origin just
-    # earned. The probe runs in a pinned frame, so a mid-probe failure
-    # park still lands at the true park spot.
+    # The mapping already places the screen center at work origin. Keep the
+    # restored origin so a failed probe can still park using the same mapping.
 
 
 async def handle_calibrate_arm(
@@ -273,17 +254,11 @@ async def handle_calibrate_arm(
     calib: CalibrationState,
     phone: PageState,
 ) -> JSONResponse:
-    """POST /api/calibrate/arm — screen↔arm mapping.
+    """Fit the mapping from screen coordinates to arm positions using physical taps.
 
-    Runs the probe triangle + 15-point grid taps (each fires the solenoid;
-    re-fires on a miss) and fits the screen↔arm affine. Writes
-    ``pct_to_grbl`` and the arm direction mapping into the in-memory bundle.
-    Bundle is only persisted to disk on full setup success (validate).
-
-    Body ``{"from_park": true}`` (sent by the wizard's auto mode) means the
-    stylus is resting at the off-screen park spot rather than hand-positioned
-    over the screen. We use the saved calibration to drive it onto the screen
-    center first, so the probe triangle lands on-screen — needs a prior bundle.
+    By default the operator places the stylus at screen center. With
+    ``from_park``, the stylus must be parked and a verified mapping must be
+    available for centering. The new mapping stays in memory until validation.
     """
     try:
         from_park = await _read_flag(request, "from_park")
@@ -305,9 +280,7 @@ async def handle_calibrate_arm(
         if arm is None:  # prechecked; re-narrow under the lock
             raise PreconditionError("Arm not connected")
         if from_park:
-            # Flag the borrow BEFORE the centering motion: any raise
-            # from here on (serial error mid-move, failed probe) must
-            # be able to undo it.
+            # Remember a temporary mapping so a failed move or probe can undo it.
             borrowed = _borrow_saved_affine(rig)
         else:
             # The operator hand-positioned the stylus. Old controller counts
@@ -321,23 +294,13 @@ async def handle_calibrate_arm(
             _center_parked_stylus(rig)
         else:
             arm.set_origin()
-        # from_park: the probe runs PINNED (frame ≡ the prior affine, both
-        # center-zero), so a mid-probe failure park lands at the true park
-        # spot. Only calibrate_arm's final set_origin at the newly fitted
-        # center drifts the frame — by the fit residual, millimetres —
-        # until install_arm_calibration re-pins it to the fresh affine.
-        # Manual run: the old frame was discarded, so failure parks no-op.
+        # An automatic probe can use the previous origin for recovery until it
+        # sets the new center. Manual positioning has already cleared that origin.
         pct_to_grbl, tilt, touches = calibrate_arm(arm, calib)
         rig.install_arm_calibration(pct_to_grbl)
-        # The borrow is repaid — the live affine is now probe-confirmed,
-        # so a failure past this point (the park below) must NOT undo it.
+        # The probe confirmed this mapping. Keep it even if the following park fails.
         borrowed = False
-        # Park off-phone before returning so the camera-aim step's
-        # preview shows an unobstructed phone (the stylus would
-        # otherwise sit at the last grid-tap position over the
-        # screen). Works because `install_arm_calibration` above PINS
-        # the frame to the fresh affine — not merely because the
-        # affine exists.
+        # Leave the camera an unobstructed view for the next step.
         rig.park()
         return {
             "pairs": len(touches) + 3,
@@ -346,10 +309,7 @@ async def handle_calibrate_arm(
         }
 
     def _undo_borrow() -> None:
-        # Runs after the runner's park (which needs the borrowed affine
-        # + pin to land the tip at the true park spot): a failed probe
-        # must not leave `mapping_a: OK` standing off an affine it never
-        # confirmed — a page reload would skip the arm step over it.
+        # Remove a temporary mapping only after recovery has used it to park.
         if borrowed:
             rig.uninstall_arm_calibration()
 
@@ -369,15 +329,10 @@ async def handle_calibrate_arm(
 async def handle_calibrate_camera_frame(
     request: Request, rig: "HardwareRig", phone: PageState
 ) -> JSONResponse:
-    """POST /api/calibrate/camera — check camera setup and rotation.
+    """Check the camera view and set its rotation from the phone's orientation markers.
 
-    Parks the stylus off the phone's top-left corner (screen pct
-    (-0.1, -0.05)) before reading the frame so the arm doesn't occlude
-    the screen during shape/coverage/rotation analysis. Then runs the
-    physical-setup diagnostic and picks the cv2 rotation code from
-    UP/RIGHT markers. Writes ``cam_rotation`` into the calibration
-    bundle; diagnostic ``issues`` and measurements are returned for
-    the caller to surface to the user.
+    Attempt to park the stylus before capture so it does not obscure the
+    markers. Return the setup measurements and any issues for the operator.
     """
 
     def _precheck() -> None:

@@ -1,10 +1,4 @@
-"""Affine point math — the coordinate-frame primitives.
-
-Domain-free: nothing here knows about screens, arms, or cameras. The
-sibling ``screen`` module holds the domain constants; both live in this
-leaf package because ``hardware`` (the AssistiveTouch driver applies
-the arm affine) must reach them without importing ``calibration``.
-"""
+"""Validate, apply and invert two-dimensional affine coordinate mappings."""
 
 import numpy as np
 

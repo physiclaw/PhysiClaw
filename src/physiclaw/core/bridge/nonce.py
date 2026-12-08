@@ -1,14 +1,7 @@
-"""Binary nonce grid — layout, generation, and verification.
+"""Check that an uploaded screenshot contains the current verification pattern.
 
-The calibration page renders NONCE_COUNT grey squares (1 bit each) of
-NONCE_SQUARE_SIZE CSS px in a NONCE_GRID_COLS-wide grid (row-major),
-horizontally centered on the viewport (see :func:`nonce_css_x`), top
-edge at NONCE_CSS_Y. The server computes the left edge and both serves
-it to the page and passes it to :func:`verify_nonce`, so renderer and
-verifier share one value by construction; NONCE_CSS_X is only the
-fallback when the viewport width isn't known. Greys lie on the
-achromatic axis where Display P3 and sRGB agree, so the iOS screenshot
-ICC profile shift can't fool the verifier.
+The page draws a fresh pattern of light and dark squares. The verifier
+samples the same grid locations in the screenshot and counts matching bits.
 """
 
 import logging
@@ -41,14 +34,10 @@ def verify_nonce(
     expected_bits: list[int],
     css_x: int | None = None,
 ) -> tuple[bool, int]:
-    """Verify the binary nonce grid in a screenshot.
+    """Return whether every square matched, along with the number that matched.
 
-    Samples the center pixel of each square (scaled by DPR), thresholds its
-    luminance to a bit, and compares to the expected sequence. `css_x` is
-    the grid's left edge as served to the page (CalibrationState.nonce_x);
-    None falls back to NONCE_CSS_X.
-
-    Returns (all_matched, match_count).
+    Pass the grid's left edge in viewport CSS pixels as displayed by the phone.
+    If omitted, use the default left edge. Out-of-image squares count as misses.
     """
     if len(expected_bits) != NONCE_COUNT or any(
         type(bit) is not int or bit not in (0, 1) for bit in expected_bits

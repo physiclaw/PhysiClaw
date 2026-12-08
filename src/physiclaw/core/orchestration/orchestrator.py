@@ -1,25 +1,15 @@
-"""
-PhysiClaw orchestrator — the agent's action surface.
+"""Phone actions for Python callers and MCP tools.
 
-A thin facade that composes the two orchestration halves and keeps only
-the tool operations the MCP layer exposes:
-
-- ``rig`` (:class:`HardwareRig`) — devices, calibration, the busy lock,
-  lifecycle, and primitive positioning moves;
-- ``perception`` (:class:`Perception`) — detectors, frame acquisition,
-  the watchdog, and the exposure tune.
-
-Everything gesture-shaped funnels through the single validated dispatch
-(``_execute``) under the single lock + observation bracket
-(``_observed``). Consumers that don't gesture (calibration and
-hardware-setup handlers) take the rig directly and never see this
-surface. Image processing lives in physiclaw.core.vision — the
-orchestrator never touches pixels.
+``_observed`` holds the rig lock while the observer captures the screen
+before and after an action. Individual gestures, batched steps and iOS
+navigation gestures share the ``_execute`` dispatcher.
 """
 
 import logging
-from typing import assert_never
+from collections.abc import Callable
+from typing import Literal, assert_never
 
+from physiclaw.common.bbox import validate_bbox
 from physiclaw.common.gesture_vocab import STEP_ARG, STEP_TOOL
 from physiclaw.common.listing import KINDS, ElementKind
 from physiclaw.core.orchestration import gestures, unlock
@@ -34,31 +24,29 @@ from physiclaw.core.orchestration.observation import (
 )
 from physiclaw.core.orchestration.perception import Perception
 from physiclaw.core.orchestration.rig import TOOL_LOCK_WAIT_SECONDS, HardwareRig
-from physiclaw.core.vision.util import decode_image, validate_bbox
+from physiclaw.core.vision.util import decode_image
 
 log = logging.getLogger(__name__)
 
 
 class PhysiClaw:
-    """Facade over the rig + perception: the tool operations MCP exposes."""
+    """Read the phone screen and perform gestures on a calibrated rig.
+
+    Target boxes use [left, top, right, bottom] coordinates from 0 to 1.
+    """
 
     def __init__(self, *, rig: HardwareRig | None = None):
         self.rig = HardwareRig() if rig is None else rig
         self.perception = Perception(self.rig)
         self.enabled_detectors: tuple[ElementKind, ...] = KINDS
-        # Accessor lambdas, not the objects: both are replaced after
-        # construction (calibration, tests), and the validator must see
-        # the current ones.
+        # Resolve the current mappings on each gesture so recalibration takes effect.
         self._validator = gestures.GestureValidator(
             assistive_touch=lambda: self.rig.assistive_touch,
             transforms=lambda: self.rig.require_transforms(),
         )
         self._clipboard = ClipboardSyncState()
-        # Long-lived so the located "1" bbox caches across unlocks.
         self._unlock = unlock.PhoneUnlock()
-        # Lambdas, not bound methods: they look `grab`/`detect` up on the
-        # perception object at call time, so a replaced (or test-patched)
-        # implementation is honored for the observer too.
+        # Look up perception callbacks at capture time so replacements take effect.
         self._observer = GestureObserver(
             park=self.rig.park,
             grab=lambda: self.perception.cropped_snapshot(),
@@ -66,8 +54,6 @@ class PhysiClaw:
             on_quality=lambda report, streak: self.perception.on_quality_report(
                 report, streak
             ),
-            # Synchronous: grab paths run inside rig.engaged(), so the
-            # inline fix must not re-acquire — tune_now assumes the lock.
             fix_exposure=lambda: self.perception.tune_now(),
             needs_fix=lambda report: self.perception.needs_inline_fix(report),
         )
@@ -75,16 +61,13 @@ class PhysiClaw:
     # ─── Lifecycle ─────────────────────────────────────────────
 
     def become_ready(self) -> bool:
-        """Settle the camera (exposure tune), THEN flip the
-        ready flag under the same rig lock. A reconnect cannot swap the
-        camera between tuning and marking it ready. Duplicate requests
-        wait for the first tune and then no-op; the rig lock supplies
-        both device ownership and single-flight behavior.
+        """Return whether the rig is ready for use.
 
-        Parking must succeed before the optional camera adjustment. Wait
-        as long as a tool operation when the rig is busy.
-        Return whether readiness was confirmed.
-        Callers: warm-start, /api/ready."""
+        If setup is complete, park the arm and attempt to tune exposure under
+        the same lock. A parking error prevents readiness. A tuning error is
+        logged and readiness can still proceed. An already-ready rig skips both
+        operations.
+        """
         if self.rig.ready:
             return True
         try:
@@ -121,25 +104,16 @@ class PhysiClaw:
             return False
 
     def shutdown(self):
-        """Release the coil, park, and close every device handle.
-        Kept on the facade so teardown callers (`server/app.py`, atexit)
-        hold one object; the work is `HardwareRig.shutdown`."""
+        """Shut down the rig, releasing the stylus and parking it when possible."""
         self.rig.shutdown()
 
     # ─── Screen views ─────────────────────────────────────────
 
     def peek(self) -> ViewResult:
-        """Rectified overhead camera snapshot, optionally with local detection.
+        """Return a rectified camera view, an element listing and any quality warning.
 
-        A blurry or blown first frame waits 2s and re-grabs once; a
-        persistently blown one — or the first bright reference after a
-        deferred cold-start tune — gets an inline exposure re-tune
-        before the view ships (``GestureObserver.peek_frame`` owns that
-        acquisition policy).
-
-        Returns a JPEG, its element listing, the frame's
-        host publication time and a separate camera notice. MCP keeps the
-        image/listing adjacent and carries the time as metadata.
+        The observer retries a blurry or overexposed frame once and may adjust
+        exposure. The timestamp is the host publication time of the selected frame.
         """
         with self.rig.engaged(wait_seconds=TOOL_LOCK_WAIT_SECONDS):
             grab = self._observer.peek_frame()
@@ -158,7 +132,10 @@ class PhysiClaw:
             )
 
     def screenshot(self) -> tuple[bytes, str]:
-        """Phone-native screenshot processed with the server's enabled detectors."""
+        """Return a JPEG and element listing from the phone's screenshot.
+
+        Raise TimeoutError if the phone shortcut does not upload an image.
+        """
         with self.rig.engaged(wait_seconds=TOOL_LOCK_WAIT_SECONDS):
             data = self.rig.take_screenshot()
             if data is None:
@@ -168,63 +145,44 @@ class PhysiClaw:
                 )
 
             frame = decode_image(data)
-            # Detection runs on the native-resolution screenshot;
-            # encode_view_jpeg caps the image the agent sees.
+            # Detect at the original resolution before resizing the JPEG for the agent.
             return self._observer.render_view(frame, detect=self.enabled_detectors)
 
     # ─── Gesture primitives ────────────────────────────────────
 
-    def _press(self, bbox: list[float], gesture: str):
-        """Shared body of the press gestures: AT guard, move to the bbox
-        center, fire the arm method named `gesture`, wait idle. The
-        gesture vocabulary and StylusArm deliberately share the names
-        `tap` / `double_tap` / `long_press`. Caller must hold the lock."""
+    def _press(
+        self, bbox: list[float], gesture: Literal["tap", "double_tap", "long_press"]
+    ) -> None:
+        """Press the target center after checking it clears the AssistiveTouch button."""
         self._validator.require_no_at_overlap(bbox, gesture)
         self.rig.move_to_bbox_center(bbox)
         arm = self.rig.require_arm()
         getattr(arm, gesture)()
         arm.wait_idle()
 
-    def _swipe(
-        self,
-        bbox: list[float],
-        direction: gestures.Direction,
-        size: gestures.Size = "m",
-        speed: gestures.Speed = "medium",
-        start_dwell: float = 0.0,
-        end_dwell: float = 0.0,
-    ):
-        """Swipe from bbox center: AT-crossing guard, then the rig's swipe
-        primitive — resolving the size keyword to a screen-fraction
-        distance is the facade's only geometry job here. `start_dwell` /
-        `end_dwell` (s) anchor the touch-down / hold the endpoint (see
-        arm.swipe_to). Caller must hold the lock."""
-        self._validator.require_no_at_crossing(bbox, direction, size)
+    def _swipe(self, step: gestures.Swipe) -> None:
+        """Swipe from the target center after checking the path for AssistiveTouch."""
+        self._validator.require_no_at_crossing(step.bbox, step.direction, step.size)
         self.rig.swipe_from_bbox(
-            bbox,
-            direction,
-            gestures.SWIPE_DISTANCES[size],
-            speed,
-            start_dwell=start_dwell,
-            end_dwell=end_dwell,
+            step.bbox,
+            step.direction,
+            gestures.SWIPE_DISTANCES[step.size],
+            step.speed,
+            start_dwell=step.start_dwell,
+            end_dwell=step.end_dwell,
         )
 
-    # ─── Screen-change verdict ────────────────────────────────
-
-    def _observed(self, act, *, include_detections: bool = True) -> "GestureResult":
-        """Lock, run `act` (which returns its action text) bracketed by
-        the observer's verdict/view frames — the single lock +
-        observation bracket every mutating tool goes through."""
+    def _observed(
+        self, act: Callable[[], str], *, include_detections: bool = True
+    ) -> GestureResult:
+        """Hold the rig lock across both screen captures and the action."""
         with self.rig.engaged(wait_seconds=TOOL_LOCK_WAIT_SECONDS):
             return self._observer.with_view(
                 act, detect=self.enabled_detectors if include_detections else ()
             )
 
     def _execute(self, step: gestures.Gesture) -> str:
-        """Run one typed, already-validated gesture and compose its
-        action text — the single dispatch point shared by the public
-        gesture methods, `sequence` steps, and the macro recipes.
-        Caller must hold the lock."""
+        """Execute one validated gesture while the caller holds the rig lock."""
         self.rig.assert_locked()
         match step:
             case gestures.Tap(bbox):
@@ -236,16 +194,16 @@ class PhysiClaw:
             case gestures.LongPress(bbox):
                 self._press(bbox, "long_press")
                 return f"Long pressed at bbox {bbox}"
-            case gestures.Swipe(bbox, direction, size, speed, start_dwell, end_dwell):
-                self._swipe(bbox, direction, size, speed, start_dwell, end_dwell)
-                return f"Swiped {direction} {size} at bbox {bbox}"
+            case gestures.Swipe():
+                self._swipe(step)
+                return f"Swiped {step.direction} {step.size} at bbox {step.bbox}"
             case gestures.SendToClipboard(text):
                 return self._send_to_clipboard(text)
             case _:
                 assert_never(step)
 
-    def _run_gesture(self, step: gestures.Gesture) -> "GestureResult":
-        """Run one typed gesture under the observation bracket."""
+    def _run_gesture(self, step: gestures.Gesture) -> GestureResult:
+        """Run one gesture and return its outcome and final view."""
         return self._observed(lambda: self._execute(step))
 
     def _run_macro(
@@ -254,11 +212,8 @@ class PhysiClaw:
         result: str,
         *,
         include_detections: bool = True,
-    ) -> "GestureResult":
-        """Lock, replay a recipe's steps through the shared dispatch
-        bracketed by verdict/view frames, and return the fixed `result`
-        text fused with the post-gesture view — the shared shape of the
-        macro gestures (home_screen / go_back / force_quit)."""
+    ) -> GestureResult:
+        """Run the steps under one rig lock and observe the result of the whole sequence."""
 
         def act() -> str:
             for step in steps:
@@ -269,18 +224,18 @@ class PhysiClaw:
 
     # ─── Public gestures (with lock) ─────────────────────────
 
-    def tap(self, bbox: list[float]) -> "GestureResult":
+    def tap(self, bbox: list[float]) -> GestureResult:
         """Single tap at the center of a bbox."""
         validate_bbox(bbox)
         return self._run_gesture(gestures.Tap(bbox))
 
-    def double_tap(self, bbox: list[float]) -> "GestureResult":
+    def double_tap(self, bbox: list[float]) -> GestureResult:
         """Double tap at the center of a bbox."""
         validate_bbox(bbox)
         return self._run_gesture(gestures.DoubleTap(bbox))
 
-    def long_press(self, bbox: list[float]) -> "GestureResult":
-        """Long press (~1.2s) at the center of a bbox."""
+    def long_press(self, bbox: list[float]) -> GestureResult:
+        """Press and hold at the center of the target box."""
         validate_bbox(bbox)
         return self._run_gesture(gestures.LongPress(bbox))
 
@@ -290,34 +245,26 @@ class PhysiClaw:
         direction: gestures.Direction,
         size: gestures.Size = "m",
         speed: gestures.Speed = "medium",
-    ) -> "GestureResult":
-        """Swipe from the bbox center in `direction` by `size` screen fraction.
+    ) -> GestureResult:
+        """Swipe from the box center, stopping at the screen edge if necessary.
 
-        `no visible change` in the verdict after a scroll swipe = end of
-        the list."""
+        Direction is up, down, left or right. Sizes s, m, l, xl and xxl
+        specify increasing fractions of screen height for vertical swipes
+        and screen width for horizontal swipes. Speed is slow, medium or fast.
+        """
         self._validator.validate_swipe(bbox, direction, size, speed)
         return self._run_gesture(gestures.Swipe(bbox, direction, size, speed))
 
     def _send_to_clipboard(self, text: str) -> str:
-        """Copy text via AssistiveTouch long-press. Caller must hold the lock.
+        """Copy text while the caller holds the rig lock.
 
-        Raises ``ClipboardSyncError`` when the phone never fetches the
-        text — the phone's clipboard still holds the PREVIOUS content,
-        so any follow-up paste would insert stale text. Raising (not
-        returning) makes a ``sequence`` abort before its paste/send
-        steps; the standalone tool surfaces it as a tool error.
-
-        The messages deliberately do NOT echo `text`: the agent already
-        sees it in its own tool_call args, and inside a `sequence` this
-        string joins the action text the engine scans for the screen
-        verdict — echoed free-form content (often quoted from an IM or
-        the screen) could carry marker-like text (`physiclaw.common.verdict`)."""
-        # Require BEFORE queueing: text queued and then raised on a missing
-        # AT setup would sit on the bridge for a late Shortcut run to fetch.
+        Raise on timeout so a sequence stops before pasting stale text. Report
+        only the character count because clipboard text can contain strings
+        that the verdict parser would interpret as an action result.
+        """
+        # Check setup first so a later shortcut cannot fetch text from a failed call.
         self.rig.require_assistive_touch()
         timeout = self._clipboard.begin()
-        # The queue/long-press/wait/un-queue choreography is the rig's
-        # (`sync_clipboard`); the facade owns only the retry/miss policy.
         if self.rig.sync_clipboard(text, timeout):
             self._clipboard.confirm()
             return f"Copied {len(text)} chars to phone clipboard"
@@ -326,43 +273,37 @@ class PhysiClaw:
         )
 
     def send_to_clipboard(self, text: str) -> str:
-        """Copy text to the phone's clipboard via AssistiveTouch long-press."""
+        """Copy text via AssistiveTouch and return a confirmation without a view.
+
+        Raise ``ClipboardSyncError`` if the bridge receives no delivery confirmation.
+        """
         with self.rig.engaged(wait_seconds=TOOL_LOCK_WAIT_SECONDS):
             return self._send_to_clipboard(text)
 
     def _run_step(self, tool: str, arg) -> str:
-        """Dispatch one sequence step. Caller must hold the lock.
-
-        `parse_step` resolves the string-keyed arg into a typed gesture
-        (raising the agent-facing ValueError on bad shape/range);
-        `_execute` runs it — the same executor the public gesture
-        methods use.
-        """
+        """Validate one sequence step immediately before executing it under the lock."""
         return self._execute(self._validator.parse_step(tool, arg))
 
-    def sequence(self, steps: list[dict]) -> "GestureResult":
-        """Run multiple gestures atomically — one lock held across all steps.
+    def sequence(self, steps: list[dict]) -> GestureResult:
+        """Run steps under one rig lock and return the final view when available.
 
-        Each step: {"tool_name": str, "arg": ...}. Stops on first failure.
-        Lock is acquired once; no park between steps. Per-step camera
-        checks are deliberately absent: the stylus occludes the screen
-        mid-batch, and the sanctioned fast paths (paste popovers) EXPECT
-        the screen to change between steps — so safety comes from the
-        grounding policy (CONVENTION § Sequence bundling) plus the
-        whole-batch verdict and fused final view returned here.
+        Each step is validated just before it runs. If a step fails,
+        the result text identifies it and the sequence stops. Earlier actions
+        remain in effect. Use separate calls if you need an intermediate view
+        to choose the next target.
         """
 
         def act() -> str:
             lines = []
-            for i, s in enumerate(steps, 1):
+            for i, step in enumerate(steps, 1):
                 # Keep malformed steps inside the try so prior results survive.
                 # The failure parser requires a single-token tool label.
                 label = "?"
                 try:
-                    tool = s[STEP_TOOL]
+                    tool = step[STEP_TOOL]
                     if isinstance(tool, str) and tool.isidentifier():
                         label = tool
-                    result = self._run_step(tool, s.get(STEP_ARG))
+                    result = self._run_step(tool, step.get(STEP_ARG))
                     lines.append(f"{i} {label} ok — {result}")
                 except Exception as e:
                     lines.append(f"{i} {label} FAIL ({e})")
@@ -373,38 +314,28 @@ class PhysiClaw:
 
     # ─── Macro gestures (iOS recipes in gestures.py) ─────────
 
-    def home_screen(self) -> "GestureResult":
+    def home_screen(self) -> GestureResult:
         """Go to the home screen via bottom-edge swipe up."""
         return self._run_macro(gestures.HOME_SCREEN, "Went to home screen")
 
     def return_home_for_setup(self) -> None:
-        """Setup discards the home view and can complete without loading models."""
+        """Perform the home gesture during setup without running element detection."""
         self._run_macro(
             gestures.HOME_SCREEN, "Went to home screen", include_detections=False
         )
 
-    def go_back(self) -> "GestureResult":
+    def go_back(self) -> GestureResult:
         """Swipe right from the left edge and return the resulting view."""
         return self._run_macro(gestures.GO_BACK, "Swiped right from the left edge")
 
-    def force_quit(self) -> "GestureResult":
-        """Force-quit current app via the iOS app-switcher recipe
-        (gestures.FORCE_QUIT): open with swipe-up-and-hold, drag the
-        clipped current-app card to center, fling it, dismiss the
-        switcher. The attached view shows where you landed."""
+    def force_quit(self) -> GestureResult:
+        """Open the iOS app switcher, dismiss the current app and return the resulting view."""
         return self._run_macro(gestures.FORCE_QUIT, "Force-quit current app")
 
-    def unlock_phone(self) -> "GestureResult":
-        """Unlock the phone with passcode 111111 — wake, swipe up, find the
-        keypad "1", tap it six times.
+    def unlock_phone(self) -> GestureResult:
+        """Try the test phone's 111111 passcode once. Requires OCR.
 
-        Fully mechanical (no AI) with a dedicated throwaway passcode. The
-        imperative timing dance (Face-ID wait, keypad OCR poll, stale-keypad
-        re-arm) lives in ``unlock.PhoneUnlock``, which caches the located
-        "1" so later unlocks skip OCR; the facade only supplies the lock +
-        observation bracket and the two collaborators it needs. Single-shot
-        on purpose: no pixel verify — the attached view shows whether the
-        phone unlocked, and the AGENT retries if not.
+        Inspect the returned view to determine whether the phone unlocked.
         """
         if "text" not in self.enabled_detectors:
             raise RuntimeError(

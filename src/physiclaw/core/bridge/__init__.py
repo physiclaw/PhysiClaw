@@ -1,9 +1,8 @@
-"""LAN bridge — phone ↔ server state for text, screenshots, and calibration.
+"""Exchange data between the phone and the server over the LAN.
 
-Three data flows:
-1. Text → clipboard: Agent sends text → phone displays it → tap copies → confirms.
-2. Screenshot upload: iOS Shortcut takes screenshot → POSTs to server.
-3. Calibration: Server controls page display, page reports touch events.
+The bridge queues clipboard text for the phone and receives screenshot
+uploads from an iOS Shortcut. During calibration, the server selects the
+targets to display and the phone reports touches and viewport dimensions.
 """
 
 from physiclaw.core.bridge.calib import CalibrationState

@@ -1,17 +1,7 @@
-"""Shared frame preprocessing — grayscale/HSV/blur/resize/crop stages.
+"""Convert, resize and crop camera frames for vision.
 
-Every vision module used to re-implement these conversions inline; this
-is the one home, so a camera- or codec-level change is a one-place
-edit. Parameters deliberately stay per-caller — detection thresholds
-elsewhere (change-diff noise floors, blur gates) are tuned against the
-exact kernel and size their caller passes, so this module deduplicates
-the code, never the tuning. Phone-screen views share the image-size budget
-in ``CONFIG.compact.max_image_edge_px``.
-
-Two resize flavors exist because their callers normalize different
-dimensions: `resize_to_max_edge` caps the long edge (vision-token cap on
-cropped views), `resize_to_width` pins the width (sharpness scores are
-only comparable at one working width).
+Both resize helpers preserve aspect ratio and leave smaller frames at their
+original size.
 """
 
 import cv2
@@ -26,7 +16,7 @@ from physiclaw.core.geometry.screen import (
 
 
 def grayscale(frame: np.ndarray) -> np.ndarray:
-    """BGR → single-channel gray; frames already gray pass through."""
+    """Convert a BGR frame to grayscale or return an existing grayscale frame."""
     return cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame
 
 
@@ -36,15 +26,12 @@ def to_hsv(frame: np.ndarray) -> np.ndarray:
 
 
 def gaussian_blur(frame: np.ndarray, ksize: int) -> np.ndarray:
-    """Square Gaussian blur with auto sigma — kills sensor noise and
-    sub-pixel wobble before differencing. Callers pass their tuned
-    kernel size; there is no shared default on purpose."""
+    """Smooth the frame with a square Gaussian kernel of the given size."""
     return cv2.GaussianBlur(frame, (ksize, ksize), 0)
 
 
 def resize_to_max_edge(frame: np.ndarray, max_edge: int) -> np.ndarray:
-    """Downscale so the long edge is at most ``max_edge`` (aspect kept,
-    INTER_AREA); smaller frames pass through untouched."""
+    """Downscale frames whose longest edge exceeds ``max_edge`` pixels."""
     if max_edge <= 0:
         raise ValueError("max_edge must be positive")
     long_edge = max(frame.shape[:2])
@@ -58,9 +45,7 @@ def resize_to_max_edge(frame: np.ndarray, max_edge: int) -> np.ndarray:
 
 
 def resize_to_width(frame: np.ndarray, width: int) -> np.ndarray:
-    """Downscale so the width is at most ``width`` (aspect kept,
-    INTER_AREA); narrower frames pass through untouched — upscaling
-    would interpolation-smooth genuinely sharp pixels into false blur."""
+    """Downscale frames wider than ``width`` pixels without enlarging smaller frames."""
     if width <= 0:
         raise ValueError("width must be positive")
     h, w = frame.shape[:2]

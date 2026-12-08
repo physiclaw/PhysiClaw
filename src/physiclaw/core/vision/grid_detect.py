@@ -1,11 +1,4 @@
-"""
-Grid + dot detection — pure CV helpers used during calibration.
-
-Detects red calibration dots (3×5 grid) and orange validation dots in
-camera frames. Setup fits the screen-to-camera homography in `camera_map`.
-
-Pure functions: frame in → results out. No hardware dependency.
-"""
+"""Detect calibration dots and colored corner markers in camera frames."""
 
 import logging
 
@@ -59,16 +52,10 @@ def _dot_area_bounds(frame: np.ndarray) -> tuple[float, float]:
 def detect_red_dots(
     frame: np.ndarray, expected: int | None = None
 ) -> list[tuple[float, float]]:
-    """Detect red calibration dots; return (cx, cy) pixel centers.
+    """Return the centers of red calibration dots in camera pixels.
 
-    Dots are isolated by a redness floor (``R - max(G, B)``) rather than HSV
-    saturation, because small dots on a bright screen desaturate to dim pink
-    that a saturation floor would miss.
-
-    When ``expected`` is given and more blobs pass the filters than expected,
-    the ``expected`` whose area is closest to the median are kept. The grid
-    dots are uniform in size, so glare / merged / noise blobs (area outliers)
-    fall away — far more robust than betting on one exact threshold.
+    If more than ``expected`` dots qualify, keep those closest to the median
+    area. This favors uniform grid dots over glare and merged detections.
     """
     mask: np.ndarray = (redness(frame) >= RED_DOT_MIN_REDNESS).astype(np.uint8) * 255
 
@@ -191,10 +178,8 @@ def compute_affine_transforms(
 
 # ─── Screen region from the corner blocks ─────────────────────
 
-# A corner cluster (bridge.html `corners` phase) is a 2×2 RGBM block ~20% of
-# the phone's shorter side; the four sit at the screen corners, which are far
-# apart in frame. 25% of the frame's shorter side groups one cluster's blobs
-# without ever merging two corners. Shared by both corner detectors below.
+# Each corner has a four-color marker. Scale the grouping distance to the
+# shorter frame dimension so blobs from one marker can be tested together.
 _CORNER_CLUSTER_SPAN_FRAC = 0.25
 
 
@@ -221,20 +206,11 @@ def _is_clockwise_rgbm_cluster(
 def detect_bridge_corners(
     frame: np.ndarray, max_cluster_span: float | None = None
 ) -> dict | None:
-    """Find one intact RGBM cluster rendered by bridge.html's ``corners``
-    phase. bridge.html draws the same 2×2 RGBM cluster at all four
-    screen corners, so a stylus occluding up to three of them still
-    leaves enough to identify the camera.
+    """Return the four color centers of the first intact bridge marker, or None.
 
-    Returns the four centroids of the first intact cluster, or ``None``
-    if no combination of detected blobs forms a tight-enough group
-    whose clockwise order is a cyclic rotation of RGBM.
-
-    ``max_cluster_span`` defaults to ``_CORNER_CLUSTER_SPAN_FRAC`` of the
-    frame's shorter side — each on-phone cluster is ~20% of the phone's
-    shorter side (`bs` = 10% per quadrant in bridge.html's ``corners``
-    case), and the phone fills 60–80% of the frame during setup, so 25%
-    leaves comfortable margin without admitting cross-cluster pairings.
+    Each screen corner repeats the same clockwise pattern of red, green,
+    magenta and blue. Any one marker identifies the bridge. Its width and
+    height must fit within ``max_cluster_span`` camera pixels.
     """
     if max_cluster_span is None:
         max_cluster_span = min(frame.shape[:2]) * _CORNER_CLUSTER_SPAN_FRAC
@@ -271,15 +247,11 @@ def detect_bridge_corners(
 def detect_screen_corners(
     frame: np.ndarray, max_cluster_span: float | None = None
 ) -> list[tuple[float, float]]:
-    """Locate the screen-corner RGBM blocks from bridge.html's ``corners``
-    phase; return one center per detected corner (camera px), unordered.
+    """Return unordered candidate corner centers in camera pixels.
 
-    Each corner is a tight 2×2 RGBM cluster. Blobs of every corner colour are
-    pooled and grouped by proximity; a group spanning ≥2 of the four colours is
-    accepted as a corner and reduced to its centroid. Up to four are returned —
-    two diagonal corners already bound the screen, four give the full quad.
-    Used to fence dot detection to the screen so off-screen reflections are
-    excluded (the cause of a validation dot back-projecting off the panel).
+    A group of nearby blobs qualifies when it contains at least two marker
+    colors. Partially visible markers can qualify, as can unrelated colors
+    elsewhere in the frame.
     """
     if max_cluster_span is None:
         max_cluster_span = min(frame.shape[:2]) * _CORNER_CLUSTER_SPAN_FRAC
@@ -367,19 +339,10 @@ def detect_orange_dot(
     *,
     max_dist: float | None = None,
 ) -> tuple[float, float] | None:
-    """Detect the orange validation dot; return (cx, cy) in camera px, or None.
+    """Return the orange dot center in camera pixels, or None if none qualifies.
 
-    Without ``near``, returns the *largest* orange blob — fine when the dot is
-    the only orange thing in view. (Note ``near`` is a pixel position, unlike
-    :func:`detect_red_dots`' ``expected``, which is a dot count.)
-
-    With ``near`` (the dot's predicted camera pixel, e.g. from Mapping B),
-    returns the orange blob *nearest* that point instead. This is far more
-    robust: a stray orange reflection elsewhere in the frame — even a much
-    larger one — can't out-vote the small on-screen dot, which is exactly what
-    a largest-blob search wrongly picks. With ``max_dist`` (px), a nearest blob
-    farther than that is rejected (returns None), so the caller can fall back to
-    the known position rather than steer the arm to a bogus, off-panel target.
+    Choose the largest blob by default. With ``near``, choose the blob closest
+    to that pixel position and reject it if it lies beyond ``max_dist`` pixels.
     """
     if near is None:
         return find_largest_hsv_blob(

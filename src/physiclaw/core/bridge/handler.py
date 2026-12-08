@@ -1,9 +1,4 @@
-"""Starlette route handlers for the LAN bridge.
-
-These are async functions invoked by the MCP server to serve the phone
-bridge page, accept screenshot uploads, handle clipboard confirmations,
-and report calibration touch events.
-"""
+"""Handle HTTP requests for bridge state, clipboard transfers, screenshots and calibration."""
 
 import json
 import logging
@@ -20,20 +15,17 @@ from physiclaw.core.bridge.state import BridgeState
 
 log = logging.getLogger(__name__)
 
-# Upload guard rails (see handle_screenshot_upload). An iPhone screenshot
-# PNG is 2–8 MiB; 10 MiB is generous headroom, small enough that a
-# malicious poster can't balloon the process.
+# Limit each incoming body before handing it to image or JSON processing.
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 MAX_JSON_BYTES = 64 * 1024
 _IMAGE_MAGICS = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")  # PNG, JPEG
 
 
 async def json_or_none(request: Request, *, allow_empty: bool = False) -> dict | None:
-    """Read a bounded JSON object; return None for malformed input.
+    """Read a JSON object from the request. Raise HTTP 413 if it exceeds the size limit.
 
-    Only an absent body can opt into defaults with ``allow_empty``. Invalid
-    JSON and non-object values must never select a default hardware action.
-    Bound the stream itself, including requests without Content-Length.
+    Malformed input, non-object values and disconnects return None. An empty
+    body returns an empty dict only when ``allow_empty`` is enabled.
     """
     data = bytearray()
     try:
@@ -65,9 +57,7 @@ async def handle_phone_state(request, phone: PageState):
     """GET /api/bridge/state — unified poll endpoint for the phone page."""
     phone.bridge.poll()  # keep connected status alive in both modes
     if request.client:
-        # A live poll marks its IP upload-eligible (a TTL'd set — every
-        # recent poller, not just the latest) and is the freshest "this
-        # is the phone" signal, so it follows a DHCP change at once.
+        # Remember recent pollers so the phone can still upload after an address change.
         phone.bridge.note_phone_ip(request.client.host)
     return JSONResponse(phone.get_state())
 
@@ -130,20 +120,11 @@ async def handle_screen_dimension(request, cal: CalibrationState):
 
 
 async def handle_screenshot_upload(request, bridge: BridgeState):
-    """POST /api/bridge/screenshot — iOS Shortcut uploads a screenshot.
+    """Accept a raw PNG or JPEG upload for the current screenshot request.
 
-    Accepts raw image body (PNG or JPEG). The iOS Shortcut action is:
-    "Get Contents of URL" with method POST, body = screenshot image.
-
-    Guarded three ways (defence for the one LAN route that injects data
-    into the vision pipeline):
-      - arming window — only accepted while a consumer is expecting an
-        upload (`BridgeState.upload_armed`), so an idle server ignores it;
-      - phone-IP set — must come from a recently-seen poller IP (TTL'd
-        set, trust-on-first-use when empty, loopback exempt; see
-        `BridgeState.upload_ip_allowed`);
-      - size cap + magic bytes — streamed with a hard cap so an oversized
-        body is cut off instead of buffered, and must look like PNG/JPEG.
+    Check that a consumer is waiting and that the sender is allowed by the
+    bridge's IP policy. Limit the body size as it arrives and check its image
+    signature. An upload that outlives its request cannot satisfy a later one.
     """
     ip = request.client.host if request.client else None
     upload_token = bridge.screenshot_upload_token()
@@ -197,8 +178,7 @@ async def handle_screenshot_upload(request, bridge: BridgeState):
 
 
 async def handle_recent_screenshots(request, bridge: BridgeState):
-    """GET /api/bridge/recent-screenshots?n=10 — last N raw uploads as base64,
-    oldest→newest."""
+    """Return the last n raw uploads as base64 strings, oldest first."""
     import base64
 
     try:
@@ -212,22 +192,17 @@ async def handle_recent_screenshots(request, bridge: BridgeState):
 
 
 async def handle_clipboard_fetch(request, bridge: BridgeState):
-    """GET /api/bridge/clipboard — iOS Shortcut fetches the current bridge text.
+    """Return queued text to the iOS Shortcut, or HTTP 204 if the queue is empty.
 
-    Returns the text as plain text (so the Shortcut can write it directly to
-    the clipboard) and marks the bridge as copied so bridge_tap() unblocks.
-    Returns 204 if no text is queued.
-
-    Deliberately NOT gated by the phone-IP set: this flow needs no
-    /bridge page open at all (BridgeState flow 2), so the phone may not
-    be a recent poller. Any client on the trusted LAN can fetch this text;
-    see the bridge trust model in ``server/planes.py``.
+    Fetching text acknowledges delivery to the bridge. Writing it to the
+    clipboard is the shortcut's responsibility. The shortcut can run with
+    the bridge page closed, so this endpoint accepts clients on the trusted
+    LAN without requiring a recent page poll.
     """
     text = bridge.fetch_text()
     if text is None:
         return PlainTextResponse("", status_code=204)
-    # Defence-in-depth: some upstream paths (mis-typed sequence args) could
-    # slip a non-string through. str()-coerce rather than crash the handler.
+    # Keep the plain-text response usable if an upstream caller queued a non-string.
     if not isinstance(text, str):
         log.info(
             "Non-string clipboard value (%s) — coercing",
@@ -244,10 +219,7 @@ async def handle_clipboard_fetch(request, bridge: BridgeState):
 
 
 async def handle_mode_switch(request, phone: PageState, locked):
-    """POST /api/bridge/switch — switch the phone page between bridge and calibrate modes.
-
-    Body: {"mode": "bridge"} or {"mode": "calibrate", "phase": "<phase>", ...phase_kwargs}
-    """
+    """Switch the phone page to bridge mode or request a named calibration phase."""
     body = await json_or_none(request)
     if body is None:
         return _request_error("invalid JSON body")
@@ -275,23 +247,11 @@ async def handle_mode_switch(request, phone: PageState, locked):
 
 
 async def handle_calib_touch(request, cal: CalibrationState):
-    """POST /api/bridge/touch — page reports a touch event.
+    """Record a touch on the displayed target in normalized screenshot coordinates.
 
-    Body: {"clientX": float, "clientY": float, "phase_id": int} from
-    bridge.html. The coordinates use viewport CSS pixels; phase_id identifies
-    the polled visual target. Stale targets/collections return 409. The
-    viewport shift is measured during pre-cal (which
-    always runs before any touch-driven step), so we convert directly to
-    screenshot 0-1 coords and attach them as x, y.
-
-    Phase-gated — touches feed the affine fits that steer the arm, so a
-    poisoned stream would yield a calibration that taps off-panel: a
-    report is only accepted while a calibration visual is on screen
-    (`cal.phase != "idle"`); an idle server has no step collecting
-    touches, so the report is a state conflict. (Deliberately NOT
-    IP-gated: the phase gate is the operative defence here — the
-    single-IP pin this route once dodged, which flip-flopped between
-    two open /bridge tabs, is gone, but the exemption stays.)
+    The page sends viewport CSS pixels and the phase ID it last polled. Return
+    409 if the viewport mapping is missing, no calibration is active, or the
+    target or touch collection changed before the report could be recorded.
     """
     touch_token = cal.touch_token()
     if touch_token is None:
@@ -300,8 +260,7 @@ async def handle_calib_touch(request, cal: CalibrationState):
     body = await json_or_none(request)
     if body is None:
         return _request_error("invalid JSON body")
-    # Checked again when the touch is committed: a poll can show an older
-    # target even when the HTTP request itself starts after the phase changed.
+    # A page may still show an older target. Check its phase ID when storing the touch.
     if type(body.get("phase_id")) is not int:
         return _request_error("phase_id must be an integer from the phone state")
     try:
@@ -317,8 +276,7 @@ async def handle_calib_touch(request, cal: CalibrationState):
     try:
         body["x"], body["y"] = cal.viewport_to_screenshot_pct(cx, cy)
     except RuntimeError as e:
-        # Touch arrived before pre-cal measured the shift — a state
-        # conflict, not a malformed request.
+        # The viewport has no calibration yet. The coordinates themselves may be valid.
         return _request_error(str(e), 409)
     if not (0 <= body["x"] <= 1 and 0 <= body["y"] <= 1):
         return _request_error("touch coordinates exceed the screenshot range")
