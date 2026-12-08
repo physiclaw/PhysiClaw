@@ -1,19 +1,8 @@
-"""Declared recovery — a page's `recover:` hand, and nothing else.
+"""Choose a declared recovery action when the observed screen fails a page check.
 
-Pure policy over the walk's recovery counts: given a check that needed page P
-and did not get it, `plan` names the ONE next action — the hand the
-page declared for the reading (`covered`: P under a sheet or popup;
-`locked`: the lock screen, read by shape; `elsewhere`: any other
-screen; the flat form declares one hand for all three) — or Exhausted,
-and the walk hands over. After a hand the walk re-checks on its own
-result view and, still off, plans again — at most `tries` times.
-Nothing taps, unlocks, or waits in the background.
-
-Two bounds, both visible in the playbook: the page's own `tries:` and
-the walk-wide ceiling `MAX_RECOVER_ACTIONS`. `Recoveries` counts both
-and holds the one hand in flight; `barred` says when money keeps the
-hard handover; `action` turns a declared hand into the tool call the
-walk synthesizes. The walk (`program.py`) sequences them.
+The current reading selects the applicable action. Both the page's attempt limit
+and the whole playbook's recovery limit apply. After each action, the program
+checks the resulting screen again.
 """
 
 from collections import Counter

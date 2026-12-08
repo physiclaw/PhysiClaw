@@ -46,6 +46,35 @@ def test_no_file_no_trigger(_enabled) -> None:
     assert debug_wake() is None
 
 
+@pytest.mark.parametrize(
+    "script",
+    [
+        "{}",
+        "{",
+        '["bad script"]',
+        '{"schema":1,"task_id":"other"}',
+        '{"schema":99,"task_id":"original"}',
+        '{"schema":1,"task_id":"original","bubbles":[null]}',
+        '{"schema":1,"task_id":"original","staged":"yes"}',
+    ],
+)
+def test_bound_wake_requires_matching_readable_script(_enabled, script):
+    _arm(json.dumps({"task_id": "original", "description": "old wake"}))
+    paths.debug_thread_file().write_text(script, encoding="utf-8")
+
+    trigger = debug_wake()
+
+    assert trigger is None
+    assert not wake_path().exists()
+
+
+def test_cleared_script_cannot_fire_its_wake(_enabled):
+    _arm(json.dumps({"task_id": "original", "description": "old wake"}))
+
+    assert debug_wake() is None
+    assert not wake_path().exists()
+
+
 def test_fires_with_the_description_and_consumes_the_file(_enabled) -> None:
     _arm(json.dumps({"description": "debug: user sent a message"}))
 

@@ -1,4 +1,4 @@
-"""Portable filesystem identities, independent of the host OS."""
+"""Check whether a name is usable as a single filename component across platforms."""
 
 _DEVICES = frozenset(
     {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}

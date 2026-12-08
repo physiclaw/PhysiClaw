@@ -1,8 +1,4 @@
-"""The blocks a user turn is built from — the screen listing as data
-(`act_rows`, `act_block`), the data stamp every untrusted text enters
-the prompt through (`data_block`), the return-field list, and the
-`- name: body` shape a labelled line takes.
-"""
+"""Format screen listings, untrusted text, and requested output fields for model calls."""
 
 import logging
 from collections.abc import Iterable

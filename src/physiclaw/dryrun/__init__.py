@@ -1,4 +1,6 @@
-"""Offline PhysiClaw workflow scenario."""
+"""Define the shared settings, expected actions, and errors for the offline phone
+workflow.
+"""
 
 HOST = "127.0.0.1"
 MODEL = "dryrun"

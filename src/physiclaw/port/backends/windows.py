@@ -1,7 +1,5 @@
-"""Windows implementations of platform-specific helpers.
-
-Imported by ``physiclaw.port`` on win32 only. Callers should
-never import this module directly — go through ``physiclaw.port``.
+"""Implement Windows camera, desktop, process, and filesystem operations for the
+portability layer.
 """
 
 import logging

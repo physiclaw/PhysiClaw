@@ -59,22 +59,15 @@ async def drive(
     max_attempts: int,
     wait_default_minutes: int,
 ) -> SessionOutcome:
-    """Run ``attempt`` until a final outcome; enforce the close policy.
+    """Run attempts for one wake and return its final outcome.
 
-    - A retryable STUCK gets a fresh attempt, up to ``max_attempts`` total.
-      Other outcomes end the wake immediately.
-    - One extra restart is allowed when an attempt completes first-run
-      screen-layout setup: the layout only reaches the SYSTEM prompt on
-      a fresh render, so the same triggers re-run once with it loaded.
-      It doesn't consume an attempt, fires at most once, and is skipped
-      when the wake carries nothing but the synthetic first-run trigger
-      (no request to resume — the layout loads on the next real wake).
-    - A final WAIT with no pending session-created resume job auto-schedules
-      the singleton follow-up job ``wait_default_minutes`` out, so a
-      WAIT close can never strand the loop with nothing to wake it.
+    Only retryable STUCK outcomes consume another attempt. A requested setup
+    restart can run once without consuming an attempt when a trigger other than
+    first-run is present. Exceptions from the attempt propagate.
 
-    Exceptions from ``attempt`` propagate — containment is the
-    attempt's own business (see module docstring).
+    For a final WAIT with no pending job reported by the session, try to schedule a
+    follow-up. A scheduling failure is logged and leaves the WAIT outcome
+    unchanged.
     """
     setup_restart_used = False
     outcome = SessionOutcome()
@@ -112,13 +105,10 @@ async def drive(
 
 
 def _schedule_wait_followup(*, minutes: int) -> None:
-    """Upsert the singleton auto-WAIT-check job to fire in ``minutes``.
+    """Try to schedule the automatic WAIT check the given number of minutes from now.
 
-    Reuse the active automatic job across sessions. A numbered fallback
-    preserves custom or cancelled jobs with the same id. Best effort — a
-    scheduling failure is logged, never raised: the WAIT outcome stands
-    either way. Imported lazily so this module stays importable without
-    pulling the engine package's dependency tree.
+    Reuse the automatic job when possible and preserve manually created or
+    cancelled jobs. Log scheduling failures and return.
     """
     try:
         from physiclaw.agent.engine import jobs

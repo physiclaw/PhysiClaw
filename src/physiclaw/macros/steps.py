@@ -1,31 +1,8 @@
-"""The executable step hierarchy — one class per kind of thing a macro
-does, each answering `execute`.
+"""Execute individual macro steps and track the latest usable screen throughout a run.
 
-This is where the DSL stops being data and starts touching the rig, so it
-sits above `model` (pure clause algebra) and below `runner` (which owns
-the loop and the run-wide state). The split is what keeps `model`
-importable from anywhere.
-
-Five kinds, and the difference is not cosmetic:
-
-    GestureStep   one MCP call — the rehearsed physical action
-    WaitStep      an in-process sleep, then one assertion
-    GotoStep      a jump: reads a page, and either skips forward to its
-                  mark or walks on
-    MarkStep      where the jump lands; walked to, its guard (the goto's
-                  page) checks the span reached it
-    RunStep       another macro of the same folder, run as one step —
-                  the runner walks its steps in the same run context
-
-`expect` lives on `WaitStep` alone, as a field rather than a validation
-rule, so "expect is wait-only" is a fact about the type instead of a
-check someone could forget to run. It is wait-only because a gesture's
-own view is captured ~2s after the touch and is the SAME frame the next
-step's guard reads for free — an `expect` there would assert nothing new.
-
-Every `execute` returns a `StepOutcome` rather than raising, because a
-mid-run failure is a substantive result the agent must read (with the
-screen to work from), not an error to retry.
+The runner shares a deadline, screen state, and gesture-attempt count across nested
+macros. A wait or a gesture without a usable view can make the previous screen
+unsuitable for the next check.
 """
 
 import asyncio
@@ -73,22 +50,12 @@ class McpCaller(Protocol):
 
 @dataclass
 class RunContext:
-    """Everything one run carries between steps.
+    """Execution state shared by steps in one macro run.
 
-    The mutable half of the runner, kept in one object so a step's
-    `execute` can read and update it without the loop threading eight
-    locals through every call. Two invariants live here and nowhere else.
-
-    `screen` is the most recent reading, or BLANK when we hold none — every
-    check is keyed on "do we know the screen", never on the step index, so
-    a check never rules on an empty haystack.
-
-    `view_stale` says whether `last_view` still depicts the CURRENT screen.
-    A `wait` sleeps precisely because the screen is expected to change, so
-    the frame held afterwards is out of date by construction; shipping it
-    under "the view below is the current screen" would hand the agent — and
-    through dispatch's screen supersede, its whole notion of "now" — a
-    frame that is `seconds` old."""
+    The deadline is monotonic. The screen listing is used for checks, while
+    view_stale records whether the last image can still represent the current
+    screen. Gesture attempts are counted even when the outcome is uncertain.
+    """
 
     mcp: McpCaller
     deadline: float

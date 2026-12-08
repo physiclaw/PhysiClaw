@@ -1,47 +1,11 @@
-"""Anthropic-compatible base — `/v1/messages` wire format via the
-official `anthropic` SDK.
+"""Translate chat requests and replies for Anthropic's Messages API.
 
-OpenClaw's docs warn that Anthropic's OpenAI-compat shim breaks on
-multi-round tool calls — every PhysiClaw wake is multi-round, so we
-use the native messages endpoint. Vendors speaking this shape (just
-`anthropic` today) inherit from `AnthropicCompatibleProvider` and
-declare `BASE_URL` plus any auth quirks.
+Cache markers can cover the system prompt, a superseded screen, and recent results
+on either side of the latest screen. The earlier result can remain reusable when
+the next screen replaces the current one.
 
-Cache-control marker layout (the *why* — block-level translation rules
-live with the functions that emit them). Up to four breakpoints, within
-Anthropic's limit of four:
-  1. `system` field, sent as `[{type: text, text, cache_control: ephemeral}]`.
-  2. Latest stubbed screen-obs `tool_result` — the source DTO has
-     `is_superseded=True` (set by `compact.drop_stale_screens`); the
-     base `serialize_history` template invokes the `AnthropicCacheMarkers`
-     factory to attach `cache_control` to the inner tool_result block.
-     No string parsing, no post-pass.
-  3.+4. Two moving tail anchors (4 breakpoints total — Anthropic's
-     limit). Anthropic caches only up to explicit breakpoints (no
-     auto-extension over a stable prefix), so without them everything
-     after the stub — the live screen and every turn since — re-bills
-     as fresh input on every request; measured ~3–5k tokens/turn on a
-     real session. The two anchors split the two failure modes a
-     single one can't cover (replay-measured):
-       - last `tool_result` BEFORE the live screen: survives the next
-         `drop_stale_screens` rewrite — an entry covering the live
-         view dies unread the turn a new screen supersedes it, and its
-         1.25× write-then-die traffic ate almost the whole saving when
-         this was the only anchor.
-       - last `tool_result` overall: advances every turn, so note-only
-         stretches read at the cached rate; when a supersede kills it,
-         the pre-view anchor above backs it up.
-     The volatile per-turn tails (plan/scratchpad) are UserMessages
-     appended after both, outside the cached prefix. Marking is
-     additive (`cache_control` key only), so an entry an anchor has
-     moved off serializes byte-identically minus the key and the
-     prefix through it still matches.
-
-Signed `thinking` and `redacted_thinking` blocks stay out of public
-assistant text. Responses carrying them retain their original content
-order in `vendor_extra` for exact replay on tool continuations; the
-Anthropic API requires these blocks unchanged. Other providers ignore
-this metadata. The raw payload remains available for trace inspection.
+Signed and redacted thinking blocks retain their original order in provider
+metadata for tool continuations. They stay out of public assistant text.
 """
 
 import logging

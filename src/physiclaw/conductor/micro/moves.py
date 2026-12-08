@@ -1,6 +1,5 @@
-"""A move as `(action, args)` — read off a reply (`reply_args`), off an
-outcome (`move_of`), said in words for a log line (`describe_move`), and
-keyed for a replay's agreement (`move_key`).
+"""Convert playbook model decisions into tool names and arguments for logs and replay
+comparisons.
 """
 
 import json
@@ -30,16 +29,13 @@ from physiclaw.conductor.spec.calls import (
 
 
 def reply_args(obj: dict) -> dict[str, Any]:
-    """A parsed reply's `args`: the tool's arguments as sent, an empty
-    dict when the tool takes none (or the reply left them out)."""
+    """Return a copy of the reply's argument mapping, or an empty dict if it has none."""
     args = obj.get(ARGS)
     return dict(args) if isinstance(args, dict) else {}
 
 
 def describe_move(action: str, args: dict) -> str:
-    """A tool call in words, for a log line or a replay row: the tool,
-    then its args the way a person would read them (a tap by the label
-    the model gave and the box it sent)."""
+    """Format an action and its arguments for a log entry or replay report."""
     if action == TOOL_TAP:
         at = args.get(AT)
         where = format_bbox(at) if isinstance(at, list) and len(at) == 4 else at
@@ -54,10 +50,10 @@ def describe_move(action: str, args: dict) -> str:
 
 
 def move_key(action: str, args: dict) -> tuple:
-    """What makes two replies the SAME move, for a replay's agreement:
-    the tool and the args that locate it — every arg `TOOL_ARGS` lists
-    but the label, which is the model's own wording (as are done's
-    fields, which `TOOL_ARGS` does not list)."""
+    """Return the action and locating arguments used to compare replayed decisions.
+
+    Free-form labels and completion text do not affect agreement.
+    """
     locating = (k for k in TOOL_ARGS.get(action, ()) if k != LABEL)
     return (action, *(_hashable(args.get(k)) for k in locating))
 

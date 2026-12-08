@@ -1,14 +1,7 @@
-"""``physiclaw testdrive`` — take the board for a spin after flashing.
+"""Jog the arm and test stylus presses from the command line after flashing.
 
-The post-flash bring-up check accepts ``X10`` / ``X-10Y-10`` style moves
-plus ``tap`` and ``longpress`` as a single argument or at an interactive
-prompt. Every command routes through ``StylusArm``, so moves are
-idle-synced and the solenoid keeps its safety profile.
-(``scripts/grbl_jog.py`` keeps scripted per-motor phases for deeper
-diagnosis.)
-
-Runs alongside the firmware guide, which explains the machine's axes
-and wiring. The terminal focuses on controls and errors.
+Axis displacements are relative and measured in millimeters. Each command uses the
+arm driver and is bounded per axis.
 """
 
 from __future__ import annotations
@@ -43,7 +36,7 @@ _MOVE_RE = re.compile(r"(?:x(-?\d+(?:\.\d+)?))?[ \t]*(?:y(-?\d+(?:\.\d+)?))?")
 
 
 def _show_controls() -> None:
-    """A compact reference; the firmware guide owns diagrams and wiring."""
+    """Print the supported jog, stylus, and session commands."""
     typer.echo()
     typer.echo(_style("Controls", bold=True))
     typer.echo("  " + _style("Type a command, then press Enter.", dim=True))

@@ -29,7 +29,7 @@ from typing import Any
 from ruamel.yaml.error import YAMLError
 
 from physiclaw.common import bbox, gesture_vocab
-from physiclaw.common.paths import KIND_MACRO, header_gap
+from physiclaw.common.pack_format import KIND_MACRO, header_gap
 from physiclaw.common.placeholders import resolve_data_placeholders
 from physiclaw.common.yaml import safe_yaml
 from physiclaw.macros.inputs import resolve_inputs
@@ -101,18 +101,12 @@ _SWIPE_LADDER: dict[str, tuple[str, ...]] = {
 _STEP_KEYS = ALLOWED_STEP_TOOLS | _QUALIFIER_KEYS
 _SWIPE_STEP_KEYS = _STEP_KEYS | _SWIPE_LADDER.keys()
 
-# A pack's page, as the ONE condition a jump may read: the resolver a
-# pack loader supplies turns the page's name into the clause the
-# conductor itself reads that page by, or raises MacroError naming the
-# pages the pack does declare. Without one (a user macro, `macros
-# check` outside a pack) there are no pages, so there is no jump.
+# A jump can test a declared pack page only when the loader supplies
+# a resolver for its screen condition.
 PageResolver = Callable[[str], Clause]
 
-# A macro of the same folder, as the ONE thing a `run` step may name:
-# the resolver a folder's scan supplies turns the name into the parsed
-# `Macro` (parsing that file first if need be), or raises MacroError
-# naming the macros the folder does hold. Without one (a macro parsed
-# alone) there are no siblings, so there is no `run`.
+# A nested run resolves its callee in the same folder. A standalone
+# parse has no sibling macros to resolve.
 MacroResolver = Callable[[str], Macro]
 # The run line's own keys; `when` / `skip_when` may ride beside them.
 _RUN_STEP_KEYS = frozenset({RUN, WITH, "when", "skip_when"})

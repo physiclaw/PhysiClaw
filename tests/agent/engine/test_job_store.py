@@ -60,6 +60,11 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from physiclaw.agent.engine import job_store
+from physiclaw.agent.engine.job_schedule import (
+    matches_now,
+    next_fire,
+    validate_schedule,
+)
 from physiclaw.agent.engine.job_store import (
     KIND_PERIODIC,
     NEVER,
@@ -74,11 +79,8 @@ from physiclaw.agent.engine.job_store import (
     find_due,
     format_minute,
     load_jobs,
-    matches_now,
-    next_fire,
     purge_stale,
     update_fields,
-    validate_schedule,
 )
 
 

@@ -1,14 +1,7 @@
-"""Session — ephemeral per-session state shared by the engine and local tools.
+"""Hold the state shared by the engine and local tools during one session attempt.
 
-One `Session` lives exactly as long as one engine session attempt
-(`engine._run_session`). Local tool handlers (`builtin_tool`) mutate it —
-`end_session` sets the sentinel, `add_pitfall` / `save_memory` flip the
-close-gate inputs — and the engine reads it between turns.
-
-Only genuinely *shared* state belongs here. State scoped to a single
-behavioral policy (e.g. a gate's one-shot corrective flag) lives on the
-policy object instead (`policy.py`), where fresh-per-session construction
-makes the one-shot semantics structural.
+Each attempt gets a fresh plan, keyboard estimate, action history, and close
+status. Individual policy gates keep their own retry and warning state.
 """
 
 from dataclasses import dataclass, field

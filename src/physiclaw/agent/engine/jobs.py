@@ -1,22 +1,19 @@
-"""Engine-side job integration.
+"""Manage jobs on behalf of the agent and describe due jobs in the wake message.
 
-This module:
-  - extracts cron-fired job ids from Triggers,
-  - formats firings into the SYSTEM prompt,
-  - creates new jobs when the model's response includes `create_job`.
-
-Outcome marking is the agent's responsibility via `finish_job` — there
-is no engine-side fallback. The cron hook expires forgotten `fired`
-jobs after the configured timeout: one-time jobs fail; periodic jobs re-arm.
-
-Data model + jobs.md I/O lives in `physiclaw.agent.engine.job_store`. The hook
-that actually ticks and fires is `physiclaw.agent.hooks.cron`.
+The cron hook fires due jobs. The agent records outcomes through finish_job. If a
+fired job expires without an outcome, the hook fails a one-time job or rearms a
+periodic one.
 """
 
 import datetime as dt
 import logging
 import re
 
+from physiclaw.agent.engine.job_schedule import (
+    min_fire_gap,
+    next_fire,
+    validate_schedule,
+)
 from physiclaw.agent.engine.job_store import (
     ID_RE,
     JOBS_PATH,
@@ -32,12 +29,9 @@ from physiclaw.agent.engine.job_store import (
     format_minute,
     jobs_lock,
     load_jobs,
-    min_fire_gap,
-    next_fire,
     one_line,
     parses_as_field,
     update_fields,
-    validate_schedule,
 )
 from physiclaw.agent.runtime.hook import Trigger
 from physiclaw.common.text import clip
@@ -69,7 +63,7 @@ def _is_auto_wait(job: Job) -> bool:
 
 
 def fired_job_ids(triggers: list[Trigger]) -> list[str]:
-    """Extract cron job ids from Trigger.source values like 'cron:a,b'."""
+    """Return the job IDs announced by cron triggers, in trigger order."""
     ids: list[str] = []
     for t in triggers:
         if not t.source or not t.source.startswith(_CRON_PREFIX):
@@ -79,7 +73,9 @@ def fired_job_ids(triggers: list[Trigger]) -> list[str]:
 
 
 def format_fired(triggers: list[Trigger]) -> str:
-    """Build a SYSTEM-prompt section describing the cron jobs firing now."""
+    """Return fired-job details for the wake message, or an empty string if none can
+    be read.
+    """
     ids = fired_job_ids(triggers)
     if not ids:
         return ""

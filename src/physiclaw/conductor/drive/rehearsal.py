@@ -1,19 +1,8 @@
-"""Drive one playbook on the live phone — the engine's loop without the
-session.
+"""Execute a compiled playbook on a connected phone for CLI and Studio rehearsals.
 
-No policy gates, no compaction, no trace, no sentinel: just the
-conductor's contract — ask the Program for a turn, dispatch its one
-action, feed the result back — so a rehearsal exercises the real walk.
-`setup.arm` loads and validates everything BEFORE any connection
-exists; `walk` runs the loop over an open client and returns one of
-the `WALK_*` outcomes below. `emit` receives every progress line; the
-core never prints, and `exchange.py` renders what it kept.
-
-`playbooks run` is typer around it, `playbooks replay` shares `arm`,
-and `playbooks step` (`debug/stepping.py`, the studio's driver too)
-runs the same loop one node at a time with `Program.step_one` set, a
-`transform` hook for the virtual channel, and `macro_opts` to narrow
-the first macro run to a step range.
+A rehearsal uses real tools and model calls without the agent session's policy
+gates or history compaction. It cannot resume on a future wake and leaves the
+runtime's suspension checkpoint alone.
 """
 
 import asyncio
@@ -78,21 +67,16 @@ async def walk(
     on_exchange: OnExchange | None = None,
     unlock: bool = True,
 ) -> str:
-    """One armed walk over an already-open MCP client, one turn at a
-    time, until it finishes, hands over, suspends, pauses (a stepping
-    program's cursor moved), or hits the turn cap. Emits each turn's
-    note, the verdict the next turn acted on, and (`verbose`) the
-    result text — a macro's step log and the listing.
-    `transform(call, blocks) -> blocks | None` rewrites a result before
-    the program reads it (the debug fake-channel); `macro_opts` are
-    `run_and_record` keywords for the first macro run only;
-    `observe(call, blocks)` sees every real result before any rewrite
-    (the studio renders the phone off it). Every model round-trip is
-    captured (`ModelLog`): `raw` emits each one — the messages as sent
-    and the reply as received — and `on_exchange(record)` receives it
-    (the studio's expandable log entry). `unlock` is the one lock-screen
-    preamble; a caller re-entering per node pays it once. Raises
-    RuntimeError when a model call fires with no model configured."""
+    """Drive a playbook on the supplied MCP client and return its rehearsal status.
+
+    A rehearsal may stop at a step boundary, hand over, suspend, complete, or reach
+    the turn limit. Progress and model exchanges can be reported to the caller. The
+    observer receives real tool results before any debug transformation.
+
+    Macro options apply to the first macro run only. Disable unlock when
+    re-entering an already started rehearsal. A requested model call requires a
+    configured model.
+    """
     # A rehearsal can record real actions, but has no future wake. Never
     # touch the runtime's checkpoint, even while closing or on interruption.
     program.persist_suspension = False
@@ -264,22 +248,15 @@ async def dispatch(
     start_at: str = "",
     stop_after: str = "",
 ) -> tuple[str, bool]:
-    """One synthesized action → the text its result carries.
+    """Execute one rehearsal action and return its text and error flag.
 
-    Routes the way the engine does: `run_macro` is the LOCAL tool (it
-    runs a macro through the macro runner, which drives the same MCP
-    connection step by step), everything else is a plain MCP call.
-    `registry` holds qualified `app/name` macros — the pack's plus the
-    channel's, like the engine's hidden registry. The reply text is
-    EVERY text block of the result (`verdict.all_text`), exactly what
-    the engine's tool result carries — a gesture's action line, a
-    macro's header and step log — ahead of the listing the Program
-    reads its screen out of, so an aborted macro's cause reaches the
-    handover reason and the eye. `transform(call, blocks)` may replace a
-    successful result's blocks (None keeps them) — the engine's
-    debug-intercept seam, reproduced; `observe(call, blocks)` is told
-    the real blocks first, rewritten or not; `start_at`/`stop_after`
-    narrow a macro run to a step range (`run_and_record`'s own knobs)."""
+    Waits run locally. A macro runs against the supplied MCP client and can be
+    limited to an inclusive range of steps. Its abort is a regular result with a
+    step log. An unknown macro or an execution exception sets the error flag.
+
+    The observer receives the original blocks before a debug transformer can
+    replace them.
+    """
     from physiclaw.common import verdict
     from physiclaw.macros import runner as macro_runner
 
@@ -305,9 +282,7 @@ async def dispatch(
                 start_at=start_at,
                 stop_after=stop_after,
             )
-            # A mid-run abort is a substantive result, exactly as the live
-            # engine returns it: the step log and the current screen, for
-            # the page check to judge. Only an unknown macro is an error.
+            # Preserve an abort's step log and screen for the next page check.
             blocks, is_error = result.blocks, False
         else:
             blocks, is_error = await mcp.call_tool(call.name, call.arguments), False

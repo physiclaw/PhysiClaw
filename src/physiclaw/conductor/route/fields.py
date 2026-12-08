@@ -1,6 +1,5 @@
-"""The field rules every move parser shares — a closed word, a bounded
-int, a `with:` block, a message with refs, the reply words — so a
-rule has one home and one wording.
+"""Validate input values, failure policies, limits, and other fields shared by route
+steps.
 """
 
 from collections.abc import Callable

@@ -1,7 +1,4 @@
-"""The executors, as the walk receives them — `STEPS` is the one table
-`drive/build.py` hands every `Program`; the walk (`walk/surface.py`)
-declares its shape and never imports an executor itself.
-"""
+"""Map each playbook step kind to the executor used by a running program."""
 
 from physiclaw.conductor.spec.model import (
     AgentNode,

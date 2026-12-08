@@ -1,8 +1,8 @@
-"""One same-frame view across MCP; metadata never becomes chat content.
+"""Bind a full-screen image to the element listing produced for that view.
 
-The existing listing is the sole element codec. Images span the full phone
-screen, so proportional image resizing preserves normalized tap coordinates.
-No crop, rotation or other image-to-screen transform is supported here.
+Image dimensions are in pixels. Element boxes use normalized phone screen
+coordinates and remain valid under proportional resizing. Cropped or rotated views
+require a transform this format does not support.
 """
 
 import base64
@@ -38,11 +38,10 @@ def view_metadata(
     observed_after: float | None = None,
     quality_warning: str | None = None,
 ) -> dict:
-    """Bind the atomic image/listing pair at the server's view boundary.
+    """Return metadata binding the image bytes and listing text to one observation.
 
-    The packaging ID identifies this observation, not a hardware frame
-    counter. Camera views carry the reader's host publication time;
-    sensor capture time remains unknown.
+    Dimensions are in image pixels. For camera frames, observed_after is a lower
+    bound on host publication time. Sensor capture time remains unknown.
     """
     kinds = detection_kinds(detect)
     if not kinds and listing != LISTING_HEADER:
@@ -143,7 +142,12 @@ class Observation:
 
 
 def read_observation(blocks: list[dict]) -> Observation | None:
-    """Read an image and its bound listing, or return None for an unbound view."""
+    """Return the observation bound to the image, or None when no image or binding is
+    present.
+
+    Multiple images, mismatched hashes or dimensions, and missing listing text are
+    errors. A bound observation with no detections can still be valid.
+    """
     images = [i for i, b in enumerate(blocks) if b.get("type") == "image"]
     if not images:
         return None

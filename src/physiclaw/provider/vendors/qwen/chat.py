@@ -1,14 +1,4 @@
-"""Qwen / DashScope — OpenAI-compatible endpoint and request options.
-
-Uses native tool_calls. The DashScope `compatible-mode` endpoint accepts
-the standard OpenAI request shape; Qwen-specific details are the
-`reasoning_content` field on responses (handled in
-`OpenAICompatibleProvider._parse_response`) and the thinking request
-options declared below.
-
-Auth: `QWEN_API_KEY` / `DASHSCOPE_API_KEY` env, or
-`[provider] qwen_api_key` in `~/.physiclaw/config.toml`.
-"""
+"""Set DashScope thinking and tool-choice options for Qwen chat requests."""
 
 from typing import Any
 

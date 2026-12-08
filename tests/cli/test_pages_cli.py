@@ -13,7 +13,7 @@ from mcp import MCPError
 from typer.testing import CliRunner
 
 from physiclaw.cli import pages
-from physiclaw.common import paths
+from physiclaw.common import pack_format, paths
 from physiclaw.common.listing import LISTING_HEADER
 from physiclaw.conductor.bench import corpus
 from physiclaw.conductor.load import prints
@@ -36,7 +36,7 @@ def test_no_command_displays_available_commands():
 def pack():
     root = paths.playbooks_dir() / "sample"
     root.mkdir(parents=True)
-    manifest = root / paths.PACK_FILENAME
+    manifest = root / pack_format.PACK_FILENAME
     manifest.write_text(
         "schema: 1\nkind: manifest\napp: sample\npages:\n"
         "  home:\n    description: Home screen\n    anchors: ['综合']\n",

@@ -197,16 +197,12 @@ _GESTURES = PRESS_TOOLS | {SWIPE, SEQUENCE, RUN_MACRO}
 
 
 class StuckReflection(TurnGate):
-    """Forced re-plan when a step is stuck past the urgent threshold.
+    """Request a revised plan when the active step has run too long and another
+    gesture is proposed.
 
-    The plan tail's step-stuck ⚠ is advisory and models ignore it. Research
-    (MobileUse's trajectory reflector, VeriSafe's hard feedback) says the
-    trajectory-level signal must escalate to enforcement: reject the next
-    gesture turn once and demand a re-plan. One rejection per step
-    identity, then fail open — same conservative shape as the other
-    gates. Non-gesture turns pass untouched — the internal note/action
-    shape (enforced before gates run) means a gesture turn can never
-    also carry the update_progress / end_session way out."""
+    Only one gesture turn is rejected for the same active step. Turns that update
+    the plan or close the session can proceed.
+    """
 
     def __init__(self, *, urgent: int) -> None:
         self._urgent = urgent
@@ -475,9 +471,9 @@ _SCREEN_TOOLS = _GESTURES | NAV_TOOLS | {UNLOCK_PHONE}
 
 
 class KeyboardBelief(ResultObserver):
-    """Feed each gesture outcome into the session's KeyboardTracker — the
-    belief the layout lint reads on LATER dispatches. A failed gesture
-    leaves the screen state unproven."""
+    """Update the keyboard estimate for subsequent gesture checks. A failed screen
+    action leaves its state unknown.
+    """
 
     def observe(self, session, call, *, changed, failed):
         if failed:
@@ -489,11 +485,9 @@ class KeyboardBelief(ResultObserver):
 
 
 class StuckRecorder(ResultObserver):
-    """Stuck guard tier 1: feed the gesture's screen-change verdict back in;
-    any detector crossing its warn threshold (target / cycle / position
-    orbit) appends a ⚠ to the result — the highest-adherence steering
-    channel. Identical failing calls are loop evidence too (e.g. a target
-    overlapping the AssistiveTouch button raises on every retry)."""
+    """Attach a warning when gesture outcomes or repeated failures reach a
+    loop-detection threshold.
+    """
 
     def observe(self, session, call, *, changed, failed):
         if failed:

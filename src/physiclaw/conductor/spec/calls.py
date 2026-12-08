@@ -1,10 +1,5 @@
-"""The model-call vocabulary the parser and the walk share, code-owned.
-
-A playbook never defines a prompt shape or an answer space; it names
-steps, and every model call behind a step reads its vocabulary from
-here — so the parser's allowlist and the runner's answer space can
-never disagree. `ESCALATE` is every call's exit: the model hands the
-walk over rather than guessing.
+"""Define the model actions, argument names, and answer vocabulary used by the
+playbook parser and executor.
 """
 
 ESCALATE = "escalate"

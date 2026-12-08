@@ -509,7 +509,7 @@
       case 'wake':
         return card(r, 'Woke up', (rec.triggers || []).map((x) => x.description || JSON.stringify(x)).join(' · '), null, { cat: 'walk', tag: 'wake', tagCls: 'ok' });
       case 'debug_faked':
-        return card(r, `Debug harness rewrote the ${rec.name} result`, 'the virtual thread stood in for the real one', null, { cat: 'walk', tag: 'debug', tagCls: 'amber' });
+        return card(r, `Debug harness rewrote the ${rec.name} result`, 'the playbook received the scripted thread', null, { cat: 'walk', tag: 'debug', tagCls: 'amber' });
       default:
         return card(r, r.words || r.summary || name, r.warn ? clip(JSON.stringify(omit(rec, SKIP)), 140) : '', null, { tag: r.warn ? 'warning' : 'log', tagCls: r.warn ? 'bad' : '' });
     }

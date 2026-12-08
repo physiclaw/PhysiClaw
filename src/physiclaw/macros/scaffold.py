@@ -1,17 +1,8 @@
-"""The authoring-surface texts: the `init` scaffold and the README.
-
-Both are documentation-as-artifact — the scaffold IS the format reference
-a new user edits in place, and the README is the one kept current at
-``~/.physiclaw/macros/README.md`` via ``ensure_readme`` (rewritten
-whenever these constants change, so installs never document a retired
-format). Tool lists and caps interpolate from `model`'s constants, never
-hand-copied, so a whitelist or limit change updates every surface in the
-same edit.
-"""
+"""Render the starter macro and format reference used by the authoring commands."""
 
 from physiclaw.common import gesture_vocab
 from physiclaw.common.bbox import BANDS
-from physiclaw.common.paths import PACK_SCHEMA
+from physiclaw.common.pack_format import PACK_SCHEMA
 from physiclaw.macros.model import (
     ALLOWED_STEP_TOOLS,
     ARGLESS_TOOLS,

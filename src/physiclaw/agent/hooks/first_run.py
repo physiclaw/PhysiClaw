@@ -1,17 +1,7 @@
-"""First-run hook — wake the agent to learn the screen layout.
+"""Wake the agent once per process if the screen layout still needs to be learned.
 
-After hardware calibration the runtime otherwise sits idle until the phone
-screen changes. But first-run screen-layout learning (the input-box / keyboard
-/ Paste bboxes) needs the agent to act, and a freshly-calibrated phone may sit
-on a static screen that never trips the camera watchdog — so the layout would
-never get learned. On the first ready tick with no learned layout, fire one
-wake to kick off learning.
-
-Fires at most once per process: a single wake runs the whole `screen-layout`
-capture, then the session ends — this wake carries no request to resume, so the
-engine does NOT restart it; the captured layout loads on the next wake. If the
-wake fails, the phone watchdog plus the SYSTEM first-run notice retry it on the
-next screen change. Auto-discovered by `physiclaw.agent.runtime.hook.load_hooks()`.
+A newly calibrated phone can have a static screen, so the first capture cannot
+depend on a screen-change event.
 """
 
 import logging
@@ -26,6 +16,7 @@ _fired = False
 
 @register
 def first_run_layout() -> Trigger | None:
+    """Return one setup trigger when the layout is incomplete, then stay idle."""
     global _fired
     if _fired or layout.is_learned():
         return None

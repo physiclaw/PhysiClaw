@@ -1,14 +1,4 @@
-"""Linux implementations of platform-specific helpers.
-
-Imported by ``physiclaw.port`` on linux only. Callers should
-never import this module directly — go through ``physiclaw.port``.
-
-The browser setup wizard (``/setup-hardware``) drives Linux entirely over
-HTTP and needs none of the GUI helpers below — only ``ensure_camera_permission``
-(a no-op here) is on its hot path. ``open_camera_aim_app`` / ``quit_camera_aim_app``
-/ ``open_image_files`` are conveniences for the terminal ``physiclaw setup
-hardware`` flow and degrade gracefully when no desktop app is available.
-"""
+"""Provide Linux camera controls, device discovery, and desktop setup helpers."""
 
 import glob
 import importlib
@@ -21,6 +11,8 @@ import subprocess
 import time
 from types import ModuleType
 from typing import TextIO
+
+from physiclaw.port.backends.exposure_units import ticks_from_log2_seconds
 
 log = logging.getLogger(__name__)
 
@@ -164,47 +156,37 @@ def camera_capture_lock(*, timeout_error=TimeoutError):
 
 
 def camera_focus_search_range(index: int) -> tuple[int, int, int] | None:
-    """V4L2 may report a cached MF register during AF; calibrate by pixels."""
+    """Return the device's manual focus minimum, maximum, and step, or None if
+    unavailable.
+    """
     from physiclaw.port.backends.v4l2 import focus_range
 
     return focus_range(index)
 
 
 def camera_set_auto_exposure(cap) -> None:
-    """Ask the driver for auto-exposure.
-
-    Modern OpenCV 4.x V4L2 passes raw menu values: 3 =
-    V4L2_EXPOSURE_APERTURE_PRIORITY (the usual UVC "auto"), 1 = manual.
-    Verify exposure using measured frame brightness."""
+    """Request automatic exposure from V4L2. Verify the effect from frame brightness."""
     import cv2
 
     cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 3)
 
 
 def camera_set_manual_exposure(cap, exposure: int) -> None:
-    """Hold a fixed exposure. `exposure` arrives on the shared
-    log2-seconds scale; V4L2's EXPOSURE control wants the UVC 100µs
-    ticks, converted by `uvc.ticks_from_log2_seconds` (shared with
-    darwin.py). (Passing the raw negative through — the old behavior —
-    got clamped by the driver, which the luma stall check read as
-    "driver ignores or clamps exposure writes", reverting every tune to
-    blown-out auto.) Tick ranges vary per device; out-of-range values
-    are the driver's to clamp — and the frame interval caps exposure
-    too, so a driver holding 30fps silently clamps writes past ~333
-    ticks (the stall check reads either case as "no effect")."""
+    """Request a fixed exposure, converting log2 seconds to 100-microsecond UVC ticks.
+
+    The driver can clamp the request to its device range or frame interval. Callers
+    check measured brightness.
+    """
     import cv2
 
-    from physiclaw.port.backends import uvc
-
     cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 1)
-    cap.set(cv2.CAP_PROP_EXPOSURE, uvc.ticks_from_log2_seconds(exposure))
+    cap.set(cv2.CAP_PROP_EXPOSURE, ticks_from_log2_seconds(exposure))
 
 
 def camera_focus_lockable() -> bool:
-    """V4L2 exposes V4L2_CID_FOCUS_AUTO / FOCUS_ABSOLUTE through the
-    CAP_PROP_AUTOFOCUS / CAP_PROP_FOCUS properties — the lock is always
-    worth ATTEMPTING. Whether this camera honors it is judged at lock
-    time: the set() return, then (as always) measured sharpness."""
+    """Return True so calibration can try a focus lock. Individual cameras can reject
+    or ignore it.
+    """
     return True
 
 

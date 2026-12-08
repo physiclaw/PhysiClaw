@@ -1,7 +1,5 @@
-"""Declared recovery — a page's hands (`recover:` / `tries:` /
-`on_fail:`) from the manifest, a route's own `pages:` block or a
-waypoint, layered in that order; and the hand grammar itself (a bare
-gesture, a landmark tap, a macro).
+"""Parse page recovery actions and combine declarations from the manifest, route, and
+waypoint.
 """
 
 from dataclasses import replace

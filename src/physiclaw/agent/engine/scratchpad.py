@@ -1,15 +1,5 @@
-"""Scratchpad — agent's free-form working memory.
-
-Lives on `Session.scratchpad` (string), never in `messages[]`. Before
-each `conductor.advance(...)` call the engine appends a
-`<scratchpad>...</scratchpad>` `UserMessage` via `inject_tail`, sitting
-just before the plan tail. Stays out of `messages[]` for the same
-reason the plan does: a write invalidates only the volatile tail, not
-the cached body of the transcript.
-
-Mutation funnels through the optional `scratchpad` field on the `note`
-tool — every turn already calls `note`, so a write costs no turn slot.
-The note handler delegates to `write()` here.
+"""Store the session's working notes and attach the current text to outgoing model
+requests.
 """
 
 from physiclaw.common.config import CONFIG

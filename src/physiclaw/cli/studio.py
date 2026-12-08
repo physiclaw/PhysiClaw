@@ -1,12 +1,5 @@
-"""`physiclaw studio` — the browser skin over the same drivers the CLI
-wraps: drive the phone by hand, and step a playbook node by node.
-
-A frontend only. It drives a running `physiclaw mcp` (the live
-server's own record wins, else the configured address) and never
-starts one — the same "start it first" rule every rehearsal command
-follows, so one server is shared by whoever is at the desk and
-whatever agent is at the terminal. `--session` puts a recorded
-session's frames behind the same page instead of hardware.
+"""Launch the Studio browser interface for live phone control or recorded session
+review.
 """
 
 import logging
@@ -154,8 +147,7 @@ def studio(
 def _session_dir(ref: str) -> Path:
     """The session directory `--session` names — a path, or an id
     resolved the `logs <suffix>` way (a miss exits here)."""
-    from physiclaw.cli._sessions import resolve_sid
-    from physiclaw.common import paths
+    from physiclaw.cli._sessions import resolve_session_dir
 
     try:
         d = Path(ref).expanduser()
@@ -163,7 +155,7 @@ def _session_dir(ref: str) -> Path:
             return d.resolve()
     except (OSError, RuntimeError, ValueError) as e:
         raise typer.BadParameter(str(e), param_hint="--session") from e
-    return paths.sessions_dir() / resolve_sid(ref)
+    return resolve_session_dir(ref)
 
 
 def _recorded_session(ref: str):

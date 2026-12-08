@@ -1,22 +1,9 @@
-"""JSONSchema argument validator for principle 4.
+"""Validate tool arguments before dispatch using the engine's supported JSON Schema
+rules.
 
-Validates each `ToolCall.arguments` against the tool's declared
-`input_schema` BEFORE dispatch. Catches:
-  - missing required properties, or forbidden additional properties
-  - wrong types (string vs array, number vs string-digits)
-  - enum violations
-  - truncated arguments (technically valid JSON but missing a required key)
-
-On failure, the engine does NOT actuate — it pairs the call with an error
-`ToolResult` so the model sees the issue next turn and self-corrects.
-
-Supported keywords: type, enum, const, anyOf/oneOf/allOf, minimum/maximum,
-minLength/maxLength, items, minItems/maxItems, properties, minProperties/maxProperties,
-required and additionalProperties.
-Container constraints also apply to nullable types and schemas without
-an explicit type. Boolean subschemas are supported. Unknown types and
-other keywords remain ignored; this is not a full JSONSchema validator.
-No values are coerced, and non-finite numbers are never valid arguments.
+Checks cover types, object and array constraints, alternatives, enum and constant
+values, lengths, and numeric bounds. Values are never coerced. Unknown types and
+unsupported schema keywords are ignored.
 """
 
 import math
@@ -71,31 +58,19 @@ def _json_equal(left: Any, right: Any) -> bool:
 
 
 def validate_arguments(args: Any, schema: dict[str, Any]) -> None:
-    """Check `args` against a JSONSchema `schema`. Raises ValidationError.
+    """Raise ValidationError if the arguments are not an object or violate a supported
+    schema rule.
 
-    `args` is typed `Any` because it crosses a trust boundary — the data
-    is JSON-decoded LLM output, so a wrong top-level type (list, string,
-    null) is a possibility we have to defend against, even though every
-    in-process caller passes a dict.
-
-    The schema is expected to look like:
-        {
-          "type": "object",
-          "properties": {name: {"type": ..., "enum": [...], "items": {...}}},
-          "required": ["name", ...],
-        }
+    A supplied non-null top-level bbox must also be a valid normalized screen box.
+    Nested fields named bbox receive only their declared schema checks.
     """
     if not isinstance(args, dict):
         raise ValidationError(
             f"arguments must be a JSON object, got {type(args).__name__}"
         )
 
-    # Bbox shape — the shared `common.bbox` contract, wrapped into this
-    # layer's ValidationError. Runs before the per-key `_check_value`
-    # loop so the bbox-specific error fires before the generic schema
-    # type check. Only the tool's own bbox is a gesture; a nested object
-    # may contain arbitrary bbox-named metadata. The orchestrator checks
-    # the geometry again at gesture time as defense-in-depth.
+    # Validate only the top-level gesture box here. Nested fields named bbox
+    # may be unrelated metadata. Report geometry errors before schema errors.
     bbox = args.get("bbox")
     if bbox is not None:
         try:

@@ -1,33 +1,5 @@
-"""Data-transfer objects — the single shape the engine loop operates on.
-
-Every provider serializes messages, tool_calls, finish reasons, and
-assistant content differently. These DTOs normalize that boundary: the
-engine deals only in DTOs; provider classes own translation to/from
-their native wire format (`AnthropicChatProvider` → `/v1/messages` blocks,
-`OpenAICompatibleProvider` → `/chat/completions` dicts, etc.). Reasoning
-stays out of public assistant content. Opaque state needed
-for protocol continuity (such as signed Anthropic thinking blocks) lives
-in `vendor_extra` and is replayed only by the originating provider.
-
-The DTOs define five message kinds and two content-block kinds without
-committing to any one API's encoding:
-
-  Message kinds:
-    - `SystemMessage`     — the system prompt
-    - `UserMessage`       — user-role content (text, optionally + images)
-    - `AssistantMessage`  — model response (text + tool_calls + usage)
-    - `ToolResultMessage` — paired result of a `ToolCall` by id
-    - `OutputResultMessage` — feedback for a structured generation
-
-  Content blocks (inside Message.content when multipart):
-    - `TextBlock`   — plain text
-    - `ImageBlock`  — base64-encoded image bytes + media_type
-
-`Usage` is a normalized cache-aware token count populated by each
-provider from its native usage block. The engine reads it via
-`AssistantMessage.usage` for the per-turn cache-summary log; the raw
-provider response is preserved on `AssistantMessage.raw` for trace
-replay / debugging.
+"""Represent messages, tool calls, results, and usage independently of a provider's
+wire format.
 """
 
 from dataclasses import dataclass, field
@@ -60,11 +32,9 @@ class TextBlock:
 
 @dataclass(frozen=True)
 class ImageBlock:
-    """Image content carried as base64 bytes (no data URL wrapper). The
-    provider re-encodes per its wire format — OpenAI emits `image_url`
-    with a `data:` URL, Anthropic emits `image` with `source.base64`,
-    etc. Engine code (compaction, cache markers) stores `ImageBlock`
-    directly; the encoding lives entirely in the provider."""
+    """Image media type and base64-encoded data. Each provider adds its own wire
+    wrapper.
+    """
 
     media_type: str  # e.g. "image/jpeg", "image/png"
     data_b64: str  # base64-encoded image bytes
@@ -78,7 +48,7 @@ ContentBlock = TextBlock | ImageBlock
 
 @dataclass(frozen=True)
 class ToolCall:
-    """One call the model made. Arguments already parsed from JSON."""
+    """A requested tool invocation with an ID and decoded arguments."""
 
     id: str
     name: str

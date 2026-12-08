@@ -15,12 +15,12 @@ class FileLockBusy(RuntimeError):
 
 @contextmanager
 def exclusive_file_lock(path: Path, *, timeout: float = 0) -> Iterator[None]:
-    """Hold a stable lock file until exit; never unlink it while callers may wait.
+    """Hold an exclusive file lock for the duration of the context.
 
-    The OS releases the lock when the handle closes, including process exit.
-    Parent directories are created as needed. Contention raises FileLockBusy
-    immediately by default, or after `timeout` seconds when waiting is requested.
-    Only acquisition is retried; exceptions from the body always propagate.
+    Create parent directories as needed and leave the lock file in place for other
+    waiters. Closing the handle releases the lock, including on process exit.
+    Contention raises FileLockBusy immediately by default or after timeout seconds.
+    Only acquisition is retried.
     """
     if not math.isfinite(timeout) or timeout < 0:
         raise ValueError("timeout must be finite and nonnegative")

@@ -1,15 +1,11 @@
-"""Writing packs to disk: the `init` scaffold, the channel and ios packs
-the conductor needs beside a user's, and the format README kept
-current at ``playbooks/README.md`` via ``ensure_readme``. The texts
-themselves are `stubs.py`; the scaffold IS the format reference a new
-user edits in place (the macro-scaffold doctrine)."""
+"""Create playbook pack directories, starter files, and format documentation."""
 
 import logging
 from pathlib import Path
 
 from physiclaw.common import paths
 from physiclaw.common.logger import ensure_readme
-from physiclaw.common.paths import (
+from physiclaw.common.pack_format import (
     PACK_FILENAME,
     PACK_MACROS_DIRNAME,
     PACK_SCHEMA,
@@ -100,14 +96,13 @@ def ensure_format_readme() -> None:
 
 
 def init_pack(app: str) -> Path:
-    """Scaffold ``playbooks/<app>/`` — the manifest, its README, a
-    disabled example playbook folder (route, README), an example pack
-    macro — and return the pack root. Raises
-    PlaybookError on a bad name or an existing directory; `ios` is the
-    exception, being idempotent (see below)."""
+    """Initialize a playbook pack and return its path under the playbooks directory.
 
-    # A pack's address is its path under playbooks/: one part for an
-    # app, `channel/<im>` for the channel (an IM folder under channel/).
+    An app pack includes a disabled example playbook and a sample macro.
+    Use ``channel/<im>`` for a messaging app's channel pack. Invalid names
+    and existing pack directories raise PlaybookError, except that ``ios``
+    can be initialized repeatedly and keeps any existing manifest.
+    """
     head, sep, im = app.partition("/")
     if head == CHANNEL_APP and not sep:
         raise PlaybookError(
@@ -118,10 +113,7 @@ def init_pack(app: str) -> Path:
     check_name(im if sep else app, "IM app name" if sep else "app name")
     root = paths.playbooks_dir() / app
     if app == IOS_APP:
-        # Idempotent on purpose: `session_setup` materializes this pack on
-        # the first qualifying wake, so by the time anyone runs
-        # `playbooks init ios` it usually exists — and erroring there would
-        # withhold the next-steps text, which is the command's whole value.
+        # Session setup may have created this pack before the user runs the command.
         ensure_ios_pack()
         ensure_format_readme()
         return root

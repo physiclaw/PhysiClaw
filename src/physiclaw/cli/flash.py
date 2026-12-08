@@ -1,33 +1,8 @@
-"""``physiclaw flash`` — flash FluidNC firmware onto the MKS DLC32 V2.1 (ESP32).
+"""Flash the PhysiClaw FluidNC firmware bundle to an MKS DLC32 V2.1 board.
 
-Downloads a prebuilt firmware bundle and writes it with esptool at the fixed
-offsets FluidNC uses. Nothing to choose — the board, baud, offsets, and the
-firmware itself are all decided by the bundle, to match the firmware guide:
-https://docs.physiclaw.ai/en/set-up/firmware/
-
-The bundle (``FIRMWARE_URL``) is a flat zip of ready-to-flash images:
-
-    bootloader.bin   -> 0x1000
-    partitions.bin   -> 0x8000
-    boot_app0.bin    -> 0xe000
-    firmware.bin     -> 0x10000    (FluidNC noradio app)
-    littlefs.bin     -> 0x3d0000   (filesystem image holding config.yaml)
-
-plus, for reference only: ``config.yaml`` and ``fluidnc_version.txt`` —
-the bundle name and URL are version-free; the txt records what's inside.
-
-To build the bundle from a FluidNC release, run
-``make firmware`` (or ``uv run firmware/firmware.py``) in a repo checkout — it
-assembles the zip from upstream release assets plus
-``firmware/config.yaml`` (pass ``--tag`` for a newer FluidNC).
-
-esptool runs in an ephemeral ``uv`` environment, so it isn't a permanent
-dependency of the CLI.
-
-Connect the board over USB and turn on the 12 V power supply before flashing.
-
-Standard MKS DLC32 boards flash fine; a board with secure-boot /
-flash-encryption eFuses burned would brick, so this command does not touch those.
+The command writes the bundle's images at the board's fixed flash offsets using
+esptool in a temporary uv environment. It is intended for boards without secure
+boot or flash encryption.
 """
 
 from __future__ import annotations

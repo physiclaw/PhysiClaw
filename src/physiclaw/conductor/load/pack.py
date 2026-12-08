@@ -1,15 +1,8 @@
-"""The pack door — `playbooks/<app>/` on disk → validated `Playbook`s.
+"""Discover installed playbook packs and compile their valid routes.
 
-A pack is a folder: `APP.yml`, the MANIFEST (what the app is and what
-its routes share — meta, placeholders, landmarks, pages; every section
-optional, the file may be empty), one `<name>/PLAYBOOK.yml` folder per
-playbook beside it (the folder is the name, referenced as
-`<app>/<name>`, and `name:` must agree with it), `macros/<name>.yml`
-for the recorded hands routes share, and inside a playbook folder its
-own `macros/` and `prompts/`. The manifest never carries a route.
-
-This module loads and scans packs. The model is `spec/model.py`, the
-pack it builds `spec/pack.py`; the compiler is `route/`.
+Each app directory supplies a manifest, playbook files, and shared resources.
+Discovery keeps load errors alongside valid entries so the CLI can explain what is
+unavailable.
 """
 
 import logging
@@ -17,11 +10,14 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from physiclaw.common import paths
-from physiclaw.common.paths import (
+from physiclaw.common.pack_format import (
     PACK_FILENAME,
     PACK_MACROS_DIRNAME,
     PACK_PROMPTS_DIRNAME,
+    PLAYBOOK_FILENAME,
     PROMPT_SUFFIX,
+    entry_of,
+    playbook_file,
 )
 from physiclaw.common.placeholders import placeholder_values, resolve_placeholders
 from physiclaw.common.text import read_text
@@ -125,7 +121,7 @@ def load_pack(
             {n: spec for n, (spec, _) in sites.items()},
             app,
             {
-                n: PACK_FILENAME if pb is None else paths.playbook_file(pb)
+                n: PACK_FILENAME if pb is None else playbook_file(pb)
                 for n, (_, pb) in sites.items()
             },
             PACK_FILENAME,
@@ -173,7 +169,7 @@ def load_pack(
                     root / name / PACK_PROMPTS_DIRNAME, values, pack_root=root
                 ),
             )
-            for name in {paths.entry_of(n) for n in docs}  # an entry's serve its own
+            for name in {entry_of(n) for n in docs}  # an entry's serve its own
         },
         landmarks=landmarks,
         route_pages={n: pb for n, (_, pb) in sites.items() if pb is not None},
@@ -237,8 +233,8 @@ def macros_root(app: str, playbook: str | None = None) -> Path:
     if not (root / PACK_FILENAME).exists():
         raise PlaybookError(paths.pack_gap(app))
     if playbook is not None:
-        playbook = paths.entry_of(playbook)  # the entry's hands are its own too
-        if not (root / playbook / paths.PLAYBOOK_FILENAME).is_file():
+        playbook = entry_of(playbook)  # the entry's hands are its own too
+        if not (root / playbook / PLAYBOOK_FILENAME).is_file():
             raise PlaybookError(
                 f"no playbook {app}/{playbook} on disk ({root / playbook})"
             )

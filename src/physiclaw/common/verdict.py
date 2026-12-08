@@ -1,14 +1,8 @@
-"""Tool-outcome vocabulary shared by core, macros and turn producers.
+"""Separate tool-generated action reports from screen listings and interpret
+screen-change markers.
 
-After each mutating gesture the orchestrator diffs before/after camera
-frames and appends one of these markers to the gesture's result string
-(`core.vision.change` computes the diff). The engine's stuck guard
-(`agent.engine.stuck`) parses the marker back out of the tool result to
-decide whether a repeated gesture is making progress.
-
-Dependency-free on purpose: core composes, engine parses, and neither
-should drag the other's imports (cv2 on one side, provider stack on the
-other) into a string constant.
+A camera comparison reports visible change. Macro completion is recorded separately
+because even an aborted macro may have changed the screen.
 """
 
 import re
@@ -22,18 +16,17 @@ SCREEN_UNCHANGED = "screen: no visible change"
 # The first text block carries this structural outcome in MCP `_meta`.
 # An aborted macro may change the screen; visible change is not macro success.
 MACRO_OK_META = "physiclaw/macro_ok"
+# A successful replay may cover only the caller's selected range of steps.
+MACRO_COMPLETE_META = "physiclaw/macro_complete"
 
 _SEPARATOR = " | "
 
 
 def attach(result: str, changed: bool | None) -> str:
-    """Append the verdict marker to a gesture result string.
+    """Return the action text with its screen-change verdict when one is available.
 
-    `None` means the diff couldn't run (camera hiccup, missing frame) —
-    the result passes through unmarked and the guard fails open.
-
-    The input is `defang`ed first, so downstream a marker exists IFF this
-    function wrote it.
+    Neutralize any marker already in the text, including when the comparison
+    produced no verdict.
     """
     result = defang(result)
     if changed is None:
@@ -58,41 +51,27 @@ def defang(text: str) -> str:
 
 
 def action_text(blocks: list[dict]) -> str:
-    """The core-composed action text of a raw MCP tool result — the half
-    carrying the verdict marker, and the ONLY safe haystack for `parse`:
-    action text is the one text the phone cannot forge, so scanning the
-    listing instead would let on-screen text fake a `screen: changed`.
-    `screen_text` is the opposite half; the block-shape rule they share
-    is documented there."""
+    """Return the leading action text block, or an empty string when the reply starts
+    with a view. Use this text to parse a gesture verdict.
+    """
     if not blocks or blocks[0].get("type") != "text":
         return ""  # a view reply composes no action text
     return blocks[0].get("text") or ""
 
 
 def all_text(blocks: list[dict]) -> str:
-    """Every text block of a raw MCP tool result, joined — action text
-    and screen alike, the whole a tool result carries into the
-    transcript (`conductor.views.text_of` reads the same off the DTO).
-    The one spelling of the text-block walk `screen_text` and
-    `action_text` split."""
+    """Join all text blocks from the tool result in their original order."""
     return "\n".join(b.get("text") or "" for b in blocks if b.get("type") == "text")
 
 
 def screen_text(blocks: list[dict]) -> str:
-    """The element listing from a raw MCP tool result, or an empty string.
-    What guards and macro `when`/`skip_when` clauses match against: they WANT
-    whatever the phone displays. Never pass this to `parse`.
+    """Return listing text from the block immediately following the image, or an empty
+    string if that block has no text.
 
-    `action_text`'s complement, and both halves are security boundaries
-    pointing opposite ways: the verdict haystack must contain ONLY what
-    core composed (see `action_text`), while the screen haystack must
-    EXCLUDE it — the action text echoes the caller's own arguments back,
-    so a macro guard requiring the string a previous step just staged
-    would otherwise match its own echo and gate nothing.
-
-    The listing immediately follows the image. A macro may
-    prepend a step log, and a peek may append a camera notice. Neither
-    belongs to the listing. Read raw blocks before provider-side fusing."""
+    For legacy replies without an image, join text after the leading action block.
+    Screen guards use this portion so they cannot match arguments echoed by an
+    action.
+    """
     for i, block in enumerate(blocks):
         if block.get("type") == "image":
             return all_text(blocks[i + 1 : i + 2])
@@ -101,27 +80,16 @@ def screen_text(blocks: list[dict]) -> str:
 
 
 def has_image(blocks: list[dict]) -> bool:
-    """Whether a reply carries a screen image. The image half of the same
-    block-shape rule the text helpers above own — kept here so callers
-    never re-spell `b.get("type") == "image"`."""
+    """Return whether the reply contains an image block."""
     return any(b.get("type") == "image" for b in blocks)
 
 
 def parse(result_text: str) -> bool | None:
-    """Read a verdict marker back out of a gesture's action text.
+    """Return True for visible change, False for no visible change, or None for no
+    marker.
 
-    Returns True (changed) / False (no visible change) / None (no marker
-    — non-gesture tool, camera hiccup, or an old-format result).
-
-    Contract: pass ONLY core-composed action text (the first text block
-    of a tool result), never screen-derived text — the OCR listing
-    echoes whatever the phone displays, which can contain marker-like
-    text and forge a verdict (`action_text` above extracts exactly that).
-    Neither marker is a substring of the other, so one marker parses
-    unambiguously in either check order; UNCHANGED first is the
-    conservative tiebreak should both ever appear — a false "changed"
-    is the harmful direction (it resets the stuck guard and re-hides
-    silent refusals).
+    Pass only server-generated action text. OCR can contain marker-like text from
+    the phone. If both markers occur, the unchanged verdict takes precedence.
     """
     if SCREEN_UNCHANGED in result_text:
         return False

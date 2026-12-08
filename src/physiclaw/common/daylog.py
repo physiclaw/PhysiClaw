@@ -1,16 +1,5 @@
-"""Daily-log primitives — ``memory/YYYY-MM-DD.md``, the shared spelling.
-
-The append-only daily log is the agent's activity journal (PERSISTENCE
-doctrine: `[HH:MM] app: … — what you did`, one file per day). Two
-packages write and read it — the engine (the model's `append_log` /
-`read_logs` tools, the bootstrap memory slot, the external-stop
-breadcrumb) and the conductor (a walk's payment and suspension lines,
-the activation's recent-activity context) — and the two may not import
-each other, so the file format lives HERE, the `verdict.py` precedent:
-one spelling below the seam, both sides consume it.
-
-`agent.engine.memory` keeps its public API by delegating; policy (what
-to log, when, config-tuned window sizes) stays with the callers.
+"""Append dated activity entries and read recent entries from the agent's daily
+Markdown logs.
 """
 
 import datetime as dt
@@ -20,9 +9,7 @@ from pathlib import Path
 from physiclaw.common import paths
 from physiclaw.common.text import append_line, read_text
 
-# Hard ceiling on how far back to scan when collecting entries. Guards
-# against an indefinite loop on a near-empty memory dir; missing days
-# are skipped cheaply so the cost is just calendar arithmetic.
+# Limit the search even when an empty memory directory has no entries.
 _LOOKBACK_DAYS_CEILING = 365
 
 # `append_log` writes `[HH:MM] …`. `load_recent_entries` rewrites the
@@ -32,26 +19,17 @@ _TIME_PREFIX_RE = re.compile(r"^\[(\d{2}:\d{2})\]\s*(.*)$")
 
 
 def stamped(entry: str) -> str:
-    """The doctrine's `[HH:MM]` prefix on one entry — callers that
-    compose lines in code (the engine's external-stop breadcrumb, the
-    conductor's walk lines) share this spelling instead of each
-    formatting their own clock."""
+    """Prefix the entry with the current local time in hours and minutes."""
     return f"[{dt.datetime.now():%H:%M}] {entry}"
 
 
 def append_log(entry: str, root: Path | None = None) -> None:
-    """Append ONE log line to today's daily file. Creates the file (with
-    its `# YYYY-MM-DD` header) if needed. The caller supplies the
-    `[HH:MM]` prefix (`stamped`) — the model's tool passes its own.
-    `root` overrides the memory dir (the engine threads its own
-    import-frozen path through; everyone else takes the live one).
+    """Append one entry to today's local-date log and create the dated header if
+    necessary.
 
-    One entry is one line, by construction: the reader is line-wise
-    (`load_recent_entries`), so a newline inside an entry would read
-    back as a second entry under its own prefix — and a writer handing
-    over text it did not compose (the conductor's close writes the
-    model's memory line) would be minting records the next wake trusts
-    as its own. Lines are joined with a space instead."""
+    The caller supplies any time prefix. Internal line breaks are folded to spaces
+    so one entry cannot create extra records. Blank entries are ignored.
+    """
     entry = " ".join(line.strip() for line in entry.splitlines() if line.strip())
     if not entry:
         return

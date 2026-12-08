@@ -1,13 +1,4 @@
-"""Input resolution and `{name}` placeholder templating.
-
-The runtime half of a macro's parameterization: `parse` validated at
-load time that every placeholder names a declared input, so by the time
-`resolve_inputs` + `substitute` run here, a missing key is a programming
-error rather than user input. Inputs are the ONLY dynamic thing in a
-macro — flat strings, no expressions — so this module is a dict merge
-over `template`'s tokenizer, nothing more. Clause text templates itself
-(`model.Clause.substituted`); this half handles step arguments.
-"""
+"""Resolve declared macro inputs and substitute their values into step arguments."""
 
 from collections.abc import Sequence
 from typing import Any, Protocol
@@ -17,8 +8,7 @@ from physiclaw.macros.template import fill
 
 
 class _InputDecl(Protocol):
-    """What resolution needs of one declared input — `Macro.Input` and the
-    conductor's `PlaybookInput` both carry it (same authoring grammar)."""
+    """The name and optional default needed to resolve a macro or playbook input."""
 
     @property
     def name(self) -> str: ...
@@ -32,11 +22,12 @@ class _HasInputs(Protocol):
 
 
 def resolve_inputs(spec: _HasInputs, provided: dict[str, Any]) -> dict[str, str]:
-    """Merge provided values over declared defaults. Raises MacroError on an
-    unknown name, a missing required input, or a non-string value — before
-    any gesture fires. Structural on `spec.inputs`, so a playbook resolves
-    its inputs through the same contract as a macro (the conductor wraps
-    the MacroError into its own error class at that seam)."""
+    """Return the declared inputs with supplied strings taking precedence over
+    defaults.
+
+    Unknown names, non-string supplied values, and missing required inputs raise
+    MacroError before any steps run.
+    """
     declared = {i.name: i for i in spec.inputs}
     unknown = sorted(provided.keys() - declared.keys())
     if unknown:
@@ -59,10 +50,9 @@ def resolve_inputs(spec: _HasInputs, provided: dict[str, Any]) -> dict[str, str]
 
 
 def substitute(args: dict[str, Any], values: dict[str, str]) -> dict[str, Any]:
-    """Fill `{name}` placeholders in the string leaves of a step's
-    arguments. Every placeholder was validated against the declared inputs at
-    parse time, so a missing key here is a programming error, not user
-    input."""
+    """Return step arguments with placeholders filled in string values, including
+    those nested in lists and mappings.
+    """
     return {k: _fill(v, values) for k, v in args.items()}
 
 

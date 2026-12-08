@@ -1,5 +1,4 @@
-"""The `do` move — a recorded macro with its `with:` values, framed by
-the pages around it — and the `start`, the same macro run cold."""
+"""Compile macro steps and attach the route's entry and landing pages."""
 
 from physiclaw.conductor.route.fields import (
     check_with,
@@ -15,10 +14,9 @@ from physiclaw.conductor.spec.model import (
 
 
 def parse_do(scope: Scope, line: Line) -> DoNode:
-    """A `do` move: the `macro:` it runs (a pack macro by name, or an
-    inline body), with `with:` as that macro's inputs. Its frame is the
-    waypoints around it: it enters on the page before it and must land
-    on the page after."""
+    """Return a macro step with validated inputs and the required entry and landing
+    pages.
+    """
     where, nid, entry = line.where, line.name, line.entry
     args = with_args(scope, line)
     if line.after is None:
@@ -53,8 +51,9 @@ def parse_do(scope: Scope, line: Line) -> DoNode:
 
 
 def parse_start(scope: Scope, line: Line) -> DoNode:
-    """The `start`: the cold launch, a macro run from anywhere that must
-    land on the first page — the one it sits right before (`_shape`)."""
+    """Return an opening macro step that can start on any page and must land on the
+    first waypoint.
+    """
     where = line.where
     assert line.after is not None  # `_shape`: a `start` sits before a page
     if "macro" not in line.entry:

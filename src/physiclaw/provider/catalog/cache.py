@@ -1,18 +1,6 @@
-"""Live model-list cache.
+"""Persist model discovery results for offline browsing and capability lookups.
 
-Each provider's `/v1/models` response is JSON-cached at
-`~/.physiclaw/discovered/<provider>.json` for model browsing and capability
-metadata without hitting the network. Refreshed by `physiclaw models key`
-(after a key write) and `physiclaw models discover` (explicit re-fetch).
-
-Cache shape:
-    {
-      "fetched_at":  "2026-04-27T11:23:45Z",
-      "models":      [{"id": "...", ...}, ...]
-    }
-
-The cache does not restrict model selection. The inference API validates
-the requested model and account access.
+A provider's cached list does not restrict which model IDs users can select.
 """
 
 from __future__ import annotations
@@ -37,9 +25,9 @@ def cache_path(provider_id: str) -> Path:
 
 
 def save(provider_id: str, models: list[dict]) -> None:
-    """Write the live list with a fetched-at timestamp. Best-effort —
-    a write failure is logged but never raised; discovery still
-    completes (the user got the printed list)."""
+    """Save the model list with a UTC timestamp. Filesystem failures are logged so
+    discovery can continue.
+    """
     payload = {
         "fetched_at": _dt.datetime.now(_dt.UTC).isoformat(timespec="seconds"),
         "models": models,
@@ -59,8 +47,9 @@ def save(provider_id: str, models: list[dict]) -> None:
 
 
 def load(provider_id: str) -> list[dict]:
-    """Return the cached `models` list, or [] if the cache doesn't
-    exist or is unreadable."""
+    """Return cached model entries with nonblank IDs, or an empty list when the cache
+    is missing, unreadable, or malformed.
+    """
     try:
         payload = json.loads(read_text(cache_path(provider_id)))
     except FileNotFoundError:

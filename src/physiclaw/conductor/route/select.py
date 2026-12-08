@@ -1,4 +1,4 @@
-"""The boot's `select` move — parse_task over the enabled playbooks."""
+"""Compile the boot playbook's task-selection step."""
 
 from physiclaw.conductor.route.fields import limit_int, limit_mapping, think_level
 from physiclaw.conductor.route.scope import Line, Scope

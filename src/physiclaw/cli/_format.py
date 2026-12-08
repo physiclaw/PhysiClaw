@@ -1,14 +1,4 @@
-"""Shared output formatters for ``physiclaw`` CLI commands.
-
-Every command uses the same ``✓ ok`` / ``! warn`` line shape and the same
-"Next: <cmd>" footer; centralizing here keeps tone uniform and avoids
-ad-hoc ``typer.style(...fg=...)`` repetition.
-
-Two voices live here: the flat ``ok``/``warn``/``info`` lines most
-commands echo, and the indented ``step_*`` lines of the setup wizard
-(``physiclaw setup hardware``), which mirror the browser wizard's step
-markers. ``exit_error`` is the one failure shape for expected errors.
-"""
+"""Format CLI status lines, next steps, and errors consistently across commands."""
 
 import sys
 from typing import NoReturn

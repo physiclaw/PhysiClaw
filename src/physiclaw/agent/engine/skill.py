@@ -1,55 +1,8 @@
-"""Skill discovery and tiered dispatch.
+"""Discover skills for a session and resolve requests for their bodies or references.
 
-A skill comes in one of two shapes — a built-in flat file, or a folder (the
-shape both official and user skills share):
-
-  Built-in (flat file):  ``<pkg>/agent/skills/<name>.md``
-      frontmatter (name, description) + body. Ships in the wheel, so every
-      install has the core skills out of the box — no repo, no download.
-      References (tier 3) aren't supported here; built-in skills are
-      self-contained.
-
-  Official (folder):  ``~/.physiclaw/official/skills/<name>/SKILL.md`` — the
-      curated pack synced by ``physiclaw skills sync official``. Same folder
-      shape as user skills; the sync owns the tree wholesale.
-
-  User (folder):  ``~/.physiclaw/skills/<name>/SKILL.md`` (+ optional
-      ``references/``, ``assets/``). The user's own skills.
-
-Three roots are scanned:
-
-  1. built-in ``<pkg>/agent/skills/*.md`` — the shipped baseline, resolved
-     from the installed ``physiclaw`` package (never the cwd). **Always on:**
-     built-ins are inlined into SYSTEM every session and never shadowed.
-  2. ``~/.physiclaw/official/skills/<name>/SKILL.md`` (official).
-  3. ``~/.physiclaw/skills/<name>/SKILL.md`` (home) — the ONLY place a
-     user's custom skills come from, so a ``uv tool install``-ed server
-     finds them without a repo cwd.
-
-Official and user are the on-demand set (``## Available skills``) and do NOT
-shadow each other: on a name clash both are kept, disambiguated as
-``<name>-official`` / ``<name>-user``, with a numeric suffix when that alias
-is already taken; an unclashed name passes through unchanged. Built-ins are
-separate and always on. The cwd is deliberately not a root — discovery must
-not depend on where the server was launched.
-
-Loading differs by kind — the two render into SEPARATE prompt sections, so
-they never merge or override each other:
-  * Built-in — the full body is always inlined by `render_builtin` under
-    `## Built-in Skills`. No Skill() call; the model always has the steps.
-    (A Skill() call naming one anyway — models take the bait when a wake
-    trigger mentions it by name — gets an error redirecting to the inline
-    section, not the generic unknown-skill error.)
-  * User — only name+description go in, via `render_section` under
-    `## Available skills`. The description is the ONLY relevance signal, so it
-    must name triggers. The model then loads the body on demand:
-      - `Skill(name=...)` returns the SKILL.md body as a tool_result.
-      - `Skill(name=..., reference=<path>)` loads `<skill>/references/<path>`
-        as text, resolved under that skill's dir only (built-in skills, being
-        self-contained, have no references).
-
-Discovery is realpath-scoped within each root: a symlink that escapes
-its root is rejected so third-party skill installs can't path-traverse.
+Bundled skills appear inline in the prompt. Official and user skills are listed
+by name, with aliases for collisions. Discovery snapshots their bodies and the
+agent reads reference files on demand.
 """
 
 import logging
@@ -105,21 +58,20 @@ def is_safe_skill_name(name: str) -> bool:
 
 
 def discover_builtin_skills() -> dict[str, Skill]:
-    """Built-in flat-`.md` skills shipped in the package. Their full body is
-    always inlined into the SYSTEM prompt, so they need no Skill() call."""
+    """Return the bundled skills available for inclusion in this session's system
+    prompt.
+    """
     out: dict[str, Skill] = {}
     _scan_flat_root(BUILTIN_SKILLS_DIR, out)
     return out
 
 
 def discover_user_skills() -> dict[str, Skill]:
-    """The on-demand folder skills for ``## Available skills``: official (synced
-    to ~/.physiclaw/official/skills) + user (~/.physiclaw/skills). Only their
-    name+description go in the SYSTEM prompt; the body loads on demand via the
-    Skill() tool. Built-in skills are separate (always-on, inlined) and never
-    appear here. Official and user do NOT shadow each other — a name clash keeps
-    both, disambiguated ``<name>-official`` / ``<name>-user`` with numeric
-    suffixes if those names are already taken."""
+    """Return the official and user skills available for on-demand loading.
+
+    A name present in both directories gets separate official and user aliases,
+    with numeric suffixes when needed to preserve existing names.
+    """
     official: dict[str, Skill] = {}
     _scan_root(OFFICIAL_SKILLS_DIR, official, source="official")
     user: dict[str, Skill] = {}
@@ -130,12 +82,11 @@ def discover_user_skills() -> dict[str, Skill]:
 def _merge_disambiguated(
     official: dict[str, Skill], user: dict[str, Skill]
 ) -> dict[str, Skill]:
-    """Combine the official + user on-demand skills WITHOUT shadowing. On a name
-    clash both are kept, renamed ``<name>-official`` / ``<name>-user`` — on the
-    dict key AND ``Skill.name``, so the index bullet (uses ``.name``), the
-    Skill-tool name list + dispatch (use the key) all agree. Unclashed names
-    pass through unchanged. Reserve all original names before allocating aliases
-    so a generated name cannot hide another skill. Official is emitted first."""
+    """Merge both groups, keeping each registry key and skill name identical.
+
+    Reserve original names before assigning aliases so a generated suffix cannot
+    hide another skill.
+    """
     clashes = official.keys() & user.keys()
     reserved = official.keys() | user.keys()
     out: dict[str, Skill] = {}
@@ -216,16 +167,12 @@ def _read_skill(
 
 
 def dispatch(skills: dict[str, Skill], args: dict) -> str:
-    """Route a Skill() invocation by exact name. Raises ValueError /
-    FileNotFoundError on bad input so `dispatch.dispatch` marks the
-    tool_result as is_error=True (principle 5).
+    """Return the selected skill's body or read the named reference file.
 
-    A miss that names a BUILT-IN skill gets a redirecting error instead
-    of the generic one: built-in bodies are never served here (they ride
-    inline in SYSTEM), but wake triggers refer to them by skill name
-    (e.g. "follow the `screen-layout` skill") and models take the bait —
-    observed on a real first run, where the generic error cost two turns
-    and a corrective before the model found the inline section."""
+    Unknown names and paths outside the references directory raise ValueError. An
+    unknown name matching a bundled skill directs the caller to its inline
+    instructions. A missing reference raises FileNotFoundError.
+    """
     name = (args.get("name") or "").strip()
     if not name:
         raise ValueError("Skill call requires a 'name' argument")

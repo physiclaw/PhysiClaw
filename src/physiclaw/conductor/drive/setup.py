@@ -1,30 +1,7 @@
-"""Wake-time setup — the doors a wake enters a walk by.
+"""Choose which playbook, if any, should run when the agent wakes.
 
-Two doors, both fail-open (a missing, stale, or invalid file degrades
-to a normal session, never takes one down):
-
-  - ``load_suspended`` — a walk that asked the user something resumes at
-    its stored node (one-shot; ANY wake resumes, the WAIT job is just the
-    alarm clock).
-  - the boot — nothing suspended, but enabled playbooks exist and the
-    channel pack's boot playbook is live: the conductor walks
-    `channel/boot` (the thread page with its declared hands, then the
-    `select` step), which fires ONE parse_task micro-call over the
-    playbook menu (`activation.py`) and hands the program it built on
-    as its baton.
-
-A playbook on disk IS the grant; there is nothing to pre-declare. And
-every wake logs the verdict: the roster of playbooks on disk with
-their states, then the boot's offer or the one reason it stays quiet.
-
-``session_setup`` is the plugin's single wake-time setup call
-(`plugin.py` runs it behind the seam): it resolves those doors in
-priority order and assembles the hidden qualified-macro registry —
-every pack plus the channel on the boot path (the boot may activate
-any playbook, so all conductor hands must be dispatchable); a live
-program narrows it to its own pack + channel (`walk_registry`), and no
-channel means a channel-less registry. Construction itself is
-`build.py`'s.
+A saved checkpoint takes precedence over task selection. If it cannot be resumed,
+this wake skips the boot playbook to avoid repeating earlier actions.
 """
 
 import logging
@@ -62,9 +39,7 @@ def load_suspended(
         return None
     try:
         data = suspension.read_suspended(saved)
-        app = str(data["app"])
-        name = str(data["playbook"])
-        spec, pack = load_spec(app, name)
+        spec, pack = load_spec(data["app"], data["playbook"])
         require_live(spec, pack)
         program = build_program(
             spec,
@@ -92,10 +67,7 @@ def load_suspended(
 
 
 def walk_registry(program: Program, channel: Channel | None) -> dict[str, Macro]:
-    """The qualified dispatch registry one live walk needs — its own
-    pack's macros plus the channel's. The ONE spelling of that rule:
-    `session_setup` arms a real wake with it and the CLI rehearsal
-    dispatches through it, so the two can never drift."""
+    """Return the qualified macro handlers for the program's pack and its user channel."""
     registry: dict[str, Macro] = {}
     if channel is not None:
         registry.update(channel.macros)
@@ -106,22 +78,12 @@ def walk_registry(program: Program, channel: Channel | None) -> dict[str, Macro]
 def session_setup(
     events: EventSink | None = None,
 ) -> tuple[Program | None, dict[str, Macro]]:
-    """The plugin's one wake-time setup call, fail-open throughout:
-    (the program to drive — a resumed suspension, else the boot — or
-    None; the hidden qualified macro registry). The registry spans
-    every pack plus the channel ON THE BOOT PATH — the boot may
-    activate any playbook, so all conductor hands must be
-    dispatchable; a live program narrows it to its own pack + channel,
-    and no channel means the channel-less registry only.
+    """Return the program for this wake, if any, and its private macro registry.
 
-    A playbook on disk IS the grant: with any enabled playbook and a
-    live boot in the channel pack, the boot walks. Nothing suspended,
-    nothing enabled, or no boot means a plain model session.
-
-    The wake log says which, every time: one roster line (every
-    playbook on disk with its state) and one decision line — the boot
-    drives and what it offers, or the plain session and the one reason.
-    A playbook not running is the first thing to know about a wake."""
+    A resumed program needs only its pack and channel macros. The boot can select
+    any live playbook, so its registry also includes discovered pack macros. A
+    failed resume returns no program and an empty registry.
+    """
     if suspension.suspended_path().exists():
         program = load_suspended(events=events)
         if program is None:

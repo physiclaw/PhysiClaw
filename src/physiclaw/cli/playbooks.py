@@ -27,7 +27,7 @@ from physiclaw.cli._format import (
     warn,
 )
 from physiclaw.cli.pages import pages_app
-from physiclaw.common.paths import PACK_FILENAME
+from physiclaw.common.pack_format import PACK_FILENAME
 from physiclaw.common.ready import START_HINT
 from physiclaw.conductor.bench import runs
 from physiclaw.conductor.drive import rehearsal, setup
@@ -74,7 +74,6 @@ def init(
     """Scaffold a new app pack: APP.yml (meta + pages), a README, an
     example playbook folder, and an example pack macro — parse-clean,
     disabled. `channel/<im>` scaffolds the user channel for one IM app."""
-    from physiclaw.common.paths import PACK_FILENAME
     from physiclaw.conductor.load import scaffold
     from physiclaw.conductor.spec.conventions import (
         BOOT_PLAYBOOK,
@@ -355,8 +354,8 @@ def step(
         str | None,
         typer.Option(
             "--reply",
-            help="Stage the user's reply for the next ask (the user channel "
-            "is virtual while stepping).",
+            help="Stage a reply for the playbook. A fresh boot playbook can use it "
+            "as the opening message. Sends can reach the real chat.",
         ),
     ] = None,
     start_at: Annotated[
@@ -389,22 +388,16 @@ def step(
         bool, typer.Option("--status", help="Show the stored position and stop.")
     ] = False,
 ) -> None:
-    """Step one playbook through the live phone, one node per invocation
-    — the playbook debugger (the studio's playbook panel drives the
-    same core with a mouse).
+    """Run one playbook node on the phone, or continue to a target with --to.
 
-    Each invocation re-reads the playbook (an edit applies at once),
-    rebuilds the walk at its stored position (cursor, agent outputs, the
-    gate's consent), runs the node there — its enter check, its macro or
-    episode or ask, its verify check, its declared recovery — and pauses
-    the moment the cursor moves, printing each turn's verdict, model
-    answer, and macro step log. `--at` re-runs a node you just edited;
-    `--start-at`/`--stop-after` narrow its macro to one gesture. The user
-    channel is virtual (`--reply` stages the answer; the send still runs
-    on the phone), no model ever takes over, and nothing is persisted
-    beyond the position file (`debug/walk.json`). `--json` prints the
-    outcome (paused / suspended / stopped / completed) and the position
-    for a loop to read."""
+    Sends can reach the real chat. Use --reply to stage a reply for the
+    playbook to read.
+
+    Each invocation reloads the playbook. By default it resumes from the saved
+    position in debug/walk.json if one exists. Page checks and recovery still
+    run. A handover keeps the position for a retry. Completion or --reset
+    clears it.
+    """
     import json
 
     from physiclaw.conductor.spec.specfile import SpecError
@@ -501,7 +494,7 @@ def replay(
     walk stopped. A session's screens come from ordered tool results in
     events.jsonl; a listing file is one screen. Older request-only captures
     need explicit --listing files. Writes nothing."""
-    from physiclaw.cli._sessions import resolve_sid
+    from physiclaw.cli._sessions import resolve_session_dir
     from physiclaw.common.text import read_text
     from physiclaw.conductor.bench import corpus
     from physiclaw.conductor.bench import replay as replay_mod
@@ -514,7 +507,9 @@ def replay(
             screens = [read_text(p) for p in listings]
         else:
             assert session is not None  # the exactly-one check above
-            screens = corpus.session_listings(resolve_sid(session), deduplicate=False)
+            screens = corpus.session_listings(
+                resolve_session_dir(session), deduplicate=False
+            )
         program, _ = setup.arm(
             app,
             name,
@@ -653,8 +648,7 @@ def micro(
     from dataclasses import asdict
 
     from physiclaw.agent.trace.store import load_summary
-    from physiclaw.cli._sessions import resolve_sid
-    from physiclaw.common import paths
+    from physiclaw.cli._sessions import resolve_session_dir
     from physiclaw.common.config import CONFIG
     from physiclaw.common.model_ref import parse_model_ref
     from physiclaw.conductor.bench import decisions
@@ -668,7 +662,7 @@ def micro(
         level = think
     if reps < 1:
         exit_error("--reps must be at least 1", code=2)
-    d = paths.sessions_dir() / resolve_sid(session)
+    d = resolve_session_dir(session)
     try:
         records = decisions.load(d, only=only or None)
     except (OSError, ValueError) as e:

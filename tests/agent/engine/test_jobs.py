@@ -17,7 +17,7 @@ from textwrap import dedent
 import pytest
 from freezegun import freeze_time
 
-from physiclaw.agent.engine import job_store, jobs
+from physiclaw.agent.engine import job_schedule, job_store, jobs
 from physiclaw.agent.engine.job_store import (
     KIND_PERIODIC,
     NEVER,
@@ -244,7 +244,7 @@ def test_create_job_preserves_deterministic_aliases_and_named_fields(
 
     assert len(loaded) == 1
     assert loaded[0].schedule == schedule
-    assert job_store.matches_now(
+    assert job_schedule.matches_now(
         schedule, dt.datetime.fromisoformat(loaded[0].next_fire_time)
     )
 
@@ -419,7 +419,7 @@ def test_create_job_one_time_allows_high_frequency_schedule(
 def test_min_fire_gap_uses_smallest_gap_of_mixed_schedule() -> None:
     # `0,10 9 * * *` alternates 10 min and ~24 h gaps — the 10 min
     # burst is what the floor must catch.
-    gap = job_store.min_fire_gap("0,10 9 * * *", dt.datetime(2026, 4, 28, 7, 0))
+    gap = job_schedule.min_fire_gap("0,10 9 * * *", dt.datetime(2026, 4, 28, 7, 0))
     assert gap == dt.timedelta(minutes=10)
 
 
@@ -443,7 +443,7 @@ def test_periodic_schedule_checks_short_gaps_late_in_the_daily_cycle(
 
 
 def test_min_fire_gap_does_not_invent_midnight_fires_on_unscheduled_days():
-    gap = job_store.min_fire_gap("0,40 0,23 * * 1", dt.datetime(2026, 10, 25))
+    gap = job_schedule.min_fire_gap("0,40 0,23 * * 1", dt.datetime(2026, 10, 25))
     assert gap == dt.timedelta(minutes=40)
 
 

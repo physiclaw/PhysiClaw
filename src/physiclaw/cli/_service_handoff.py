@@ -11,7 +11,12 @@ STOP_TIMEOUT_SECONDS = 30.0
 
 
 def stop_service(live: dict) -> None:
-    """Wait for the recorded process to release its resources; never force-kill."""
+    """Request shutdown and wait for the service lock to become available.
+
+    An already stopped service needs no handoff. If the live service cannot be
+    stopped or the lock stays busy past the timeout, exit with an error. The
+    command never force-kills the process.
+    """
     pid = live["pid"]
     label = (
         "AssistiveTouch test"

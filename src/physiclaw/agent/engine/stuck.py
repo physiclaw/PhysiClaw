@@ -1,53 +1,12 @@
-"""Stuck guard — engine-enforced loop detection.
+"""Detect repeated gestures and execution failures within the current plan step.
 
-The failure class: the model repeats itself for half an hour because a
-prompt rule ("stop after N attempts") cannot work — compaction erases
-the evidence the model would need to count. So the ENGINE counts.
-Three blocking detectors share a pair of tiers; a fourth only warns:
+Standalone presses with no visible change count by target, and navigation misses
+count by tool. A batch verdict cannot identify a failed step. Swipes are excluded
+from same-target counting because repeated scrolling can be intentional.
 
-  tier 1 (warn)   the WARN_AT-th occurrence appends a ⚠ to the tool
-                  result — the highest-adherence channel.
-  tier 2 (block)  the BLOCK_AT-th is refused pre-dispatch with an error
-                  result. Models sometimes ignore warnings; they cannot
-                  ignore an action that doesn't execute.
-
-The detectors, by the loop they catch:
-
-  1. SAME TARGET  press-family gestures (tap / double_tap / long_press
-     — switching gesture type on a dead element is not "changing
-     method") whose results carry `screen: no visible change`
-     (`physiclaw.common.verdict`). A silent refusal — stock-limit toast the
-     camera never sees — looks exactly like this. Nav gestures
-     (go_back / home_screen / force_quit) count the same way, keyed
-     per tool name (they have no target): a back swipe whose tip
-     misses the ~30pt edge zone registers nothing, and a screen with
-     no back action (modal, root tab, image viewer) refuses forever.
-  2. ACTION CYCLES  repeating the same 2–3-action cycle (checkout ↔
-     cart, tab ↔ tab ↔ back) — each action CHANGES the screen, so
-     detector 1 is blind to it; identity comes from action signatures.
-  3. SAME FAILING CALL  identical calls that raise on execution (e.g. a
-     target overlapping the AssistiveTouch button) — no verdict ever
-     exists, so detectors 1–2 never see them.
-  4. POSITION ORBIT (warn-only)  BLOCK_AT of the last 2×BLOCK_AT presses
-     landing on one spot, regardless of gesture type, verdict, or what
-     ran in between — catches erratic circling that slips between 1–3.
-     Advisory only: five presses on one spot is also what a legitimate
-     "press + five times" task looks like, so the model judges from the
-     warning; blocking stays with the evidence-based detectors.
-
-Detector 1 only uses standalone verdicts: a changed press resets its
-target, and a missing verdict fails open. A sequence's before/after
-comparison cannot attribute change or no-change to individual steps,
-so it neither increments nor resets their misses. It still cannot
-dispatch a target exhausted by standalone presses. Swipes are absent
-from detector 1 (repeated scrolls are normal; direction-alternating
-swipes are caught by detector 2). Learned repeatable keyboard keys
-are exempt everywhere (clearing a field takes 10–20 backspaces).
-
-Counters are per-step: they reset when the plan's `in_progress` step
-changes, so a new objective gets a clean slate on the same coordinates.
-Tier 1 is advisory. Tier 2 blocks the configured BLOCK_AT-th attempt
-after no-ops, repeated cycles, or failing calls supply the evidence.
+Repeated action cycles and identical failing calls can also block dispatch.
+Repeated presses near one location can only warn on their own. Learned repeatable
+keys are exempt, and changing the active plan step clears the counts.
 """
 
 from dataclasses import dataclass, field
@@ -55,10 +14,6 @@ from dataclasses import dataclass, field
 from physiclaw.agent import layout
 from physiclaw.common.bbox import center_of, near, validate_bbox
 from physiclaw.common.config import CONFIG
-
-# Presses count toward same-target tiers by bbox center, nav gestures
-# by tool name (both from the shared vocabulary). Swipes are
-# deliberately absent (see module docstring).
 from physiclaw.common.gesture_vocab import (
     NAV_TOOLS,
     PRESS_TOOLS,
@@ -72,12 +27,8 @@ from physiclaw.common.gesture_vocab import (
 WARN_AT = CONFIG.engine.same_target_warn
 BLOCK_AT = CONFIG.engine.same_target_block
 
-# Two press centers within this L∞ distance are the same target —
-# covers the coordinate jitter of re-transcribed bboxes without
-# swallowing a genuinely different neighbor element. Deliberately a
-# separate knob from `layout.store.BOX_MARGIN` even though the values
-# coincide today: same-target matching and learned-box slack may
-# drift apart legitimately.
+# Use a separate tolerance for repeated press centers. Learned layout boxes
+# can need a different margin for OCR jitter.
 MATCH_TOLERANCE = 0.02
 
 
@@ -177,10 +128,9 @@ class _Target:
 
 @dataclass
 class StuckGuard:
-    """Per-session loop detectors (see module docstring). Engine calls,
-    in order: `observe_step` at each turn start, `should_block` before
-    dispatching a gesture, then `record` (success) or `record_error`
-    (execution raised) when its result comes back."""
+    """Track repetitions for one session. Check a proposed gesture before dispatch,
+    then record its result or execution error.
+    """
 
     _targets: list[_Target] = field(default_factory=list)
     _history: list[tuple] = field(default_factory=list)  # action signatures

@@ -1,7 +1,5 @@
-"""The request as messages — the system prompt a call's row assembles,
-the newest user block (`user_content`), the whole message list the
-channel sends (`messages`), and the two forms an episode history keeps:
-the settled exchange and the canonical assistant reply.
+"""Construct playbook model requests and the messages retained for later turns in the
+same conversation.
 """
 
 import json

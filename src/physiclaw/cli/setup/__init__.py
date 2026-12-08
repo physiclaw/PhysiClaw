@@ -1,8 +1,5 @@
-"""``physiclaw setup`` — typer sub-app for one-time configuration tasks.
-
-Subcommands:
-  hardware             calibrate the robotic arm + camera (interactive)
-  local-vision-model   download the OmniParser icon detection model
+"""Register the CLI commands for hardware calibration and local vision model
+installation.
 """
 
 import typer

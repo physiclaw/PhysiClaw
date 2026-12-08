@@ -43,6 +43,25 @@ IconsOption = Annotated[
     ),
 ]
 
+WarmStartOption = Annotated[
+    bool,
+    typer.Option(
+        "--warm-start",
+        help="Reconnect using saved, verified calibration and check two on-screen "
+        "targets with the stylus. If resume fails, run `physiclaw` to open setup.",
+    ),
+]
+HotStartOption = Annotated[
+    bool,
+    typer.Option(
+        "-H",
+        "--hot-start",
+        help="Reconnect using saved, verified calibration. Skip the bridge wait "
+        "and on-screen target checks. Use only if the stylus is at its off-screen "
+        "park position and the rig has not moved.",
+    ),
+]
+
 
 def server(
     port: Annotated[
@@ -75,27 +94,8 @@ def server(
             "(the `physiclaw mcp` mode).",
         ),
     ] = False,
-    warm_start: Annotated[
-        bool,
-        typer.Option(
-            "--warm-start",
-            help="Reconnect hardware using saved, verified calibration and run a "
-            "phone sanity check. The server exits if resume fails. Start plain "
-            "`physiclaw` to open the setup wizard.",
-        ),
-    ] = False,
-    hot_start: Annotated[
-        bool,
-        typer.Option(
-            "-H",
-            "--hot-start",
-            help="Like --warm-start, but skip every check that touches the "
-            "phone (bridge wait, sanity tap): trust that the arm still sits "
-            "where it parked and mark ready as soon as hardware reconnects. "
-            "Use only when nothing moved since the last run. "
-            "Shortcut: `physiclaw now`.",
-        ),
-    ] = False,
+    warm_start: WarmStartOption = False,
+    hot_start: HotStartOption = False,
     cam_index: Annotated[
         int | None,
         typer.Option(
@@ -155,7 +155,7 @@ def server(
     ocr: OCROption = True,
     icons: IconsOption = True,
 ) -> None:
-    """Run the PhysiClaw MCP server.
+    """Run the PhysiClaw MCP server. Use `physiclaw now` as a shortcut for --hot-start.
 
     Start MCP-only when the model or its provider key is missing. Reserve both
     listeners before recording state or starting hardware and the runtime.
@@ -292,7 +292,9 @@ def server(
 
 
 def _open_listener(host: str, port: int) -> socket.socket:
-    """Reserve an address before startup side effects; the caller owns closing."""
+    """Return a bound listener before starting services. The caller is responsible for
+    closing it.
+    """
     from physiclaw.cli._format import exit_error
 
     family = socket.AF_INET6 if ":" in host else socket.AF_INET
@@ -756,12 +758,12 @@ def _warm_start_hardware(
     verify: bool,
     failed: threading.Event,
 ) -> None:
-    """--warm-start / --hot-start: resume from the saved calibration bundle in
-    a background thread (`verify=False` = --hot-start, which skips the bridge
-    wait and sanity tap). On failure, raise KeyboardInterrupt in the main
-    thread (via _thread.interrupt_main — cross-platform; os.kill(SIGINT) on
-    Windows would TerminateProcess and skip cleanup) so serving stops and
-    the owning scope shuts down hardware and parks the arm cleanly."""
+    """Start a background attempt to resume the saved hardware calibration.
+
+    With verify disabled, resume skips the bridge wait and verification tap. A
+    failed attempt sets the failure event and interrupts the main thread so the
+    server can shut down. The worker does not verify parking.
+    """
     log = logging.getLogger(__name__)
     from physiclaw.core.server import warm_start as ws
 
@@ -796,10 +798,9 @@ def _warm_start_hardware(
 
 
 def _auto_calibrate_hardware(host: str, port: int) -> None:
-    """--auto-calibrate (`physiclaw auto`): no desktop wizard — a background
-    thread waits for the phone bridge, then calibrates unattended. The worker
-    lives in the setup module (with the wizard it drives); import it lazily so
-    `physiclaw server` doesn't pull the CLI setup module in at startup."""
+    """Start a background worker that waits for the phone bridge and runs unattended
+    calibration.
+    """
     log = logging.getLogger(__name__)
     log.info("Auto mode: calibration will start when the phone opens /bridge.")
 
@@ -813,9 +814,9 @@ def _auto_calibrate_hardware(host: str, port: int) -> None:
 
 
 def _open_hardware_wizard(host: str, port: int) -> None:
-    """Default mode: open the browser hardware-setup wizard once the server is
-    actually accepting connections (the page immediately calls /api/status).
-    Runs in a daemon thread to keep browser launch off the serving loop."""
+    """Start a background worker that opens the setup page once the server accepts
+    connections.
+    """
     log = logging.getLogger(__name__)
     from physiclaw.core.server.warm_start import wait_for_port
 

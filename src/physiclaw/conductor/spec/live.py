@@ -1,7 +1,5 @@
-"""The live rule — what a real wake needs of a playbook: enabled, and
-every macro it can dispatch enabled. `require_live` raises off it, the
-wake roster prints `live_gap`, `playbooks check` warns off
-`disabled_macros`; all three read one rule.
+"""Check whether a playbook and the macros it can dispatch are enabled for a live
+session.
 """
 
 from physiclaw.conductor.spec.model import (

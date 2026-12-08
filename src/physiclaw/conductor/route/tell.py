@@ -1,4 +1,4 @@
-"""The `tell` move — a message sent to the user, then the walk moves on."""
+"""Compile a step that sends a message to the user without waiting for a reply."""
 
 from physiclaw.conductor.route.fields import entry_message, on_fail_mode
 from physiclaw.conductor.route.scope import Line, Scope

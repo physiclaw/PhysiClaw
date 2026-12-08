@@ -1,4 +1,4 @@
-"""The serial and camera devices used by the dryrun scenario."""
+"""Emulate the serial controller and camera used by the offline workflow."""
 
 import re
 import time

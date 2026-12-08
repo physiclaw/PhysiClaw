@@ -1,80 +1,13 @@
-"""The playbook model — the grammar as dataclasses. A leaf: the
-compiler (`route/`), the loader (`load/`), the scaffold, and the walk
-all import it; it imports none of them. What a playbook validates
-against is `spec/pack.py`; what a wake needs of one is `spec/live.py`.
+"""Define the steps, checks, recovery actions, and inputs of a compiled playbook.
 
-A playbook is one app task written as a ROUTE: a top-down alternation
-of waypoints (`page:` — where the walk must BE, checked every time) and
-moves (what it DOES). The grammar, top-down (the YAML keys are the user
-vocabulary and the model classes below carry the same names)::
-
-    playbook  ::= description [enabled] [inputs] [pages] [returns] route
-    inputs    ::= {id: {description, [default], [example]}}   # ≤ MAX_INPUTS
-    route     ::= [agent...] [start] page (move page | ask | tell)*
-    entry     ::= "page" name [description] [anchors] [forbid] [scrollable]
-                  [recover] [tries]
-                | "start" name macro          # the unconditional cold-launch
-                | "do" name macro [with] [irreversible]
-                | "agent" name context [tools] [returns] [limit]
-                  [irreversible]             # the step handed to the model
-                | "ask" name approve message yes no [denied] [total_label]
-                  [wait] [rounds] [resume]    # payment: resume required when
-                                              # a screen move follows
-                | "tell" name message
-                | "run" name [with] [each] [miss] [revise] [limit]
-                                              # a playbook of this pack, walked
-                                              # as one move (per item, with each)
-                | "select" name [limit]       # channel/boot only, and last:
-                                              # read the thread, hand a
-                                              # playbook the baton
-    recover   ::= hand                        # one hand for any deviation
-                | {[covered: hand] [elsewhere: hand] [locked: hand]}
-                # `tries:` beside it bounds the page; a manifest page's
-                # recover: is inherited by every route, a route's own
-                # replaces it whole for that walk
-    hand      ::= go_back | force_quit | home_screen | unlock_phone
-                | {tap: app.landmarks.<name>} | {macro: app.macros.<name> | own | body}
-    macro     ::= name                    # macros/<name>.yml — a recorded macro (pack or playbook)
-                | {[inputs] steps}        # inline — the macro-file grammar minus
-                                          # name/description/enabled
-
-The route's shape IS the contract: an optional prefix of pure-text
-`agent` steps and one `start` opens it, the first page is the start
-contract, every `do` and every acting `agent` is followed by the page
-it lands on (its landing check — the reflector, enforced by shape),
-and a page may declare its own `recover:` hand — one hand for any
-deviation, or one per reading (`covered:` a sheet over the page
-itself, `locked:` the phone's lock screen, `elsewhere:` any other
-screen), each page bounded by its own `tries:` under the walk-wide
-ceiling. Moves fall through in
-route order — there is no routing and no loop; whatever needs judgment
-is an `agent` step inside the author's fence, and whatever needs a
-human is an `ask`. Money runs in code: an `irreversible: payment` move
-directly follows the `ask` that approves it (`lints.check_money`).
-
-What the playbook declares is what runs — no more, no less. A page
-without `recover:` hands over; an agent step runs the author's prompt
-with the tools, landmarks, macros, and context the author listed and
-nothing else; an ask's reply is read against the `yes:`/`no:` words
-the ask declares, and anything they do not cover is the model's to
-read; a payment ask names the label its `total_label:` sits beside, and
-`wait:` and `rounds:` are its own patience.
-
-Wiring is by placeholder, and every ref is dotted: `{inputs.name}` reads
-a declared input, `{move.field}` reads an EARLIER agent step's declared
-return field, `{ask.total}` a payment ask's quoted total. A
-bare `{name}` is a load error. Dotted refs are playbook-level — resolved
-to plain strings before any macro sees them, so pack macros keep the
-stock single-name template grammar.
-
-The loader (`load/pack.py`) turns files into these; the compiler
-(`route/`) and its lints turn a `route:` into the nodes.
+The route compiler binds page and macro references. The walk uses the resulting
+steps to decide what can run and how to verify its outcome.
 """
 
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from physiclaw.common import paths
+from physiclaw.common import pack_format
 from physiclaw.conductor.spec import specfile
 from physiclaw.conductor.spec.limits import (
     DEFAULT_ASK_ROUNDS,
@@ -429,7 +362,7 @@ class Playbook:
         playbook`, id `<entry>.<name>`) only that entry walks, by `run:`
         — and `playbooks run`, to rehearse it — never the agent, never
         another pack."""
-        return paths.run_by(self.name)
+        return pack_format.run_by(self.name)
 
     @property
     def offered(self) -> bool:

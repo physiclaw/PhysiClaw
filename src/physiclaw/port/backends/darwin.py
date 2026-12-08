@@ -1,7 +1,5 @@
-"""macOS implementations of platform-specific helpers.
-
-Imported by ``physiclaw.port`` on Darwin only. Callers should
-never import this module directly — go through ``physiclaw.port``.
+"""Implement macOS camera controls, permissions, and desktop helpers for the portable
+device API.
 """
 
 import json
@@ -12,6 +10,8 @@ import subprocess
 import threading
 import time
 from typing import TextIO
+
+from physiclaw.port.backends.exposure_units import ticks_from_log2_seconds
 
 log = logging.getLogger(__name__)
 
@@ -240,19 +240,14 @@ def camera_set_auto_exposure(cap) -> None:
 
 
 def camera_set_manual_exposure(cap, exposure: int) -> None:
-    """Hold a fixed exposure via UVC (`cap` unused — see above).
+    """Request a fixed exposure in log2 seconds through the camera's USB control channel.
 
-    `exposure` arrives on the shared log2-seconds scale; the tick
-    conversion lives in `uvc.ticks_from_log2_seconds` (shared with
-    linux.py). The channel clamps to the device's published range; a
-    refused write is logged and `converge`'s luma-stall check reverts
-    to auto, so it degrades, never wedges."""
-    from physiclaw.port.backends import uvc
-
+    An unavailable channel leaves exposure unchanged. A rejected write is logged.
+    """
     channel = _camera_terminal()
     if channel is None:
         return
-    ticks = uvc.ticks_from_log2_seconds(exposure)
+    ticks = ticks_from_log2_seconds(exposure)
     if not channel.set_manual(ticks):
         log.warning("UVC: could not set exposure-time-abs=%d", ticks)
 

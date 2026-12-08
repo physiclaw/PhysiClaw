@@ -1,10 +1,4 @@
-"""Building a walk — the one `Program` constructor call.
-
-`build_program` is how every door assembles a walk — the wake's
-suspension and boot, the CLI rehearsal, the stepping tool, the offline
-replay, and the tests — so a program is whole at construction (channel,
-OS prints, any restored projection) and never patched up afterwards.
-"""
+"""Assemble a playbook program with its page matcher, step executors, and channel."""
 
 from physiclaw.conductor.load import prints
 from physiclaw.conductor.spec.channel import Channel
@@ -30,17 +24,13 @@ def build_program(
     events: "EventSink | None" = None,
     thread: "Thread | None" = None,
 ) -> "Program":
-    """The one Program constructor call — the boot's activation, a
-    resumed suspension, the CLI rehearsal, and the offline replay all
-    come through here, so a program is whole at construction (channel
-    and any suspended state included) and never patched up afterwards.
-    `dry` (the replay, the boot) runs the walk without writing any
-    record; `position` is a stepping tool's checkpoint — the projection
-    overlaid without a wake-suspension's one-time unlock (`Program`);
-    `activation` is the boot's menu of enabled playbooks
-    (`activation.activation_for`), which every door passes when the
-    route activates; `events` is the session's event stream, so the
-    walk's terminal moment lands in events.jsonl (None outside a wake)."""
+    """Build a program with the pack's macros and page definitions, OS pages, and step
+    executors.
+
+    A debugger position restores a cursor without the wake-time unlock available to
+    a suspended program. Dry programs omit run and daily-log entries but can still
+    emit events to a supplied sink.
+    """
     return Program(
         steps=STEPS,
         spec=spec,

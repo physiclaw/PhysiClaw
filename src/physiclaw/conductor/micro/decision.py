@@ -1,9 +1,5 @@
-"""The shapes of a micro-call — what the walk asks and what it gets
-back, and the vocabulary both sides spell the same way: the call names
-(`parse_task`, `read_reply`, `summarize`, `agent_fields`, `agent_act`),
-the material keys a builder fills and a `calltable` row reads, the
-`MicroRequest` the walk hands the channel, and the `MicroOutcome`
-the channel hands back. Nothing here talks to a provider.
+"""Define the requests, outcomes, and result records exchanged between a playbook and
+its model caller.
 """
 
 from dataclasses import dataclass

@@ -1,16 +1,7 @@
-"""Dispatch — one ToolCall in, exactly one ToolResultMessage out.
+"""Validate and execute individual tool calls and pair each result with its call.
 
-Owns the per-call half of the engine's protocol invariants:
-
-  4. Arguments validated against JSONSchema before dispatch.
-  5. Errors marked: failed tool_calls get synthetic tool_result(is_error=True).
-  6. Transcript stays API-legal: each ToolCall gets exactly one ToolResult
-     with matching tool_call_id.
-
-The *judgment* — when to refuse a call, what to warn about — lives in
-`policy.py` as the guards/observers on `EngineRun.policies`; this module
-owns the mechanics of running them in declared order and turning a Block
-into an error ToolResult.
+Session guards can refuse a call before execution. Refusals and execution errors
+produce error results. Observers can attach advice to an executed call's result.
 """
 
 import logging

@@ -1,13 +1,11 @@
-"""The texts the scaffold writes: pack templates, the format README, the
-channel and ios pack stubs. Caps and vocabularies interpolate from
-`limits`/`calls`/`conventions` constants, never hand-copied; the
-functions that place these on disk are `scaffold.py`.
+"""Render the starter manifests, playbooks, macros, and reference text written by the
+scaffolder.
 """
 
 from pathlib import Path
 
 from physiclaw.common.bbox import BANDS
-from physiclaw.common.paths import (
+from physiclaw.common.pack_format import (
     KIND_MACRO,
     KIND_MANIFEST,
     PACK_SCHEMA,

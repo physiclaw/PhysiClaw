@@ -38,19 +38,11 @@ _KEYBOARD_REGION_FIELDS = (
 
 @dataclass
 class KeyboardTracker:
-    """Conservative cross-call belief about the on-screen keyboard.
+    """Infer keyboard visibility from gesture results across calls.
 
-    "up" is claimed only when the camera verified the raising press (a
-    changed-verdict press on the chat input's keyboard-hidden box) and
-    every gesture since provably preserves it (typing/pasting boxes).
-    Nav gestures mean "down" — except a camera-verified no-change nav
-    (a missed edge swipe: the stuck guard's nav-miss case), which left
-    the screen, keyboard included, exactly as it was. Swipes, unlocking, batches
-    with presses, and presses outside the keyboard region decay to
-    "unknown", as does `run_macro` — the one local tool that replays real
-    gestures, and so the exception to the rule below. Every OTHER local
-    tool, plus views and clipboard syncs, never touches the screen.
-    Consumers act only on "up" — "down"/"unknown" fail open.
+    A screen change after pressing the learned chat input can mark the keyboard up.
+    This is an inference from the gesture and its location. An unattributable press
+    or swipe can clear it, and only the up state can block a later long press.
     """
 
     state: str = "unknown"  # "up" | "down" | "unknown"
@@ -85,8 +77,7 @@ class KeyboardTracker:
         d = store._load()
         hidden = d.get("chat_input_kb_hidden")
         if isinstance(hidden, list) and inside_learned(c, hidden):
-            # The raising press — but only the camera proves the keyboard
-            # actually rose (a dead press must not claim "up").
+            # A press without a visible change gives no evidence that typing can start.
             self.state = "up" if changed is True else "unknown"
             return
         for f in _KEYBOARD_REGION_FIELDS:

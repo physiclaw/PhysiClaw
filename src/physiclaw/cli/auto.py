@@ -26,21 +26,17 @@ def auto(
         typer.Option("-v", "--verbose", help="Show detailed debug output."),
     ] = False,
 ) -> None:
-    """Start the server; calibrate automatically when the phone bridge opens.
+    """Start the server and calibrate automatically when the phone bridge connects.
 
-    Headless setup with no desktop wizard — seat the rig, open /bridge on the
-    phone, and calibration proceeds on its own.
+    Seat the rig and open /bridge on the phone. No desktop wizard is needed.
     """
-    # Confirm the phone is up BEFORE starting the server, so the reminder
-    # isn't buried under the startup logs. The bridge page reconnects on its
-    # own, so opening it now and letting it connect once the server is up is
-    # fine. Both URLs from the same source as the banner (mDNS + IP fallback).
     from physiclaw.core.bridge import bridge_base_urls
 
     primary, fallback = bridge_base_urls(port)
     url = f"{primary}/bridge"
     if primary != fallback:
         url += f"  (or {fallback}/bridge)"
+    # Show the address before server startup logs can scroll it out of view.
     print(f"\n  Open on the phone: {url}")
     try:
         ans = input("  Ready? [y/n] ")

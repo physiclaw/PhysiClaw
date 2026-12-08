@@ -1,4 +1,6 @@
-"""Feeding the learned layout into the built-in skills."""
+"""Select built-in setup skills and substitute learned screen boxes into their
+instructions.
+"""
 
 import re
 from dataclasses import replace

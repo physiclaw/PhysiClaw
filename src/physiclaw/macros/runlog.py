@@ -1,35 +1,8 @@
-"""Per-step forensic log for macro runs — the debugging trail.
+"""Record macro steps, outcomes, and available screen images in a directory for each
+run.
 
-Every run (engine and CLI rehearsal alike — emission lives in
-`runner.run_and_record`, so callers can't diverge) gets its own directory
-named by its id, the engine-session layout in miniature:
-
-    log/macros/
-    └── macro-run-<hex6>/
-        ├── events.jsonl     start / one line per step / end
-        └── images/          each step's resulting view, one JPEG per step
-
-The id joins the surfaces: it rides in the result header the agent sees
-(so engine ``events.jsonl`` records it), in ``stats.json``'s
-``last_abort``, and in the CLI's post-run output — ``physiclaw macros
-runs <hex6>`` renders the trail.
-
-Event lines share ``ts``/``run``/``macro``/``event``:
-
-    start  caller ("engine"|"cli"), session (live sid or null), inputs
-    step   i, tool, name, outcome (ok|skipped|guard_failed|expect_failed
-           |tool_error|timeout),
-           args (post-substitution), verdict, guard_polls, ms, image
-           (filename under images/); on a guard failure also `detail` +
-           `screen_text` (what the OCR haystack actually contained — the
-           number-one debug question); a step of a macro a `run` step
-           walked also carries `at`, its number in the run's log (`3.2`),
-           `i` being its index in that macro
-    end    ok, aborted_step, reason, detail, ms
-
-Fail-open everywhere: a logging failure must never abort a physical run.
-Run dirs are purged on the artifact window (`retention.trace_days`, like
-engine session dirs) when the first run starts in each process.
+The run ID links the tool result to its files. Diagnostic writes are best effort so
+a logging failure does not change the outcome of a gesture.
 """
 
 import json

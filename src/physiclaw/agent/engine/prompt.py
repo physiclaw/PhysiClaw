@@ -1,19 +1,7 @@
-"""SYSTEM prompt composition + prefix-cache verification.
+"""Build the system prompt and compute its hash for comparisons across sessions.
 
-Each section is a `list[str]` builder; the final prompt is `"\\n".join(lines)`.
-Disabled sections return `[]` so their absence costs nothing.
-
-Cache layout: the system message is stable within a session. Later wakes
-can reuse the same prefix while its inputs stay unchanged, subject to the
-provider's cache policy. Wake-volatile content (the cron-fired jobs block,
-the trigger stamps) lives in the wake-trigger user message that follows,
-so those changes do not invalidate the system prefix.
-
-The inline `## Tooling` index card lists actions from the TurnOutput
-schema — open-weight models often miss actions that appear
-only in the schema, so the card is a redundant anchor. Providers whose
-models read the schema reliably opt out through the LLM context policy
-(see `agent.llm.context_policy`) and skip the card entirely.
+Wake-specific details go in the user message. Unchanged instructions, tools, and
+stored context can therefore reuse the same system prefix across wakes.
 """
 
 import hashlib
@@ -62,37 +50,13 @@ def render_system_prompts(
     provider_id: str = "",
     action_catalog: list[dict] | None = None,
 ) -> str:
-    """Compose the full SYSTEM for one session — entirely session-stable.
+    """Return the session's system prompt from instruction files, available actions,
+    skills, learned layout, and memory.
 
-    Order (above → below):
-      # Doctrine           file-loop over DOCTRINE_FILE_ORDER. Slots:
-                           IDENTITY, USER, SOUL, AGENT, PHYSICLAW, TOOLS,
-                           PERSISTENCE, JOBS, MACRO, CONVENTION — each rendered as a
-                           `## <name>` block; missing = skipped. USER reads
-                           from memory/.
-      ## Tooling           inline tool index card — a redundant anchor for
-                           models that miss schema-only tools; skipped when
-                           the LLM context policy disables the inline index
-      ## Built-in Skills   built-in skills, FULL bodies (always active)
-      ## Screen layout     learned input/keyboard bboxes the skills above use
-      ## Available skills  official + user skills (### subsections),
-                           name+description index (load on demand via Skill)
-      ## Available Macros  enabled user macros — name/description/inputs
-                           index (executed as one step via run_macro)
-      ## Learned pitfalls  opt-in lessons from past runs (add_pitfall appends)
-      ## memory.md         session-stable persistent facts — live file
-                           dump (the spec lives in the PERSISTENCE.md slot)
-
-    Built-in and user skills render into separate sections (both already
-    carry their own `##` header + framing) so they never collide. Wake-
-    volatile content (fired-jobs block, trigger stamps) lives in the user
-    message the engine appends right after — keeping the system message
-    byte-stable across wakes for cross-session cache hits.
+    The provider's context policy controls the inline tool index. Sections without
+    content are omitted.
     """
-    # Pay only for what's used: with no enabled macros there is no
-    # `## Available Macros` section, no run_macro tool, and no MACRO.md
-    # doctrine — zero macro bytes in SYSTEM. Keyed on the same condition
-    # as the section, so the prompt stays session-stable either way.
+    # Include macro instructions only when the prompt lists macros the model can run.
     doctrine_skip = () if macros_ctx else ("MACRO.md",)
     lines: list[str] = [
         *_render_doctrine(skip=doctrine_skip),
@@ -130,13 +94,12 @@ def _render_doctrine(skip: tuple[str, ...] = ()) -> list[str]:
 
 
 def _load_doctrine_files(skip: tuple[str, ...] = ()) -> list[tuple[str, str]]:
-    """Return [(name, body)] for files in DOCTRINE_FILE_ORDER that exist
-    and are non-empty, in order. Missing or empty files are skipped — the
-    user opts in to a slot by creating the file.
+    """Return nonempty instruction files in prompt order after substituting configured
+    tokens.
 
-    USER.md routes through `memory.load_user()` so the gitignored
-    user-private file (in `memory/`, not `src/physiclaw/agent/context/`) renders
-    inside `# Doctrine` from a single source of truth."""
+    USER.md comes from the user's memory directory. Files named in skip are
+    omitted.
+    """
     out: list[tuple[str, str]] = []
     for name in DOCTRINE_FILE_ORDER:
         if name in skip:
@@ -177,9 +140,9 @@ def _render_tooling(action_catalog: list[dict], provider_id: str = "") -> list[s
 
 
 def _render_section(ctx: str) -> list[str]:
-    """Include a pre-rendered skill section (built-in bodies or user index).
-    Each already carries its own `##` header + framing from the skill
-    module, so this just drops it in with a trailing blank line."""
+    """Return the preformatted section and a separator, or no lines for an empty
+    section.
+    """
     return [ctx, ""] if ctx else []
 
 

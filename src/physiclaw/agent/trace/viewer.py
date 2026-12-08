@@ -1,21 +1,7 @@
-"""The session viewer — one HTML page that shows a session whole.
+"""Build the HTML session viewer from saved events, model requests, and logs.
 
-The two record streams (events.jsonl, model.jsonl) merged by time and
-grouped by turn, every record kept — the exact message array each
-provider request carried (frames inline from `images/`) with the turn's
-new messages marked, the raw reply, each tool result's full text and
-frames, the walk's readings, every micro decision with its own request
-and reply, usage, warnings — plus the narrative files (notes, runtime
-log, MCP log, summary) as tabs. Nothing is summarized away: a record the
-viewer has no special rendering for still shows as its fields, and every
-record has its raw line one click away.
-
-The page references frames by their session-relative paths and nothing
-else outside itself, so it serves two ways from one template: the
-studio serves it live at `/sessions/<sid>/` with a picker of recent
-sessions (`physiclaw studio --review`), and `physiclaw logs --save`
-writes it into the zip as `session.html`, where it opens from the
-session dir with no server.
+Records are grouped by turn. Images use session-relative paths so Studio and
+exported sessions can display the same page.
 """
 
 from __future__ import annotations

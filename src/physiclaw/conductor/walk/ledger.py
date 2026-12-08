@@ -1,30 +1,7 @@
-"""The walk's one account — what was asked, decided, said, paid.
+"""Track a running playbook's inputs, step outputs, messages, and recorded payments.
 
-Every step writes here through the `Walk` (the parse's inputs are the
-task; an agent's return fields are decisions; an ask's or a tell's
-message is what was said; a fired payment is what was paid; a landed
-move is the macro it ran and the page it reached; a journal line is a
-note) and every exit reads here (the handover brief, a stop's
-or a suspension's recap, the completion's DONE recap and the daily-log
-line the next wake's memory reads). So the task the boot parsed, the
-confirmation the ask got, the payment the move fired and the report the
-walk closes on are one context, spelled once.
-
-Two views of the same facts: the typed fields (`task`, `decided`,
-`said`, `paid_by_currency`) for a recap, and `events` — every fact as one clause, in
-the order it landed — for the session thread, which carries the
-unreported tail to the model as "what the playbook did since the last
-call". The writers (`decide`, `say`, `note`, `pay`) append to both, so a
-new kind of fact is one writer here and reaches every reader, and every
-clause has exactly one spelling. A run's rounds are a third typed view,
-`rounds`, kept apart from `decided` so the route's own decisions stay
-what a recap prints; the thread never reads the typed fields, only
-`events`, where a round is one clause like any other fact.
-
-The thread's position lives here too (`offer` / `commit`), not on the
-thread: the thread outlives any one ledger — the boot's parse settles
-against the boot's, and the walk it activates starts its own at zero —
-so a cursor held on the thread could be applied to the wrong account.
+Checkpoints and summaries use this record to retain work already done, including
+results from earlier rounds.
 """
 
 from dataclasses import dataclass, field

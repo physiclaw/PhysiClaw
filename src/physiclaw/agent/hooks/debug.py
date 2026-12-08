@@ -1,13 +1,8 @@
-"""Debug wake hook — the e2e harness's trigger, one-shot and gated.
+"""Claim one scripted wake for a runtime running in debug mode.
 
-Fires when `debug/wake.json` exists AND the server runs in debug mode
-(`physiclaw debug` exports DEBUG_ENV_VAR; this runtime inherits it) —
-the file alone must never wake a production runtime. Atomically claimed
-before reading, so another wake arriving during the read stays pending.
-A claimed file is never replayed, even after an unreadable payload or a
-crash. The `physiclaw debug` CLI writes it; the wake then flows
-through the same hook loop, ready gate, and session lifecycle as a real
-phone trigger.
+A pending wake file cannot wake a production runtime. Claiming it before reading
+prevents the same trigger from being replayed and leaves a newly arriving wake
+pending. A task-specific wake is discarded if its task can no longer be verified.
 """
 
 import json
@@ -18,6 +13,7 @@ from uuid import uuid4
 from physiclaw.agent.runtime.hook import Trigger, register
 from physiclaw.common import paths
 from physiclaw.common.config import DEBUG_ENV_VAR
+from physiclaw.common.debug_script import read_script
 from physiclaw.common.text import read_text
 from physiclaw.port.locks import FileLockBusy, exclusive_file_lock
 
@@ -25,7 +21,20 @@ log = logging.getLogger(__name__)
 
 
 def wake_path():
-    return paths.debug_dir() / "wake.json"
+    return paths.debug_wake_file()
+
+
+def _current_task(task_id: object) -> bool:
+    """Match a wake to its script. A legacy wake also works when no script exists."""
+    if task_id is not None and (not isinstance(task_id, str) or not task_id):
+        return False
+    try:
+        script = read_script(paths.debug_thread_file())
+    except FileNotFoundError:
+        return task_id is None
+    except (OSError, ValueError, RecursionError):
+        return False
+    return script.get("task_id") == task_id
 
 
 @register
@@ -45,12 +54,15 @@ def debug_wake() -> Trigger | None:
     except (FileNotFoundError, FileLockBusy):
         return None  # another consumer or CLI clear already took this wake
     description = "debug wake"
+    task_id = None
     try:
-        value = json.loads(read_text(claimed)).get("description")
+        payload = json.loads(read_text(claimed))
+        task_id = payload.get("task_id")
+        value = payload.get("description")
         if isinstance(value, str) and value.strip():
             description = value
     except Exception:
-        log.warning("debug wake file unreadable — waking with the default reason")
+        log.warning("debug wake file unreadable")
     finally:
         try:
             claimed.unlink(missing_ok=True)
@@ -58,5 +70,7 @@ def debug_wake() -> Trigger | None:
             # The claim is no longer a wake; cleanup failure must not lose
             # the trigger or touch a new wake published at the original path.
             log.warning("could not remove consumed debug wake: %s", exc)
+    if not _current_task(task_id):
+        return None
     log.info("debug wake fired: %s", description)
     return Trigger(description=description, source="debug")

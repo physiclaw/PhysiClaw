@@ -1,18 +1,7 @@
-"""Optional debug dumps to the user data dir.
+"""Save optional camera frames, screenshots, and tool-call records under the data
+directory.
 
-Each helper is a no-op unless its env var is set (typically via a CLI
-flag on ``physiclaw server``):
-
-| env var                    | CLI flag            | subdir         |
-| -------------------------- | ------------------- | -------------- |
-| PHYSICLAW_SAVE_TOOL_CALLS  | --save-tool-calls   | tool_calls/    |
-| PHYSICLAW_SAVE_SNAPSHOTS   | --save-snapshots    | snapshots/     |
-| PHYSICLAW_SAVE_SCREENSHOTS | --save-screenshots  | screenshots/   |
-| PHYSICLAW_SAVE_RAW_CAMERA  | --save-raw-camera   | raw_camera/    |
-
-Filenames have a millisecond timestamp and a random suffix to keep
-same-tick captures distinct. Dump failures are logged and never replace
-the result of the action or camera read that produced them.
+Each writer checks its own environment flag before creating files.
 """
 
 import logging

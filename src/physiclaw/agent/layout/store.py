@@ -1,21 +1,9 @@
-"""The layout store: schema, validation, persistence, rendering, the
-`record` tool entry point, and the first-run tail reminder.
+"""Validate and persist the normalized screen boxes learned during first-run layout
+setup.
 
-The agent captures Spotlight and the chat with the keyboard hidden and shown.
-It reports each field with `report_screen_layout(page, field, bbox, app)`,
-using the listed box or measuring it on the screenshot if the listing is empty.
-This module validates each box's geometry and expected region before saving
-it under ``~/.physiclaw/screen-layout/``.
-
-  layout.json  the structured bboxes (source of truth, built up per page),
-               plus a `layout_learned` bool so out-of-module readers (the core
-               orchestrator's /api/status) can tell setup is done without
-               importing this module or knowing its page/field schema
-  layout.md    a convenience copy of the card rendered from layout.json
-
-`is_learned()` (all pages captured) / `missing_pages()` / `load_layout_md()`
-are the read side the prompt builder uses to decide first-run setup vs.
-inject-the-layout.
+Spotlight and chat controls are recorded by page and field. The JSON file holds the
+accumulated measurements and completion flag. The Markdown copy presents the layout
+for the agent.
 """
 
 import json
@@ -38,8 +26,9 @@ BOX_MARGIN = 0.02
 
 
 def inside_learned(center: tuple[float, float], box: list) -> bool:
-    """`bbox.inside` with the learned-box slack applied — the one form
-    this package tests containment with."""
+    """Return whether a normalized screen point lies within the learned box, allowing
+    the configured box margin.
+    """
     return inside(center, box, margin=BOX_MARGIN)
 
 

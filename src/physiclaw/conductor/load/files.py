@@ -1,14 +1,17 @@
-"""A pack's files, read off the disk: the manifest (`APP.yml`) and the
-playbook files beside it (`<name>/PLAYBOOK.yml`, and the parts an entry
-runs), placeholders filled, each parsed by `spec.specfile.load_yaml`.
-The one place the conductor opens a pack file for its grammar.
-"""
+"""Read pack manifests and playbook documents for the compiler and installer."""
 
 from pathlib import Path
 from typing import Any
 
 from physiclaw.common import paths
-from physiclaw.common.paths import PACK_FILENAME, PLAYBOOK_FILENAME, RESERVED_PACK_DIRS
+from physiclaw.common.pack_format import (
+    PACK_FILENAME,
+    PLAYBOOK_FILENAME,
+    PLAYBOOK_SUFFIX,
+    RESERVED_PACK_DIRS,
+    own_name,
+    playbook_file,
+)
 from physiclaw.common.placeholders import placeholder_values
 from physiclaw.common.text import read_text
 from physiclaw.conductor.spec.manifest import check_manifest_keys, check_manifest_meta
@@ -68,25 +71,16 @@ def load_playbook_docs(
     root: Path | None = None,
     values: dict[str, str] | None = None,
 ) -> tuple[dict[str, Any], dict[str, str]]:
-    """Every playbook of a pack as raw documents, plus what would not
-    load, by id with the reason. An ENTRY is `<app>/<name>/PLAYBOOK.yml`,
-    one folder per entry beside the manifest, keyed by the folder name
-    (referenced as `<app>/<name>`); any other `<name>.yml` in that
-    folder is a playbook the entry runs, keyed `<entry>.<name>`
-    (referenced as `<app>/<entry>.<name>`) and listed right after it. A
-    bad file excludes itself, never the pack: `scan_playbooks` reports
-    it as an invalid entry. Folder and file names follow the move-name
-    grammar, so one the grammar refuses is an error entry too; a `_` or
-    `.` prefix is the one skip convention every artifact lister shares
-    (a draft the author parks beside the pack). Strays are error entries
-    so they never vanish silently: a `*.yml` at pack level that is not
-    the manifest (a route that belongs in a folder, keyed by its file
-    name so it can never shadow the folder it should be), a folder with
-    no PLAYBOOK.yml that is not `macros/` or `prompts/`, and a folder
-    inside an entry that is not one of those two (what an entry runs is
-    a file). `root` is the pack's directory when the caller already
-    resolved it; `values` the placeholder values when the caller read
-    them (one read per pack load)."""
+    """Return parsed playbook documents and per-file errors keyed by playbook ID.
+
+    An entry takes its directory name. Other playbooks beside its PLAYBOOK.yml use
+    entry.name IDs. A bad file or a misplaced file or directory is reported
+    separately, so valid siblings remain available. Draft names beginning with a
+    dot or underscore are skipped.
+
+    A caller loading several documents can supply the pack root and previously read
+    installation values.
+    """
     root = paths.pack_root(app) if root is None else root
     name_check = bind(error_cls)[3]
     if values is None:
@@ -98,13 +92,12 @@ def load_playbook_docs(
     errors: dict[str, str] = {}
 
     def read(playbook: str, path: Path, role: str) -> None:
-        """One file into `docs` under its id, or into `errors` with the
-        reason — the id's own name checked against the move-name
-        grammar (the folder's for an entry, the file stem for a playbook
-        it runs)."""
-        where = f"{app}/{paths.playbook_file(playbook)}"
+        """Store the parsed document under its playbook ID or record the validation or
+        read error for that ID.
+        """
+        where = f"{app}/{playbook_file(playbook)}"
         try:
-            name_check(paths.own_name(playbook), f"{where}: {role}")
+            name_check(own_name(playbook), f"{where}: {role}")
             resolved = pack_path(root, path, error_cls)
             data = load_yaml(read_text(resolved), error_cls, where=where, values=values)
             if not isinstance(data, dict):
@@ -117,7 +110,7 @@ def load_playbook_docs(
             return
         docs[playbook] = data
 
-    for stray in paths.leaf_files(root, paths.PLAYBOOK_SUFFIX):
+    for stray in paths.leaf_files(root, PLAYBOOK_SUFFIX):
         if stray.name != PACK_FILENAME:
             errors[stray.name] = (
                 f"{app}/{stray.name}: a playbook is a folder — move it to "
@@ -139,7 +132,7 @@ def load_playbook_docs(
             )
             continue
         read(name, path, "entry folder name")
-        for sibling in paths.leaf_files(folder, paths.PLAYBOOK_SUFFIX):
+        for sibling in paths.leaf_files(folder, PLAYBOOK_SUFFIX):
             if sibling.name != PLAYBOOK_FILENAME:
                 read(f"{name}.{sibling.stem}", sibling, "playbook file name")
         for sub in paths.leaf_dirs(folder):
@@ -150,7 +143,7 @@ def load_playbook_docs(
                 errors[f"{name}/{sub.name}/"] = (
                     f"{app}/{name}/{sub.name}/: what an entry runs is a file "
                     f"beside its {PLAYBOOK_FILENAME} — "
-                    f"{paths.playbook_file(f'{name}.{sub.name}')}"
+                    f"{playbook_file(f'{name}.{sub.name}')}"
                 )
     return docs, errors
 

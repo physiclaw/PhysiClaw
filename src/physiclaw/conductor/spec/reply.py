@@ -1,35 +1,10 @@
-"""Gate reply reading — the deterministic reading of the ask's reply.
+"""Identify incoming chat bubbles and classify replies to a playbook's approval
+question.
 
-Ruled order: (0) there must be a NEW incoming message at all — no new
-bubble, no check; (1) the NEWEST message decides, by exact word match
-on the WHOLE message, normalized, against the words the ASK ITSELF
-declares (`yes:` / `no:`) — the conductor holds no word list of its
-own. Whole-message equality is the discipline: "ok, but make it two
-boxes" contains "ok" yet carries a qualifier that changes the order —
-anything the declared words do not cover is the model's to read off
-the thread (the walk hands over).
-
-The screen is a thread with the keyboard often up (a send leaves it
-raised): the key rows and the predictive bar above them are never
-messages, nor is the status bar above the thread (its clock ticks) or
-a lone letter (an avatar doodle OCRs as one) — recognized by shape
-and skipped.
-
-New-message detection is positional first, set-difference second. We
-know what we sent: the ask's text is kept, and `ask_band` finds that
-bubble on the thread by its words. A bubble BELOW our visible ask is
-newer than the ask by construction and counts whatever it says — a
-reply that repeats a word already on screen must not vanish. Which
-side a row hangs from (`side_of`) is read from its center against the
-IM's incoming box (`incoming_box`), and only for a row narrow enough
-to show a side. Only when position cannot tell — the ask scrolled off,
-or a sweep above it — do the side and the baseline (the label set
-snapshotted when our ask landed) decide what is new.
-
-OCR is not exact: a row reads as ours by a run of consecutive
-characters found in the ask, the ask's end by its last few characters
-with one allowed misread, and a wrapped tail under an ask whose end
-was not read is claimed as ours whatever it reads as.
+A visible question supplies a position on the thread. Without it, only new text on
+the incoming side can be attributed to the user. The newest incoming message
+determines a literal reply. A later denial scan checks all new messages for a
+refusal.
 """
 
 import unicodedata
@@ -118,10 +93,10 @@ class Answer(StrEnum):
 
 
 def classify(text: str, yes: AbstractSet[str], no: AbstractSet[str]) -> Answer | None:
-    """The verdict for ONE message: confirm, deny, or None (the
-    declared words do not cover it). Whole-message equality only —
-    `yes`/`no` are the ask's words already in `normalize` space (the
-    parser normalizes them once)."""
+    """Match the entire normalized message against the ask's normalized reply words.
+
+    Return a confirmation, denial, or None for an empty or unrecognized reply.
+    """
     norm = normalize(text)
     if not norm:
         return None
@@ -135,19 +110,16 @@ def classify(text: str, yes: AbstractSet[str], no: AbstractSet[str]) -> Answer |
 def classify_all(
     messages: list[str], yes: AbstractSet[str], no: AbstractSet[str]
 ) -> Answer | None:
-    """The verdict of one check round: the NEWEST message (the last in
-    screen order) is the user's answer, whatever came before it — a
-    changed mind is the newer bubble. An undeclared newest message
-    defers to the model."""
+    """Classify only the newest message in screen order. An empty list or unmatched
+    newest reply gives None.
+    """
     if not messages:
         return None
     return classify(messages[-1], yes, no)
 
 
 def any_deny(messages: list[str], yes: AbstractSet[str], no: AbstractSet[str]) -> bool:
-    """Whether a deny is anywhere in `messages` — the sweep's question
-    at a later send: a "no" said while the walk was in the app must stop
-    it whatever followed."""
+    """Return whether any message matches a denial, even if a newer message follows it."""
     return any(classify(m, yes, no) is Answer.DENY for m in messages)
 
 
@@ -196,27 +168,13 @@ def side_of(row: Element, incoming: Bbox) -> Side | None:
 def ask_band(
     rows: tuple[Element, ...], own_text: str, *, incoming: Bbox
 ) -> tuple[float, float] | None:
-    """Where OUR just-sent message sits on the thread — the y of its
-    first and last line — or None when we cannot find it.
+    """Return the normalized vertical span occupied by the sent question, or None if
+    it cannot be located.
 
-    Anchored on rows that read as pieces of the ask and are not known
-    to be the user's; anchors a line apart are one bubble, and of
-    several such runs the ask is the LOWEST — the same words sent
-    earlier (a re-ask, an earlier run of the same errand) sit above the
-    latest send. (A user's wide bubble quoting a whole line of the ask
-    passes for one: a limit accepted.) Grown UPWARD over rows of our
-    own text, however short: a bubble's short leading lines sit inside
-    it and can OCR left of center. Grown DOWNWARD by one row only when
-    the ask's last words have not been read yet — a wrapped tail OCRs
-    left of center and may OCR wrong, and what ends the ask is known
-    from its text, not from the row; once the ask is complete nothing
-    below joins, since a reply typed right under it may repeat one of
-    the ask's own no words.
-
-    None is a real answer, not a failure: the thread may have scrolled
-    past it. What a caller may conclude from that is the caller's rule —
-    `read_incoming` falls back to the baseline, and the ask step refuses
-    to read consent it cannot place."""
+    Anchor on the last matching row that could be ours and include adjacent lines
+    from the same message. If its ending is unreadable, reserve the following close
+    row so a fragment of the question cannot be taken as a reply.
+    """
     own = normalize(own_text)
     if not own:
         return None
@@ -280,24 +238,14 @@ def read_incoming(
     after_ask: bool = True,
     incoming: Bbox,
 ) -> tuple[list[str], bool]:
-    """The user's new bubbles since the baseline snapshot, in screen
-    order, and whether our own ask was PLACED on the thread — the
-    positional rule below stood on it — or the baseline had to decide.
+    """Return new incoming message text in screen order and whether the sent question
+    was located.
 
-    `after_ask` (the default) reads THIS ask's reply: when the ask
-    bubble is visible, rows above it are older than the ask (a keyboard
-    hides bubbles without disturbing the page's anchors — when it
-    dismisses, pre-ask history resurfaces) and rows below it are newer
-    by construction, whatever their label — the walk sends nothing
-    between an ask and its read, so what is under the ask is the
-    user's unless it shows our side (`side_of`). Only when the ask has
-    scrolled off the top does the baseline decide what is new, among
-    the rows that show the user's side.
-
-    `after_ask=False` is the deny sweep at a later send's landing: it
-    reads bubbles ABOVE the just-sent ask, skipping the ask's own band,
-    and the baseline (the previous send's snapshot) decides — among the
-    rows that show the user's side, as above."""
+    When the question is visible, rows below it may be new even if their text
+    occurred before. Without that position, require a row on the incoming side with
+    text absent from the baseline. The denial scan uses the baseline and excludes
+    the question itself. Keyboard and status rows are ignored.
+    """
     floor = keyboard_top(rows)
     if floor is not None:
         rows = tuple(

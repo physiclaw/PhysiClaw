@@ -1,13 +1,7 @@
-"""Reading the parts of the agent's own memory a step declared
-(`spec.memory` is the vocabulary). A slug that matches no heading loads
-"" rather than vanishing: the author declared it, so the model reads an
-empty slot instead of wondering whether it was told. The conductor may
-never import the engine (architecture rule), so memory.md is read off
-the shared path constant here.
+"""Read only the memory sections or daily log entries declared by an agent step.
 
-Nothing here labels what it returns — `load` keys each body by the part
-that asked for it, and the step's own `context:` block is where the
-label is written.
+An unmatched section contributes empty text. Undeclared memory stays out of the
+step's model request.
 """
 
 from collections.abc import Mapping
@@ -19,10 +13,12 @@ from physiclaw.conductor.spec.memory import ALL, LOG, PARTS
 
 
 def load(spec: Mapping[str, Any]) -> dict[str, str]:
-    """Each named part, read NOW and keyed by its own name — the label
-    the model reads, which is why no body carries a heading of its own.
-    memory.md is read and carved once however many sections are named,
-    and not touched at all when none is."""
+    """Return the requested memory sections and log entries keyed by their declared
+    names.
+
+    Read the persistent memory file only when needed. A section with no matching
+    heading yields empty text.
+    """
     slugs = [p for p in spec if p not in PARTS]
     text = _memory_text() if slugs or ALL in spec else ""
     sections = split_sections(text) if slugs else []

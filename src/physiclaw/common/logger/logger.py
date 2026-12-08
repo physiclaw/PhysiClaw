@@ -494,24 +494,20 @@ def _format_args(fn_name: str, kwargs: dict) -> str:
     return arg_str
 
 
-# Bound tight so @logged on a sync function is a type error, not a
-# runtime `TypeError` from awaiting a non-coroutine.
 def logged[AsyncFn: Callable[..., Awaitable[Any]]](fn: AsyncFn) -> AsyncFn:
-    """Announce each MCP call once; save its completion timing on disk.
+    """Wrap an async MCP tool to log its start and completion.
 
-    Success timings are DEBUG (the runtime/client displays the action result).
-    Failures are WARNING with the exception type, message and a saved traceback.
-    Cancellation
-    (BaseException) propagates unlogged — it isn't a tool completion.
-    Formatting or sink failures never replace the tool's result/error."""
+    Success timings use DEBUG. Exceptions use WARNING with a traceback and
+    propagate to the caller. Cancellation produces no completion record.
+    Logging failures leave the tool's result or exception unchanged.
+    """
 
-    # MCPServer dispatches tool calls with keyword args only (positional
-    # args land in `args` but never in practice); the log reads kwargs.
     @wraps(fn)
     async def wrapper(*args, **kwargs):
         t0 = time.monotonic()
         try:
             if log.isEnabledFor(logging.INFO):
+                # MCP passes tool arguments by keyword.
                 log.info(
                     "tool %s(%s) started",
                     fn.__name__,

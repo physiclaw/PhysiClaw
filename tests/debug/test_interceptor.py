@@ -26,7 +26,7 @@ REAL_BLOCKS = [
     {
         "type": "text",
         "text": "real action | screen: changed",
-        "_meta": {"physiclaw/macro_ok": True},
+        "_meta": {"physiclaw/macro_ok": True, "physiclaw/macro_complete": True},
     },
     {"type": "image", "data": "", "mimeType": "image/jpeg"},
     {"type": "text", "text": 'id [kind] "real row" [0.1,0.1,0.2,0.2] 0.9'},
@@ -150,6 +150,42 @@ def test_an_app_macro_passes_through_and_leaves_the_thread() -> None:
     )  # off-thread again
 
 
+def test_custom_channel_macro_leaving_the_thread_keeps_its_real_screen():
+    write_channel_pages()
+    vthread.seed("task", ["reply"])
+    fc = build()
+    fc.intercept(_send("question"), "physiclaw.playbook", REAL_BLOCKS)
+    leave = _call("run_macro", {"name": "channel/back-to-inbox"})
+
+    assert fc.intercept(leave, "physiclaw.playbook", REAL_BLOCKS) is None
+    assert fc.intercept(_call("peek"), "physiclaw.playbook", REAL_BLOCKS) is None
+    assert vthread.load().staged == ["reply"]
+
+
+def test_only_a_fresh_peek_reenters_the_thread_after_a_custom_macro():
+    write_channel_pages()
+    vthread.seed("scripted task", ["later"])
+    fc = build()
+    screen = {
+        "type": "text",
+        "text": 'id [kind] "label" [left,top,right,bottom] conf\n'
+        '0 [text] "MyChat" [0.4,0.05,0.6,0.09] 0.99',
+    }
+    # A successful macro can retain a pre-wait view if its recovery peek failed.
+    assert (
+        fc.intercept(
+            _call("run_macro", {"name": "channel/return-to-chat"}),
+            "physiclaw.playbook",
+            [*REAL_BLOCKS[:-1], screen],
+        )
+        is None
+    )
+    blocks = fc.intercept(_call("peek"), "physiclaw.playbook", [REAL_BLOCKS[1], screen])
+    assert blocks is not None
+    assert "scripted task" in [r.label for r in _listing_of(blocks).rows]
+    assert vthread.load().staged == ["later"]
+
+
 def test_wait_keeps_the_thread_state() -> None:
     # The gate's ask → wait → peek cycle: the wait between polls must
     # not drop the conductor off the virtual thread.
@@ -201,7 +237,8 @@ class MacroPhone:
 def channel_send_spec():
     return parse_macro(
         "kind: macro\nschema: 1\nname: send\ndescription: fixture\n"
-        "inputs:\n  message:\n    description: text\nsteps:\n  - home_screen\n",
+        "inputs:\n  message:\n    description: text\nsteps:\n  - home_screen\n"
+        '  - tap: "Send"\n    at: [0.1, 0.2, 0.3, 0.4]\n',
         "send",
     )
 
@@ -236,6 +273,9 @@ async def test_regression_aborted_send_keeps_real_result_and_staged_reply():
         [True],
         {"physiclaw/macro_ok": "false"},
         {"physiclaw/macro_ok": 1},
+        {"physiclaw/macro_ok": True},
+        {"physiclaw/macro_ok": True, "physiclaw/macro_complete": 1},
+        {"physiclaw/macro_ok": False, "physiclaw/macro_complete": True},
     ],
 )
 def test_regression_unconfirmed_send_never_adds_a_virtual_bubble(metadata):
@@ -276,6 +316,32 @@ async def test_completed_send_uses_outcome_even_when_text_mentions_abort():
     assert vthread.load().bubbles == [
         vthread.Bubble(vthread.AGENT, "ABORTED at step 1")
     ]
+
+
+@pytest.mark.parametrize(
+    "bounds", [{"stop_after": "idx1-home_screen"}, {"start_at": "idx2-tap-send"}]
+)
+async def test_partial_channel_send_keeps_real_result_and_staged_reply(bounds):
+    from physiclaw.conductor.drive import rehearsal
+
+    write_channel_pages()
+    vthread.seed("task", ["reply"])
+    fc = build()
+    fc.intercept(_open(), "physiclaw.playbook", REAL_BLOCKS)
+
+    text, is_error = await rehearsal.dispatch(
+        MacroPhone(failed=False),
+        _send("ask"),
+        {"channel/send": channel_send_spec()},
+        transform=lambda call, blocks: fc.intercept(call, "physiclaw.playbook", blocks),
+        **bounds,
+    )
+
+    assert not is_error and "steps " in text and "debug:" not in text
+    assert fc.intercept(_call("peek"), "physiclaw.playbook", REAL_BLOCKS) is None
+    assert vthread.load() == vthread.Thread(
+        [vthread.Bubble(vthread.USER, "task")], ["reply"]
+    )
 
 
 async def test_regression_rehearsal_preserves_aborted_channel_send():

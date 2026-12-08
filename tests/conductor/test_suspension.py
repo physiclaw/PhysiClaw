@@ -75,8 +75,23 @@ def test_ref_swallows_garbage_and_half_written_files() -> None:
         {"schema": suspension.SUSPENDED_SCHEMA - 1, "app": "demo", "playbook": "buy"},
         {"schema": suspension.SUSPENDED_SCHEMA + 1, "app": "demo", "playbook": "buy"},
         {"schema": "1", "app": "demo", "playbook": "buy"},
+        {"schema": suspension.SUSPENDED_SCHEMA, "app": 7, "playbook": "buy"},
+        {"schema": suspension.SUSPENDED_SCHEMA, "app": "demo", "playbook": " "},
+        {"schema": suspension.SUSPENDED_SCHEMA, "app": "a/b", "playbook": "buy"},
     ],
-    ids=["null", "list", "string", "number", "missing-schema", "old", "new", "text"],
+    ids=[
+        "null",
+        "list",
+        "string",
+        "number",
+        "missing-schema",
+        "old",
+        "new",
+        "text",
+        "numeric-app",
+        "blank-playbook",
+        "slash-in-app",
+    ],
 )
 def test_invalid_position_is_archived_without_building_a_walk(mocker, document) -> None:
     _write(json.dumps(document))
@@ -84,6 +99,7 @@ def test_invalid_position_is_archived_without_building_a_walk(mocker, document) 
     load_spec = mocker.patch.object(setup, "load_spec")
     build = mocker.patch.object(setup, "build_program")
 
+    assert suspension.suspended_ref() is None
     assert suspension.read_position(path) is None
     with pytest.raises(ValueError, match="no suspension this build can read"):
         suspension.read_suspended()

@@ -1,5 +1,5 @@
-"""Routine-decision plugin, a peer of agent and conductor.
+"""Propose routine actions from observed screen elements and declared task progress.
 
-Inputs and services come through shared contracts. Context projection and
-decision policy stay here, with no dependency on either peer's internals.
+The plugin receives its evidence and decision service through the shared turn
+contracts.
 """

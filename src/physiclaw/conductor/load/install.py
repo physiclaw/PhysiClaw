@@ -13,7 +13,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from physiclaw.common import paths, text
+from physiclaw.common import pack_format, paths, text
 from physiclaw.common.placeholders import (
     PLACEHOLDER_VALUES_FILENAME,
     find_placeholders,
@@ -75,8 +75,8 @@ def read_template(src: Path) -> Template:
     app = paths.CHANNEL_DIRNAME if channel else src.name
     relative = Path(paths.CHANNEL_DIRNAME) / src.name if channel else Path(src.name)
     files = _read_files(src)
-    if Path(paths.PACK_FILENAME) not in files:
-        raise PlaybookError(f"{src} is missing {paths.PACK_FILENAME}")
+    if Path(pack_format.PACK_FILENAME) not in files:
+        raise PlaybookError(f"{src} is missing {pack_format.PACK_FILENAME}")
     return Template(app, relative, files, read_template_manifest(src))
 
 

@@ -1,4 +1,4 @@
-"""A message from Sam asks the agent to adjust a desk lamp."""
+"""Simulate the phone and model responses for the offline desk-lamp scenario."""
 
 import ast
 import base64

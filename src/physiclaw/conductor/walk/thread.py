@@ -1,18 +1,5 @@
-"""The session's thread — one conversation with the model about THIS
-errand, from the boot's parse to the closing memory.
-
-Three moments of a walk need judgment about the user's request rather
-than about a screen: reading the request off the chat thread
-(`parse_task`), reading a reply the ask's own words could not
-(`read_reply`), and writing the record when the walk is done
-(`summarize`). They share one thread: one system prompt for the whole
-session, turns appended and never rewritten, so each call's request is
-the previous call's whole request plus one block and the provider's
-prefix cache pays for everything but the news. What the playbook did
-between two calls — the pick's decisions, the ask sent, the payment —
-rides as one block from the ledger (`Ledger.offer`), not as turns: the
-mechanical steps stay out of the model's context, their outcome stays
-in. The boot opens the thread and hands it to the walk it activates.
+"""Maintain the model conversation shared by task selection, reply interpretation, and
+the final playbook summary.
 """
 
 from dataclasses import dataclass, field

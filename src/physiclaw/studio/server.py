@@ -1,26 +1,8 @@
-"""HTTP marshalling for the studio — starlette routes over a `Session`
-and one `Job` (the `core.setup.hardware_handlers` handler precedent: thin JSON
-shells, the brains live one module down).
+"""Serve Studio's controls and recorded-session viewer over HTTP.
 
-Three surfaces, one page: `/api/act` drives the phone by hand (one
-tool call, verbatim args); `/api/step` steps a playbook node and
-`/api/macro` runs a macro's gesture range, both through the stepping
-driver (`debug/stepping.py`) — the same core, the same position file,
-as `physiclaw playbooks step` and `macros run`, so the page and a
-terminal can take turns. A step or a macro run is one background
-`Job` holding the session's one-rig lock; the page polls `/api/step`
-for its progress lines and the latest phone view.
-
-A second page reads the past: `/sessions/<sid>/` is the session viewer
-(`agent/trace/viewer.py`) over a recorded session dir, its frames
-served from `/sessions/<sid>/images/<file>`; `/sessions/` is the
-newest one. It touches no rig.
-
-Error convention, read by the browser's banner (`_refused` is its one
-home): 400 — request the studio refuses (unknown tool, unreadable
-body, a bad playbook ref or input); 409 — a call or a step is in
-flight (one rig); 502 — the MCP server is unreachable; 500 — the tool
-ran and reported failure.
+Live requests share one rig. A playbook step or macro run holds the session lock
+for its job, and competing control requests receive a busy response.
+Recorded-session views read saved files without connecting to hardware.
 """
 
 import asyncio
@@ -50,6 +32,7 @@ from physiclaw.common.ready import START_HINT
 from physiclaw.common.text import load_json, read_text
 from physiclaw.conductor.spec.pack import split_ref
 from physiclaw.conductor.spec.specfile import SpecError
+from physiclaw.debug import macros as debug_macros
 from physiclaw.debug import stepping
 from physiclaw.macros.model import MacroError
 from physiclaw.studio.session import Session, view_reply
@@ -396,15 +379,15 @@ async def handle_step(request: Request, session: Session, job: Job) -> JSONRespo
 
 
 async def handle_macros(request: Request) -> JSONResponse:
-    """GET /api/macros — every macro runnable by name, with its steps
-    (the Macro tab's whole model)."""
-    return JSONResponse({"status": "ok", "macros": stepping.macro_catalog()})
+    """Return macros and their steps for the Studio catalog, including load errors."""
+    return JSONResponse({"status": "ok", "macros": debug_macros.macro_catalog()})
 
 
 async def handle_macro(request: Request, session: Session, job: Job) -> JSONResponse:
-    """POST /api/macro {name, inputs, start_at, stop_after} — run a
-    macro's step range with no page checks (`stepping.run_macro`, the
-    `macros run` core). Answers at once; poll GET /api/step."""
+    """Start a macro rehearsal and return immediately. Poll GET /api/step for results.
+
+    The selected steps run on the phone with macro guards and no playbook page checks.
+    """
     try:
         body = await _json_body(request)
         name = _str_field(body, "name")
@@ -412,10 +395,10 @@ async def handle_macro(request: Request, session: Session, job: Job) -> JSONResp
             raise ValueError("`name` is a macro name")
         values = _str_map(body.get("inputs"), "inputs")
         span = {k: _str_field(body, k) for k in ("start_at", "stop_after")}
-        spec = stepping.find_macro(name)
+        spec = debug_macros.find_macro(name)
 
         async def driver(client, emit, emit_warn, observe):
-            return await stepping.run_macro(
+            return await debug_macros.run_macro(
                 spec,
                 values,
                 client,

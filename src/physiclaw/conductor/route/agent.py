@@ -1,7 +1,5 @@
-"""The `agent` move — its `context:` block (the brief, what it may name,
-the memory parts), its tools and macros, its `never_tap:` fence, its
-return fields and limits; the grant guard that holds the fence and the
-grants to each other.
+"""Validate the context, tool permissions, restricted tap targets, and outputs of an
+agent step.
 """
 
 from dataclasses import dataclass
@@ -355,10 +353,7 @@ def parse_agent(scope: Scope, line: Line) -> AgentNode:
     tools = tuple(n for n in named if n not in by_name)
     granted = tuple(by_name.values())
     macros = tuple(by_name)
-    # `tools:` is the one thing that says whether this step ACTS. A
-    # macro is a hand like any gesture, so a step granted one alone is
-    # an episode: framed by pages, and walked down the episode path
-    # (`AgentNode.acts`, which the walker reads off the same two).
+    # Granting a macro alone still makes this a step that can act on the phone.
     acts = bool(named)
     if not acts:
         # Everything below `tools` is about the screen an episode acts

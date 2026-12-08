@@ -1,6 +1,6 @@
 """Tests for `physiclaw playbooks step` — the playbook debugger: one node
 per invocation, the position persisted under debug/, the pack re-read
-each time, the user channel virtual, no model fallback.
+each time, replies staged for the playbook, no model fallback.
 
 Beside the conductor tests (like `test_rehearse.py`) because it drives a
 real `Program` over the shared pack fixtures in `conductor_fakes`."""
@@ -8,6 +8,8 @@ real `Program` over the shared pack fixtures in `conductor_fakes`."""
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 
 import pytest
 from conductor_fakes import make_screen, write_pack
@@ -16,6 +18,7 @@ from typer.testing import CliRunner
 from physiclaw.cli import app
 from physiclaw.common.text import read_text
 from physiclaw.debug import stepping
+from tests.timing_helpers import PROCESS_TIMEOUT
 
 runner = CliRunner()
 
@@ -80,11 +83,52 @@ def test_step_runs_one_node_and_stores_the_position(stepped_pack) -> None:
     result = _step("-i", "keyword=milk")
 
     assert result.exit_code == 0, result.output
+    assert "Sends run on the phone and can reach the real chat" in result.output
     assert "node open (1/2)" in result.output
     assert "screen reads match demo.home (1 anchor)" in result.output
     assert "paused — next node is search (2/2)" in result.output
     state = json.loads(read_text(stepping.state_path()))
     assert state["idx"] == 1 and state["values"] == {"keyword": "milk"}
+
+
+@pytest.mark.slow
+def test_competing_cli_cannot_repeat_macro_at_saved_cursor(stepped_pack):
+    from physiclaw.macros import runner as macro_runner
+
+    assert _step("-i", "keyword=milk").exit_code == 0
+    replies = []
+    child = """
+from unittest.mock import patch
+from typer.testing import CliRunner
+from physiclaw.cli import app
+with patch("physiclaw.agent.engine.mcp_tool.McpClient"):
+    result = CliRunner().invoke(app, ["playbooks", "step", "demo/flow"])
+print(result.output)
+raise SystemExit(result.exit_code)
+"""
+
+    def run_competitor(*args, **kwargs):
+        replies.append(
+            subprocess.run(
+                [sys.executable, "-c", child],
+                capture_output=True,
+                text=True,
+                timeout=PROCESS_TIMEOUT,
+                check=False,
+            )
+        )
+        return macro_runner.run_and_record.return_value
+
+    macro_runner.run_and_record.reset_mock()
+    macro_runner.run_and_record.side_effect = run_competitor
+
+    owner = _step()
+
+    assert owner.exit_code == 0, owner.output
+    macro_runner.run_and_record.assert_awaited_once()
+    (reply,) = replies
+    assert reply.returncode == 1, reply.stderr
+    assert "stepper is busy" in reply.stdout
 
 
 def test_step_continues_from_the_stored_position_and_keeps_it_on_handover(

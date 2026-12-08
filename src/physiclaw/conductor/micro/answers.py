@@ -1,8 +1,5 @@
-"""Reading a reply — strict JSON, validated against what the call
-declares (`calltable.SPECS`): a question's allowed answers, or a
-move's granted tools and each tool's own arguments — so a hallucinated
-option is impossible rather than unlikely. Anything else is `MISSING`,
-and the channel asks once more before the walk hands over.
+"""Validate a model reply against the answer choices and tool arguments allowed for
+its call.
 """
 
 from collections.abc import Callable
@@ -28,14 +25,12 @@ from physiclaw.conductor.spec.calls import (
 def parse_reply(
     text: str, allowed: tuple[str, ...], call: str = PARSE_TASK
 ) -> tuple[tuple[str, str, float, dict[str, Any]] | None, str]:
-    """Strict JSON-object parse + the constraint tax, for one call's
-    row. Returns ((word, reason, confidence, whole object), "") or
-    (None, error) — the word is the reply's field (`answer` for a
-    question, `action` for a move); the object rides along so the row's
-    outcome mapper can read the fields beside it (parse_task's
-    `inputs`, a tool call's `args`). A tool call is judged whole against
-    its tool's arguments (`TOOL_ARGS` through `_ARG_CHECKS`); a granted
-    macro is a kind-tagged entry of `allowed` (`macro_key`)."""
+    """Return a validated reply and an empty error string, or None and a repair
+    message.
+
+    The reply contains the selected word, reason, confidence, and parsed object.
+    Action replies must also satisfy the selected tool's argument rules.
+    """
     obj = json_span(text, "{", "}")
     if not isinstance(obj, dict):
         return None, "no JSON object found"

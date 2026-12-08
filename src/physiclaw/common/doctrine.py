@@ -1,20 +1,5 @@
-"""Doctrine `{{token}}` rendering — shared by every doctrine delivery path.
-
-Doctrine files quote engine-enforced thresholds via `{{token}}`
-placeholders so the prose can never drift from the config the engine
-actually enforces. Two paths deliver doctrine and both must render:
-the engine's SYSTEM composer (`agent.engine.prompt`) and the MCP
-`initialize` instructions (`core.server.mcp`, which ships
-`PHYSICLAW.md` to external clients).
-
-Lives in common because core must not import agent (see
-`tests/test_architecture.py`) — before this module existed the renderer
-was private to `agent.engine.prompt`, and the MCP path shipped a
-`{{token}}` in `PHYSICLAW.md` to external clients as literal braces.
-
-Values come from CONFIG, which is process-constant, so rendered bytes
-are stable across calls — both the engine's prompt cache and the MCP
-instructions computed once at import stay byte-stable.
+"""Substitute configured values for known placeholders in the agent's instruction
+documents.
 """
 
 import logging

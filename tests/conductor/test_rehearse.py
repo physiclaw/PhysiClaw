@@ -461,7 +461,7 @@ route:
 """
 
 
-@pytest.mark.parametrize("pending", [False, True])
+@pytest.mark.parametrize("pending", ["absent", "valid", "missing-playbook"])
 async def test_a_suspended_rehearsal_leaves_the_runtime_checkpoint_alone(
     mocker,
     pending,
@@ -492,10 +492,13 @@ async def test_a_suspended_rehearsal_leaves_the_runtime_checkpoint_alone(
         ),
     )
     program = build_program(dry=False, keyword="milk")
-    if pending:
-        suspension.write_suspended(
-            {"app": "other", "schema": suspension.SUSPENDED_SCHEMA}
-        )
+    path = suspension.suspended_path()
+    if pending != "absent":
+        state = {**program.state(), "app": "other"}
+        if pending == "missing-playbook":
+            del state["playbook"]
+        suspension.write_suspended(state)
+        original = path.read_bytes()
     writer = mocker.spy(suspension, "write_json_atomic")
     registry = qualified_pack("demo", load_pack("demo")) | {
         "channel/send": load_pack("channel").macros["send"]
@@ -508,10 +511,10 @@ async def test_a_suspended_rehearsal_leaves_the_runtime_checkpoint_alone(
     assert out == rehearsal.WALK_SUSPENDED
     assert program.outcome == "suspended"
     writer.assert_not_called()
-    if pending:
-        assert suspension.read_suspended()["app"] == "other"
+    if pending != "absent":
+        assert path.read_bytes() == original
     else:
-        assert not suspension.suspended_path().exists()
+        assert not path.exists()
 
 
 # ---------- _rehearse: drives, then leaves nothing behind ----------

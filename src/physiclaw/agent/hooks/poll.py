@@ -1,13 +1,4 @@
-"""Phone watchdog hook — fires when /api/phone/watch reports an event.
-
-Auto-discovered by `physiclaw.agent.runtime.hook.load_hooks()`. Dials
-`config.server_url()` — the launcher pins `PHYSICLAW_SERVER` from the
-`--server` flag before hooks are loaded, and that env var wins there.
-
-Later siblings (e.g. a cron hook) live next to this one and return the
-same `Trigger` shape, so the runtime loop treats all event sources
-uniformly.
-"""
+"""Poll the server's phone watchdog for events that should wake the agent."""
 
 import logging
 
@@ -42,6 +33,7 @@ async def close_client() -> None:
 
 @register
 async def phone_watch() -> Trigger | None:
+    """Return a trigger when the watchdog reports a wake, or None on idle or failure."""
     try:
         r = await _get_client().get("/api/phone/watch")
         r.raise_for_status()

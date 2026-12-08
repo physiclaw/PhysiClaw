@@ -1,14 +1,8 @@
-"""The user channel — `playbooks/channel/<im>/`, the ONE infrastructure
-pack, a folder per IM app with `channel/ACTIVE.txt` naming the one in
-use (`paths.channel_root`).
+"""Load the selected messaging channel's page definitions, macros, and optional boot
+playbook.
 
-The IM thread's page fingerprint, the rehearsed send/open macros, and
-the boot playbook (`boot/PLAYBOOK.yml` — the walk every wake plays
-before any app playbook), recorded and declared on-device like any
-pack — but app playbooks never name it: asks reach it through the
-conductor's node types, and the boot is the conductor's own to run.
-The convention names live in `conventions.py`; which side of the
-thread the user's bubbles hang from is the IM's (`reply.incoming_box`).
+A usable channel requires a declared thread page. A missing or unusable boot can
+leave the channel available for other operations.
 """
 
 import logging

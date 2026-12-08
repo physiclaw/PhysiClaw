@@ -1,16 +1,7 @@
-"""PhysiClaw Runtime — poll hooks on a timer, react on any trigger.
+"""Poll registered hooks while the server is ready and run one reaction at a time.
 
-    while running:
-        if not ready: sleep; continue
-        triggers = await check_hooks()
-        if triggers: await react(triggers)
-        sleep(interval)
-
-Hooks stay idle until `/api/status` reports `ready: true` (flipped by
-`/setup` on its final step). The `react` callable is the only injection
-point — wired to `physiclaw.agent.engine.engine.run`. Because
-`check_hooks()` and `react` are awaited in sequence, no new tick starts
-while a reaction is in progress.
+A failed status check pauses hook polling until the server responds. The runtime
+waits for a reaction and its cooldown before polling again.
 """
 
 import asyncio
@@ -61,10 +52,7 @@ def _get_client() -> httpx.AsyncClient:
 
 
 async def _check_ready() -> bool:
-    """Query /api/status (via `common.ready` — shared with the CLI's
-    mcp-mode watcher) — True once /setup has finished. Raises on error;
-    the server is this process's parent, so any failure is a client-side
-    blip and callers should hold last-known."""
+    """Return the server's reported readiness and propagate status-check failures."""
     return await check_ready(_get_client())
 
 
@@ -93,7 +81,7 @@ class Runtime:
         self._streak = 0  # Consecutive unproductive sessions.
 
     async def start(self) -> None:
-        """Run until stopped or cancelled; provider configuration errors propagate."""
+        """Poll until stopped or cancelled. Provider configuration errors propagate."""
         load_hooks()
         self._running = not self._stopping.is_set()
         token = stop_event.set(self._stopping)
@@ -200,7 +188,9 @@ class Runtime:
         return cooldown
 
     def stop(self) -> None:
-        """Idempotent, terminal request; call on the runtime event loop."""
+        """Request a permanent stop on the runtime's event loop. Repeated calls are
+        safe.
+        """
         if not self._stopping.is_set():
             log.info(
                 "Runtime stop requested", extra={"event": "runtime.stop_requested"}

@@ -1,9 +1,4 @@
-"""Tests for `physiclaw.debug.thread` — the virtual thread file, the
-staged-reply timing rule, and the listing renderer. The render must
-satisfy the REAL consumers: the listing grammar (`Screen.read`), the
-page matcher (`match_screen` against the channel pack's own
-fingerprint), and the reply reader's bubble geometry
-(`reply.read_incoming`).
+"""Check scripted thread persistence and reply timing against the production screen readers.
 
 Mutation review accepts log wording, cosmetic row confidence, the Bubble frozen
 flag (consumers do not mutate bubbles), five versus six seconds of bounded lock
@@ -44,13 +39,14 @@ from physiclaw.conductor.spec.pages import (
 )
 from physiclaw.conductor.spec.reply import INCOMING_LEFT
 from physiclaw.debug import thread as vthread
+from physiclaw.debug import thread_view
 from physiclaw.port import locks as file_lock
 from physiclaw.port.locks import exclusive_file_lock
 from tests.timing_helpers import WAIT_TIMEOUT
 
 
 def _render(bubbles) -> Screen:
-    return Screen.read(vthread.render_listing(bubbles, *vthread.channel_view()))
+    return Screen.read(thread_view.render_listing(bubbles, *thread_view.channel_view()))
 
 
 # ---------- the file ----------
@@ -313,6 +309,7 @@ def test_saved_script_keeps_existing_schema_and_sender_names():
 
     data = json.loads(vthread.thread_path().read_text(encoding="utf-8"))
 
+    assert isinstance(data.pop("task_id"), str)
     assert data == {
         "schema": 1,
         "bubbles": [{"from": "user", "text": "task"}, {"from": "agent", "text": "ask"}],
@@ -321,7 +318,16 @@ def test_saved_script_keeps_existing_schema_and_sender_names():
 
 
 @pytest.mark.parametrize(
-    "raw", ["[]", '{"schema":1,"bubbles":[null]}', '{"schema":1,"staged":1}']
+    "raw",
+    [
+        "[]",
+        '{"schema":1,"bubbles":[null]}',
+        '{"schema":1,"staged":1}',
+        '{"schema":true}',
+        '{"schema":1,"bubbles":[{"from":"unknown","text":"ok"}]}',
+        '{"schema":1,"task_id":[]}',
+        '{"schema":1,"staged":[4]}',
+    ],
 )
 def test_load_malformed_structure_returns_empty(raw):
     vthread.seed("old task", [])
@@ -330,6 +336,9 @@ def test_load_malformed_structure_returns_empty(raw):
     loaded = vthread.load()
 
     assert loaded == vthread.Thread()
+    with pytest.raises(OSError, match="cannot read debug script"):
+        vthread.record_send("ask")
+    assert vthread.thread_path().read_text(encoding="utf-8") == raw
 
 
 @pytest.mark.parametrize(
@@ -352,7 +361,7 @@ def test_render_anchor_position_matches_fingerprint(learned, within, expected):
         learned,
     )
 
-    screen = Screen.read(vthread.render_listing([], pp, INCOMING_LEFT))
+    screen = Screen.read(thread_view.render_listing([], pp, INCOMING_LEFT))
 
     assert center_of(screen.rows[0].bbox) == pytest.approx(expected)
 
@@ -367,7 +376,7 @@ def test_render_clips_learned_anchor_extents_to_screen(cx, cy, expected):
         "channel", PageDecl("thread", (AnchorDecl("Header"),), "Thread"), learned
     )
 
-    screen = Screen.read(vthread.render_listing([], pp, INCOMING_LEFT))
+    screen = Screen.read(thread_view.render_listing([], pp, INCOMING_LEFT))
 
     assert screen.rows[0].bbox == pytest.approx(expected)
 
@@ -382,7 +391,7 @@ def test_render_spreads_default_anchors_in_declared_order():
         ),
     )
 
-    screen = Screen.read(vthread.render_listing([], pp, INCOMING_LEFT))
+    screen = Screen.read(thread_view.render_listing([], pp, INCOMING_LEFT))
 
     assert [r.label for r in screen.rows] == ["First", "Second", "Third"]
     assert [center_of(r.bbox) for r in screen.rows] == [
@@ -395,7 +404,7 @@ def test_render_spreads_default_anchors_in_declared_order():
 def test_render_caps_long_lines_at_bubble_width():
     bubbles = [vthread.Bubble(vthread.USER, "x" * 100)]
 
-    screen = Screen.read(vthread.render_listing(bubbles, None, INCOMING_LEFT))
+    screen = Screen.read(thread_view.render_listing(bubbles, None, INCOMING_LEFT))
 
     assert screen.rows[0].bbox == pytest.approx((0.18, 0.185, 0.82, 0.215))
 
@@ -411,7 +420,7 @@ def test_render_caps_long_lines_at_bubble_width():
 def test_render_places_bubbles_on_their_configured_sides(incoming, user_x, agent_x):
     bubbles = [vthread.Bubble(vthread.USER, "u"), vthread.Bubble(vthread.AGENT, "a")]
 
-    screen = Screen.read(vthread.render_listing(bubbles, None, incoming))
+    screen = Screen.read(thread_view.render_listing(bubbles, None, incoming))
 
     assert [center_of(row.bbox)[0] for row in screen.rows] == pytest.approx(
         [user_x, agent_x]
@@ -421,7 +430,7 @@ def test_render_places_bubbles_on_their_configured_sides(incoming, user_x, agent
 def test_render_keeps_newest_nonblank_lines_within_screen():
     bubbles = [vthread.Bubble(vthread.USER, "\n".join(map(str, range(15))) + "\n \n")]
 
-    screen = Screen.read(vthread.render_listing(bubbles, None, INCOMING_LEFT))
+    screen = Screen.read(thread_view.render_listing(bubbles, None, INCOMING_LEFT))
 
     assert [r.label for r in screen.rows] == list(map(str, range(3, 15)))
     assert [center_of(r.bbox)[1] for r in screen.rows] == pytest.approx(
@@ -572,7 +581,7 @@ def test_render_survives_a_missing_channel_pack() -> None:
 def test_view_blocks_lead_with_an_image() -> None:
     # Block 0 must NOT be text, or `verdict.action_text` would misread
     # the listing as composed action text (and `screen_text` drop it).
-    blocks = vthread.view_blocks("listing")
+    blocks = thread_view.view_blocks("listing")
 
     assert blocks[0]["type"] == "image"
     assert blocks[1] == {"type": "text", "text": "listing"}
@@ -580,7 +589,10 @@ def test_view_blocks_lead_with_an_image() -> None:
 
 @pytest.mark.parametrize(
     "blocks",
-    [vthread.view_blocks("listing"), vthread.gesture_blocks("action", "listing")],
+    [
+        thread_view.view_blocks("listing"),
+        thread_view.gesture_blocks("action", "listing"),
+    ],
 )
 def test_virtual_image_is_a_decodable_jpeg(blocks):
     image = next(b for b in blocks if b["type"] == "image")
@@ -595,7 +607,7 @@ def test_virtual_image_is_a_decodable_jpeg(blocks):
 
 
 def test_gesture_blocks_lead_with_the_action_text() -> None:
-    blocks = vthread.gesture_blocks("did it | screen: changed", "listing")
+    blocks = thread_view.gesture_blocks("did it | screen: changed", "listing")
 
     assert blocks[0] == {"type": "text", "text": "did it | screen: changed"}
     assert blocks[1]["type"] == "image"

@@ -3,8 +3,6 @@ seeding + staged replies, the armed wake, the reset, and the
 server-start path (no live server → become one, in debug mode). An
 autouse stub fakes a live server so no test ever starts a real one.
 
-Mutation review accepts display prose/decoration and a non-recursive mkdir:
-seed/stage already create the wake directory before either arm-wake call.
 """
 
 from __future__ import annotations
@@ -19,7 +17,7 @@ from hypothesis import strategies as st
 from symlink_helpers import symlink_to
 from typer.testing import CliRunner
 
-from physiclaw.agent.hooks.debug import wake_path
+from physiclaw.agent.hooks.debug import debug_wake, wake_path
 from physiclaw.cli import app
 from physiclaw.cli.debug import debug
 from physiclaw.common import runtime_state
@@ -41,7 +39,7 @@ def test_task_with_live_server_prints_the_debug_hint() -> None:
     result = runner.invoke(app, ["debug", "--task", "buy milk", "--no-wake"])
 
     assert result.exit_code == 0
-    assert "physiclaw debug" in result.output  # the debug-mode hint
+    assert "only in debug mode" in result.output
 
 
 def test_task_with_no_live_server_starts_one_in_debug_mode(
@@ -54,6 +52,7 @@ def test_task_with_no_live_server_starts_one_in_debug_mode(
     result = runner.invoke(app, ["debug", "--task", "buy milk"])
 
     assert result.exit_code == 0
+    assert "macro aborts request server shutdown" in result.output
     server_spy.assert_called_once_with(hot_start=True)
     import os
 
@@ -110,6 +109,71 @@ def test_task_no_wake_leaves_the_trigger_unarmed() -> None:
     assert not wake_path().exists()
 
 
+def test_replacing_task_without_wake_discards_pending_trigger(monkeypatch):
+    monkeypatch.setenv(DEBUG_ENV_VAR, "1")
+    debug(task="first")
+
+    debug(task="replacement", wake=False)
+
+    assert not wake_path().exists()
+    assert debug_wake() is None
+    assert vthread.load().bubbles == [vthread.Bubble(vthread.USER, "replacement")]
+
+
+def test_replacement_during_claim_does_not_wake_for_old_task(monkeypatch):
+    from physiclaw.agent.hooks import debug as hook
+    from physiclaw.common.text import read_text
+
+    monkeypatch.setenv(DEBUG_ENV_VAR, "1")
+    debug(task="same text")
+
+    def replace_while_reading(path):
+        if path != vthread.thread_path():
+            debug(task="same text", reply=["new script"])
+        return read_text(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(hook, "read_text", replace_while_reading)
+        stale = debug_wake()
+
+    assert stale is None
+    assert debug_wake().description == "debug: user sent a message: 'same text'"
+    assert debug_wake() is None
+
+
+def test_reply_wake_still_belongs_to_task_after_thread_updates(monkeypatch):
+    from physiclaw.conductor.walk import suspension
+
+    monkeypatch.setenv(DEBUG_ENV_VAR, "1")
+    monkeypatch.setattr(
+        suspension,
+        "suspended_ref",
+        lambda: ("demo", "flow") if vthread.load().staged == ["reply"] else None,
+    )
+    debug(task="first", wake=False)
+    debug(reply=["reply"])
+
+    vthread.record_send("ask")
+    vthread.peek_bubbles()
+
+    assert debug_wake().description == "debug: user replied"
+    assert debug_wake() is None
+
+
+def test_staging_on_legacy_script_keeps_its_pending_wake(monkeypatch):
+    from physiclaw.common.logger import write_json_atomic
+
+    monkeypatch.setenv(DEBUG_ENV_VAR, "1")
+    vthread.thread_path().parent.mkdir(parents=True, exist_ok=True)
+    write_json_atomic(vthread.thread_path(), {"schema": 1, "bubbles": [], "staged": []})
+    write_json_atomic(wake_path(), {"description": "original wake"})
+
+    debug(reply=["later"])
+
+    assert debug_wake().description == "original wake"
+    assert vthread.load().staged == ["later"]
+
+
 def test_task_resets_a_previous_script() -> None:
     runner.invoke(app, ["debug", "--task", "buy milk", "--reply", "ok"])
 
@@ -118,6 +182,18 @@ def test_task_resets_a_previous_script() -> None:
     thread = vthread.load()
     assert thread.bubbles == [vthread.Bubble(sender=vthread.USER, text="buy eggs")]
     assert thread.staged == []
+
+
+def test_staging_cannot_overwrite_an_unreadable_script():
+    vthread.seed("task", [])
+    path = vthread.thread_path()
+    path.write_bytes(b'{"schema":99,"staged":["old"]}')
+
+    result = runner.invoke(app, ["debug", "--reply", "later"])
+
+    assert result.exit_code == 1 and "could not update debug thread" in result.stderr
+    assert path.read_bytes() == b'{"schema":99,"staged":["old"]}'
+    assert not wake_path().exists()
 
 
 def test_reply_alone_stages_without_arming_a_wake() -> None:
@@ -157,6 +233,22 @@ def test_status_reports_the_script_state() -> None:
     assert "suspended walk: False" in result.output
 
 
+def test_invalid_suspended_reference_does_not_arm_a_reply_wake():
+    from physiclaw.common.logger import write_json_atomic
+    from physiclaw.conductor.walk.suspension import SUSPENDED_SCHEMA, suspended_path
+
+    suspended_path().parent.mkdir(parents=True, exist_ok=True)
+    write_json_atomic(
+        suspended_path(), {"schema": SUSPENDED_SCHEMA, "app": "demo", "playbook": " "}
+    )
+    result = runner.invoke(app, ["debug", "--reply", "later"])
+
+    assert result.exit_code == 0
+    assert vthread.load().staged == ["later"]
+    assert not wake_path().exists()
+    assert "suspended walk: False" in runner.invoke(app, ["debug", "--status"]).stdout
+
+
 def test_clear_drops_thread_and_wake() -> None:
     runner.invoke(app, ["debug", "--task", "buy milk"])
 
@@ -185,7 +277,7 @@ def test_regression_no_macro_failure_clears_inherited_halt(
 
     assert result.exit_code == 0
     assert observed == [None]
-    assert "halt on macro failure" not in result.stdout
+    assert "macro aborts request server shutdown" not in result.stdout
 
 
 def test_regression_clear_tolerates_wake_consumed_concurrently(mocker) -> None:

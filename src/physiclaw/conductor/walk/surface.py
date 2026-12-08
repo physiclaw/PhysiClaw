@@ -1,28 +1,8 @@
-"""The seam between the walk and its steps, both halves: `Step` — what
-every route line kind implements and the walk drives — and `Walk`, what
-a step may rely on of the program; `Steps` is the executors the walk is
-handed at construction (`steps/table.py` builds it), so nothing under
-`walk/` imports an executor.
+"""Define the interface between a running playbook and the executors for its steps.
 
-The walk (`program.py`) owns the cursor, the one action in flight, the
-page verdict, and recovery; a step owns everything about ONE node at
-the cursor. The walk asks a step three questions and routes by the
-pending-action kinds the step declares:
-
-  - `open()`       the cursor arrived — the step's first turn
-  - `landed(kind)` one of its actions landed; the result view is in
-                   `walk.screen` / `walk.verdict`
-  - `resolve()`    the micro request it returned came back
-
-A blocked or errored action is not a question: the walk hands over
-with the error (nothing retries in the background). A step ends by
-`walk.advance_cursor()` or `walk.handover(...)`; the walk never
-inspects a step's private state.
-
-`Walk` is the whole surface a step sees of the program — listed here
-so the boundary is explicit and type-checked, and so a reader of any
-executor knows exactly what it may read and call without opening
-`program.py`.
+The program owns the cursor, pending action, and page checks. A step can open at
+the cursor, handle an action result, or resolve a model decision through this
+interface.
 """
 
 from collections.abc import Callable, Mapping

@@ -1,21 +1,14 @@
-"""Cron hook + CLI — the "scheduler" half of the job system.
+"""Poll the jobs file for due work and expose the scheduler's maintenance commands.
 
-Each tick: load jobs.md → find jobs whose `Next fire time` has arrived →
-fire one Trigger → update the status/timing fields in place. The agent
-marks completion through the engine's `finish_job` tool; the CLI below
-wraps the same function for manual maintenance. Terminal jobs
-(cancel/done/fail) auto-purge after `[retention] trace_days`.
-
-The durable data model (Job dataclass, parser, field updates) lives in
-`physiclaw.agent.engine.job_store`. This file only owns:
-  - the `@register`'d hook that does the ticking
-  - the maintenance CLI (verify / jobs-to-do / purge / done / fail / cancel)
+The hook updates job timing and status under the shared lock. The agent reports
+completion separately through finish_job.
 """
 
 import datetime as dt
 import logging
 
 from physiclaw.agent.engine import jobs as engine_jobs
+from physiclaw.agent.engine.job_schedule import next_fire
 from physiclaw.agent.engine.job_store import (
     JOBS_PATH,
     KIND_ONE_TIME,
@@ -27,7 +20,6 @@ from physiclaw.agent.engine.job_store import (
     format_minute,
     jobs_lock,
     load_jobs,
-    next_fire,
     purge_stale,
     update_fields,
 )

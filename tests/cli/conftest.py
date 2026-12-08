@@ -16,6 +16,7 @@ def playbook_mcp(mocker):
 
 @pytest.fixture
 def micro_session(mocker):
+    from physiclaw.common import paths
     from physiclaw.conductor.bench.decisions import Recorded, Reply, Row
 
     recorded = Recorded("move", "choose", ("done", "escalate"), (), "done", 0.9, "low")
@@ -31,7 +32,10 @@ def micro_session(mocker):
         "physiclaw.conductor.bench.decisions.ask",
         new=mocker.AsyncMock(return_value=Row(recorded, (reply,))),
     )
-    mocker.patch("physiclaw.cli._sessions.resolve_sid", return_value="recorded-session")
+    mocker.patch(
+        "physiclaw.cli._sessions.resolve_session_dir",
+        return_value=paths.sessions_dir() / "recorded-session",
+    )
     return SimpleNamespace(
         recorded=recorded,
         reply=reply,

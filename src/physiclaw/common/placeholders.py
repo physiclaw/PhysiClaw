@@ -1,13 +1,8 @@
-"""Template-pack placeholders — the `<<TOKEN>>` grammar and its local
-values file, in one module below both parsers (`macros`, `conductor`).
+"""Resolve installation-specific placeholders in pack files before routes and macros
+are parsed.
 
-The sigil is deliberately NOT the macro grammar's `{input}` braces: a
-placeholder is a per-INSTALLATION constant, while inputs are per-run
-values. Pack files keep their tokens verbatim on disk (shareable,
-diffable against the template); values live ONLY in the local
-`playbooks/placeholders.yml` and are filled at load. A token with no
-value fails loudly instead of, say, searching WeChat for the literal
-string "<<CONTACT>>".
+Double angle brackets identify values shared by the installation. Braced macro
+inputs are resolved separately when the macro runs.
 """
 
 import io

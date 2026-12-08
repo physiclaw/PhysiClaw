@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Annotated
 import typer
 
 from physiclaw.cli._format import exit_error
-from physiclaw.cli._sessions import resolve_sid
+from physiclaw.cli._sessions import resolve_session_dir
 from physiclaw.common.ready import START_HINT
 from physiclaw.common.text import read_text
 
@@ -47,7 +47,7 @@ def _input_screens(
             listings = [read_text(listing)]
         else:
             assert session is not None
-            listings = corpus.session_listings(resolve_sid(session))
+            listings = corpus.session_listings(resolve_session_dir(session))
     except (OSError, ValueError) as e:
         exit_error(str(e))
     return [Screen.read(t) for t in listings]
@@ -79,7 +79,7 @@ def extract(
     from physiclaw.conductor.bench import corpus
 
     try:
-        listings = corpus.session_listings(resolve_sid(session))
+        listings = corpus.session_listings(resolve_session_dir(session))
         corpus.write_corpus(
             out,
             [corpus.CorpusItem(label=corpus.UNLABELED, listing=t) for t in listings],
@@ -103,7 +103,7 @@ def match(
     ] = False,
 ) -> None:
     """Print the matcher's verdict for each input screen."""
-    from physiclaw.common.paths import PACK_FILENAME
+    from physiclaw.common.pack_format import PACK_FILENAME
     from physiclaw.conductor.load import prints
     from physiclaw.conductor.spec.match import match_screen
 

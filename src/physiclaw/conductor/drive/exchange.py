@@ -1,6 +1,5 @@
-"""What a rehearsal reports — the model round-trips it kept (`ModelLog`,
-the wire sink), each exchange as a record and as lines for the eye,
-and a tool result as lines. `rehearsal.walk` drives; this renders.
+"""Capture model exchanges during a rehearsal and format exchanges and tool results
+for display.
 """
 
 import json

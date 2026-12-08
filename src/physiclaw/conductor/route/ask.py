@@ -1,5 +1,5 @@
-"""The `ask` move — the human gate: its message, its reply words, its
-wait and rounds, the resume hand a payment ask needs.
+"""Compile user approval steps, including reply words, waiting limits, and payment
+resume actions.
 """
 
 from physiclaw.conductor.route.fields import (

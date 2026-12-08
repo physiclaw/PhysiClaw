@@ -1,14 +1,4 @@
-"""``physiclaw logs`` — list and inspect engine session logs.
-
-The analysis entry point for `~/.physiclaw/log/sessions/`:
-`physiclaw logs` tables the recent sessions from their summary.json;
-`physiclaw logs <sid>` prints one session's summary plus the tail of its
-narrative (rendered from that session's events.jsonl). `--json` emits
-machine-readable output for scripting; `--save [DEST]` zips a session
-(with its format README and the session viewer page) for backups or
-bug reports. Reviewing a session in the browser is the studio's:
-`physiclaw studio --review --session <sid>`.
-"""
+"""List, inspect, and export recorded agent sessions from the command line."""
 
 from __future__ import annotations
 
@@ -23,10 +13,10 @@ from physiclaw.agent.trace import viewer
 from physiclaw.agent.trace.store import (
     load_summary,
     recent_sessions,
-    resolve_session,
     stub_summary,
 )
 from physiclaw.cli._format import exit_error, info, section, warn
+from physiclaw.cli._sessions import resolve_session_dir
 from physiclaw.common.terminal import stream_text
 from physiclaw.common.text import iter_jsonl
 
@@ -138,7 +128,6 @@ def logs(
         exit_error("--rates requires --usage or --decisions")
     if dest is not None and not save:
         exit_error(f"a destination needs --save: physiclaw logs {sid} --save {dest}")
-    sessions_dir = paths.sessions_dir()
     if sid is None:
         if save or usage or decisions:
             _echo(
@@ -147,13 +136,13 @@ def logs(
                 )
             )
             raise typer.Exit(1)
-        _list_sessions(sessions_dir, n=n, as_json=as_json)
+        _list_sessions(paths.sessions_dir(), n=n, as_json=as_json)
     elif usage:
         try:
             from physiclaw.agent.trace.accounting import read_json
 
             _show_usage(
-                _resolve(sessions_dir, sid),
+                resolve_session_dir(sid),
                 as_json=as_json,
                 rates=read_json(rates) if rates is not None else None,
             )
@@ -161,17 +150,17 @@ def logs(
             exit_error(str(exc))
     elif decisions:
         _show_decisions(
-            _resolve(sessions_dir, sid),
+            resolve_session_dir(sid),
             as_json=as_json,
             template=label_template,
             labels=labels,
             rates=rates,
-            baseline=_resolve(sessions_dir, baseline) if baseline is not None else None,
+            baseline=resolve_session_dir(baseline) if baseline is not None else None,
         )
     elif save:
-        _save_session(_resolve(sessions_dir, sid), dest)
+        _save_session(resolve_session_dir(sid), dest)
     else:
-        _show_session(_resolve(sessions_dir, sid), n=n, as_json=as_json)
+        _show_session(resolve_session_dir(sid), n=n, as_json=as_json)
 
 
 def _show_decisions(
@@ -244,15 +233,6 @@ def _show_decisions(
             "--json includes each request and execution outcome; --label-template exports blind evidence."
         )
     )
-
-
-def _resolve(sessions_dir: Path, query: str) -> Path:
-    """Resolve a session by full id, or by any unique trailing fragment
-    (`trace.store.resolve_session` owns the convention and the wording)."""
-    try:
-        return resolve_session(sessions_dir, query)
-    except LookupError as e:
-        exit_error(str(e))
 
 
 # ---------- list mode ----------

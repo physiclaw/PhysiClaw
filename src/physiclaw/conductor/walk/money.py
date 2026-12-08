@@ -1,26 +1,8 @@
-"""Money runs in code — the payment doctrine's predicates, one home.
+"""Check that a payment still matches the verified page, currency, and total the user
+approved.
 
-Pure functions, deliberately free of walk state so the money
-rules can be read (and audited) without the state machine around them.
-The walk supplies the numbers and acts on the answers:
-
-  - `declared_price` — the price beside the label the ask's `total_label:`
-    names: the currency and amount the user consents to, read the
-    same way again at fire time.
-  - `fire_block` — the fire-time predicate, run against the CURRENT
-    screen after the human's consent: the declared total must still
-    match the consented currency and amount under the same label rule.
-    Where the pack says the total is read is all the walk knows about
-    money on the page; every other price on it (a promo card, an add-on
-    carousel, a struck-through original) is not the order, and a page
-    re-renders those between two frames. None = pay; else the bare
-    reason.
-  - `payment_block` — the one guard both payment steps call before
-    they fire: `page_block`, then `fire_block`, the reason prefixed
-    with the move it was guarding; the walk hands over on it.
-
-Consent itself — quoting, binding, consuming — stays with the gate
-(`gate.Gate`): consent is a conversation, these are arithmetic.
+The quoted amount comes from the declared total label. The walk checks the label
+again before acting. The approval state itself belongs to the gate.
 """
 
 import math

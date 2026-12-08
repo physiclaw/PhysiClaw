@@ -1,57 +1,12 @@
-"""UVC exposure and focus control over IOKit — pure ctypes. The IOKit
-machinery is macOS-only; `ticks_from_log2_seconds` (the UVC tick scale)
-is shared with the Linux backend.
+"""Control USB camera exposure and focus through IOKit on macOS.
 
-macOS offers no API OpenCV can reach to control a UVC webcam's exposure:
-the AVFoundation backend never implemented the exposure properties, and
-Apple's manual-exposure API doesn't apply to external UVC cameras. The
-camera itself, however, honors standard UVC control requests over USB.
-This module sends them through IOKit's USB plug-in interfaces — the one
-channel that coexists with Apple's attached driver (libusb-based stacks
-must *claim* the interface away from it, which Darwin forbids without
-root; the IOKit route needs no privileges and works mid-stream).
+The IOKit structures mirror the slot order of IOUSBDeviceStruct100 and
+IOUSBInterfaceStruct100, including unused entries.
 
-Everything here is ~the essential 5-call path of jtfrey/uvc-util, ported
-to ctypes so nothing needs a compiler:
-
-    registry walk -> device plug-in -> CreateInterfaceIterator(VideoControl)
-    -> interface plug-in -> ControlRequest
-
-ABI notes, because ctypes gets no compiler to check them:
-- The vtable layouts mirror IOUSBDeviceStruct100 / IOUSBInterfaceStruct100
-  in IOUSBLib.h verbatim (COM: _reserved + IUnknown triple, then slots in
-  header order). Only the slots we call get real signatures; the rest are
-  opaque pointers, so a miscount would misdirect calls — don't reorder.
-- The UUIDs are COM interface constants, verbatim from IOCFPlugIn.h /
-  IOUSBLib.h; they are frozen ABI (that is their entire purpose).
-- ControlRequest on pipe 0 works even when USBInterfaceOpen is refused
-  with kIOReturnExclusiveAccess (Apple's driver holds the interface); the
-  open is attempted best-effort and its failure ignored, matching what we
-  measured on real hardware.
-
-Fail-soft contract: `camera_terminal()` returns None unless exactly one
-VideoControl-capable device is on the bus AND it answers a GET_CUR for
-its exposure controls (the verification handshake). Callers treat None
-as "no control channel" and leave firmware AE/AF alone.
-
-Firmware quirks, measured on real hardware (2026-07) — trust pixels,
-never control-request readbacks:
-
-- Registers can be write-through but functionally dead: AE mode 4
-  (shutter priority) and the UVC 1.5 ROI control (0x14) both accepted
-  writes and echoed them back verbatim, while the image proved them
-  ignored (a 32× exposure sweep in mode 4 left brightness flat; an AE
-  ROI pointed at a dark corner moved nothing). Some entities answer
-  GET_CUR for *any* selector with junk, so a successful read is not
-  evidence of support either.
-- Auto and manual modes need not share an effective scale: the tested
-  camera reported "156 ticks" under auto but delivered ~6× the
-  brightness of manual mode at those same 156 ticks (hidden AE gain).
-  Never seed a manual value from auto's GET_CUR — `converge` meters its
-  way from the configured start instead.
-- The AE mode register can flip on stream renegotiation (a held manual
-  mode reverting to auto on the next capture open), so held state must
-  be re-asserted, not assumed.
+A successful USB transfer establishes only that the device answered. Firmware can
+echo an ineffective setting, report different effective exposure in auto and manual
+modes, or reset a setting when streaming restarts. Callers verify the result in
+captured frames.
 """
 
 import ctypes as C
@@ -82,17 +37,6 @@ _OUT, _IN = 0x21, 0xA1
 # time (4 bytes) to reject processing units whose selectors control brightness
 # and contrast (2 bytes each).
 _CAMERA_TERMINAL_CANDIDATES = (1, 2, 3, 4)
-
-
-def ticks_from_log2_seconds(exposure: int) -> int:
-    """exposure.py's shared log2-seconds scale (-8 ≈ 3.9ms … -5 = 31.2ms
-    within its stepping bounds; the mapping itself takes any stop)
-    → EXPOSURE_TIME_ABSOLUTE 100µs ticks, floored at 1. One log2 stop
-    stays one halving of ticks, keeping `converge`'s integer stepping a
-    real one-stop move. Used by darwin (UVC over IOKit) and linux —
-    V4L2's exposure control on USB cameras is defined in the same UVC
-    ticks, so the two platforms must never diverge on this scale."""
-    return max(1, round((2.0**exposure) * 10_000))
 
 
 _iokit: C.CDLL | None = None
@@ -384,12 +328,11 @@ class CameraTerminal:
     def _request(
         self, direction: int, request: int, selector: int, data: bytearray
     ) -> bool:
-        """One control request; True only on success AND a full transfer.
+        """Return True only if the device completes the full USB control transfer.
 
-        The wLenDone check is load-bearing twice over: it rejects short
-        reads, and during terminal discovery it is what distinguishes a
-        real camera terminal from some other entity whose same-numbered
-        selector has a different byte size."""
+        Discovery also uses the byte count to distinguish camera controls from
+        unrelated selectors with different lengths.
+        """
         # Reconnect may close the cached interface while another caller
         # probes capabilities. Never release a COM pointer during its I/O.
         with self._lock:
@@ -428,9 +371,9 @@ class CameraTerminal:
         )
 
     def probe(self) -> bool:
-        """Find the camera terminal. Almost always entity 1; walk the
-        candidates for the rare firmware that numbers it differently.
-        Requests to a wrong id are STALLed by the device (harmless)."""
+        """Select the first terminal that answers both exposure reads at the expected
+        lengths. Return False if none does.
+        """
         for terminal in _CAMERA_TERMINAL_CANDIDATES:
             self._terminal = terminal
             if self._answers_exposure():
@@ -445,10 +388,11 @@ class CameraTerminal:
         return self._set(_CT_AE_MODE, 8, 1) or self._set(_CT_AE_MODE, 2, 1)
 
     def answers_focus(self) -> bool:
-        """Whether the camera terminal answers for its focus controls,
-        with their exact byte sizes (AF toggle 1, absolute focus 2).
-        Fixed-focus cameras don't — locking is then meaningless and the
-        caller skips it. Device-static, so probed once and cached."""
+        """Return whether both focus controls answered reads of the expected size.
+
+        The result is cached for this terminal. It does not establish that the lens
+        moved.
+        """
         if self._focus_support is None:
             self._focus_support = (
                 self._get(_GET_CUR, _CT_FOCUS_AUTO, 1) is not None
@@ -457,13 +401,12 @@ class CameraTerminal:
         return self._focus_support
 
     def lock_focus(self) -> bool:
-        """Freeze the lens: read the converged position and re-pin it
-        via `apply_focus` — disabling AF alone holds the lens on most
-        firmware, but some need the absolute write to keep it (the
-        uvcdynctrl folklore). A junk GET_CUR readback (module
-        docstring's firmware quirks) would write back the junk, which
-        the caller's measured-sharpness verify catches and reverts.
-        No readable position → AF off alone."""
+        """Request a focus hold and report whether the control writes succeeded.
+
+        If the camera reports a position, reapply it after disabling autofocus. If
+        the read fails, only disable autofocus. The caller checks sharpness in the
+        captured image.
+        """
         cur = self.read_focus()
         if cur is None:
             return self._set(_CT_FOCUS_AUTO, 0, 1)
@@ -474,9 +417,11 @@ class CameraTerminal:
         return self._set(_CT_FOCUS_AUTO, 1, 1)
 
     def read_focus(self) -> int | None:
-        """Current absolute focus position (device units), or None when
-        the read fails. Raw: a junk GET_CUR readback (module docstring's
-        firmware quirks) is the caller's to sanity-check."""
+        """Return the reported focus position in device units, or None if the read
+        fails.
+
+        Some cameras return a stale register value even when the lens has moved.
+        """
         return self._get(_GET_CUR, _CT_FOCUS_ABS, 2)
 
     def focus_range(self) -> tuple[int, int, int] | None:
@@ -488,10 +433,12 @@ class CameraTerminal:
         return low, high, step
 
     def apply_focus(self, position: int) -> bool:
-        """Continuous AF off, then drive the lens to a caller-supplied
-        absolute ``position``."""
-        # Reject before disabling AF: an unencodable position must not
-        # leave the lens frozen at an arbitrary point.
+        """Disable autofocus and request an absolute focus position in device units.
+
+        Return True if both writes succeed. A position outside the unsigned
+        16-bit range returns False without changing autofocus. If the position
+        write fails, this method does not re-enable autofocus.
+        """
         if not 0 <= position <= 0xFFFF:
             return False
         if not self._set(_CT_FOCUS_AUTO, 0, 1):
@@ -499,11 +446,12 @@ class CameraTerminal:
         return self._set(_CT_FOCUS_ABS, position, 2)
 
     def set_manual(self, ticks: int) -> bool:
-        """Manual mode + absolute exposure time in 100µs ticks, clamped
-        to the device-reported range when the device publishes one.
-        The range is device-static, so it is read once and cached —
-        `converge` calls this per step and shouldn't pay two extra
-        round-trips each time."""
+        """Request manual exposure in 100-microsecond ticks and report whether both
+        writes succeeded.
+
+        The value is at least one tick and is clamped when the device provides a
+        usable range.
+        """
         if not self._set(_CT_AE_MODE, 1, 1):
             return False
         if self._range is None:
@@ -518,17 +466,12 @@ class CameraTerminal:
 
 
 def camera_terminal() -> CameraTerminal | None:
-    """The single UVC camera's camera terminal, or None.
+    """Return an open control channel for an unambiguous camera, or None.
 
-    None when IOKit is unavailable, no UVC device exists, several exist
-    (OpenCV indexes cameras via AVFoundation, this module via IOKit, and
-    nothing guarantees the two orders agree — with one device there is
-    nothing to disagree about), or the device won't answer for its
-    exposure controls — the probe's verification handshake: a terminal
-    that answers for exposure with exact camera-terminal byte sizes is
-    the verified entity to drive for every control family. Callers
-    treat None as "no control channel" — firmware AE/AF stay in
-    charge."""
+    OpenCV and IOKit need not enumerate cameras in the same order. Only one
+    VideoControl interface may be present, and its terminal must answer both
+    exposure reads. The caller closes the returned channel.
+    """
     if not _load():
         return None
     interfaces = _video_control_interfaces()

@@ -1,10 +1,5 @@
-"""Page prints off the disk — the declared pages of one app pack
-(`scan_app_decls`: the `pages:` appendix plus every route-declared
-waypoint) and the learned geometry beside them (`learned/pages/<app>.json`,
-never authored or shipped: written by `bench.capture`, read here
-fail-open — a bad file degrades to declaration-only matching, never
-takes a session down). `prints_for_app` merges the two into what the
-matcher reads.
+"""Combine authored page declarations with device-specific geometry for the page
+matcher.
 """
 
 import json

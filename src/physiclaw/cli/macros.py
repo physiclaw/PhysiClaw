@@ -44,10 +44,8 @@ macros_app = typer.Typer(
 
 # Indent of a step's detail lines, under the step line's own two spaces.
 _STEP_INDENT = " " * 6
-# `args` is generous because a bbox row must never be the thing that gets
-# clipped — a `send_to_clipboard` text is the only argument that runs long,
-# and the one place a lost tail matters least. `screen` is the OCR haystack,
-# already clipped to 500 on write by `runlog`; this is the reading budget.
+# Keep typical bounding boxes readable in the step details. Long clipboard
+# text and the screen excerpt can be truncated for display.
 _ARGS_CHARS = 240
 _SCREEN_CHARS = 200
 
@@ -215,10 +213,10 @@ def run(
     """Rehearse a macro against the running server (works while disabled —
     rehearse first, then set `enabled: true`). `--start-at X --stop-after X`
     runs one gesture — the studio's Macro tab steps the same way."""
-    from physiclaw.debug import stepping
+    from physiclaw.debug import macros as debug_macros
 
     try:
-        spec = stepping.find_macro(name)
+        spec = debug_macros.find_macro(name)
     except MacroError as e:
         exit_error(str(e))
     values = parse_inputs(inputs or [])

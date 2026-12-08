@@ -1,22 +1,8 @@
-"""Element-listing grammar — the shared element shape between core and agent.
+"""Encode and parse the element listing shared by the phone server, agent, and
+playbooks.
 
-One canonical shape, `Element`, with both codecs beside it: text via
-`format_elements` / `decode_elements` (the listing an agent reads), JSON
-via `Element.to_dict` / `from_dict` (`elements_to_json`, snapshot files).
-Core composes through `format_elements` (`orchestration.perception`);
-`agent.engine.compact._stub_body` parses rows back out with `parse_row`
-when stubbing superseded views. Defining every side here means the shape
-exists once — a formatter change and its parser change are the same
-edit.
-
-Two doc surfaces quote `LISTING_HEADER` verbatim for a model to read:
-the doctrine (`agent/context/PHYSICLAW.md` § Element listing) and the
-`peek` tool docstring (`core/server/tools.py`). Those copies stay literal;
-`tests/common/test_listing.py` pins both against this constant.
-
-Dependency-free on purpose: core composes, engine parses, and neither
-should drag the other's imports (cv2 on one side, provider stack on the
-other) into a string format.
+The text listing and JSON representation use the same Element type. The listing
+header is also quoted in the agent instructions and the peek tool description.
 """
 
 import math
@@ -27,15 +13,11 @@ from typing import Literal, get_args
 
 from physiclaw.common.bbox import Bbox, format_bbox
 
-# Column header, first line of every listing.
 LISTING_HEADER = 'id [kind] "label" [left,top,right,bottom] conf'
 
 
 def is_header(line: str) -> bool:
-    """The column header, whitespace-tolerant — the one spelling of
-    "this line names columns, it is not a row". `parse_row` returns
-    None for it like any non-row; consumers that must tell the header
-    apart from prose (drop it vs keep it) go through this predicate."""
+    """Return whether the line is the listing header, ignoring surrounding whitespace."""
     return line.strip() == LISTING_HEADER
 
 
@@ -86,18 +68,12 @@ _DECODE_ROW_RE = re.compile(
 
 @dataclass(frozen=True)
 class Element:
-    """One detected screen element (icon detection or OCR) in its
-    canonical shape — the same shape on every surface: `to_dict` /
-    `from_dict` are the JSON side, `row` / `parse_row` the text side.
+    """A detected text label or icon with its normalized screen box and confidence.
 
-    Canonical by construction: bbox rounds to 3 decimals and conf to 2,
-    exactly the precision the text side renders, so text ↔ Element ↔
-    dict conversions are identities rather than approximations — the
-    round-trip is testable as one. The constraints the row grammar
-    implies are enforced here instead of trusted: `kind` is closed over
-    KINDS, a label is single-line (rows are lines), and an icon's label
-    is empty — a labelled icon row would fail `parse_row` and silently
-    survive `compact._stub_body` as prose."""
+    Coordinates are rounded to three decimal places and confidence to two so text
+    and JSON representations agree. Labels occupy a single line. Icons have an
+    empty label.
+    """
 
     id: int
     kind: str
@@ -106,10 +82,7 @@ class Element:
     conf: float
 
     def __post_init__(self) -> None:
-        # The label constraints below close the character-level grammar;
-        # these two close the NUMERIC side: a negative id fails the row
-        # regexes' `^\d+`, and a negative or non-finite conf fails
-        # `[0-9.]+` — either would compose a row no parser matches.
+        # Reject numbers the text listing cannot round-trip.
         if not isinstance(self.id, int) or isinstance(self.id, bool) or self.id < 0:
             raise ValueError(
                 f"Element: id must be a non-negative integer (got {self.id!r}) — "
@@ -146,14 +119,14 @@ class Element:
             raise ValueError(
                 f"Element: conf must be finite and ≥ 0 (got {self.conf!r})"
             )
-        # Frozen, so canonicalization writes through object.__setattr__.
         object.__setattr__(self, "bbox", bbox)
         object.__setattr__(self, "conf", conf)
 
     @classmethod
     def from_dict(cls, d: dict) -> "Element":
-        """The `elements_to_json` shape in. `label` may be absent or None
-        (icons) — both read as empty, as the composer always has."""
+        """Read an element from its JSON representation. A missing or null label
+        becomes empty.
+        """
         return cls(
             id=d["id"],
             kind=d["kind"],
@@ -163,8 +136,7 @@ class Element:
         )
 
     def to_dict(self) -> dict:
-        """The JSON shape out — `UIElement.to_dict` delegates here, so
-        the producer's dicts can't drift from this one."""
+        """Return the element's JSON fields with the box coordinates in a list."""
         return {
             "id": self.id,
             "kind": self.kind,
@@ -174,18 +146,16 @@ class Element:
         }
 
     def row(self) -> str:
-        """This element as a listing row — the fields are validated and
-        rounded already, so this is pure rendering."""
+        """Format this element as one listing row."""
         box = format_bbox(self.bbox)
         return f'{self.id} [{self.kind}] "{self.label}" {box} {self.conf:.2f}'
 
 
 def parse_row(line: str) -> Element | None:
-    """One listing line → Element, or None when the line is not a
-    well-formed row (the header, prose, a malformed bbox, a labelled
-    icon). Lenient on purpose: consumers read screen text that
-    legitimately mixes rows with non-listing lines, and only they know
-    what the rest means. `decode_elements` is the strict form."""
+    """Return one parsed element, or None for a header, prose, or malformed row.
+
+    Use decode_elements when a malformed listing should be an error.
+    """
     m = _DECODE_ROW_RE.match(line)
     if m is None:
         return None

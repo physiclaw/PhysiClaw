@@ -1,38 +1,7 @@
-"""``physiclaw models`` — list, inspect, and switch the active model.
+"""Manage the active model, provider credentials, and cached model listings.
 
-Sugar over the generic ``physiclaw config`` interface for the
-model-relevant TOML fields:
-
-  - ``[agent] model``           → ``physiclaw models use <ref>``
-  - ``[provider] *_api_key``    → ``physiclaw models key <provider> [val]``
-                                  / ``physiclaw models keys``
-
-Models come from each vendor's live ``/v1/models`` endpoint, cached
-locally by ``physiclaw models discover <provider>`` (and automatically
-by ``models key`` right after writing the key). PhysiClaw doesn't ship
-a curated model list. Discovery supplies browsing candidates; exact refs
-can be selected without a cache entry and are validated by the provider API.
-
-Subcommands:
-
-  - ``physiclaw models``                — bare: active ref + source +
-                                          key status for active provider
-  - ``physiclaw models list [provider]``— per-provider discovery cache
-  - ``physiclaw models use <provider/model>``
-                                        — switch active model. Exact
-                                          ref required (e.g.
-                                          ``openai/gpt-5.4``). Run
-                                          ``models list`` to see
-                                          candidates. (alias: ``set``)
-  - ``physiclaw models key <provider> [<value>]``
-                                        — set provider API key;
-                                          prompts with hidden input if
-                                          ``<value>`` is omitted
-  - ``physiclaw models keys``           — list every provider's key
-                                          status (env / config / unset),
-                                          values masked
-  - ``physiclaw models discover <provider>``
-                                        — re-fetch the live model list
+Discovery supplies model names for browsing. Selecting an exact provider/model
+reference does not require a cache entry.
 """
 
 from typing import Annotated

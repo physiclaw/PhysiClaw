@@ -1,10 +1,7 @@
-"""MCP HTTP client wrapper for the engine.
+"""Connect to the MCP server, discover its tools, and invoke them for the agent.
 
-Holds one MCP session open for the runtime process's lifetime — opening
-a new session per agent wake would add ~100ms of handshake per cycle
-and spam the log with "GET stream disconnected" on every close.
-Module-level `get_mcp()` returns the singleton; `close_mcp()` tears it
-down at process exit.
+The runtime reuses its client across wakes. An expired server session can be
+reopened, but ordinary tool failures do not justify replaying a physical action.
 """
 
 import asyncio
@@ -112,11 +109,9 @@ class McpClient:
             log.debug("MCP teardown after failed connect", exc_info=True)
 
     async def _with_session(self, op: Callable[[], Awaitable[Any]]) -> Any:
-        """Run one session call; when the server no longer knows our
-        session (it restarted under a runtime that outlived it), one
-        fresh handshake, then the same call — every later call would
-        fail the same way, and the model cannot repair a transport from
-        inside a turn."""
+        """Run an operation on the current session. Reconnect and retry once if the
+        server explicitly rejected an expired session before execution.
+        """
         checkpoint()
         if self._reconnect_pending:
             await self._reconnect()
@@ -205,14 +200,13 @@ class McpClient:
         *,
         expires_at: float | None = None,
     ) -> list[dict]:
-        """Call an MCP tool and return its content as a list of normalized blocks.
+        """Return the tool's text and image blocks. A tool-reported error raises
+        RuntimeError.
 
-        Each block is either:
-          {"type": "text", "text": str}
-          {"type": "image", "mime_type": str, "data": <base64 str>}
-
-        Check an optional monotonic expiry before every SDK invocation, including
-        after reconnecting. Expiry does not cancel a tool already in progress.
+        Image blocks retain their media type, base64 data, and any metadata. An
+        optional monotonic deadline is checked before each invocation, including a
+        retry after reconnecting. It cannot interrupt an action already in
+        progress.
         """
 
         async def invoke():

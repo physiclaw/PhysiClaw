@@ -1,29 +1,15 @@
-"""The manifest's declared sections — pages, landmarks — and the two
-halves of a page fingerprint, declared and learned.
+"""Parse authored pages and landmarks and represent the geometry learned from device
+observations.
 
-A page fingerprint is split by audience:
-
-  - DECLARATIONS (the pack file's ``pages:`` section, human-authored): the page's
-    name, which label texts identify it, forbid terms, coarse region hints.
-    Semantics only — portable across devices and app versions.
-  - LEARNED (``learned/pages/<app>.json``, machine-written by capture):
-    anchor positions and tolerances, OCR variants. Geometry is ALWAYS
-    captured on-device, never authored or shipped — iPhone models, iOS
-    and app versions make shipped geometry infeasible (the same reason
-    first-run layout learning exists).
-
-``PagePrint`` merges the two (`load.prints` reads both off the disk); a
-declared page with no learned geometry yet still matches, text-only — every anchor must show, no
-forbid term may — which is what lets capture bootstrap from
-declarations alone. Geometry adds position checks, the scroll vote,
-the overlay reading, and mined OCR variants; it never adds a score.
+A page fingerprint pairs required and forbidden label declarations with any learned
+positions and alternate readings available for that device.
 """
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from physiclaw.common import paths
+from physiclaw.common import pack_format
 from physiclaw.common.bbox import Bbox, format_bbox, parse_box, parse_within
 from physiclaw.conductor.spec import specfile
 from physiclaw.conductor.spec.conventions import page_id
@@ -54,27 +40,12 @@ _require_str, _prose, _, _check_name = specfile.bind(PagesError)
 
 @dataclass(frozen=True)
 class AnchorDecl:
-    """One declared identity anchor: the label text that should be on the
-    page, optionally pinned to where it must sit (`within`). The same
-    shape declares a page's `forbid:` terms — the text that must NOT
-    show, pinned the same way.
+    """A label used to identify or exclude a page, optionally limited to a normalized
+    screen region.
 
-    `alts` are further acceptable READINGS of that SAME anchor — any one
-    satisfies it, and it still counts ONCE toward the page score. They are
-    the authored counterpart of `LearnedAnchor.variants` (the readings
-    capture mines on-device), and carry that same field shape on purpose:
-    a mixed-locale phone (English system UI, Chinese apps) or a known OCR
-    confusion is declared up front instead of waiting for capture to find
-    it. The two converge — an alternate that does show up on this device
-    gets mined into `variants` as well.
-
-    Alternates must never be written as separate anchors: every declared
-    anchor must show, so two spellings of one label would demand both
-    on every device — and read the page unknown while it is in fact
-    right there.
-
-    `text` stays the canonical reading: learned geometry keys off it, and
-    it is the name hits/missing report.
+    The canonical text identifies the anchor in reports and learned geometry.
+    Alternate readings satisfy that same anchor. Declaring them as separate
+    required anchors would require all spellings to appear together.
     """
 
     text: str
@@ -93,14 +64,9 @@ class AnchorDecl:
 class PageDecl:
     name: str
     anchors: tuple[AnchorDecl, ...]
-    # What this page IS, in the author's words — the one home for a
-    # meaning that would otherwise be retyped as a comment at every
-    # `page:` that names it, and what the refusals that list a pack's
-    # pages read. Required, as a macro's and a playbook's are: a page
-    # nobody can say in prose is one nobody can tell from its neighbour.
+    # Validation errors show this description alongside the page name.
     description: str
-    # Terms that read the page OUT while one shows — the anchor shape
-    # (readings of one text, `within:`), the other polarity.
+    # One matching forbidden label rules out the page.
     forbid: tuple[AnchorDecl, ...] = ()
     scrollable: bool = False
 
@@ -294,11 +260,11 @@ def page_sites(
     if appendix is not None:
         if not isinstance(appendix, dict):
             raise PagesError(
-                f"{paths.PACK_FILENAME}: `pages` must be a YAML mapping of "
+                f"{pack_format.PACK_FILENAME}: `pages` must be a YAML mapping of "
                 "page name → spec"
             )
         for name, spec in appendix.items():
-            declare(str(name), decl_fields(spec), None, paths.PACK_FILENAME)
+            declare(str(name), decl_fields(spec), None, pack_format.PACK_FILENAME)
     for pb_name, pb in (playbook_docs or {}).items():
         if not isinstance(pb, dict):
             continue
@@ -309,7 +275,7 @@ def page_sites(
                     str(name),
                     decl_fields(spec),
                     pb_name,
-                    f"{paths.playbook_file(pb_name)}'s `pages:`",
+                    f"{pack_format.playbook_file(pb_name)}'s `pages:`",
                 )
         route = pb.get("route")
         if not isinstance(route, list):
@@ -325,7 +291,9 @@ def page_sites(
                 # built-in — its own route's parse refuses a declaration
                 # there with the exact reason, never the whole pack.
                 continue
-            declare(name, decl, pb_name, f"{paths.playbook_file(pb_name)}'s route")
+            declare(
+                name, decl, pb_name, f"{pack_format.playbook_file(pb_name)}'s route"
+            )
     return out
 
 

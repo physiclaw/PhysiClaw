@@ -1,4 +1,4 @@
-"""``physiclaw status`` — quick snapshot (compare to `doctor` which probes deeper)."""
+"""Report the current server, model, and calibration status from the command line."""
 
 import sys
 from os import stat_result

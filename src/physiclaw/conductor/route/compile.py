@@ -1,23 +1,12 @@
-"""The route compiler — `route:` → the compiled moves, the start page,
-and each page's declared recovery hand; the whole-route lints are
-`lints.py`, and each move's own parser sits beside this file, one per
-kind (`MOVES`: its field vocabulary, its parser, whether it may sit
-above the first page), every one reading the same `Line`.
-
-Waypoints do not become nodes — they become the adjacent moves' checks:
-a `do`'s (and an acting `agent`'s) enter is the nearest preceding page,
-its verify the page that must follow it. The route opens with an
-optional prefix of pure-text `agent` steps and an optional `start` (the
-unconditional cold launch); the first page is the start contract. Moves
-fall through in route order — an `ask` once approved, a `tell` once its
-message landed — and past the last entry the walk is done.
+"""Compile page waypoints and route lines into typed playbook steps and their entry,
+landing, and recovery checks.
 """
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from physiclaw.common.paths import (
+from physiclaw.common.pack_format import (
     PACK_FILENAME,
     entry_of,
     playbook_file,

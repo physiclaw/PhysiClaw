@@ -340,11 +340,12 @@ def test_route_commands_reject_unqualified_references(command):
     assert "<app>/<playbook>" in result.output
 
 
-def test_replay_resolves_session_before_loading_screens(mocker):
+def test_replay_resolves_session_before_loading_screens(mocker, tmp_path):
     from physiclaw.conductor.bench.replay import Replay
 
+    directory = tmp_path / "full-session"
     resolve = mocker.patch(
-        "physiclaw.cli._sessions.resolve_sid", return_value="full-session"
+        "physiclaw.cli._sessions.resolve_session_dir", return_value=directory
     )
     screens = mocker.patch(
         "physiclaw.conductor.bench.corpus.session_listings", return_value=["screen"]
@@ -364,7 +365,7 @@ def test_replay_resolves_session_before_loading_screens(mocker):
     assert result.exit_code == 0
     assert "stopped: no more screens" in result.output
     resolve.assert_called_once_with("suffix")
-    screens.assert_called_once_with("full-session", deduplicate=False)
+    screens.assert_called_once_with(directory, deduplicate=False)
     replay.assert_called_once_with("program", ["screen"], {})
 
 

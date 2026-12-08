@@ -1,21 +1,5 @@
-"""Gesture vocabulary — the shared tool-name contract between core and agent.
-
-The engine's stuck guard, keyboard tracker, and layout lint classify
-dispatched calls by tool name and unpack `sequence` steps; the
-orchestrator executes those same steps. Both sides used to hold private
-copies of these names held together by "keep in sync" comments — this
-module is the single source. It also owns the non-gesture tool names the
-agent layer references (PEEK, SEND_TO_CLIPBOARD, UNLOCK_PHONE — macro whitelists,
-recovery views, and the conductor's boot), so those renames fail the same pin, and RUN_MACRO: the
-one LOCAL (non-MCP) tool the classifiers must name, deliberately outside
-that pin, with a test asserting the exclusion. MCPServer registration in
-`core/server/tools.py` deliberately does NOT consume it: names there
-are function identifiers, and `tests/common/test_gesture_vocab.py`
-pins registration ⊇ vocabulary instead, so a rename fails red in CI
-rather than eroding silently.
-
-Dependency-free on purpose (the `verdict.py` precedent): string
-constants only, importable from either side of the MCP boundary.
+"""Define the tool names, gesture groups, and sequence fields shared by the server and
+its callers.
 """
 
 # Press-family gestures — one target bbox each. Switching press type on

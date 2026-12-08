@@ -1,4 +1,4 @@
-"""`RawLog` — per-session capture of the provider round-trips."""
+"""Record a session's requests to model providers and their replies."""
 
 import json
 import logging

@@ -1,10 +1,4 @@
-"""Rendering events and values for the human-facing log surfaces.
-
-The brief/args helpers are shared with `dispatch.py` (its per-call log
-lines) and the `physiclaw logs` / `doctor` CLIs; `summarize_event`
-turns one structured event into a readable narrative line — the CLI
-renders a session's narrative directly from its events.jsonl.
-"""
+"""Format session events, tool calls, and usage counts for readable logs."""
 
 from collections.abc import Callable
 from typing import Any

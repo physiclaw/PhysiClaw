@@ -1,7 +1,5 @@
-"""The user channel, loaded, as data: the channel pack (thread
-fingerprints, the send/open hands, the boot) and what a walk asks of
-it. `load/channel.py` builds one off the disk; the walk and the wake
-type against this.
+"""Describe the selected messaging channel, its page fingerprints, macros, and
+optional boot playbook.
 """
 
 from dataclasses import dataclass

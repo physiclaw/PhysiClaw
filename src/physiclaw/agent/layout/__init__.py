@@ -1,13 +1,4 @@
-"""First-run screen layout: validate the boxes the agent measured, accumulate.
-
-The full capture story lives on `store` (schema, validation,
-persistence, rendering, the `record` tool entry point, and the
-first-run tail reminder). Beside it, one submodule per consumer-facing
-concern: `keyboard` (the cross-call `KeyboardTracker` belief), `lint`
-(pre-dispatch gesture lint against the learned boxes), `skills`
-(pruning the capture skill and filling box placeholders into built-in
-skill templates once learned).
-"""
+"""Store the learned phone layout and use it to prepare skills and check gestures."""
 
 from physiclaw.agent.layout.keyboard import KeyboardTracker
 from physiclaw.agent.layout.lint import lint_gesture, lint_sequence

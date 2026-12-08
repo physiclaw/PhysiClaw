@@ -1,14 +1,5 @@
-"""Shared scalar layer for the conductor's YAML spec files.
-
-A pack's manifest (APP.yml) follows the macro-file conventions — same
-naming rule, same prose caps, same strict-string coercion hints, same
-YAML 1.2 pure loader. The rules' one true home is the macro layer
-(`macros/model.py` constants, `check_name`'s wording); this module
-re-exports them for the conductor and binds the scalar validators to
-each spec's own error class, so `pages.py` and `model.py` keep their
-distinct catch surfaces without re-spelling the validation:
-
-    _require_str, _prose, _opt_prose, _check_name = specfile.bind(PagesError)
+"""Load YAML playbook data and bind shared scalar validators to each kind of
+specification error.
 """
 
 from collections.abc import Callable
@@ -33,9 +24,7 @@ from physiclaw.macros.model import check_name as _model_check_name
 
 
 class SpecError(ValueError):
-    """A pack's spec file is invalid — the one base every spec error
-    (`PlaybookError`, `PagesError`) derives from, so a skin catches one
-    class. Messages are user-facing and name their place in the file."""
+    """Base error for invalid playbook and page specifications."""
 
 
 # YAML 1.2 safe loader, pure-python, load-only — the same construction as
@@ -51,14 +40,9 @@ def load_yaml(
     where: str = "",
     values: dict[str, str] | None = None,
 ) -> Any:
-    """The one load ritual every spec door shares: YAML 1.2 load,
-    reject aliases before expansion, fill string `<<TOKEN>>`s
-    from the local values file, wrap errors in the door's own
-    error class. The alias guard is shared with the macro parser: inline macros
-    put clause parsing — which materializes a Clause per path, the
-    alias-bomb ride — behind these doors, and running it HERE keeps the
-    grammar door-independent (a text that parses at the test/tooling
-    door must not fail only at the live pack file)."""
+    """Load YAML with aliases disabled and resolve string placeholders. Parsing
+    failures raise error_cls.
+    """
     prefix = f"{where}: " if where else ""
     try:
         data = yaml_loader.load(text)
@@ -75,8 +59,9 @@ def bind(
     Callable[[Any, str], str | None],
     Callable[[Any, str], None],
 ]:
-    """The four scalar terminals, raising `err`. Wording matches the macro
-    parser's — one user-facing voice for one rule set."""
+    """Return string, prose, optional-prose, and name validators that raise the
+    supplied error type.
+    """
 
     def require_str(value: Any, where: str) -> str:
         if isinstance(value, str) and value.strip():

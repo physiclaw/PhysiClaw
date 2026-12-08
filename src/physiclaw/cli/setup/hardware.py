@@ -187,8 +187,9 @@ def _step_connect_arm(auto: bool) -> None:
 
 
 def _step_connect_camera(auto: bool) -> int:
-    """Returns the connected camera index (used by the camera-calibration
-    step to reopen the same device after re-aiming)."""
+    """Connect a camera and return its index for calibration. Exit if neither
+    automatic selection nor the fallback connection succeeds.
+    """
     print("\n── 4. Connect the camera ──")
     print("  Camera directly above the phone. PhysiClaw draws colored corner markers")
     print("  on the bridge page, then scans the cameras and picks the one that sees")
@@ -283,8 +284,8 @@ def _step_calibrate_arm(auto: bool) -> None:
             "make sure the stylus tip is over the center circle"
         )
 
-    # In auto mode the stylus is parked off-screen — tell the server to
-    # drive it onto the screen center first (mirrors the wizard's auto).
+    # Unattended setup assumes the stylus starts at park. Manual setup has
+    # already asked the operator to place the tip over the center marker.
     r = calibrate_retry(
         "arm",
         _arm_fail,

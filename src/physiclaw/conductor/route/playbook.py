@@ -1,14 +1,10 @@
-"""A playbook file → its `Playbook`: the document's own keys (name,
-description, enabled, inputs, returns) around its route, which
-`compile.py` compiles; an entry's `run` line reaches the playbook it
-names through `playbook_by_id`, the scan's memo, so every document
-compiles once. Pure over `(document, Pack)`: `load.pack` reads the
-files and calls in here.
+"""Validate a playbook's declared inputs, outputs, and route and construct its
+Playbook object.
 """
 
 from typing import Any
 
-from physiclaw.common import paths
+from physiclaw.common import pack_format
 from physiclaw.conductor.route.compile import compile_route
 from physiclaw.conductor.spec import specfile
 from physiclaw.conductor.spec.conventions import ROUND_MARKS
@@ -51,25 +47,17 @@ _PLAY_KEYS = {
 def parse_playbook_data(
     data: Any, name: str, pack: Pack, parsed: dict[str, Playbook] | None = None
 ) -> Playbook:
-    """One playbook's document → a validated Playbook. `name` is the id
-    — the folder's name for an entry, `<entry>.<name>` for a playbook
-    it runs — and the `name:` inside must be its own name (the folder's,
-    or the file's stem), under the `kind:` its position requires. An
-    entry's `run` line names one of the playbooks beside it, parsed on
-    demand against the same pack (`playbook_by_id`); `parsed` is the
-    scan's memo, so every document compiles once and the entry and the
-    scan hold one object."""
+    """Compile a playbook document against its pack and check its declared name and kind.
+
+    The caller supplies its pack-relative ID. Nested playbooks share the parsed
+    cache so repeated references reuse the same compiled playbook.
+    """
     if not isinstance(data, dict):
         raise PlaybookError("a playbook must be a YAML mapping (key: value pairs)")
-    # A playbook names itself, like a macro and a skill do — and the
-    # name must be the file's, so a copied folder cannot lie about
-    # what it is (the same rule `app` keeps with the pack folder).
-    runs_under = paths.run_by(name)
-    own, file = paths.own_name(name), paths.playbook_file(name)
-    # The header before any other key, so a file in the wrong folder or
-    # the wrong grammar is named for what it IS rather than refused for
-    # a key the other grammar happens not to know.
-    gap = paths.header_gap(data, paths.kind_of(name))
+    runs_under = pack_format.run_by(name)
+    own, file = pack_format.own_name(name), pack_format.playbook_file(name)
+    # Report a wrong schema or misplaced file before checking playbook-specific keys.
+    gap = pack_format.header_gap(data, pack_format.kind_of(name))
     if gap is not None:
         raise PlaybookError(f"{file}: {gap}")
     unknown = sorted(set(map(str, data.keys())) - _PLAY_KEYS)
@@ -77,7 +65,7 @@ def parse_playbook_data(
         raise PlaybookError(f"unknown key(s): {', '.join(unknown)}")
     if "name" not in data:
         raise PlaybookError(f"a playbook has no `name:` — {file} starts `name: {own}`")
-    check_name(paths.entry_of(name), "playbook name")
+    check_name(pack_format.entry_of(name), "playbook name")
     if runs_under is not None:
         check_name(own, "playbook name")
     declared = require_str(data.get("name"), "`name`")
@@ -92,7 +80,7 @@ def parse_playbook_data(
         raise PlaybookError("`enabled` must be true or false")
     inputs = _parse_inputs(data.get("inputs", {}))
     input_names = {i.name for i in inputs}
-    memo = {} if parsed is None else parsed  # ONE memo for every `run` of this route
+    memo = {} if parsed is None else parsed
     route = compile_route(
         data.get("route"),
         pages=data.get("pages"),
@@ -139,13 +127,15 @@ def playbook_by_id(
     if name not in pack.playbook_docs:
         # Always run by an entry: the scan only asks for ids it read off
         # disk, and a route's `run` asks for `<this entry>.<name>`.
-        entry = paths.entry_of(name)
+        entry = pack_format.entry_of(name)
         siblings = sorted(
-            paths.own_name(n) for n in pack.playbook_docs if paths.run_by(n) == entry
+            pack_format.own_name(n)
+            for n in pack.playbook_docs
+            if pack_format.run_by(n) == entry
         )
         raise PlaybookError(
-            f"no playbook {paths.own_name(name)!r} of {entry!r} — it would be "
-            f"{paths.playbook_file(name)} (has: {', '.join(siblings) or '(none)'})"
+            f"no playbook {pack_format.own_name(name)!r} of {entry!r} — it would be "
+            f"{pack_format.playbook_file(name)} (has: {', '.join(siblings) or '(none)'})"
         )
     try:
         spec = parse_playbook_data(pack.playbook_docs[name], name, pack, parsed)

@@ -1,21 +1,7 @@
-"""The lints — every rule `playbooks check` reports beyond the grammar.
+"""Check whole-route constraints and report warnings about playbook readiness.
 
-Two kinds. The whole-route checks the compiler runs after compiling
-the moves (a violation is a `PlaybookError`, the playbook is refused):
-money (`check_money` — a payment move directly follows the ask that
-approves it), resume (`check_resume` — a payment ask followed by an
-app move declares `resume:`), and the boot's shape (`check_boot`).
-And the advisories (`readiness_warnings`, `menu_warnings`): things
-that let a walk start and then quietly under-perform — legal, and the
-author is told the cost rather than refused.
-
-What a lint reads decides what it reports once. A lint on a move reads
-the route's OWN moves: a playbook this route runs is linted under its
-own name (`playbooks check` lints every playbook of the pack; a
-rehearsal adds the ones its entry runs, `walk_warnings`). A lint on
-two adjacent moves reads `pairs`: the route as walked, a run's moves
-in the run's place, each pair once, and a pair inside one playbook
-left to that playbook's own lint.
+Invalid route structures and payment or resume rules can prevent compilation.
+Additional authoring warnings are reported separately.
 """
 
 from collections.abc import Iterable, Sequence
@@ -23,7 +9,7 @@ from itertools import pairwise
 
 from physiclaw.common.bbox import center_of
 from physiclaw.common.listing import Element, Screen, format_elements
-from physiclaw.common.paths import PACK_PROMPTS_DIRNAME, PROMPT_SUFFIX
+from physiclaw.common.pack_format import PACK_PROMPTS_DIRNAME, PROMPT_SUFFIX
 from physiclaw.conductor.spec import memory, reply
 from physiclaw.conductor.spec.conventions import BOOT_PLAYBOOK, CHANNEL_APP
 from physiclaw.conductor.spec.match import SHORT_ANCHOR_MIN, normalize, score_page

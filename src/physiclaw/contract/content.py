@@ -26,14 +26,12 @@ def turn_metadata_message(metadata: TurnMetadata) -> UserMessage:
 
 
 def mcp_blocks_to_content_blocks(blocks: list[dict]) -> str | list[ContentBlock]:
-    """MCP tool-result content blocks → engine `ContentBlock`s. Image bytes
-    are scaled (JPEG + long-edge cap) on the way through; smaller payload
-    means smaller history footprint thereafter.
+    """Return an MCP tool result as text, or as content blocks if images remain.
 
-    Returns a bare string when no images are present so common text-only
-    tool results stay lightweight (providers fast-path string content).
+    Text entries are joined with newlines and precede any images. Images are
+    scaled for message history. An image that exceeds the decode limit becomes
+    a text notice, while a codec failure preserves the original image.
     """
-    # Fast path: single text block
     if len(blocks) == 1 and blocks[0].get("type") == "text":
         return blocks[0].get("text") or ""
 

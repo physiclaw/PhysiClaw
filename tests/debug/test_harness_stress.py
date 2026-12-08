@@ -19,6 +19,7 @@ from physiclaw.common import paths
 from physiclaw.common.listing import Screen, decode_elements
 from physiclaw.conductor.spec import reply
 from physiclaw.debug import thread as vthread
+from physiclaw.debug import thread_view
 from tests.timing_helpers import PROCESS_TIMEOUT, WAIT_TIMEOUT
 
 ASK = "准备测试。回复 确认 开始，或 取消。"
@@ -27,7 +28,7 @@ NO = frozenset({"取消", "不用", "no"})
 
 
 def _read(bubbles, incoming=reply.INCOMING_LEFT):
-    return Screen.read(vthread.render_listing(bubbles, None, incoming))
+    return Screen.read(thread_view.render_listing(bubbles, None, incoming))
 
 
 @pytest.mark.parametrize("incoming", [reply.INCOMING_LEFT, (0.55, 0, 1, 1)])
@@ -86,7 +87,7 @@ def test_wrapped_reply_preserves_whole_message_semantics(lines, history, incomin
     before.append(vthread.Bubble(vthread.AGENT, ASK))
     baseline = {r.label for r in _read(before, incoming).rows}
     text = "\n".join(lines)
-    listing = vthread.render_listing(
+    listing = thread_view.render_listing(
         [*before, vthread.Bubble(vthread.USER, text)], None, incoming
     )
     rows = tuple(decode_elements(listing))

@@ -1,4 +1,4 @@
-"""Public JSON logging helpers; shared with hardware and standalone scripts."""
+"""Expose the shared JSON log formatter and structured logging helpers."""
 
 from physiclaw.common.log_style import (
     ANSI_RE,

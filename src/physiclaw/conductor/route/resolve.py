@@ -1,19 +1,12 @@
-"""Resolving what a route names: a macro (a pack hand, this entry's own
-file, or an inline body under its synthesized name), a prompt file, a
-landmark. An inline macro is single-use by construction: its name is
-synthesized `<playbook>.<move>` or `<playbook>.<name>.<role>`,
-dot-joined, a spelling no directory macro can take, so the pack's
-dispatch namespace never collides. Under an inline `macro:` the macro
-grammar applies (single-name `{x}` templates); outside it, refs stay
-dotted.
+"""Resolve route references to macros, prompt files, and landmarks within a playbook
+pack.
 """
 
 from collections.abc import Mapping
 from dataclasses import replace
 from typing import Any
 
-from physiclaw.common import paths
-from physiclaw.common.paths import (
+from physiclaw.common.pack_format import (
     PACK_MACROS_DIRNAME,
     PACK_PROMPTS_DIRNAME,
     PROMPT_SUFFIX,
@@ -246,7 +239,7 @@ def macro_resolver(ok: Mapping[str, Macro], errors: Mapping[str, str]) -> MacroR
         if r.name not in ok:
             available = app_refs(MACROS_KIND, ok)
             raise MacroError(
-                f"{ref!r} not found in this pack's {paths.PACK_MACROS_DIRNAME}/ — "
+                f"{ref!r} not found in this pack's {PACK_MACROS_DIRNAME}/ — "
                 f"available: {available}"
             )
         return ok[r.name]
@@ -260,7 +253,7 @@ def claim_inline(spec: Playbook, pack: Pack, claimed: dict[str, str]) -> None:
     rule (`route_resolver`), at pack scope. The entry's recorded
     hands are in every one of its playbooks' registries by design, so
     they are not this file's to claim: only its inline bodies are."""
-    entry = paths.entry_of(spec.name)
+    entry = entry_of(spec.name)
     recorded = {f"{entry}.{n}" for n in pack.local_for(spec.name).macros.ok}
     for mname in spec.inline_macros:
         if mname in recorded:

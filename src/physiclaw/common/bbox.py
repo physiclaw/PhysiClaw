@@ -1,20 +1,16 @@
-"""Validate normalized screen boxes and compare their geometry.
+"""Validate bounding boxes and compare geometry in normalized phone screen
+coordinates.
 
-The agent checks tool arguments before dispatch. The core repeats the same
-check before a gesture. Callers supply tolerances for comparisons.
+Boxes use left, top, right, bottom order. Zero and one are the screen edges on each
+axis.
 """
 
 import math
 from collections.abc import Sequence
 
-# The canonical 4-tuple spelling of the same box — element rows
-# (`common.listing.Element`) and macro region clauses share it.
 Bbox = tuple[float, float, float, float]
 
-# The named bands a check's `within:` may spell instead of a box — the
-# one vocabulary the macro grammar (`within: top`) and the pack grammar
-# (an anchor pinned to a band) share. Here because macros never import
-# the conductor, and the two must not drift.
+# Macro checks and page anchors accept the same named screen regions.
 BANDS: dict[str, Bbox] = {
     "top": (0.0, 0.0, 1.0, 0.25),
     "bottom": (0.0, 0.75, 1.0, 1.0),
@@ -55,23 +51,22 @@ def bbox_on_screen(bbox: object) -> bool:
 
 
 def format_bbox(bbox) -> str:
-    """A box as the listing spells it: `[left,top,right,bottom]` at 3
-    decimals — the precision `listing.Element` canonicalizes to, so a
-    copied box and its source render (and compare) alike."""
+    """Format the four coordinates to three decimal places in screen-listing order."""
     return "[" + ",".join(f"{float(v):.3f}" for v in bbox) + "]"
 
 
 def parse_box(value) -> Bbox:
-    """A declared `[left, top, right, bottom]` → the canonical tuple.
-    Uses the same validation as tool arguments. Raises ValueError."""
+    """Return a validated normalized screen box as a tuple of floats. Invalid boxes
+    raise ValueError.
+    """
     left, top, right, bottom = (float(v) for v in validate_bbox(value))
     return (left, top, right, bottom)
 
 
 def parse_within(value) -> Bbox:
-    """A check's `within:` — a band name (`BANDS`) or a box. The ONE
-    reader of "where to look", shared by the macro grammar's checks and
-    the pack grammar's anchors. Raises ValueError."""
+    """Return the normalized box for a named screen band or an explicit box. Invalid
+    regions raise ValueError.
+    """
     if isinstance(value, str):
         if value not in BANDS:
             raise ValueError(
@@ -104,16 +99,18 @@ def near(a: tuple[float, float], b: tuple[float, float], *, tolerance: float) ->
 
 
 def same_line(a: Bbox, b: Bbox) -> bool:
-    """Two boxes overlap vertically — the one geometry of "beside"."""
+    """Return whether the boxes overlap vertically. Edges that only touch do not
+    overlap.
+    """
     return a[1] < b[3] and b[1] < a[3]
 
 
 def inside(
     center: tuple[float, float], bbox: Sequence[float], *, margin: float
 ) -> bool:
-    """True if `center` lies within `bbox` expanded by `margin` per side
-    (0.0 = exact containment). Like `near`'s tolerance, the margin is
-    required: it is the caller's policy, never a hidden default."""
+    """Return whether the point lies within the box, including its edges, after
+    applying the margin to each side.
+    """
     left, top, right, bottom = bbox
     return (
         left - margin <= center[0] <= right + margin

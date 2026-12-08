@@ -1,4 +1,4 @@
-"""Host-owned observation ingress and a neutral execution journal."""
+"""Track observed screens and action receipts for the session's turn producers."""
 
 import logging
 from dataclasses import dataclass, field, replace

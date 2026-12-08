@@ -1,9 +1,6 @@
-"""The manifest's top-level grammar — `APP.yml`'s sections and its meta,
-checked as data: the readers (`load.files`, `load.pack`) call in here
-after the file is read.
-"""
+"""Validate the top-level keys and metadata of a parsed pack manifest."""
 
-from physiclaw.common import paths
+from physiclaw.common import pack_format
 from physiclaw.conductor.spec import specfile
 from physiclaw.macros.model import APP_ROOT, REF_KINDS
 
@@ -21,18 +18,18 @@ def check_manifest_keys(data: dict, app: str, error_cls: type[ValueError]) -> No
     never a `playbooks:` list."""
     if "playbooks" in data:
         raise error_cls(
-            f"{app}/{paths.PACK_FILENAME}: `playbooks` does not live in the manifest "
+            f"{app}/{pack_format.PACK_FILENAME}: `playbooks` does not live in the manifest "
             "— write each playbook as its own <name>/PLAYBOOK.yml folder beside "
             "it (the file body is the playbook: name, description, enabled, "
             "inputs, route)"
         )
-    gap = paths.header_gap(data, paths.KIND_MANIFEST)
+    gap = pack_format.header_gap(data, pack_format.KIND_MANIFEST)
     if gap is not None:
-        raise error_cls(f"{app}/{paths.PACK_FILENAME}: {gap}")
+        raise error_cls(f"{app}/{pack_format.PACK_FILENAME}: {gap}")
     unknown = sorted(set(map(str, data.keys())) - _PACK_TOP_KEYS)
     if unknown:
         raise error_cls(
-            f"{app}/{paths.PACK_FILENAME}: unknown key(s): {', '.join(unknown)} "
+            f"{app}/{pack_format.PACK_FILENAME}: unknown key(s): {', '.join(unknown)} "
             f"(sections: {', '.join(sorted(_PACK_TOP_KEYS))})"
         )
 

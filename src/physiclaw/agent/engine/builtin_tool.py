@@ -1,10 +1,8 @@
-"""Local (engine-side) tools, exposed via the same tools= API as MCP tools.
+"""Define the in-process tools that update session state, access local files, and run
+macros.
 
-Local handlers run in-process and may mutate `Session` (the engine reads
-`sentinel_status`, `created_job_ids`, and `plan` after each
-turn). Other handlers are stateless. Source of truth for the registry is
-`build_registry()` at the bottom; insertion order there determines wire
-order in `tools[]` and exploits LLM position bias.
+The local registry supplies handlers for dispatch. The action catalog separately
+determines which tools the model can request.
 """
 
 import asyncio
@@ -46,19 +44,16 @@ Handler = Callable[[Session, dict], Awaitable[str | list[dict]]]
 
 
 def _maybe_halt_on_macro_failure(name: str, result) -> None:
-    """A macro abort freezes the world for inspection instead of the
-    agent driving past it (the `physiclaw debug` default; opt out with
-    `--no-macro-failure` — per-run env, deliberately never a config
-    field, so a debug halt cannot survive into a deployment). The
-    per-step record's path is logged CRITICAL, then the server is asked
-    to shut down gracefully (`runtime_state.request_shutdown` — arm
-    parks, this runtime is reaped, the phone screen stays exactly as
-    the abort saw it); no live server degrades to the log alone."""
+    """Log the aborted macro and request server shutdown when enabled for this run.
+
+    A failed request is logged. The handler does not wait for shutdown or check
+    the phone screen or the arm's position.
+    """
     if not os.environ.get(MACRO_FAILURE_ENV_VAR):
         return
     log.critical(
-        "macro %r aborted at step %s (%s) — halting for inspection. "
-        "Per-step record: %s. The phone screen is left as the abort saw it.",
+        "macro %r aborted at step %s (%s) — requesting server shutdown for inspection. "
+        "See %s for the per-step record.",
         name,
         result.aborted_step,
         result.reason,
@@ -83,11 +78,8 @@ class LocalTool:
 
 
 async def _handle_note(session: Session, args: dict) -> str:
-    # The note's text lives in the assistant message's tool_calls arguments
-    # (in history), not in session state. Handler pairs the call with a
-    # tool_result (principle 6) and — if `scratchpad` was passed — also
-    # mutates `session.scratchpad`. TurnOutput lowers summary/scratchpad
-    # into this internal call before dispatching the selected action.
+    # The summary already lives in the call history. Only the scratchpad
+    # needs a separate session update to survive compaction.
     summary = (args.get("summary") or "").strip()
     msg = f"noted: {summary}"
     sp_arg = args.get("scratchpad")
@@ -762,8 +754,7 @@ _SKILL_SCHEMA = {
 
 
 def schemas(registry: dict[str, LocalTool]) -> list[dict]:
-    """Flatten a local-tool registry into wire-shape dicts (the same shape
-    as MCP `list_tools()` entries)."""
+    """Return MCP-style tool descriptions and input schemas in registry order."""
     return [
         {
             "name": lt.name,
@@ -779,12 +770,10 @@ def build_registry(
     macro_registry: dict[str, Macro] | None = None,
     pack_macros: dict[str, Macro] | None = None,
 ) -> dict[str, LocalTool]:
-    """All local tools keyed by name. Skill / run_macro are included iff
-    skills / enabled macros were discovered (keeps the tool surface minimal
-    when none exist).
+    """Return the local handlers available for this session, keyed by tool name.
 
-    Insertion order determines local action order in the TurnOutput schema
-    and prompt index. `note` is internal and excluded from that catalog.
+    A private playbook macro can require a run_macro handler even when the model
+    has no public macros. The action catalog controls visibility separately.
     """
     tools: dict[str, LocalTool] = {
         _NOTE.name: _NOTE,

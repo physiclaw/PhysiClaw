@@ -596,7 +596,7 @@ async def test_playbooks_lists_the_catalog(monkeypatch) -> None:
 async def test_macro_runs_the_range_on_the_lent_client(monkeypatch) -> None:
     record: dict = {}
     spec = SimpleNamespace(name="open-app")
-    monkeypatch.setattr(server.stepping, "find_macro", lambda name: spec)
+    monkeypatch.setattr(server.debug_macros, "find_macro", lambda name: spec)
 
     async def run_macro(spec_, values, client, *, emit, observe, caller, **span):
         record.update(spec=spec_, values=values, client=client, caller=caller, **span)
@@ -604,7 +604,7 @@ async def test_macro_runs_the_range_on_the_lent_client(monkeypatch) -> None:
         observe(SimpleNamespace(name="run_macro"), VIEW)
         return {"ok": True, "message": "done", "run_id": "r1"}
 
-    monkeypatch.setattr(server.stepping, "run_macro", run_macro)
+    monkeypatch.setattr(server.debug_macros, "run_macro", run_macro)
     session = FakeSession()
     job = server.Job()
 
@@ -640,7 +640,7 @@ async def test_macro_unknown_name_is_refused_before_any_job(monkeypatch) -> None
     def missing(name):
         raise MacroError(f"no macro named {name!r}")
 
-    monkeypatch.setattr(server.stepping, "find_macro", missing)
+    monkeypatch.setattr(server.debug_macros, "find_macro", missing)
     job = server.Job()
 
     resp = await server.handle_macro(_request({"name": "nope"}), FakeSession(), job)
@@ -653,7 +653,9 @@ async def test_macro_unknown_name_is_refused_before_any_job(monkeypatch) -> None
 
 @pytest.mark.asyncio
 async def test_macros_lists_the_catalog(monkeypatch) -> None:
-    monkeypatch.setattr(server.stepping, "macro_catalog", lambda: [{"name": "mine"}])
+    monkeypatch.setattr(
+        server.debug_macros, "macro_catalog", lambda: [{"name": "mine"}]
+    )
 
     resp = await server.handle_macros(SimpleNamespace())
 

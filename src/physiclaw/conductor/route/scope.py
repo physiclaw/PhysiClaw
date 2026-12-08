@@ -1,14 +1,10 @@
-"""What one route's compile threads through every move parser: the
-`Scope` (the pack, the inputs, what the pass has compiled so far, the
-macro and playbook resolvers), the `Line` each parser reads (the move
-and the waypoints around it), and the resolver's shape.
-"""
+"""Define the route context, current line, and name resolvers shared by step parsers."""
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from physiclaw.common.paths import (
+from physiclaw.common.pack_format import (
     entry_of,
 )
 from physiclaw.conductor.spec.model import Node, Playbook

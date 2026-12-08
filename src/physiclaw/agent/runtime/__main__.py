@@ -1,4 +1,4 @@
-"""Bootstrap for `python -m physiclaw.agent.runtime`. Real entry lives in `launcher.py`."""
+"""Launch the agent runtime when invoked as a Python module."""
 
 from physiclaw.agent.runtime.launcher import launch
 

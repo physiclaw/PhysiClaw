@@ -1,17 +1,4 @@
-"""Macro shapes — the constants, the clause algebra, and the screen it is
-evaluated against.
-
-Leaf of the package's internal split (only `template` sits below):
-`parse` (a macro file → Macro), `steps` (the executable step hierarchy),
-`inputs`, `store`, `runner` and `stats` all depend on this module, never
-on each other through it.
-
-Behaviour lives here only where it is PURE. A clause deciding whether it
-holds against a screen is computation, so `Clause.holds` belongs on the
-clause; issuing a camera read to obtain that screen is I/O, so it lives
-in `steps`/`runner`. That line is what keeps this module importable from
-anywhere — nothing here reads files, YAML, or the rig.
-"""
+"""Define macro data types, screen-check predicates, and shared validation rules."""
 
 import re
 from abc import ABC, abstractmethod
@@ -367,12 +354,10 @@ COMBINATORS: dict[str, tuple[Callable[[tuple[Clause, ...]], Clause], int]] = {
 }
 
 
-# The two shapes carrying `{name}` placeholders through `sub`.
 def sub[S: ("Clause", "MacroGuard")](
     value: S | None, values: dict[str, str]
 ) -> S | None:
-    """`value.substituted(values)`, passing None through. Every optional
-    check field needs it, so the ternary is written once."""
+    """Substitute macro inputs in a clause or guard, returning None for an absent check."""
     return None if value is None else value.substituted(values)
 
 

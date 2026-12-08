@@ -1,16 +1,5 @@
-"""Anthropic — Claude models via the official `anthropic` SDK.
-
-This provider calls Anthropic's `/v1/messages`
-endpoint directly through `AsyncAnthropic` — wire-format flow lives in
-`provider/chat/anthropic_compat.py`.
-
-Auth: `ANTHROPIC_API_KEY` env, or `[provider] anthropic_api_key` in
-`~/.physiclaw/config.toml`.
-
-Claude 4.6 and later use adaptive thinking and effort. Earlier models
-keep the wire base's fixed token budgets. "off" uses the lowest mode
-the model permits; some models always think, and Sonnet 5.5 can only
-disable thinking before tool calls. Unknown IDs retain the base behavior.
+"""Select Claude-specific thinking and tool-choice parameters for the Anthropic
+Messages adapter.
 """
 
 import re

@@ -1,23 +1,8 @@
-"""Memory retrieval + update for the engine.
+"""Load the user profile and manage the agent's persistent facts and daily logs.
 
-Read paths:
-  - `load_user` — `memory/USER.md`. Routed through the doctrine renderer
-    so it appears as a slot inside `# Doctrine`.
-  - `load_persistent` — `memory/memory.md`. Auto-injected at session start.
-  - `load_recent_entries` — last N entries across `memory/YYYY-MM-DD.md`
-    daily logs, walking back through prior days when the latest file
-    has fewer than N. A small window is preloaded at wake; `read_logs`
-    fetches more on demand.
-
-Write paths used by the local tool handlers: `append_log`, `save_fact`,
-`update_fact`. After a save/update, `render_result` builds the tool result —
-the action line plus the full current store (so the agent sees the whole
-updated memory, since the injected snapshot goes stale mid-session).
-
-The daily-log FILE FORMAT (append shape, date-stamp rewrite, lookback)
-lives in `common.daylog` — the conductor writes and reads the same
-files and may not import this package — this module keeps the engine's
-policy: the config-tuned window sizes and the tool-facing API.
+The prompt includes a snapshot of persistent facts at startup. Saving or updating a
+fact returns the current store to the model so it can see changes made during the
+session.
 """
 
 import re

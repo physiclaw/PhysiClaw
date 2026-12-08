@@ -1,12 +1,8 @@
-"""Live-server state file: ``~/.physiclaw/run/server.json``.
+"""Publish the running service's address and identity and route shutdown requests to
+that launch.
 
-Written by ``physiclaw server`` when it binds, removed on shutdown.
-``physiclaw doctor`` reads this to learn the *actual* host/port the server
-is on — which can differ from ``config.toml`` when ``--port`` was passed
-at startup.
-
-A process can inherit the PID of a crashed server. Check the service lock
-and address shutdown requests to the individual launch instead of its PID.
+The process ID can be reused after a crash. Readers also check the service lock,
+and shutdown markers are specific to the launch.
 """
 
 import json
@@ -31,7 +27,7 @@ def _stop_path(instance_id: str) -> Path:
 
 
 def shutdown_requested() -> bool:
-    """Only the service that published this launch id can consume its request."""
+    """Return whether a stop marker exists for the launch published by this process."""
     return _instance_id is not None and _stop_path(_instance_id).exists()
 
 
@@ -144,7 +140,11 @@ def read_live() -> dict | None:
 
 
 def request_shutdown(expected: dict | None = None) -> bool:
-    """Ask this launch to stop gracefully."""
+    """Return whether a shutdown marker was written for the current service launch.
+
+    If expected is supplied, the live record must still match it. A successful
+    write does not confirm that the service has stopped.
+    """
     state = read_live()
     if state is None or (expected is not None and state != expected):
         log.warning("The recorded service changed or stopped")

@@ -14,7 +14,7 @@ from engine_fakes import FakeMcpClient, _mk_run, _tc
 from physiclaw.agent.engine.dispatch import dispatch
 from physiclaw.agent.engine.provenance import PluginBinding
 from physiclaw.agent.engine.session import Session
-from physiclaw.debug.thread import TINY_JPEG_B64
+from physiclaw.debug.thread_view import TINY_JPEG_B64
 
 PEEK_SCHEMA = {"name": "peek", "input_schema": {"type": "object", "properties": {}}}
 

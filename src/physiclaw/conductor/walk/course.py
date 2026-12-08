@@ -1,11 +1,4 @@
-"""The route as the cursor walks it — the `Course` of `Slot`s, and the
-`Round`s a `run` expands into. The walk (`program.py`) decides WHEN
-the shape changes — a run reached, a round done or missed, a revision
-— and `rounds.py` computes what each round's inputs are; this is the
-shape itself, the cursor's place in it, and the readings of that place
-(label, spec position, the node's prose id) every log, brief and
-suspension prints.
-"""
+"""Track the current position in a playbook and the rounds expanded from nested runs."""
 
 from dataclasses import dataclass
 

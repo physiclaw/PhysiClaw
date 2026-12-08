@@ -832,7 +832,11 @@ async def test_run_macro_zero_gesture_abort_does_not_burn(mocker) -> None:
 
 
 @pytest.mark.asyncio
-async def test_run_macro_handler_bad_input_records_and_raises(mocker) -> None:
+async def test_run_macro_handler_bad_input_records_and_raises(
+    mocker, monkeypatch
+) -> None:
+    from physiclaw.common import runtime_state
+    from physiclaw.common.config import MACRO_FAILURE_ENV_VAR
     from physiclaw.macros import stats as macro_stats
     from physiclaw.macros.model import MacroError
 
@@ -842,10 +846,13 @@ async def test_run_macro_handler_bad_input_records_and_raises(mocker) -> None:
     )
     reg = build_registry({}, {"demo": _macro_spec()})
 
+    monkeypatch.setenv(MACRO_FAILURE_ENV_VAR, "1")
+    shutdown = mocker.patch.object(runtime_state, "request_shutdown")
     with pytest.raises(MacroError, match="missing required input"):
         await reg["run_macro"].handler(Session(), {"name": "demo"})
 
     assert macro_stats.load()["demo"]["last_abort"]["reason"] == "bad_input"
+    shutdown.assert_not_called()
 
 
 class _DownMcp:
@@ -854,7 +861,9 @@ class _DownMcp:
 
 
 @pytest.mark.asyncio
-async def test_macro_abort_halts_the_server_when_flagged(mocker, monkeypatch) -> None:
+async def test_macro_abort_requests_server_shutdown_when_flagged(
+    mocker, monkeypatch, caplog
+) -> None:
     from physiclaw.common import runtime_state
     from physiclaw.common.config import MACRO_FAILURE_ENV_VAR
 
@@ -869,6 +878,7 @@ async def test_macro_abort_halts_the_server_when_flagged(mocker, monkeypatch) ->
     await reg["run_macro"].handler(Session(), {"name": "demo", "inputs": {"msg": "x"}})
 
     shutdown.assert_called_once_with()
+    assert "requesting server shutdown" in caplog.text
 
 
 @pytest.mark.asyncio
@@ -889,7 +899,7 @@ async def test_macro_abort_without_the_flag_never_signals(mocker) -> None:
 
 @pytest.mark.asyncio
 async def test_halt_with_no_live_server_degrades_to_the_log(
-    mocker, monkeypatch
+    mocker, monkeypatch, caplog
 ) -> None:
     from physiclaw.agent.engine import builtin_tool
     from physiclaw.common import runtime_state
@@ -909,6 +919,7 @@ async def test_halt_with_no_live_server_degrades_to_the_log(
     )
 
     kill.assert_not_called()
+    assert "server shutdown request failed" in caplog.text
     assert "ABORTED" in blocks[0]["text"]  # the result still returns normally
 
 

@@ -1,11 +1,4 @@
-"""The conductor's fixed names — the packs and pages it knows by name.
-
-Two reserved app namespaces (`channel`, `ios`), the three channel
-conventions (the thread page, the send and open macros), the boot
-playbook, the OS lock page, and the `app.page` id spelling every
-matcher verdict carries, and the one spelling of a currency amount.
-A leaf: nothing here imports the conductor.
-"""
+"""Define reserved pack, page, and macro names and qualify page IDs by app."""
 
 import re
 import unicodedata

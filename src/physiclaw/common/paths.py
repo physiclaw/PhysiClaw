@@ -1,74 +1,15 @@
-"""PhysiClaw's single data root.
+"""Resolve user data paths and locate files supplied by a source checkout.
 
-All persistent state — calibration, memory, jobs, model cache, logs —
-lives under ``~/.physiclaw/``. Override with ``PHYSICLAW_HOME`` (read once
-at import, so set it *before* the first ``import physiclaw`` in tests).
-
-Layout::
-
-    ~/.physiclaw/
-    ├── config.toml                    (explicit user overrides only)
-    ├── backups/
-    │   ├── config.toml.lock            (serializes config writers)
-    │   └── config.toml.<timestamp>.<id>.bak  (five recent private backups)
-    ├── calibration/{bundle.json, cache/}
-    ├── memory/{memory.md, USER.md, YYYY-MM-DD.md}
-    ├── jobs/jobs.md
-    ├── models/omniparser_icon_detect/model.onnx
-    ├── skills/<name>/SKILL.md           (user-authored; overrides built-in)
-    ├── macros/{README.md, <name>.yml, stats.json}  (gesture macros + run stats)
-    ├── playbooks/<app>/{APP.yml, README.md, macros/, <playbook>/{PLAYBOOK.yml, macros/, prompts/}}
-    ├── playbooks/channel/{ACTIVE.txt, <im>/}  (the user channel, one IM folder in use)
-    ├── playbooks/placeholders.yml       (per-install <<TOKEN>> values, filled at load)
-    ├── official/{source.json, skills/, .sync-state.json}  (synced official pack)
-    ├── cache/update.json                (update-notice stage marker; Phase B→A)
-    ├── learned/pitfalls/{pitfalls.md, history.jsonl}  (agent-flagged traps; add_pitfall)
-    ├── learned/pages/<app>.json         (captured page geometry: anchor positions, OCR variants)
-    ├── screen-layout/{layout.json, layout.md}  (learned on first run by the `screen-layout` skill)
-    ├── snapshots/, screenshots/, tool_calls/, raw_camera/  (debug dumps; `physiclaw clear`)
-    ├── debug/{thread.json, wake.json}   (e2e harness: virtual thread + one-shot wake)
-    ├── run/{server.json, active-session} (live process/session state; cleared on exit)
-    └── log/
-        ├── README.md                    (directory guide and naming conventions)
-        ├── cli.log                      (command diagnostics)
-        ├── server.log                   (hardware/MCP diagnostics)
-        ├── runtime.log                  (agent diagnostics)
-        ├── studio.log                   (Studio diagnostics)
-        ├── setup/<run-id>/{run.json, summary.json, events.jsonl, steps/}
-        ├── archive/<service>.log.<1-5>   (bounded older service logs)
-        ├── session-stats.jsonl           (one summary per completed session)
-        ├── sessions/{README.md, <sid>/{summary.json, events.jsonl, model.jsonl,
-        │                             runtime.log, server.log, notes.md, images/}}
-        └── macros/macro-run-<hex6>/{events.jsonl, images/}  (per-step macro-run records)
-
-File-format rule — the mix above is deliberate, one format per audience
-(the Python-community split: TOML for what humans edit, JSON for what
-machines write):
-
-    config.toml     the ONE user-edited settings file → TOML
-    <name>.yml,     the deliberate YAML exceptions: user-edited automation
-    APP.yml,        specs (macro step flows, pack pages, playbook routes)
-    PLAYBOOK.yml
-                    follow the GitHub-Actions shape, and YAML's
-                    implicit-typing hazards are fenced by a 1.2 parser +
-                    strict type checks (macros/parse.py,
-                    conductor/spec/pages.py)
-    *.json/*.jsonl  machine-written state, caches, and append-only logs
-                    (jq-able; source.json mirrors the upstream manifest
-                    verbatim)
-    *.md            agent-facing documents (memory, jobs, pitfalls)
-
-New files follow this rule; don't convert one format to another for
-uniformity's sake.
+The user data root defaults to ~/.physiclaw. Set PHYSICLAW_HOME before importing
+this module to select a different root and disable source-tree pack discovery.
 """
 
 import functools
 import json
 import os
-from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
 
+from physiclaw.common.pack_format import PACK_FILENAME
 from physiclaw.common.text import read_text
 
 HOME: Path = Path(os.environ.get("PHYSICLAW_HOME", "~/.physiclaw")).expanduser()
@@ -80,138 +21,7 @@ LOG_DIR: Path = HOME / "log"
 # Tests toggle it with monkeypatch.setattr, like HOME itself.
 SOURCE_LAYER: bool = "PHYSICLAW_HOME" not in os.environ
 
-# APP.yml identifies a pack. Only PLAYBOOK.yml entries are offered at
-# boot. Sibling playbooks run through `run:` and share the entry's
-# macro and prompt folders.
-PACK_FILENAME = "APP.yml"
-PLAYBOOK_FILENAME = "PLAYBOOK.yml"
-PLAYBOOK_SUFFIX = ".yml"
-PACK_MACROS_DIRNAME = "macros"
-PACK_PROMPTS_DIRNAME = "prompts"
-RESERVED_PACK_DIRS = frozenset({PACK_MACROS_DIRNAME, PACK_PROMPTS_DIRNAME})
-PROMPT_SUFFIX = ".md"
-
-
-# Location selects the parser. Checking the declared kind against it lets us
-# report misplaced files.
-KIND_MANIFEST = "manifest"
-KIND_ENTRY = "entry"
-KIND_PLAYBOOK = "playbook"
-KIND_MACRO = "macro"
-# Every kind with where it lives, for the sentence a misplaced file
-# gets. The one listing: `FILE_KINDS` reads its keys, so a kind added
-# here cannot be admitted without a home to name.
-KIND_HOMES = {
-    KIND_MANIFEST: f"the pack's {PACK_FILENAME}",
-    KIND_ENTRY: f"<name>/{PLAYBOOK_FILENAME}",
-    KIND_PLAYBOOK: f"<entry>/<name>{PLAYBOOK_SUFFIX}, beside the entry that runs it",
-    KIND_MACRO: f"{PACK_MACROS_DIRNAME}/<name>{PLAYBOOK_SUFFIX}",
-}
-FILE_KINDS = tuple(KIND_HOMES)
-
-
-# Bump the schema only when existing files become invalid or change meaning. The
-# version lets the loader distinguish incompatible files from unversioned ones.
-PACK_SCHEMA = 1
-
-
-def schema_gap(declared: Any) -> str | None:
-    """What is wrong with a pack file's `schema:` — None when it is the
-    grammar this physiclaw reads. Read BEFORE anything else in the file,
-    since which grammar a file is written in decides what the rest of it
-    means."""
-    reads = f"and this physiclaw reads `schema: {PACK_SCHEMA}`"
-    if declared is None:
-        return f"no `schema:` — a pack file says which grammar it is in, {reads}"
-    # A grammar is a counting number: below one is no grammar that ever
-    # was, so it is a malformed value rather than an older file.
-    if not isinstance(declared, int) or isinstance(declared, bool) or declared < 1:
-        return f"`schema: {declared}` must be a whole number from 1, {reads}"
-    if declared > PACK_SCHEMA:
-        return f"`schema: {declared}` needs a newer physiclaw, {reads}"
-    if declared < PACK_SCHEMA:
-        return f"`schema: {declared}` is an older grammar, {reads}"
-    return None
-
-
-def header_gap(data: "Mapping[str, Any]", want: str) -> str | None:
-    """What is wrong with a pack file's header — its `kind:` and its
-    `schema:` — or None when both are right. Both are read before any
-    other key, and the GRAMMAR is read before the kind: which grammar a
-    file is written in decides what the rest of it means, the kind
-    included, so a file from another physiclaw is told so rather than
-    told its kind is wrong. A file writes them the other way round,
-    `kind:` first, because that is what a reader wants to see; a YAML
-    mapping has no order, so the two never disagree. Every parser of a
-    pack file calls this one function, so the rule has one home."""
-    return schema_gap(data.get("schema")) or kind_gap(data.get("kind"), want)
-
-
-def kind_gap(declared: Any, want: str) -> str | None:
-    """What is wrong with a file's `kind:` — None when it matches where
-    the file sits. ONE wording for the three parsers, each raising it as
-    its own error: absent, not a kind at all, or a kind that belongs in
-    another folder (then the sentence names that folder)."""
-    if declared is None:
-        return f"no `kind:` — a file here starts `kind: {want}`"
-    if not isinstance(declared, str) or declared not in FILE_KINDS:
-        return f"`kind: {declared}` is not one of {', '.join(FILE_KINDS)}"
-    if declared != want:
-        return (
-            f"`kind: {declared}` sits where `kind: {want}` belongs — "
-            f"`kind: {declared}` lives in {KIND_HOMES[declared]}"
-        )
-    return None
-
-
-def split_playbook(playbook: str) -> tuple[str, str | None]:
-    """A playbook id read once: `(entry, name)` — `("hema-buy", "add")`
-    for `hema-buy.add`, `("buy", None)` for an entry itself. THE parse
-    of the id; `entry_of`, `own_name`, `run_by`, `kind_of` and
-    `playbook_file` are its faces, so the dot means one thing
-    everywhere."""
-    entry, sep, name = playbook.partition(".")
-    return entry, name if sep else None
-
-
-def entry_of(playbook: str) -> str:
-    """The entry a playbook id belongs to — itself for an entry, the
-    folder for one of the playbooks it runs (`hema-buy.add` →
-    `hema-buy`). An entry's leaf folders are theirs too."""
-    return split_playbook(playbook)[0]
-
-
-def run_by(playbook: str) -> str | None:
-    """The entry whose `run:` walks this playbook — None when the id is
-    an entry's own. The predicate too: `if run_by(name)` is "the boot
-    never offers this"."""
-    entry, name = split_playbook(playbook)
-    return entry if name is not None else None
-
-
-def own_name(playbook: str) -> str:
-    """A playbook id's own name — the folder's for an entry, the file
-    stem for a playbook it runs — the name its file declares."""
-    entry, name = split_playbook(playbook)
-    return name if name is not None else entry
-
-
-def kind_of(playbook: str) -> str:
-    """The `kind:` a playbook id's file must declare."""
-    return KIND_PLAYBOOK if run_by(playbook) else KIND_ENTRY
-
-
-def playbook_file(playbook: str) -> str:
-    """A playbook id's file, pack-relative: `hema-buy/PLAYBOOK.yml` for
-    an entry, `hema-buy/add.yml` for a playbook it runs."""
-    entry, name = split_playbook(playbook)
-    leaf = PLAYBOOK_FILENAME if name is None else f"{name}{PLAYBOOK_SUFFIX}"
-    return f"{entry}/{leaf}"
-
-
-# The one skip convention every artifact lister shares: a `_` or `.`
-# prefix parks a draft beside the real files (an editor's swap file, a
-# folder the author is not done with) without it being read.
+# Drafts and editor files can live beside published pack files.
 SKIP_PREFIXES = ("_", ".")
 
 
@@ -474,13 +284,16 @@ def playbooks_dir() -> Path:
 
 
 def debug_dir() -> Path:
-    """The e2e debug harness's files (`physiclaw debug`) —
-    ``thread.json`` (the virtual user-channel thread) and ``wake.json``
-    (the one-shot debug wake trigger). Seeded by the ``physiclaw debug``
-    CLI; the runtime consumes the wake and keeps the thread current
-    (agent sends, released replies). Deleting the directory resets the
-    harness."""
+    """Return the directory for the scripted thread, pending wake, and stepper position."""
     return HOME / "debug"
+
+
+def debug_thread_file() -> Path:
+    return debug_dir() / "thread.json"
+
+
+def debug_wake_file() -> Path:
+    return debug_dir() / "wake.json"
 
 
 def learned_pages_dir() -> Path:

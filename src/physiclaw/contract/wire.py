@@ -1,13 +1,7 @@
-"""The model.jsonl text codec — scrubber and reader, one home.
+"""Encode model exchanges for session logs and read the recorded content blocks.
 
-`RawLog` (agent.trace.rawlog) owns the sink mechanics: session dirs,
-image files, fail-open writes. The *format* knowledge lives here: which
-content-block shapes carry text or images on the wire. Writer and
-reader encode the same two shapes (top-level blocks vs Anthropic
-`tool_result` blocks whose `content` nests its own block list), so a
-provider shape added to one must be added to the other in the same
-edit — which is why they share this module instead of splitting across
-the packages that call them.
+Image payloads can be replaced with file references so the session can keep them
+outside the JSON log.
 """
 
 import json

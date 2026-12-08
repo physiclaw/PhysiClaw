@@ -1,17 +1,8 @@
-"""The walk's record — what a terminal moment writes.
+"""Write playbook outcomes, session events, and activity log entries.
 
-One `runs.jsonl` line per walk (`walklog`, the escalation KPI) at the
-FIRST terminal moment, whatever fires later — so a suspension whose
-end_session is then blocked stays recorded as suspended; one `walk`
-event into the session's events.jsonl (the summary lists them, so a
-session's playbook story is readable without the runtime log); and the
-daily-log lines the agent reads at wake (`common.daylog`): a
-suspension, a fired payment (once per fire: `fired`, then `purchase`),
-a walk cut short. A dry walk (the replay, the boot, a stepping
-checkpoint) writes no runs row and no daily-log line but still its
-`walk` event when a session is listening — the boot handing its baton
-on IS the session's story. Fail-open: a write
-failure logs and the walk goes on.
+Only the first terminal outcome is recorded for a run. Dry programs omit the run
+row and daily log entries but can still emit session events. Failed diagnostic
+writes are logged.
 """
 
 import logging
@@ -85,11 +76,9 @@ class Record:
             walklog.record(**fields, values=values)
 
     def read(self, after: str, node: str | None, verdict: "Verdict") -> None:
-        """One screen reading — what the walk thought the screen was,
-        beside the tool result that carried it — so a session dir
-        answers the first question of any post-mortem without the
-        runtime log. `verdict` is the prose line; `kind` and `page` are
-        the same reading as fields."""
+        """Emit the page verdict for a screen reading, including its node and
+        preceding action.
+        """
         self._event(
             "walk_read",
             {

@@ -386,11 +386,11 @@ def test_regression_debug_loader_skips_invalid_interceptor(
     result = plugins_mod.load_debug_intercept()
 
     assert result is None
-    assert "failed to load" in caplog.text
-    assert "fake-channel active" not in caplog.text
+    assert "failed to load — keeping real tool results" in caplog.text
+    assert "Channel actions still run on the phone" not in caplog.text
 
 
-def test_debug_loader_returns_valid_intercept(monkeypatch, mocker):
+def test_debug_loader_returns_valid_intercept(monkeypatch, mocker, caplog):
     monkeypatch.setenv(DEBUG_ENV_VAR, "1")
 
     def intercept(*args):
@@ -402,3 +402,5 @@ def test_debug_loader_returns_valid_intercept(monkeypatch, mocker):
     result = plugins_mod.load_debug_intercept()
 
     assert result is intercept
+    assert "Channel actions still run on the phone" in caplog.text
+    assert "successful full replay of channel/open or channel/send" in caplog.text

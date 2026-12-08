@@ -1,12 +1,4 @@
-"""`{name}` placeholder syntax — the DSL's one dynamic construct.
-
-The true leaf of the package: pure string computation, no imports beyond
-the error type, so both `model` (clause text) and `inputs` (step
-arguments) can template without either depending on the other.
-
-Inputs are the ONLY dynamic thing in a macro — flat strings, no
-expressions — so this is a tokenizer and a dict lookup, nothing more.
-"""
+"""Parse named placeholders and escaped braces in macro strings."""
 
 import re
 
@@ -23,16 +15,18 @@ TOKEN_RE = re.compile(r"\{\{|\}\}|\{([a-z][a-z0-9_]*)\}|[{}]")
 
 
 def fill(text: str, values: dict[str, str]) -> str:
-    """One string with its placeholders resolved. Every name was validated
-    against the declared inputs at parse time, so a missing key here is a
-    programming error, not user input."""
+    """Return text with declared inputs substituted and escaped braces unescaped.
+
+    Callers validate the template and resolve all referenced names before
+    substitution.
+    """
     return TOKEN_RE.sub(lambda m: _replace_token(m, values), text)
 
 
 def placeholders(value: str) -> set[str]:
-    """The input names referenced by `{name}` in one string. Raises on a
-    stray `{`/`}` that is neither an escape nor a valid placeholder — a
-    typo'd template must fail at load, not replay wrong."""
+    """Return the referenced input names. Unescaped braces outside a valid placeholder
+    raise TemplateError.
+    """
     names: set[str] = set()
     for m in TOKEN_RE.finditer(value):
         if m.group(0) in ("{{", "}}"):

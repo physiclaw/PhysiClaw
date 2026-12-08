@@ -1,14 +1,8 @@
-"""Tests for `physiclaw.debug.stepping` — the driver behind
-`playbooks step` and the studio's playbook panel: the catalog the
-panel lists, the seeded-output fast-forward, and the JSON the CLI
-prints for an agent's loop. The CLI's own flag tests live beside the
-conductor tests (`tests/conductor/test_step_cli.py`)."""
-
-# The catalog and staged queue can be read separately. Either None or an empty
-# string clears a round.
+"""Exercise debugger playbook stepping and macro rehearsal through their shared callers."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
 from pathlib import Path
@@ -23,6 +17,7 @@ from physiclaw.cli import app
 from physiclaw.common import paths
 from physiclaw.conductor.spec import model
 from physiclaw.conductor.walk.suspension import SUSPENDED_SCHEMA
+from physiclaw.debug import macros as debug_macros
 from physiclaw.debug import stepping
 
 runner = CliRunner()
@@ -92,7 +87,10 @@ def pack(mocker):
                     {
                         "type": "text",
                         "text": "ran",
-                        "_meta": {"physiclaw/macro_ok": True},
+                        "_meta": {
+                            "physiclaw/macro_ok": True,
+                            "physiclaw/macro_complete": True,
+                        },
                     },
                     {"type": "text", "text": HOME},
                 ],
@@ -107,6 +105,36 @@ def pack(mocker):
 
     mocker.patch("physiclaw.conductor.drive.rehearsal.micro_caller", no_model)
     return calls
+
+
+async def test_active_step_excludes_step_and_reset_until_cancelled(pack, mocker):
+    from physiclaw.conductor.drive import rehearsal
+    from physiclaw.debug import thread
+
+    entered = asyncio.Event()
+
+    async def hold(*args, **kwargs):
+        entered.set()
+        await asyncio.Future()
+
+    walk = mocker.patch.object(rehearsal, "walk", side_effect=hold)
+    args = ("demo", "flow", _FakeMcp())
+    options = {"values": {"keyword": "milk"}, "emit": lambda _: None}
+    first = asyncio.create_task(stepping.step(*args, **options))
+    try:
+        await asyncio.wait_for(entered.wait(), 5)
+        with pytest.raises(model.PlaybookError, match="busy"):
+            await asyncio.wait_for(stepping.step(*args, reply="second", **options), 2)
+        with pytest.raises(model.PlaybookError, match="busy"):
+            stepping.reset("demo", "flow")
+    finally:
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+
+    walk.assert_awaited_once()
+    assert thread.load().staged == []
+    assert "no stored position" in stepping.reset("demo", "flow")
 
 
 def test_catalog_lists_inputs_route_and_position(pack) -> None:
@@ -184,7 +212,7 @@ def test_macro_catalog_lists_user_and_pack_macros_with_steps(pack) -> None:
     from physiclaw.macros import store as macro_store
 
     macro_store.init_macro("mine")
-    items = {m["name"]: m for m in stepping.macro_catalog()}
+    items = {m["name"]: m for m in debug_macros.macro_catalog()}
 
     assert items["mine"]["source"] == "user" and items["mine"]["enabled"] is False
     assert items["demo/open-app"]["source"] == "demo"
@@ -198,14 +226,14 @@ def test_macro_catalog_lists_user_and_pack_macros_with_steps(pack) -> None:
 def test_find_macro_resolves_pack_and_user_names(pack) -> None:
     from physiclaw.macros.model import MacroError
 
-    assert stepping.find_macro("demo/open-app").name == "open-app"
+    assert debug_macros.find_macro("demo/open-app").name == "open-app"
     with pytest.raises(MacroError, match="no macro 'demo/nope'") as missing:
-        stepping.find_macro("demo/nope")
+        debug_macros.find_macro("demo/nope")
     assert "it has: demo/add-cart, demo/open-app" in str(missing.value)
     with pytest.raises(MacroError, match="pack 'ghost'"):
-        stepping.find_macro("ghost/x")
+        debug_macros.find_macro("ghost/x")
     with pytest.raises(MacroError, match="no macro named 'mine'"):
-        stepping.find_macro("mine")
+        debug_macros.find_macro("mine")
 
 
 def test_catalog_reports_bad_pack_and_skips_empty_pack():
@@ -283,7 +311,7 @@ def test_macro_catalog_reports_bad_pack_and_macro():
     _user_macro("invalid").write_text("[]", encoding="utf-8")
     write_pack(app="zgood", macros=("open-app",))
 
-    items = {item["name"]: item for item in stepping.macro_catalog()}
+    items = {item["name"]: item for item in debug_macros.macro_catalog()}
 
     assert set(items) == {"broken", "invalid", "zgood/open-app"}
     assert items["broken"]["error"] and items["invalid"]["error"]
@@ -296,7 +324,7 @@ def test_macro_catalog_preserves_input_and_macro_descriptions():
     )
     _user_macro("example").write_text(text, encoding="utf-8")
 
-    (item,) = stepping.macro_catalog()
+    (item,) = debug_macros.macro_catalog()
 
     assert item["description"] == "catalogue example"
     assert item["inputs"] == [
@@ -313,7 +341,7 @@ def test_find_user_macro_skips_other_entries_and_returns_valid_spec():
     _user_macro("a-first")
     _user_macro("z-target")
 
-    spec = stepping.find_macro("z-target")
+    spec = debug_macros.find_macro("z-target")
 
     assert spec.name == "z-target"
 
@@ -329,7 +357,7 @@ def test_find_invalid_macro_reports_its_parse_error(scope):
     name = {"user": "bad", "pack": "demo/bad"}[scope]
 
     with pytest.raises(MacroError, match=name):
-        stepping.find_macro(name)
+        debug_macros.find_macro(name)
 
 
 @pytest.mark.parametrize(
@@ -343,7 +371,7 @@ def test_find_invalid_macro_reports_its_parse_error(scope):
 def test_macro_catalog_renders_meaningful_step_details(steps, expected):
     _user_macro("example", steps)
 
-    (item,) = stepping.macro_catalog()
+    (item,) = debug_macros.macro_catalog()
 
     assert item["steps"][0]["detail"] == expected
 
@@ -530,8 +558,8 @@ async def test_run_user_macro_defaults_to_its_own_recording_name():
     _user_macro("mine")
     seen = []
 
-    result = await stepping.run_macro(
-        stepping.find_macro("mine"),
+    result = await debug_macros.run_macro(
+        debug_macros.find_macro("mine"),
         {},
         _FakeMcp(),
         emit=lambda _: None,
@@ -558,8 +586,8 @@ async def test_run_macro_bad_input_records_under_qualified_name_before_any_gestu
     mcp = _FakeMcp()
 
     with pytest.raises(MacroError, match="step"):
-        await stepping.run_macro(
-            stepping.find_macro("alpha/open-app"),
+        await debug_macros.run_macro(
+            debug_macros.find_macro("alpha/open-app"),
             {},
             mcp,
             record_as="alpha/open-app",
@@ -580,8 +608,8 @@ async def test_run_macro_reports_abort_without_observer_and_keeps_qualified_hist
     mcp = _FakeMcp()
     mocker.patch.object(mcp, "call_tool", side_effect=RuntimeError("gesture failed"))
 
-    result = await stepping.run_macro(
-        stepping.find_macro("alpha/open-app"),
+    result = await debug_macros.run_macro(
+        debug_macros.find_macro("alpha/open-app"),
         {},
         mcp,
         record_as="alpha/open-app",
@@ -629,10 +657,10 @@ async def test_regression_invalid_step_target_preserves_script_and_position(
         "idx": 0,
         "values": {"keyword": "milk"},
     }
-    setups = {False: lambda: None, True: lambda: stepping.save_state(state)}
-    setups[existing]()
+    if existing:
+        stepping.save_state(state)
     before = stepping.read_state()
-    values = {False: {"keyword": "milk"}, True: {}}[existing]
+    values = {} if existing else {"keyword": "milk"}
     mcp = _FakeMcp()
 
     with pytest.raises(model.PlaybookError, match="no node 'missing'"):
@@ -740,6 +768,35 @@ async def test_invalid_checkpoint_does_not_stage_a_reply_or_move(pack, damage):
     assert not vthread.thread_path().exists()
     assert mcp.calls == []
     assert stepping.read_state() == state
+
+
+@pytest.mark.parametrize("owner", [{"app": "demo"}, {"app": 7, "playbook": "flow"}])
+async def test_unidentifiable_checkpoint_requires_reset_before_stepping(pack, owner):
+    from physiclaw.debug import thread
+
+    stepping.save_state({"schema": SUSPENDED_SCHEMA, "idx": 1, **owner})
+    before = stepping.state_path().read_bytes()
+    thread.seed("keep this script", [])
+    mcp = _FakeMcp()
+
+    with pytest.raises(model.PlaybookError, match="--reset"):
+        await stepping.step(
+            "demo",
+            "flow",
+            mcp,
+            values={"keyword": "milk"},
+            reply="yes",
+            emit=lambda _: None,
+        )
+    assert stepping.state_path().read_bytes() == before
+    assert mcp.calls == []
+    assert thread.load() == thread.Thread(
+        [thread.Bubble(thread.USER, "keep this script")]
+    )
+    with pytest.raises(model.PlaybookError, match="--reset"):
+        stepping.status("demo", "flow")
+    assert "position_error" in stepping.catalog()[0]["playbooks"][0]
+    assert "position cleared" in stepping.reset("demo", "flow")
 
 
 async def test_incompatible_checkpoint_requires_reset_before_stepping(pack):
@@ -879,8 +936,8 @@ async def test_run_macro_emits_the_step_log_and_shows_the_view(pack, mocker) -> 
     seen: list = []
     mcp = _FakeMcp()
 
-    out = await stepping.run_macro(
-        stepping.find_macro("demo/open-app"),
+    out = await debug_macros.run_macro(
+        debug_macros.find_macro("demo/open-app"),
         {"message": "hi"},
         mcp,
         start_at="go",
@@ -908,15 +965,15 @@ async def test_regression_macro_history_and_observer_keep_qualified_names():
         "caller": "studio",
     }
 
-    first = await stepping.run_macro(
-        stepping.find_macro("alpha/open-app"),
+    first = await debug_macros.run_macro(
+        debug_macros.find_macro("alpha/open-app"),
         {},
         _FakeMcp(),
         record_as="alpha/open-app",
         **options,
     )
-    second = await stepping.run_macro(
-        stepping.find_macro("beta/open-app"),
+    second = await debug_macros.run_macro(
+        debug_macros.find_macro("beta/open-app"),
         {},
         _FakeMcp(),
         record_as="beta/open-app",

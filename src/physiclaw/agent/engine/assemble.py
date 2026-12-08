@@ -1,11 +1,7 @@
-"""Request assembly — the offline half of a session's setup.
+"""Build session prompts and action catalogs for the engine and CLI preview.
 
-Everything here runs without an MCP connection or a provider: discover
-skills, build the local tool registry, render the SYSTEM prompt, compose
-the wake user-message, and pin the per-turn tail slots. Shared by the
-engine (`engine._run_session` / `LLMProducer._prepare_request`) and the
-`physiclaw prompt` dump (`cli/prompt.py`). Both share logical context and
-the action catalog; exact provider wire is available in native request logs.
+Assembly uses supplied MCP schemas and local files. Provider-specific request
+formatting happens later.
 """
 
 import datetime as dt
@@ -37,12 +33,11 @@ from physiclaw.macros.model import Macro
 
 @dataclass(slots=True)
 class PromptBundle:
-    """The turn-0 request pieces assembled offline — no MCP or provider needed.
-    Shared by `engine._run_session` and the `physiclaw prompt` dump; providers
-    add their own wire formatting and request options. `local_registry` contains all dispatchable local
-    tools; `local_schemas` advertises only the model-visible ones.
-    `layout_incomplete` gates the first-run reminder; the skill counts are for
-    the session's tools-loaded log line."""
+    """Session prompt, action catalog, and handlers available to the dispatcher.
+
+    The registry includes private local tools. Only eligible actions appear in the
+    catalog shown to the model.
+    """
 
     system_prompt: str
     local_registry: dict[str, LocalTool]
@@ -61,23 +56,20 @@ def build_prompt_bundle(
     *,
     mcp_schemas: list[dict],
 ) -> PromptBundle:
-    """Discover skills, build the local tool registry, and render the SYSTEM
-    prompt for a session — the offline half of `engine._run_session`'s setup.
+    """Build the session prompt and handlers from local state and supplied MCP
+    schemas.
 
-    `pack_macros` (the armed playbook pack's private macros, qualified
-    `app/name` keys) wire into the run_macro handler only — they never
-    enter the SYSTEM prompt, the macros card, or the tool description, so
-    an armed pack changes zero model-visible bytes."""
+    Private playbook macros can be dispatched by their owning plugin. Their names
+    and descriptions stay out of the model's prompt and action catalog.
+    """
     layout_incomplete = not layout.is_learned()
     builtin_skills = layout.prune_builtin_skills(skill.discover_builtin_skills())
-    # Inline the learned bboxes into the skill bodies (e.g. im's send sequence)
-    # so the agent uses coordinates directly instead of cross-referencing.
     builtin_skills = layout.fill_builtin_boxes(builtin_skills)
     user_skills = skill.discover_user_skills()
     macros = macro_store.discover_enabled()
     local_registry = builtin_tool.build_registry(user_skills, macros, pack_macros)
-    # A private hand still needs run_macro for dispatch, but without public
-    # macros the model has nothing it can call through that tool.
+    # Private macros require a handler even when there are no macros
+    # to advertise to the model.
     local_schemas = [
         schema
         for schema in builtin_tool.schemas(local_registry)
@@ -126,17 +118,12 @@ def build_prompt_bundle(
 def build_initial_messages(
     triggers: list[Trigger], system_prompt: str
 ) -> list[Message]:
-    """The message array a session starts with: cached SYSTEM prompt, the
-    wake-trigger user message (date anchor + fired-job context), and the three
-    pre-allocated compaction slots (summary / memory / skills)."""
+    """Return the initial conversation with slots for summaries, memory, and skills."""
+    # Keep dates and fired jobs out of the reusable system prompt.
+    wake = format_triggers(triggers, cron_ctx=jobs.format_fired(triggers))
     return [
         SystemMessage(content=system_prompt),
-        UserMessage(
-            content=format_triggers(
-                triggers,
-                cron_ctx=jobs.format_fired(triggers),
-            )
-        ),
+        UserMessage(content=wake),
         compact.new_summary_placeholder(),
         compact.new_memory_placeholder(),
         compact.new_skills_placeholder(),
@@ -150,12 +137,11 @@ def apply_request_tails(
     layout_incomplete: bool,
     compaction_keep: int | None = None,
 ) -> list[Message]:
-    """Pin the per-turn tail slots to the request — scratchpad, plan, the
-    pre-compression checkpoint notice (`compaction_keep` set = this is a
-    `collapse_pending` turn), and (while first-run setup is pending) the
-    layout reminder — the LAST things the model sees. Shared by
-    `LLMProducer._prepare_request` and the `prompt` dump so a turn-0 dump matches
-    the wire the engine sends. Does not mutate `messages`."""
+    """Return the request history with the current scratchpad and plan attached.
+
+    Include a checkpoint when compaction_keep is set and a layout reminder while
+    setup is incomplete. The stored messages remain unchanged.
+    """
     out = compact.omit_repeated_scratchpads(messages)
     out = scratchpad.inject_tail(out, session.scratchpad)
     out = plan.inject_tail(out, session.plan)
@@ -167,13 +153,8 @@ def apply_request_tails(
 
 
 def format_triggers(triggers: list[Trigger], *, cron_ctx: str = "") -> str:
-    # Leading `Now:` line is the absolute-date anchor — memory logs use
-    # relative dates, and the model burns turns triangulating today without
-    # it. Each trigger then uses a uniform `[stamp] source: body` envelope.
-    # cron_ctx (jobs firing now) rides in this user message, not the system,
-    # so the system stays byte-stable across wakes for cross-session caching.
-    now = dt.datetime.now()
-    stamp = now.strftime("%Y-%m-%d %a %H:%M")
+    """Return a dated wake message with the triggers and details of any jobs that fired."""
+    stamp = dt.datetime.now().strftime("%Y-%m-%d %a %H:%M")
     lines = [
         f"Now: {stamp}",
         "",
@@ -182,7 +163,6 @@ def format_triggers(triggers: list[Trigger], *, cron_ctx: str = "") -> str:
     for t in triggers:
         source = t.source or "manual"
         lines.append(f"[{stamp}] {source}: {t.description}")
-    text = "\n".join(lines)
     if cron_ctx:
-        text += "\n\n" + cron_ctx
-    return text
+        lines.extend(("", cron_ctx))
+    return "\n".join(lines)

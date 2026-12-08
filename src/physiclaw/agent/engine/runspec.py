@@ -1,11 +1,4 @@
-"""Run wiring — the settings and per-session context dataclasses shared
-by `engine` (session lifecycle), `loop` (turn driver), `dispatch`
-(tool-call execution), and `plugins` (the dotted-path loaders).
-
-Leaf of the engine's internal split: the sibling modules all depend on
-this one, never on each other through it, so it must not import any of
-them.
-"""
+"""Define the settings and per-session resources shared by the turn loop and dispatcher."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -18,27 +11,17 @@ from physiclaw.agent.trace import RawLog, Trace
 from physiclaw.common.config import CONFIG
 from physiclaw.contract.dto import ToolCall
 
-# The debug harness's result transformer (one spelling here; the loader
-# in `plugins.py` returns it): (call that RAN for real, the host-selected producer ID, the real result blocks) → replacement blocks or None.
+# Debug interceptors see the executed call, its producer ID, and the real
+# result blocks. Returning None preserves the result.
 DebugIntercept = Callable[[ToolCall, str | None, list[dict]], "list[dict] | None"]
 
 
 @dataclass(frozen=True, slots=True)
 class Settings:
-    """Engine knobs, read from CONFIG at `run()` time — not import time —
-    so tests construct them explicitly and a config write between wakes
-    takes effect without a process restart.
+    """Limits and retry settings captured when a run starts.
 
-    `max_turns` is a runaway-loop backstop, not a context-safety limit.
-    Prompt tokens grow ~624·t + 13k empirically (R²=0.97); at 1M context
-    (Qwen3.6-plus) the hard wall is ~1,580 turns, so 300 leaves ample
-    headroom. `max_session_attempts` is session-level STUCK retries;
-    `provider_retry_attempts` is per-call transient-error retries — two
-    different knobs, deliberately not shared.
-
-    `max_session_seconds` is the wall-clock counterpart of `max_turns`:
-    the turn cap can't bound time (one hung MCP call holds a turn for
-    minutes), so the loop also watches the clock. 0 disables.
+    Session attempts can retry a STUCK outcome. Provider retries apply to one
+    failed request. A zero wall-clock limit disables the session deadline.
     """
 
     max_turns: int

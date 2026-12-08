@@ -818,8 +818,27 @@ async def test_run_and_record_success_folds_into_stats() -> None:
     result = await run_and_record(_spec(TWO_STEPS), {"msg": "x"}, mcp)
 
     assert result.ok is True
-    assert result.blocks[0]["_meta"] == {"physiclaw/macro_ok": True}
+    assert result.blocks[0]["_meta"] == {
+        "physiclaw/macro_ok": True,
+        "physiclaw/macro_complete": True,
+    }
     assert macro_stats.load()["demo"]["total_successes"] == 1
+
+
+async def test_explicit_first_and_last_steps_confirm_full_replay():
+    spec = _spec(TWO_STEPS)
+    mcp = FakeCaller([_gesture("went home"), _gesture("copied")])
+
+    result = await run_and_record(
+        spec,
+        {"msg": "x"},
+        mcp,
+        start_at=spec.steps[0].name,
+        stop_after=spec.steps[-1].name,
+    )
+
+    assert result.ok
+    assert result.blocks[0]["_meta"]["physiclaw/macro_complete"] is True
 
 
 async def test_run_and_record_corrupt_stats_preserves_the_completed_result() -> None:
@@ -845,7 +864,10 @@ async def test_run_and_record_abort_folds_into_stats() -> None:
     result = await run_and_record(_spec(TWO_STEPS), {"msg": "x"}, mcp)
 
     assert result.ok is False
-    assert result.blocks[0]["_meta"] == {"physiclaw/macro_ok": False}
+    assert result.blocks[0]["_meta"] == {
+        "physiclaw/macro_ok": False,
+        "physiclaw/macro_complete": False,
+    }
     assert macro_stats.load()["demo"]["last_abort"]["reason"] == REASON_TOOL_ERROR
 
 
@@ -1615,6 +1637,7 @@ async def test_a_taken_jump_skips_the_span_and_lands_past_the_mark() -> None:
     result = await run(_jump_spec(), {}, mcp)
 
     assert result.ok is True
+    assert result.complete is True
     assert [name for name, _ in mcp.calls] == ["peek", "send_to_clipboard"]
     text = result.blocks[0]["text"]
     assert "↷ 1. if page thread → goto type — goto type — page thread shows" in text

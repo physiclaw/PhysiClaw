@@ -1,20 +1,7 @@
-"""One HTTP layer for the ``physiclaw`` CLI — two policies, one module.
+"""Send local server requests and stream public downloads for CLI commands.
 
-LOCAL SERVER (loopback proxy policy, urllib's default User-Agent):
-  ``api()`` — fail-soft JSON exchange with the local PhysiClaw server
-  (None on any failure); ``fetch_json()`` — the raising flavor, for
-  probes that surface the failure detail. Local-server only: both route
-  through the loopback-tuned opener below.
-
-PUBLIC DOWNLOADS (env proxy, User-Agent pinned):
-  ``http_get()`` / ``stream()`` — used by every CLI download (vision
-  model, firmware, official skills) so fetch behaviour and UX stay
-  uniform.
-
-Deliberate exception: ``_update_check``'s PyPI probe stays on raw
-``urlopen`` — it needs env-proxy AND the default UA, a combination
-neither shape here offers, and changing its wire behavior isn't worth
-folding it in.
+Local requests follow the platform's loopback proxy policy. Public downloads use
+the environment proxy and a User-Agent accepted by the mirrors.
 """
 
 import json
@@ -43,11 +30,10 @@ _OPENER = (
 
 
 def api(base: str, method: str, path: str, body=None, timeout=60):
-    """JSON request against the local PhysiClaw server at ``base``.
+    """Return the local server's parsed JSON response, including a JSON error body.
 
-    Fail-soft: returns the parsed JSON reply, or None on any failure
-    (connection refused, timeout, non-JSON body). An HTTP error's body
-    is parsed too — the server sends structured error responses."""
+    Connection failures and responses that cannot be decoded return None.
+    """
     try:
         data = (
             json.dumps(body).encode("utf-8")
@@ -70,12 +56,9 @@ def api(base: str, method: str, path: str, body=None, timeout=60):
 
 
 def fetch_json(url: str, timeout: float = 60):
-    """GET a LOCAL-SERVER ``url`` through the same loopback-tuned opener
-    as ``api`` and parse the JSON body. Raises (``OSError`` for
-    transport, ``ValueError`` for bad JSON) — for probes that report the
-    failure detail rather than failing soft. Not for internet URLs:
-    the opener bypasses env proxies on most platforms and keeps urllib's
-    default User-Agent — use ``http_get`` for public fetches."""
+    """Fetch JSON from a local server URL and propagate HTTP, transport, and decoding
+    errors.
+    """
     with _OPENER.open(urllib.request.Request(url), timeout=timeout) as r:
         return json.loads(r.read())
 
@@ -87,7 +70,7 @@ def head(url: str, timeout: float) -> None:
 
 
 def http_get(url: str, timeout: int = 120):
-    """urlopen with a User-Agent set — the CDN's WAF blocks the default one."""
+    """Open a public download with the CLI User-Agent. The caller closes the response."""
     return urllib.request.urlopen(
         urllib.request.Request(url, headers={"User-Agent": USER_AGENT}),
         timeout=timeout,
@@ -95,16 +78,12 @@ def http_get(url: str, timeout: int = 120):
 
 
 def stream(resp, write, label: str, *, progress: bool = True) -> None:
-    """Read ``resp`` in 64 KiB chunks into ``write``, drawing a progress bar
-    sized from Content-Length, or a plain status line without terminal control
-    codes when ANSI output is unavailable or disabled. Quietly streams if the
-    length is unknown, or if ``progress=False``.
+    """Copy the response body to the supplied writer, showing progress when its size
+    is known and progress is enabled.
 
-    Raises ``urllib.error.ContentTooShortError`` (a ``URLError``, so every
-    caller's fallback path catches it) when the body ends short of the
-    declared Content-Length: a CDN dropping the connection mid-transfer just
-    makes ``read()`` return early with NO error, and the truncated bytes
-    would otherwise flow on into decoding/extraction as if complete."""
+    Raise ContentTooShortError if the stream ends before the declared
+    Content-Length.
+    """
     raw = (resp.getheader("Content-Length") or "").strip()
     try:
         total = int(raw) if raw.isascii() and raw.isdigit() else None

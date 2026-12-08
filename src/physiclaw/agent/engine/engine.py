@@ -44,21 +44,12 @@ log = logging.getLogger(__name__)
 
 
 async def run(triggers: list[Trigger], *, model_ref: str) -> contract.SessionOutcome:
-    """Run engine sessions for `triggers` under the session-outcome contract.
+    """Run sessions for these wake triggers and return the final outcome.
 
-    One attempt = one fresh `Session` through `_run_session` (runtime crashes
-    close STUCK; configuration errors and cancellation propagate).
-    `contract.drive` owns STUCK retries up to `max_attempts` (STUCK here is
-    mostly harness-detected — max turns, provider exhausted, crash — so a
-    fresh session is worth it; DONE / FAIL / IDLE / WAIT are final), the
-    one-shot first-run setup restart, and the jobless-WAIT follow-up. A
-    session that exhausted its wall-clock budget reports `retryable=False`
-    — a slow environment would burn every retry the same way.
-
-    `model_ref` is a `provider/model` string (e.g. `"qwen/qwen3.6-plus"`).
-    Parsed inside `_run_session`; the provider is instantiated via
-    `provider.make_chat_provider(provider_id, model_id)`. Required — every
-    caller goes through the launcher, which resolves `PHYSICLAW_MODEL`.
+    Each attempt starts with fresh session state. The runtime can retry a retryable
+    STUCK outcome or restart once to load a newly learned layout. Budget exhaustion
+    prevents another STUCK retry. Cancellation and provider configuration errors
+    propagate.
     """
     settings = Settings.from_config()
 

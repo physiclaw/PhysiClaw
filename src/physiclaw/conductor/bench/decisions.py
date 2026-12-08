@@ -1,13 +1,5 @@
-"""Recorded decision calls, measured — behind `playbooks micro` and the
-decisions section of `playbooks stats`.
-
-`load` reads a session's micro records (`MicroRecord`, whole) back into
-messages; `ask` re-sends one to a live provider under the recorded
-think level or another and reads each reply with the walk's own
-parser; `summarize` folds the replies into validity, agreement with
-what the wake read, and cost. `session_decisions` and `decision_stats`
-read the same cost off a session's events (`micro_call` beside its
-`usage`) with no provider.
+"""Load recorded playbook model calls, replay them against a provider, and summarize
+agreement, latency, and token usage.
 """
 
 import base64

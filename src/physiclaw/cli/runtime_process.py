@@ -1,8 +1,8 @@
-"""The server's managed runtime: EOF, bounded asynchronous wait, force/reap.
+"""Request shutdown of the runtime subprocess and wait for it to exit.
 
-Neither process signals nor a stopped ASGI lifespan are a graceful IPC channel
-on Windows. Closing our private stdin pipe asks Python to unwind while HTTP
-is still serving. Only deadline expiry or a repeated Ctrl+C forces termination.
+The normal stop path closes the child's stdin while the HTTP server remains
+available for cleanup. The shutdown deadline or a force request can trigger
+termination.
 """
 
 import asyncio
@@ -24,6 +24,9 @@ class ManagedRuntime:
         self._reaped = False
 
     def request_stop(self) -> None:
+        """Close the runtime's control pipe once to request a graceful exit. This does
+        not wait for the process.
+        """
         if self._requested:
             return
         self._requested = True
@@ -35,6 +38,11 @@ class ManagedRuntime:
                 log.warning("Runtime control pipe close failed", exc_info=True)
 
     async def stop(self, force: Callable[[], bool] = lambda: False) -> None:
+        """Request a graceful exit and wait without blocking the event loop.
+
+        If the deadline expires or force returns true, terminate and wait for the
+        child in a worker thread.
+        """
         if self._reaped:
             return
         self.request_stop()
@@ -72,7 +80,9 @@ class ManagedRuntime:
 
 
 def terminate_child(proc: subprocess.Popen, timeout: float = FORCE_SECONDS) -> None:
-    """Last resort; Windows terminate skips Python finally. Always reap."""
+    """Terminate the child and wait up to timeout seconds. If it still runs, kill it
+    and wait once more with the same timeout.
+    """
     if proc.poll() is None:
         try:
             proc.terminate()

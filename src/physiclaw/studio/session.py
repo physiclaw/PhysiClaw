@@ -1,12 +1,7 @@
-"""The studio's one MCP session — the hardware side of the boundary.
+"""Serialize Studio's live phone operations over a persistent MCP connection.
 
-Owns the persistent `McpClient`, the one-rig serialization lock, and
-the published-tool allowlist. Every phone interaction goes through
-`act`, which returns the normalized view the two browser panes render:
-action text or a camera notice, the JPEG, and any detected element
-rows. HTTP marshalling lives in `server.py`; this module never sees a
-Request. `Session` is the contract the server and CLI see — the mock
-(`mock.py`) is its other implementation.
+One worker owns connection setup, tool calls, and teardown because MCP cancellation
+scopes belong to the task that opened them.
 """
 
 import asyncio
@@ -23,9 +18,7 @@ log = logging.getLogger(__name__)
 
 
 class Session(Protocol):
-    """What the studio server drives: one rig, one act door — and one
-    `drive` door that lends the rig to a driver (the stepping core) for
-    the length of one job, under the same one-rig lock."""
+    """Interface for single-tool actions and jobs that use the rig across several calls."""
 
     @property
     def mcp_url(self) -> str: ...
@@ -48,12 +41,10 @@ def unpublished(tool: str) -> ValueError:
 
 
 def view_reply(blocks: list[dict]) -> dict:
-    """Tool-reply blocks → the studio wire shape {text, image, rows,
-    listing}.
+    """Return the action text, image, element rows, and original listing for Studio.
 
-    `common.verdict` extracts action text and the listing. Studio displays
-    any peek quality notice from the image metadata in the log and uses
-    `rows` to render the detected elements.
+    Use the image's quality warning as the display text only when there is no
+    action text.
     """
     image = next((b for b in blocks if b["type"] == "image"), None)
     listing = verdict.screen_text(blocks)
@@ -77,10 +68,7 @@ def view_reply(blocks: list[dict]) -> dict:
 
 
 class StudioSession:
-    """Lazy-connecting wrapper: the studio starts with no server
-    running; the first `act` dials out. A transport-level failure drops
-    the client so the next call reconnects — the browser sees one
-    failed action and a banner, not a dead process."""
+    """Open an MCP connection on demand and share it across serialized phone operations."""
 
     def __init__(self, base_url: str | None = None):
         # Accept the URL with or without the /mcp suffix — McpClient
@@ -108,7 +96,9 @@ class StudioSession:
         return self._lock.locked()
 
     def state(self) -> dict:
-        """For GET /api/state — cheap, never dials the server."""
+        """Return the connection status and last discovered tools without contacting
+        the server.
+        """
         return {
             "connected": self._client is not None,
             "mcp_url": self.mcp_url,
@@ -116,11 +106,12 @@ class StudioSession:
         }
 
     async def act(self, tool: str, args: dict) -> dict:
-        """Call one published tool, serialized (one rig). Raises
-        ValueError for a tool outside the published surface,
-        ConnectionError when the server is unreachable (client dropped
-        for reconnect), RuntimeError when the tool itself errored (it
-        ran and said no — the session is fine, so it passes through)."""
+        """Call one published tool under the rig lock and return its Studio view.
+
+        Unknown tools raise ValueError. Tool-reported failures propagate as
+        RuntimeError. A connection failure drops the client so a later call can
+        reconnect.
+        """
 
         async def call(client):
             if tool not in self._tools:
@@ -137,11 +128,12 @@ class StudioSession:
         return view_reply(blocks)
 
     async def drive(self, job):
-        """Lend the connected client to `job(client)` — a driver that
-        makes many calls (a stepped playbook node) — holding the one-rig
-        lock throughout, so a manual gesture answers busy meanwhile.
-        Raises what the job raises; a transport failure drops the
-        client for reconnect exactly like `act`."""
+        """Run the supplied job with the connected client and hold the rig lock until
+        it finishes.
+
+        The job's return value or exception passes through. A ConnectionError also
+        discards the client before the next job.
+        """
         async with self._lock:
             return await self._submit(job)
 
@@ -214,8 +206,9 @@ class StudioSession:
         return self._client
 
     async def close(self) -> None:
-        """Stop active work and drop the client (idempotent). The allowlist
-        stays — it names a frozen surface, and /api/state showing it is harmless."""
+        """Stop the worker and close the MCP connection. The last discovered tool
+        names remain available for display.
+        """
         if self._worker is not None:
             await self._stop_worker(self._worker)
 

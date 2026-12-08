@@ -1,13 +1,8 @@
-"""The pack — what a playbook validates against: the app's declared
-pages, its macros, its landmarks, its prose, and each playbook's own
-leaf folders as the loader read them (`load/pack.py` builds one); and
-the pack's `app/<name>` addressing — the `<app>/<playbook>` ref every
-skin parses, and the qualified key every macro dispatches under.
-"""
+"""Represent a loaded playbook pack and resolve its qualified macro names."""
 
 from dataclasses import dataclass, field
 
-from physiclaw.common import paths
+from physiclaw.common import pack_format
 from physiclaw.conductor.spec.model import Playbook, PlaybookError, Recovery
 from physiclaw.conductor.spec.pages import Landmark, PageDecl, PagePrint
 from physiclaw.macros.model import MACRO_SUFFIX, Macro
@@ -81,19 +76,22 @@ class Pack:
     def local_for(self, playbook: str) -> Files:
         """A playbook's own leaf folders — its entry's, for a playbook
         that entry runs — empty when it has none."""
-        return self.local.get(paths.entry_of(playbook), Files())
+        return self.local.get(pack_format.entry_of(playbook), Files())
 
     def file_errors(self) -> list[tuple[str, str]]:
         """Every leaf file that would not load, as (pack-relative path,
         reason) — the one list `check` prints, spelled with the layout's
         own names so a folder rename never leaves a stale message."""
-        macros, prompts = paths.PACK_MACROS_DIRNAME, paths.PACK_PROMPTS_DIRNAME
+        macros, prompts = (
+            pack_format.PACK_MACROS_DIRNAME,
+            pack_format.PACK_PROMPTS_DIRNAME,
+        )
         out = [
             (f"{macros}/{n}{MACRO_SUFFIX}", e)
             for n, e in sorted(self.macro_errors.items())
         ]
         out += [
-            (f"{prompts}/{n}{paths.PROMPT_SUFFIX}", e)
+            (f"{prompts}/{n}{pack_format.PROMPT_SUFFIX}", e)
             for n, e in sorted(self.prompts.errors.items())
         ]
         for pb, files in sorted(self.local.items()):
@@ -102,7 +100,7 @@ class Pack:
                 for n, e in sorted(files.macros.errors.items())
             ]
             out += [
-                (f"{pb}/{prompts}/{n}{paths.PROMPT_SUFFIX}", e)
+                (f"{pb}/{prompts}/{n}{pack_format.PROMPT_SUFFIX}", e)
                 for n, e in sorted(files.prompts.errors.items())
             ]
         return out

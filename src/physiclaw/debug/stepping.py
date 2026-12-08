@@ -1,30 +1,19 @@
-"""Playbook and macro stepping for the CLI and Studio.
+"""Rehearse playbook nodes and save the debugger's position in debug/walk.json.
 
-`step` rebuilds a Program from its saved position, runs a node through
-the rehearsal loop, and saves the resulting cursor. Page checks and
-recovery remain active. A handover keeps the cursor for an edited retry;
-completion clears it. `debug/walk.json` is debugger state, separate from
-the runtime's cross-wake suspension file.
-
-The user channel is virtual while stepping: sends still reach the phone,
-but FakeChannel supplies observations from `debug/thread.json`. Staged
-replies let an author exercise asks without another person answering.
-
-`run_macro` executes a gesture range through the same runner as `macros run`.
-It applies macro guards without the enclosing playbook's page checks, so
-individual gestures can be retried after editing. Pack macros use qualified
-names (`app/name`, or `app/playbook.move` for inline bodies); callers retain
-that identity when recording runs and reporting observations.
+A handover keeps the cursor for a retry. Completion clears it. The runtime uses
+a separate suspension file. Sends can reach real chats even with scripted replies.
 """
 
-from dataclasses import dataclass, field
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from physiclaw.common import paths
 from physiclaw.common.logger import write_json_atomic
-from physiclaw.conductor.drive import exchange, rehearsal
+from physiclaw.conductor.drive import rehearsal
 from physiclaw.conductor.drive.hooks import Emit, McpCaller, Observe, OnExchange
-from physiclaw.conductor.load.pack import load_spec, qualified_all
+from physiclaw.conductor.load.pack import load_spec
 from physiclaw.conductor.spec.model import (
     AgentNode,
     AskNode,
@@ -37,30 +26,25 @@ from physiclaw.conductor.spec.model import (
     TellNode,
     resolve_inputs,
 )
-from physiclaw.conductor.spec.pack import macro_app, qualified_macro
-from physiclaw.conductor.spec.specfile import SpecError
+from physiclaw.conductor.spec.pack import qualified_macro
 from physiclaw.conductor.walk.course import Course
 from physiclaw.conductor.walk.gate import Gate
 from physiclaw.conductor.walk.suspension import (
+    checkpoint_owner,
     position_index,
     read_checkpoint,
     read_position,
 )
-from physiclaw.contract.dto import ToolCall
 from physiclaw.debug import thread as vthread
-from physiclaw.macros.model import Macro, MacroError, MacroInput
-from physiclaw.macros.steps import Step as MacroStep
-from physiclaw.port.locks import exclusive_file_lock
+from physiclaw.port.locks import FileLockBusy, exclusive_file_lock
 
 STATE_FILENAME = "walk.json"
 
-# What a step ends as — one closed vocabulary both skins read.
-PAUSED = "paused"  # the node settled; the cursor moved on
-SUSPENDED = "suspended"  # an ask ran out of patience: stage a reply, step again
-STOPPED = "stopped"  # handed over or errored; the position is kept on the node
-COMPLETED = "completed"  # past the last node; the position is cleared
+PAUSED = "paused"
+SUSPENDED = "suspended"
+STOPPED = "stopped"
+COMPLETED = "completed"
 
-# The route's entry kinds, as the panel labels them.
 KIND_START = "start"
 KIND_DO = "do"
 KIND_AGENT = "agent"
@@ -74,14 +58,9 @@ def state_path() -> Path:
     return paths.debug_dir() / STATE_FILENAME
 
 
-# ---------- the route, for the eye ----------
-
-
 @dataclass(frozen=True)
 class NodeInfo:
-    """One compiled move as the panel lists it. `macro` is the qualified
-    name of the hand a `do`/`start` runs (or an ask's resume), the name
-    the Macro tab steps gesture by gesture."""
+    """A route node as shown in Studio, with the qualified macro name if applicable."""
 
     id: str
     kind: str
@@ -91,14 +70,7 @@ class NodeInfo:
     macro: str | None = None
 
     def to_dict(self) -> dict:
-        return {
-            "id": self.id,
-            "kind": self.kind,
-            "enter": self.enter,
-            "verify": self.verify,
-            "irreversible": self.irreversible,
-            "macro": self.macro,
-        }
+        return asdict(self)
 
 
 def node_info(app: str, node: Node) -> NodeInfo:
@@ -137,29 +109,23 @@ def route(spec: Playbook) -> list[NodeInfo]:
 
 
 def node_index(spec: Playbook, node: str) -> int:
-    ids = [n.id for n in spec.nodes]
-    if node not in ids:
-        raise PlaybookError(
-            f"no node {node!r} in {spec.app}/{spec.name}; nodes: {', '.join(ids)}"
-        )
-    return ids.index(node)
+    for index, candidate in enumerate(spec.nodes):
+        if candidate.id == node:
+            return index
+    ids = ", ".join(n.id for n in spec.nodes)
+    raise PlaybookError(f"no node {node!r} in {spec.app}/{spec.name}; nodes: {ids}")
 
 
 def node_label(spec: Playbook, idx: int) -> str:
-    """The walk's own spelling of a spec position (`Course.label`), for
-    a stored state that carries none."""
+    """Return the walk's display label for the given route index."""
     course = Course(spec)
     course.skip_to(idx)
     return course.label()
 
 
-# ---------- the position ----------
-
-
 @dataclass(frozen=True)
 class Position:
-    """Where a stepped walk stands — the stored projection, read for
-    the eye (`status`) and for the next step."""
+    """A saved playbook position and the replies currently staged for it."""
 
     app: str
     name: str
@@ -203,63 +169,63 @@ class Position:
 
 
 def read_state() -> dict | None:
-    """The one stored position, whoever's — None when missing or
-    unreadable. `load_state` narrows it to a playbook."""
+    """Return the saved position for any playbook, or None if it cannot be read."""
     return read_position(state_path())
 
 
-def _owned(state: dict | None, app: str, name: str) -> dict | None:
-    if state is None or state.get("app") != app or state.get("playbook") != name:
-        return None
-    return state
-
-
 def _checkpoint_error() -> str:
-    data = read_checkpoint(state_path()) or {}
-    app, name = data.get("app"), data.get("playbook")
-    owner = f" for {app}/{name}" if app and name else ""
-    return f"Cannot read the saved position{owner}. Use --reset to start over."
+    owner = checkpoint_owner(read_checkpoint(state_path()))
+    where = f" for {owner[0]}/{owner[1]}" if owner else ""
+    return f"Cannot read the saved position{where}. Use --reset to start over."
 
 
 def load_state(app: str, name: str) -> dict | None:
-    """Require an explicit reset before replacing an unreadable checkpoint."""
+    """Return this playbook's position. An unreadable checkpoint requires an explicit reset."""
     saved = read_state()
     if saved is None and state_path().exists():
         raise PlaybookError(_checkpoint_error())
-    return _owned(saved, app, name)
+    return saved if checkpoint_owner(saved) == (app, name) else None
+
+
+@contextmanager
+def _position_lock() -> Iterator[None]:
+    """Reserve the saved cursor before any step can act on it."""
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(exclusive_file_lock(state_path().with_suffix(".lock")))
+        except FileLockBusy as exc:
+            raise PlaybookError(
+                "The playbook stepper is busy. Try again when it finishes."
+            ) from exc
+        yield
 
 
 def save_state(state: dict) -> None:
-    p = state_path()
-    with exclusive_file_lock(p.with_suffix(".lock"), timeout=5):
-        write_json_atomic(p, state)
+    with _position_lock():
+        write_json_atomic(state_path(), state)
 
 
 def reset(app: str, name: str) -> str:
-    """Forget this playbook's position. An unreadable checkpoint can be reset too."""
+    """Clear this playbook's position unless a step is in progress."""
+    with _position_lock():
+        return _reset_locked(app, name)
+
+
+def _reset_locked(app: str, name: str) -> str:
     p = state_path()
+    owner = checkpoint_owner(read_checkpoint(p))
     missing = f"{app}/{name}: no stored position"
-    if not p.exists():
+    if owner and owner != (app, name):
         return missing
-    with exclusive_file_lock(p.with_suffix(".lock"), timeout=5):
-        state = read_checkpoint(p)
-        if (
-            state
-            and state.get("app")
-            and state.get("playbook")
-            and not _owned(state, app, name)
-        ):
-            return missing
-        try:
-            p.unlink()
-        except FileNotFoundError:
-            return missing
+    try:
+        p.unlink()
+    except FileNotFoundError:
+        return missing
     return f"{app}/{name}: position cleared — the next step starts the route over"
 
 
 def position(spec: Playbook, state: dict, staged: list[str] | None = None) -> Position:
-    """`staged` is the virtual thread's queue; read here when the caller
-    has not already."""
+    """Describe the saved cursor using the supplied replies or the current thread."""
     idx = position_index(state, len(spec.nodes))
     return Position(
         app=spec.app,
@@ -272,7 +238,7 @@ def position(spec: Playbook, state: dict, staged: list[str] | None = None) -> Po
         quoted=state.get("quoted"),
         consented=state.get("consented"),
         currency=state.get("currency"),
-        staged=list(vthread.load().staged if staged is None else staged),
+        staged=vthread.load().staged if staged is None else list(staged),
     )
 
 
@@ -292,15 +258,15 @@ def status(app: str, name: str) -> Position | None:
 
 
 def catalog() -> list[dict]:
-    """Every pack that has playbooks, each playbook with its inputs,
-    its route, and its stored position — the studio panel's whole
-    model, JSON-shaped. A pack that fails to load reports its error
-    instead of hiding."""
+    """List playbooks with their inputs, route nodes, and saved position for Studio.
+
+    Include load and position errors so a damaged entry remains visible.
+    """
     from physiclaw.conductor.load.pack import list_apps, load_pack, scan_playbooks
 
     stored = read_state()
+    owner = checkpoint_owner(stored)
     error = _checkpoint_error() if stored is None and state_path().exists() else None
-    staged = list(vthread.load().staged)
     packs: list[dict] = []
     for app in list_apps():
         try:
@@ -318,15 +284,15 @@ def catalog() -> list[dict]:
             spec = entry.spec
             if spec is not None:
                 item["description"] = spec.description
-                item["inputs"] = [_input_item(i) for i in spec.inputs]
+                item["inputs"] = [asdict(i) for i in spec.inputs]
                 item["nodes"] = [n.to_dict() for n in route(spec)]
-                state = _owned(stored, app, entry.name)
+                state = stored if owner == (app, entry.name) else None
                 item["position"] = None
                 if error:
                     item["position_error"] = error
                 elif state:
                     try:
-                        item["position"] = position(spec, state, staged).to_dict()
+                        item["position"] = position(spec, state).to_dict()
                     except (KeyError, TypeError, ValueError, OverflowError) as e:
                         # Keep the playbook selectable so Reset can recover it.
                         # Never discard a cursor or silently restart its actions.
@@ -339,22 +305,9 @@ def catalog() -> list[dict]:
     return packs
 
 
-def _input_item(i: MacroInput) -> dict:
-    return {
-        "name": i.name,
-        "description": i.description,
-        "default": i.default,
-        "example": i.example,
-    }
-
-
-# ---------- one step ----------
-
-
 @dataclass(frozen=True)
 class StepResult:
-    """What a step ended as, where the walk stands, and the one line a
-    skin prints."""
+    """A rehearsal outcome, its display message, and any remaining position."""
 
     outcome: str
     message: str
@@ -366,6 +319,24 @@ class StepResult:
             "message": self.message,
             "position": self.position.to_dict() if self.position else None,
         }
+
+
+def _jump_to(state: dict, index: int, node_id: str) -> None:
+    """Reopen the target node without carrying over a pending ask or nested round."""
+    try:
+        gate = Gate.from_suspended(state)
+    except (TypeError, ValueError) as e:
+        raise PlaybookError(
+            f"Invalid saved gate. Use --reset to start over. {e}"
+        ) from e
+    state.update(gate.abandon_ask().to_suspended())
+    state["idx"] = index
+    # A round offset belongs to its original nested playbook.
+    state["round"] = None
+    prefix = f"{node_id}."
+    state["outputs"] = {
+        k: v for k, v in state["outputs"].items() if not k.startswith(prefix)
+    }
 
 
 async def step(
@@ -387,314 +358,140 @@ async def step(
     raw: bool = False,
     on_exchange: OnExchange | None = None,
 ) -> StepResult:
-    """Rebuild the walk at its stored position, run one node (or up to
-    `to`, `end` for the route's end), persist where it stands, and say
-    what happened. `values` are a fresh walk's inputs (refused mid-walk:
-    reset to start over); `at` puts the cursor on a node first; `outputs`
-    seed a pure-text agent's answer, and the cursor fast-forwards past
-    the settled prefix so no call fires for it (an explicit `at` wins);
-    `reply` stages the user's next reply (for the boot, the request the
-    thread shows); `start_at`/`stop_after` narrow
-    the first macro of this invocation to a step range. `mcp` is an
-    open client with `call_tool`; `emit` receives every progress line,
-    `emit_warn` the readiness advisories, `observe(call, blocks)` every
-    real result before the virtual channel rewrites it; `raw` emits
-    every model round-trip as sent and received, and `on_exchange`
-    receives each one as a record (`exchange.exchanges`).
-    Raises PlaybookError on a bad ref, node, or input."""
+    """Run one playbook node, or continue through the named target or the end of the route.
+
+    Inputs are fixed when a walk starts. Seeded outputs can skip settled nodes.
+    An explicit jump reopens the target node. A reply is staged unless a fresh boot
+    playbook needs it as the opening message.
+
+    The macro range applies only to the first node's first macro. Observers see real
+    results before scripted replacements. Progress, warnings, and model exchanges
+    go to the supplied callbacks. A competing step or reset raises PlaybookError.
+    """
     from physiclaw.conductor.drive import activation, build
     from physiclaw.conductor.drive import setup as conductor_setup
     from physiclaw.conductor.load import channel as channel_mod
     from physiclaw.conductor.route import lints
     from physiclaw.debug.interceptor import FakeChannel
 
-    emit_warn = emit_warn or emit
-    spec, pack = load_spec(app, name)
-    # Refuse invalid targets before resetting the script or staging a reply.
-    at_idx = node_index(spec, at) if at is not None else None
-    to_idx = None
-    if to is not None:
-        to_idx = len(spec.nodes) if to == "end" else node_index(spec, to)
-    channel = channel_mod.load_channel()
-    # The boot's menu of enabled playbooks: every pack on disk, read
-    # once per invocation rather than per node built.
-    menu = activation.activation_for(channel) if spec.activates else None
-    state = load_state(app, name)
-    start_idx = position_index(state, len(spec.nodes)) if state else 0
-    if at_idx is not None:
-        start_idx = at_idx
-    if to_idx is not None and start_idx > to_idx:
-        raise PlaybookError(f"the starting position is already past {to!r}")
-    if state is None:
-        # A new walk's position at the route top — `Program.state`, the
-        # one projection, off a program that never advanced.
-        state = build.build_program(
-            spec,
-            pack,
-            resolve_inputs(spec, values or {}),
-            channel,
-            dry=True,
-            activation=menu,
-        ).state()
-        for line in lints.walk_warnings(spec, pack):
-            emit_warn(line)
-        # The virtual thread opens with the user's words — the playbook's
-        # first declared input, the one the boot fills from the message —
-        # so an ask's reply reading has a thread. The boot has no inputs
-        # and reads the thread first: `--reply` IS the user's message
-        # there, staged for its opening read.
-        said = (
-            str(state["values"].get(spec.inputs[0].name) or "") if spec.inputs else ""
-        )
-        if not said and reply is not None and spec.activates:
-            said, reply = reply, None
-        vthread.seed(said or f"(stepping {app}/{name})", [])
-        emit(
-            "user channel is virtual while stepping: an ask reads the reply you "
-            "stage (its send still runs on the phone)"
-        )
-    elif values:
-        raise PlaybookError(
-            "inputs are fixed for a walk in progress — reset to start over"
-        )
-    if not isinstance(state.get("outputs"), dict) or not isinstance(
-        state.get("values"), dict
-    ):
-        raise PlaybookError("Invalid saved playbook data. Use --reset to start over.")
-    state["outputs"].update(outputs or {})
-    if at_idx is not None:
-        # A jump abandons whatever the cursor was holding — an ask left
-        # awaiting its reply (`Gate.abandon_ask` says what goes and what
-        # stays) — and forgets the jumped-to node's own recorded answer,
-        # so a re-run really re-runs it (the walk starts past any
-        # SETTLED pure-text node).
-        state["idx"] = at_idx
-        # …including the round it was in. The stored offset is read
-        # against whatever run the new index lands on, so leaving it
-        # behind seats the cursor INSIDE that run at the old node —
-        # a jump backwards onto `run: checkout` would reopen its
-        # payment move, with the consent an abandoned ask keeps.
-        state["round"] = None
-        try:
-            gate = Gate.from_suspended(state)
-        except (TypeError, ValueError) as e:
-            raise PlaybookError(
-                f"Invalid saved gate. Use --reset to start over. {e}"
-            ) from e
-        state.update(gate.abandon_ask().to_suspended())
-        state["outputs"] = {
-            k: v for k, v in state["outputs"].items() if not k.startswith(f"{at}.")
-        }
-    fake = FakeChannel()
-    opts = {k: v for k, v in (("start_at", start_at), ("stop_after", stop_after)) if v}
-    first = True
-    while True:
-        try:
-            program = build.build_program(
+    with _position_lock():
+        emit_warn = emit_warn or emit
+        spec, pack = load_spec(app, name)
+        # Refuse invalid targets before resetting the script or staging a reply.
+        at_idx = node_index(spec, at) if at is not None else None
+        to_idx = None
+        if to is not None:
+            to_idx = len(spec.nodes) if to == "end" else node_index(spec, to)
+        channel = channel_mod.load_channel()
+        menu = activation.activation_for(channel) if spec.activates else None
+        state = load_state(app, name)
+        start_idx = position_index(state, len(spec.nodes)) if state else 0
+        if at_idx is not None:
+            start_idx = at_idx
+        if to_idx is not None and start_idx > to_idx:
+            raise PlaybookError(f"the starting position is already past {to!r}")
+        if state is None:
+            state = build.build_program(
                 spec,
                 pack,
-                state["values"],
+                resolve_inputs(spec, values or {}),
                 channel,
-                position=state,
                 dry=True,
                 activation=menu,
+            ).state()
+            for line in lints.walk_warnings(spec, pack):
+                emit_warn(line)
+            # A fresh boot reads its request from the thread before it has any inputs.
+            said = (
+                str(state["values"].get(spec.inputs[0].name) or "")
+                if spec.inputs
+                else ""
             )
-        except (KeyError, TypeError, ValueError, OverflowError) as e:
+            if not said and reply is not None and spec.activates:
+                said, reply = reply, None
+            vthread.seed(said or f"(stepping {app}/{name})", [])
+            emit(
+                "Sends run on the phone and can reach the real chat. "
+                "Stage a reply for the playbook to read."
+            )
+        elif values:
             raise PlaybookError(
-                f"Invalid saved position. Use --reset to start over. {e}"
-            ) from e
-        if first and reply is not None:
-            vthread.stage([reply])
-        program.step_one = True
-        program.step_through = to_idx
-        registry = conductor_setup.walk_registry(program, channel)
-        emit(f"node {program.course.label()}")
-        outcome = await rehearsal.walk(
-            program,
-            registry,
-            mcp,
-            emit=emit,
-            transform=lambda call, blocks: fake.intercept(
-                call, "physiclaw.playbook", blocks
-            ),
-            macro_opts=opts,
-            verbose=verbose,
-            observe=observe,
-            raw=raw,
-            on_exchange=on_exchange,
-            unlock=first,  # the lock-screen preamble once per invocation
-        )
-        first = False
-        opts = {}  # a step range narrows the first node's macro only
-        if program.outcome == "completed":
-            reset(app, name)
-            return StepResult(
-                COMPLETED, f"{app}/{name}: playbook complete — position cleared", None
+                "inputs are fixed for a walk in progress — reset to start over"
             )
-        # The projection is whole wherever the walk stopped — an ask
-        # awaiting its reply, the cursor after a pause or a handover.
-        state = program.state()
-        save_state(state)
-        here = position(spec, state)
-        if outcome == rehearsal.WALK_SUSPENDED:
-            return StepResult(
-                SUSPENDED,
-                f"ask sent — waiting for the reply at {here.node}: stage one and "
-                "step again",
-                here,
+        if not isinstance(state.get("outputs"), dict) or not isinstance(
+            state.get("values"), dict
+        ):
+            raise PlaybookError(
+                "Invalid saved playbook data. Use --reset to start over."
             )
-        if outcome != rehearsal.WALK_PAUSED:
-            return StepResult(
-                STOPPED,
-                f"{outcome}; position kept at {here.node} — fix, then step again",
-                here,
+        state["outputs"].update(outputs or {})
+        if at_idx is not None:
+            _jump_to(state, at_idx, spec.nodes[at_idx].id)
+        fake = FakeChannel()
+        opts = {
+            k: v for k, v in (("start_at", start_at), ("stop_after", stop_after)) if v
+        }
+        first = True
+        while True:
+            try:
+                program = build.build_program(
+                    spec,
+                    pack,
+                    state["values"],
+                    channel,
+                    position=state,
+                    dry=True,
+                    activation=menu,
+                )
+            except (KeyError, TypeError, ValueError, OverflowError) as e:
+                raise PlaybookError(
+                    f"Invalid saved position. Use --reset to start over. {e}"
+                ) from e
+            if first and reply is not None:
+                vthread.stage([reply])
+            program.step_one = True
+            program.step_through = to_idx
+            registry = conductor_setup.walk_registry(program, channel)
+            emit(f"node {program.course.label()}")
+            outcome = await rehearsal.walk(
+                program,
+                registry,
+                mcp,
+                emit=emit,
+                transform=lambda call, blocks: fake.intercept(
+                    call, "physiclaw.playbook", blocks
+                ),
+                macro_opts=opts,
+                verbose=verbose,
+                observe=observe,
+                raw=raw,
+                on_exchange=on_exchange,
+                unlock=first,  # the lock-screen preamble once per invocation
             )
-        if to_idx is None or here.idx > to_idx:
-            return StepResult(PAUSED, f"paused — next node is {here.node}", here)
-
-
-# ---------- macros: one gesture at a time ----------
-
-
-def _macro_item(name: str, source: str, spec: Macro | None, error: str | None) -> dict:
-    item: dict = {
-        "name": name,
-        "source": source,
-        "enabled": bool(spec and spec.live),
-        "error": error,
-    }
-    if spec is not None:
-        item["description"] = spec.description
-        item["inputs"] = [_input_item(i) for i in spec.inputs]
-        item["steps"] = [
-            {"name": st.name, "tool": st.tool, "detail": _step_detail(st)}
-            for st in spec.steps
-        ]
-    return item
-
-
-def _step_detail(st: MacroStep) -> str:
-    """The one thing to show beside a step: its target label, its text,
-    its wait, or a jump line's mark."""
-    args = getattr(st, "args", None) or {}
-    label = args.get("label") or args.get("text")
-    if isinstance(label, list):
-        label = " / ".join(map(str, label))
-    if label:
-        return str(label)
-    return st.object  # a wait's seconds, a jump line's mark
-
-
-def _pack_macros(app: str) -> tuple[dict[str, Macro], dict[str, str]]:
-    """A pack's macros under their qualified names — directory macros
-    and every playbook's inline bodies, what a walk of that pack can
-    dispatch — and the directory macros that failed to parse, by the
-    same names. Raises MacroError when the pack itself does not load."""
-    from physiclaw.conductor.load.pack import load_pack
-
-    try:
-        pack = load_pack(app)
-    except (SpecError, OSError) as e:
-        raise MacroError(f"pack {app!r}: {e}") from e
-    errors = {qualified_macro(app, n): e for n, e in pack.macro_errors.items()}
-    return qualified_all(app, pack), errors
-
-
-def macro_catalog() -> list[dict]:
-    """Every macro a rehearsal can run by name: the user's own, then each
-    pack's under `app/name` — with inputs and steps, the Macro tab's
-    whole model. A pack or macro that fails to load reports its error."""
-    from physiclaw.conductor.load.pack import list_apps
-    from physiclaw.macros import store as macro_store
-
-    out = [_macro_item(e.name, "user", e.spec, e.error) for e in macro_store.scan()]
-    for app in list_apps():
-        try:
-            macros, errors = _pack_macros(app)
-        except MacroError as e:
-            out.append(_macro_item(app, app, None, str(e)))
-            continue
-        out.extend(
-            _macro_item(name, app, spec, None) for name, spec in sorted(macros.items())
-        )
-        out.extend(
-            _macro_item(name, app, None, err) for name, err in sorted(errors.items())
-        )
-    return out
-
-
-def find_macro(name: str) -> Macro:
-    """The macro a name addresses: a user macro's directory name, or a
-    pack macro's qualified `app/name` (an inline body is
-    `app/<playbook>.<move>`). Raises MacroError, naming the reason."""
-    from physiclaw.macros import store as macro_store
-
-    app = macro_app(name)
-    if app:
-        macros, errors = _pack_macros(app)
-        spec = macros.get(name)
-        if spec is None:
-            if name in errors:
-                raise MacroError(f"{name}: {errors[name]}")
-            raise MacroError(
-                f"no macro {name!r} in pack {app!r}; it has: "
-                f"{', '.join(sorted(macros)) or '(none)'}"
-            )
-        return spec
-    for e in macro_store.scan():
-        if e.name == name:
-            if e.spec is None:
-                raise MacroError(f"{name}: {e.error}")
-            return e.spec
-    raise MacroError(f"no macro named {name!r}")
-
-
-async def run_macro(
-    spec: Macro,
-    values: dict[str, str],
-    mcp: McpCaller,
-    *,
-    start_at: str = "",
-    stop_after: str = "",
-    emit: Emit,
-    observe: Observe | None = None,
-    caller: str = "cli",
-    record_as: str = "",
-) -> dict:
-    """Run a macro's step range through the macro runner — no page
-    checks, the runner's own guards only — emitting its header and step
-    log, and showing `observe` the result view. Returns {ok, message,
-    run_id}. Pass the requested qualified name as `record_as` for pack
-    macros, so history and observations retain their namespace. Defaults
-    to the spec's name for standalone macros.
-    Raises MacroError before any gesture on bad inputs or an
-    unknown step handle (recorded as bad_input by the runner)."""
-    from physiclaw.common import gesture_vocab, verdict
-    from physiclaw.macros import runner as macro_runner
-
-    name = record_as or spec.name
-    result = await macro_runner.run_and_record(
-        spec,
-        values,
-        mcp,
-        caller=caller,
-        start_at=start_at,
-        stop_after=stop_after,
-        record_as=name,
-    )
-    text = verdict.action_text(result.blocks)
-    lines = exchange.result_lines(text, False)
-    for line in lines:
-        emit(line)
-    if observe is not None:
-        observe(
-            ToolCall(
-                id="macro", name=gesture_vocab.RUN_MACRO, arguments={"name": name}
-            ),
-            result.blocks,
-        )
-    return {
-        "ok": result.ok,
-        "message": lines[0] if lines else f"macro {name}: no result",
-        "run_id": result.run_id,
-    }
+            first = False
+            opts = {}  # a step range narrows the first node's macro only
+            if program.outcome == "completed":
+                _reset_locked(app, name)
+                return StepResult(
+                    COMPLETED,
+                    f"{app}/{name}: playbook complete — position cleared",
+                    None,
+                )
+            state = program.state()
+            write_json_atomic(state_path(), state)
+            here = position(spec, state)
+            if outcome == rehearsal.WALK_SUSPENDED:
+                return StepResult(
+                    SUSPENDED,
+                    f"ask sent — waiting for the reply at {here.node}: stage one and "
+                    "step again",
+                    here,
+                )
+            if outcome != rehearsal.WALK_PAUSED:
+                return StepResult(
+                    STOPPED,
+                    f"{outcome}; position kept at {here.node} — fix, then step again",
+                    here,
+                )
+            if to_idx is None or here.idx > to_idx:
+                return StepResult(PAUSED, f"paused — next node is {here.node}", here)

@@ -1,29 +1,8 @@
-"""Context compaction — keeping stale screen payload small.
+"""Compact conversation history before subsequent model requests.
 
-`drop_stale_screens` — "latest screen wins": only the most recent
-image-bearing tool_result keeps its image + full listing. Views
-arrive from `peek`/`screenshot` AND from every gesture (the fused
-post-action view), so staleness is keyed on ImageBlock presence,
-not tool names. Earlier view results are stubbed down to a marker
-line (`(superseded <tool>) — labels only, in order`) plus their
-surviving text: the action result line (verdict included — the
-retry history must stay legible) and the listing reduced to LABELS
-ONLY — each `[text]` row's id index, kind tag, bbox and confidence
-are dropped, leaving just the label text, one per line, in the
-original top-to-bottom order and set off from the action line by a
-blank line. Once the screen is gone those fields
-are dead weight: you can't tap a bbox on a page you've left or
-reference an old element's id, and a past detection's confidence is
-moot — the label is the only content worth remembering (and it's
-~20% of a row's tokens; the rest is the 80% we drop). Icon rows are
-label-less and dropped; the listing header is dropped too. The
-assistant message and its tool_calls stay intact, so the decision
-history ("I called peek here, tapped there") is preserved.
-
-`drop_stale_screens` operates on `Message` DTOs: it replaces each stale
-`ImageBlock`-bearing `ToolResultMessage`'s content with the stub string
-AND sets `is_superseded=True` on the new DTO. Providers find the latest
-stub via the typed flag — no string parsing across modules.
+The newest screen keeps its image and full element listing. Older screens retain
+action outcomes and labels. Whole-turn compaction also preserves note summaries and
+successful memory and skill reads.
 """
 
 import json
@@ -115,19 +94,12 @@ _FIRST_TURN_INDEX = 5
 
 
 def new_summary_placeholder() -> UserMessage:
-    """The pre-allocated summary slot. Engine bootstrap puts this at
-    `messages[2]`; `collapse_old_turns` mutates it in place once enough
-    turns accumulate. Empty-state body keeps the position stable from
-    turn 0 — no "first collapse inserts a new message and shifts all
-    indices" surprise."""
+    """Return the initial message reserved for summaries of older turns."""
     return UserMessage(content=SUMMARY_INITIAL)
 
 
 def new_memory_placeholder() -> UserMessage:
-    """The pre-allocated memory-load slot at `messages[3]`. Pre-populated
-    at bootstrap with the latest log entries as a synthetic `read_logs`
-    artifact so recent activity is in context from turn 0; falls back to
-    `(none yet)` when no log files exist."""
+    """Return the memory slot seeded with recent log entries, or its empty placeholder."""
     log_text = memory.load_recent_entries(memory.BOOTSTRAP_LOG_ENTRIES)
     if not log_text:
         return UserMessage(content=MEMORY_INITIAL)
@@ -140,30 +112,19 @@ def new_memory_placeholder() -> UserMessage:
 
 
 def new_skills_placeholder() -> UserMessage:
-    """The pre-allocated skills-load slot at `messages[4]`. Holds the
-    full body of any `Skill(...)` result that would otherwise be
-    dropped by collapse. The skill body is the workflow doctrine the
-    agent is following; a one-line summary cannot replace it."""
+    """Return the initial message reserved for skill text carried across compaction."""
     return UserMessage(content=SKILLS_INITIAL)
 
 
 def _trigger_threshold(
     messages: list[Message], *, policy: CollapsePolicy, collapsed_once: bool
 ) -> int | None:
-    """The complete-turn count at which a collapse fires, or None when
-    the pre-allocated slots are missing. ONE source of truth shared by
-    `collapse_pending` and `collapse_old_turns` — the predictor and the
-    trigger can never disagree on the firing turn.
+    """Return the turn threshold for the next collapse, or None if its slots are
+    missing.
 
-    `collapsed_once` is the engine's explicit first-collapse marker
-    (session state, recorded when `collapse_old_turns` returns True).
-    The summary slot's byte-form deliberately is NOT used as the
-    marker: a fold that salvages only memory/skill artifacts (all
-    folded note summaries empty) re-renders the slot to exactly
-    `SUMMARY_INITIAL`, which would silently revert the threshold to
-    `first_at` — wrong for the legitimate configs this exists for,
-    e.g. collapse late once (first_at=50) then on a tighter cadence
-    (keep=10, interval=20)."""
+    Use the caller's collapse history because a previous fold can preserve memory
+    or skills without producing a summary.
+    """
     if (
         len(messages) < _FIRST_TURN_INDEX
         or not isinstance(messages[2], UserMessage)
@@ -180,15 +141,10 @@ def collapse_pending(
     policy: CollapsePolicy,
     collapsed_once: bool,
 ) -> bool:
-    """True when the turn ABOUT to run will, once complete, trigger
-    `collapse_old_turns` — i.e. this is the model's LAST turn with the
-    full history in context. The engine uses it to post the checkpoint
-    tail and require a nonblank `TurnOutput.scratchpad` before the
-    folding erases everything but summary lines.
+    """Return whether completing the upcoming turn would reach the collapse threshold.
 
-    Same threshold as the collapse itself (thread the same
-    `collapsed_once` session flag); the +1 counts the upcoming turn.
-    Missing slots → False (collapse would refuse too)."""
+    Missing compaction slots disable the checkpoint.
+    """
     threshold = _trigger_threshold(
         messages, policy=policy, collapsed_once=collapsed_once
     )
@@ -199,9 +155,9 @@ def collapse_pending(
 
 
 def inject_checkpoint_tail(messages: list[Message], *, keep: int) -> list[Message]:
-    """Append the pre-compression checkpoint notice — the engine adds it
-    on `collapse_pending` turns only, as one of the LAST things the model
-    sees. Original list is not mutated."""
+    """Return a new message list ending with a request to save context before
+    compaction.
+    """
     return messages + [
         UserMessage(
             content=(
@@ -222,40 +178,15 @@ def collapse_old_turns(
     policy: CollapsePolicy,
     collapsed_once: bool,
 ) -> bool:
-    """Fold turns older than `policy.keep` into three slots:
-      - `messages[2]` — `note(summary=...)` bullets
-      - `messages[3]` — `read_memory` / `read_logs` results in full
-      - `messages[4]` — `Skill(...)` bodies + references in full
+    """Fold older turns in place and return whether the history changed.
 
-    Cuts at turn boundaries (an `AssistantMessage` starts a turn) so
-    every collapsed `tool_use` block has its matching `tool_result`
-    collapsed too — no API-rejecting orphans.
+    Keep the newest policy.keep turns intact, with their tool results. Store
+    earlier note summaries, successful memory and log reads, and loaded skill text
+    in the reserved slots. Repeated reads are retained.
 
-    Trigger:
-      - First collapse: when complete-turn count reaches `policy.first_at`.
-      - Subsequent: when count reaches `policy.keep + policy.interval`.
-
-    The LLM producer supplies its validated agent-owned `CollapsePolicy`;
-    this function stays independent of provider implementations.
-
-    "First vs subsequent" comes from the caller's `collapsed_once`
-    session flag. Returns True iff this call actually folded (spliced
-    the history) — the loop records that on the session; the no-op
-    paths (below threshold, missing slots, nothing salvageable)
-    return False and leave first-collapse status unchanged.
-
-    Source material:
-      - summary: each turn's `note(summary=...)` — string concat,
-        flattened to one line per bullet, no model call.
-      - memory / skills: paired (tool_use, tool_result) carried
-        verbatim. These are durable artifacts the agent loaded
-        specifically for persistent reference; a summary cannot
-        replace them. Multiple loads concat with `\\n\\n`. No dedup —
-        if the agent reloaded the same skill, both copies survive.
-
-    Each collapse mutates the prefix bytes between system and the next
-    stub anchor and can trigger cache creation. The defaults in
-    `agent.llm.context_policy` balance this cost against bounded-prompt savings.
+    The first fold is due at policy.first_at turns. After a successful fold, pass
+    collapsed_once=True to use policy.keep + policy.interval. Missing slots, too
+    few turns, or nothing to preserve leave the history unchanged.
     """
     threshold = _trigger_threshold(
         messages, policy=policy, collapsed_once=collapsed_once
@@ -375,60 +306,41 @@ def _content_to_text(content: str | list[ContentBlock]) -> str:
 
 
 def _has_image(content: str | list[ContentBlock]) -> bool:
-    """True iff `content` carries at least one `ImageBlock` — i.e. the
-    content is multipart and includes a fresh screen capture. Stubbed
-    content (plain string) returns False so re-passes are no-ops."""
+    """Return whether the message content includes an image block."""
     if isinstance(content, str):
         return False
     return any(isinstance(b, ImageBlock) for b in content)
 
 
 def _stub_body(text: str) -> str:
-    """Reduce a stubbed view's element listing to bare labels (see the
-    module docstring for why the other row fields are dropped). Each
-    `[text]` row yields just its label, one per line in listing order;
-    icon rows and the header are dropped. Every non-listing line — the
-    action result with its verdict, stuck warnings, sequence step lines —
-    survives verbatim as decision history, and a blank line sets it off
-    from the label block.
+    """Return action text and element labels from a superseded screen.
 
-    Rows are recognized with `listing.parse_row`; sequence step lines
-    (`1 tap ok — …`) don't parse as rows and are kept. Output is stable
-    under re-application — a bare label can't parse as a row unless it
-    is itself a complete row, which OCR never produces.
+    Preserve non-listing lines, including verdicts and warnings. Drop the listing
+    header and rows without labels.
     """
-    pre: list[str] = []  # action result + verdict + sequence steps
-    labels: list[str] = []  # surviving [text] labels, in listing order
+    pre: list[str] = []
+    labels: list[str] = []
     for line in text.splitlines():
         if is_header(line):
-            continue  # names columns that no longer exist
+            continue
         el = parse_row(line)
         if el is None:
-            pre.append(line)  # not a row — decision history, kept verbatim
+            pre.append(line)
         elif el.label:
-            labels.append(el.label)  # label-less/empty rows have no content
+            labels.append(el.label)
     pre_s = "\n".join(pre).strip()
     lbl_s = "\n".join(labels).strip()
     if pre_s and lbl_s:
-        return f"{pre_s}\n\n{lbl_s}"  # blank line sets the label list apart
+        return f"{pre_s}\n\n{lbl_s}"
     return pre_s or lbl_s
 
 
 def drop_stale_screens(messages: list[Message]) -> None:
-    """Stub earlier image-bearing tool_results; keep asst + tool_call
-    history intact.
+    """Replace earlier screen images and listings with text summaries in place.
 
-    A "view" is any `ToolResultMessage` carrying an `ImageBlock` —
-    `peek`, `screenshot`, and every gesture's fused post-action view.
-    All but the newest are replaced with a marker line
-    (`"(superseded <tool>)"`) followed by `_stub_body` of their text:
-    the action result (verdict included) and the listing's text rows.
-    The newest view is untouched — its pixels and full listing are the
-    agent's live view.
-
-    Runs in place. Idempotency is carried by the `_has_image` guard:
-    once stubbed, content is a plain string (and `is_superseded=True`)
-    so further passes skip it.
+    User observations and tool or output results all count as screens when they
+    contain an image. The newest stays intact. Earlier results are marked as
+    superseded so providers can locate the cache boundary.
     """
     view_indices = [
         i

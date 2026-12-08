@@ -1,17 +1,7 @@
-"""The session's working plan — pinned at the tail of every request.
+"""Maintain the agent's current plan and render it at the end of each model request.
 
-The plan lives on `Session`, never in `messages[]`. Before each
-chat call the LLM producer appends `plan.render()` as a final
-`UserMessage` so the model sees its current plan on every turn without
-being lost in the scroll of tool_results. After the model responds, the
-plan message is discarded; only the assistant reply lands in history.
-This keeps the prefix byte-stable across turns — prefix cache still
-hits everything above; only the short tail recomputes.
-
-Mutation funnels through the `update_progress` tool (handler in
-`builtin_tool.py`). Each step has a typed status (pending / in_progress
-/ completed); Plan.update() enforces the invariant that at most ONE
-step is `in_progress` at a time — matching Claude Code's TodoWrite rule.
+The plan lives in session state. Rendering it for a request leaves the stored
+conversation unchanged.
 """
 
 from dataclasses import dataclass, field
@@ -74,42 +64,34 @@ class Plan:
     step_turns: int = 0  # turns the current in_progress step has run
 
     def current_step(self) -> str | None:
-        """Content of the in_progress step, or None. Doubles as the
-        step identity the stuck guard and `step_turns` key on — so two
-        ADJACENT steps with identical content don't reset the counters
-        when the tick moves between them. Conservative direction (an
-        earlier stuck warning, never a missed one), and content beats
-        index as identity: inserting a recovery step above the current
-        one must not reset either."""
+        """Return the active step's text, or None. The stuck detector uses this text
+        as the step identity, so reordering steps alone does not reset its
+        counters.
+        """
         for s in self.steps:
             if s.status == IN_PROGRESS:
                 return s.content
         return None
 
     def is_drafted(self) -> bool:
-        """True once the model has drafted the plan — quoted the IM into
-        `user_said` OR emitted real steps.
+        """Return whether the plan has a nonblank user request or a nonblank step
+        beyond the initial placeholder.
 
-        OR, not AND: an agent gated mid-navigation can't quote an IM it
-        hasn't read (and cron wakes have none) — its escape is a
-        steps-only draft; AND would deadlock it. The gate forces
-        engagement; completeness is the plan tail's job. Blank
-        `user_said` / empty steps don't count (defense in depth —
-        `update` rejects blanks too)."""
+        A scheduled wake can have a plan before the agent has read any user
+        message.
+        """
         if self.user_said != DEFAULT_USER_SAID and self.user_said.strip():
             return True
-        # A real steps-only draft needs at least one step with actual
-        # content — not the default seed, and not blank/whitespace (the
-        # schema's minLength 1 lets a lone space through, which would
-        # otherwise open the gate on an effectively empty plan).
+        # A whitespace-only step can pass a string length check without
+        # providing a plan.
         return any(
             s.content.strip() and s.content != DEFAULT_SEED_STEP for s in self.steps
         )
 
     def tick_turn(self) -> None:
-        """Engine calls this once per turn (before `inject_tail`) so
-        `render()` can surface a staleness tip when the model forgets to
-        call update_progress."""
+        """Count one turn toward the plan update reminder and the current step's stuck
+        warning.
+        """
         self.turns_since_update += 1
         self.step_turns += 1
 

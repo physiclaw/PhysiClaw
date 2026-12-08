@@ -1,20 +1,8 @@
-"""Per-macro run counters — ``~/.physiclaw/macros/stats.json``.
+"""Maintain per-macro success and abort counts for the CLI.
 
-One machine-written JSON file keyed by macro name (the job-stats
-convention: total_runs / total_successes / total_aborts, last_run_at /
-last_success_at, and consecutive_aborts — the re-rehearse signal: a
-lifetime ratio says the macro is good, a consecutive streak says the app
-layout changed under it). Every run records through
-`runner.run_and_record` — engine and CLI rehearsal alike; read only by
-`physiclaw macros stats` — never rendered into the prompt, which must
-stay byte-stable across wakes.
-
-Never fatal in either direction: a missing or invalid JSON file loads as
-empty. Malformed entries and counters reset without discarding valid
-history. Writers hold a bounded process lock across loading, folding and
-atomic replacement so concurrent runs do not erase each other's counters.
-Keys whose macro file is gone are pruned at write time. Additive
-fields load as absent — no schema versioning (alpha convention).
+Writers hold a process lock across reading and replacing the stats file. A missing
+or unreadable file is treated as empty, and invalid counters are reset without
+discarding other entries.
 """
 
 import datetime as dt

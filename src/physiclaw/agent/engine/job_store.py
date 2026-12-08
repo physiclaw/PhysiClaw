@@ -1,20 +1,8 @@
-"""jobs.md — the durable job model.
+"""Read and update scheduled job records in jobs.md.
 
-Shared between `physiclaw.agent.hooks.cron` (fires Triggers when jobs are due) and
-`physiclaw.agent.engine.jobs` (formats firings into the SYSTEM prompt, persists
-outcomes). This module holds:
-
-- the `Job` dataclass + field constants
-- `load_jobs` / `update_fields` — read and mutate jobs.md in place
-- `validate_schedule` / `matches_now` / `next_fire` / `find_due` — cron helpers
-- `purge_stale` — housekeeping for terminal jobs older than `[retention] trace_days`
-
-See `agent/context/JOBS.md` for the engine job workflows.
-
-Schedule syntax: standard 5-field cron (min hour dom mon dow). Supports `*`,
-`N`, `N,M`, `*/N`, `A-B`. Day-of-week: 0=Sun, 6=Sat. All times are naive
-local time, ISO 8601 truncated to minute. Existing timestamps with explicit
-UTC offsets are converted to local time for validation and comparisons.
+The scheduler and engine share this format. Schedule comparisons use local time at
+minute resolution. Explicit UTC offsets in stored timestamps are converted to local
+time.
 """
 
 import datetime as dt
@@ -24,8 +12,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
 
-from croniter import CroniterError, croniter
-
+from physiclaw.agent.engine.job_schedule import matches_now, validate_schedule
 from physiclaw.common import paths
 from physiclaw.common.config import CONFIG
 from physiclaw.common.text import read_text, write_text_atomic
@@ -71,9 +58,9 @@ TERMINAL_STATUSES = frozenset({STATUS_CANCEL, STATUS_DONE, STATUS_FAIL})
 
 
 def jobs_lock(*, timeout: float = 5) -> AbstractContextManager[None]:
-    """Serialize the full read/modify/write across the engine and maintenance CLI.
+    """Return the process lock for a complete jobs.md read, modify, and write cycle.
 
-    Lock a stable sibling because atomic saves replace jobs.md itself.
+    The lock has a stable sibling path because atomic saves replace the jobs file.
     """
     return exclusive_file_lock(JOBS_PATH.with_suffix(".lock"), timeout=timeout)
 
@@ -236,65 +223,11 @@ def _parse_section(heading: str, body: str) -> tuple[str, dict[str, str]]:
     return description, fields
 
 
-# ---------- cron helpers ----------
-
-
-def validate_schedule(schedule: str) -> None:
-    """Require a deterministic five-field schedule that survives a reload."""
-    error = (
-        f"invalid cron expression: {schedule!r} "
-        "(expected a deterministic 5-field schedule)"
-    )
-    # Expand aliases such as @daily before counting fields. Extra fields
-    # exceed the five-field contract; random R fields change on reload.
-    try:
-        fields, _ = croniter.expand(schedule)
-    except CroniterError as exc:
-        raise ValueError(error) from exc
-    if len(fields) != 5 or re.search(r"\br\b", schedule, re.IGNORECASE):
-        raise ValueError(error)
-
-
-def matches_now(schedule: str, now: dt.datetime) -> bool:
-    """True if `schedule` matches `now` at minute granularity."""
-    return croniter.match(schedule, now.replace(second=0, microsecond=0))
-
-
-def next_fire(schedule: str, after: dt.datetime) -> dt.datetime | None:
-    """Next datetime after `after` that matches `schedule`."""
-    return croniter(schedule, after).get_next(dt.datetime)
+# ---------- stored timestamps ----------
 
 
 def format_minute(t: dt.datetime) -> str:
     return t.replace(second=0, microsecond=0).isoformat(timespec="minutes")
-
-
-def min_fire_gap(
-    schedule: str, start: dt.datetime, samples: int = 5
-) -> dt.timedelta | None:
-    """Smallest sampled gap, covering at least a complete daily firing cycle.
-
-    Five fires can miss a short gap later in a mixed schedule. Two days' worth
-    of permitted clock times cover a full day even when `start` is mid-day.
-    Calendar gaps still come from croniter, so sparse dates aren't treated as
-    consecutive days. Reuse one iterator instead of reparsing each occurrence.
-    """
-    clock = croniter(schedule, start)
-    minutes, hours = clock.expanded[:2]
-    fires_per_day = (60 if minutes == ["*"] else len(minutes)) * (
-        24 if hours == ["*"] else len(hours)
-    )
-    prev = clock.get_next(dt.datetime)
-    smallest: dt.timedelta | None = None
-    for _ in range(max(samples, 2 * fires_per_day)):
-        nxt = clock.get_next(dt.datetime)
-        gap = nxt - prev
-        if smallest is None or gap < smallest:
-            smallest = gap
-        if smallest <= dt.timedelta(minutes=1):
-            break  # Five-field cron cannot fire more frequently.
-        prev = nxt
-    return smallest
 
 
 def _parse_minute(ts_str: str) -> dt.datetime | None:

@@ -1,6 +1,5 @@
-"""What the runs log says — `runs.jsonl` read back, summarised per
-playbook, and mined for where walks escalate; the CLI's `stats` and
-`propose` read here. The row itself is `walk.walklog`'s to write.
+"""Summarize recorded playbook outcomes and identify steps that handed control back to
+the model.
 """
 
 import logging

@@ -1,3 +1,5 @@
+"""Expose shared logging configuration, session capture, and session artifact writers."""
+
 from physiclaw.common.logger.context import bind_log_context, reset_log_context
 from physiclaw.common.logger.logger import (
     PLAYBOOK_ACCENT,

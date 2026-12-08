@@ -1,13 +1,4 @@
-"""A run's rounds as values — what they are planned from, what they are
-fed, what they return — and the ref values a step reads at the cursor,
-which a run's returns are part of.
-
-Pure over the walk's records: the course (the route and the cursor),
-the ledger (decisions, round records), the walk's inputs, and the
-replies an ask read. The walk (`program.py`) decides WHEN a run expands
-or a round finishes and applies the result to its course and ledger;
-this module computes what those moments produce.
-"""
+"""Plan nested playbook rounds from recorded inputs and collect their return values."""
 
 from physiclaw.conductor.spec.model import (
     Node,

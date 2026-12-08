@@ -1,4 +1,4 @@
-"""Pre-dispatch layout lint — blocks the wrong-box paste flows."""
+"""Check proposed paste gestures against the learned chat input and keyboard layout."""
 
 from physiclaw.agent.layout import store
 from physiclaw.agent.layout.store import inside_learned
@@ -12,7 +12,9 @@ from physiclaw.common.gesture_vocab import (
 
 
 def _step_center(step, tool: str) -> tuple[float, float] | None:
-    """Center of a sequence step's bbox if it's the given press tool."""
+    """Return the normalized center of a matching press step, or None for an invalid
+    box.
+    """
     if not isinstance(step, dict) or step.get(STEP_TOOL) != tool:
         return None
     box = step.get(STEP_ARG) or []
@@ -37,13 +39,11 @@ def _taps_box(steps, box) -> bool:
 
 
 def lint_gesture(name: str, arguments: dict, *, keyboard_up: bool) -> str | None:
-    """Pre-dispatch layout lint — blocking message, or None.
+    """Return a reason to block a misplaced long press, or None if the layout check
+    finds no conflict.
 
-    Covers both shapes of the wrong-box failure: a `sequence` (checked
-    always — in-batch evidence plus the caller's keyboard belief) and a
-    STANDALONE `long_press` (checked only when the keyboard is believed
-    up: the raising tap happened in an earlier call, so no in-batch
-    evidence can exist).
+    A sequence can supply its own keyboard evidence. A standalone long press uses
+    the keyboard state inferred from earlier calls.
     """
     if name == SEQUENCE:
         return lint_sequence(arguments.get(STEP_ACTIONS), keyboard_up=keyboard_up)
@@ -68,22 +68,12 @@ def lint_gesture(name: str, arguments: dict, *, keyboard_up: bool) -> str | None
 
 
 def lint_sequence(actions, *, keyboard_up: bool = False) -> str | None:
-    """Pre-dispatch layout lint for a `sequence` batch — blocking message,
-    or None.
+    """Return a reason to block a long press aimed at the hidden-keyboard input box
+    when the keyboard appears to be up.
 
-    The one signature it refuses: a `long_press` on the chat input's
-    KEYBOARD-HIDDEN box at a point in the batch where the keyboard must
-    be up — because an earlier step tapped that box (which raises the
-    keyboard), because the caller already believes the keyboard is up
-    (`keyboard_up`, raised in an earlier call), or because a later step
-    taps the Paste box (which only ever appears above the RISEN input).
-    With the keyboard up, the kb-hidden region IS the keyboard's bottom
-    rows, so the popover never opens and the batch "succeeds" into a
-    no-op the stuck guard can't see (every press changes the screen).
-    The im template's correct box is `chat_input_kb_visible`.
-
-    Fail-open by design: unlearned layout, malformed steps, or missing
-    fields return None — this lint must never invent a blocker.
+    Evidence can come from an earlier tap on the input, the caller's keyboard
+    state, or a later tap on Paste before the next long press. Missing layout data
+    alone never blocks a sequence.
     """
     if not isinstance(actions, list):
         return None

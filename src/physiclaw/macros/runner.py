@@ -42,10 +42,7 @@ log = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class MacroRunResult:
-    """Outcome of one replay. `blocks` are raw MCP-style blocks
-    (`{"type": "text"|"image", ...}`) ready to hand back through the
-    dispatch block path; the remaining fields feed `run_and_record`'s
-    stats fold."""
+    """Tool-result blocks and execution details for one macro replay."""
 
     blocks: list[dict]
     ok: bool
@@ -55,10 +52,10 @@ class MacroRunResult:
     # Count gesture attempts at dispatch. A failed call may already have moved
     # the phone. Waits, peeks and failed guards do not count.
     gestures: int = 0
-    # `macro-run-<hex6>`, set by `run_and_record`. Returned rather than left
-    # for the caller to scrape back out of the composed header — that would
-    # make the header's wording a wire format.
+    # Assigned when run_and_record publishes the result.
     run_id: str = ""
+    # True for a successful replay from first to last step, including authored jumps.
+    complete: bool = False
 
 
 async def run_and_record(
@@ -70,28 +67,17 @@ async def run_and_record(
     record_as: str = "",
     stop_after: str = "",
 ) -> MacroRunResult:
-    """The one entry point callers use: replay + fold the outcome into
-    stats and the per-step run log. The engine handler and the CLI
-    rehearsal both go through here so recording (what counts as a run,
-    how bad input is recorded, which keys survive pruning, what gets
-    logged) cannot drift between layers. Mints the run's
-    ``macro-run-<hex6>`` id — it rides in every log line, the result
-    header, and stats, so one id references the whole run. The prune set
-    is derived here from the files on disk — a disabled macro keeps its
-    stats. Raises MacroError — recorded as bad_input — before any
-    gesture fires.
+    """Replay a macro range and record its run ID, outcome, and statistics.
 
-    ``record_as`` overrides the name the run is recorded under (default:
-    the spec's own). Pack-private macros record under their qualified
-    ``app/name``, so their decay signal (`consecutive_aborts`) accrues in
-    its own namespace instead of shadowing — or being pruned as — a user
-    macro's."""
+    Invalid inputs and ranges are recorded as bad_input before MacroError propagates.
+    An abort returns its step log and available screen view. Pass a qualified
+    record_as name to keep a pack macro's history separate from user macros.
+    """
     name = record_as or spec.name
     known = store.list_names()
     rlog = runlog.RunLogger(name, caller)
 
     def record(ok: bool, step: int | None, reason: str | None, detail: str) -> None:
-        # The one fold both endings share — run log and stats must agree.
         rlog.end(ok=ok, aborted_step=step, reason=reason, detail=detail)
         stats.record(
             name,
@@ -119,11 +105,15 @@ async def run_and_record(
         )
     finally:
         rlog.close()
-    # The debug seam receives raw blocks, without MacroRunResult. Carry the
-    # outcome on our composed header so a failed send cannot become a virtual
-    # success. Copy the header rather than modifying the replay's result.
+    # The debugger receives blocks alone and must distinguish a full replay from a range.
     blocks = [
-        {**result.blocks[0], "_meta": {verdict.MACRO_OK_META: result.ok}},
+        {
+            **result.blocks[0],
+            "_meta": {
+                verdict.MACRO_OK_META: result.ok,
+                verdict.MACRO_COMPLETE_META: result.complete,
+            },
+        },
         *result.blocks[1:],
     ]
     return replace(result, run_id=rlog.run_id, blocks=blocks)
@@ -514,14 +504,12 @@ async def _completed(
     start: int,
     total: int,
 ) -> MacroRunResult:
-    """The success result — `_aborted`'s twin, so the two ways a run ends
-    compose their reply the same way (header, step log, current view).
-    "All steps" only when the loop judged every one: a run that jumped a
-    span did not, and saying so would contradict the step log below."""
+    """Build the success result, distinguishing authored jumps from a partial replay."""
     view, view_note = await _current_view(ctx)
     count = len(spec.steps)
     jumped = (total - start + 1) - ctx.ran
-    if start == 1 and total == count and not jumped:
+    full_range = start == 1 and total == count
+    if full_range and not jumped:
         ran = f"all {total} steps completed"
     else:
         skipped = f" (1-{start - 1} skipped by start_at)" if start > 1 else ""
@@ -533,6 +521,7 @@ async def _completed(
         blocks=_compose(header, log_lines, view, ctx.last_verdict),
         ok=True,
         gestures=ctx.gestures,
+        complete=full_range,
     )
 
 

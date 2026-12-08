@@ -1,39 +1,8 @@
-"""Google Gemini — via Google's OpenAI-compatible endpoint.
+"""Adapt Gemini's OpenAI-compatible chat endpoint to PhysiClaw messages and usage
+records.
 
-Google maintains a first-party OpenAI-compatible shim at
-`/v1beta/openai/`. We use that rather than the bespoke
-`generativelanguage.googleapis.com` REST API; the shim shares the same
-`chat()` flow as other compatibility adapters, with two Gemini-3 quirks
-routed around at the wire boundary:
-
-  1. **`image_url` is rejected in `role: tool`** ('Invalid content part
-     type: image_url'), but accepted in `role: user`. We split a
-     `ToolResultMessage` carrying images into [text-only tool,
-     synthetic user with images]; the engine layer is unchanged.
-
-  2. **Tool flows require `extra_content.google.thought_signature`** on
-     the first tool_call of every assistant message that called a tool
-     ('Function call is missing a thought_signature'). The signature is
-     an opaque server-signed token Gemini emits on responses to anchor
-     its prior internal reasoning across turns. We round-trip it via
-     `AssistantMessage.vendor_extra["google"]["thought_signature"]`. A
-     synthetic tool_call with no captured signature (cold start, test
-     fixtures) falls back to the documented bypass token —
-     `"skip_thought_signature_validator"` — which costs thinking-state
-     continuity for that one turn but keeps the request legal.
-
-Auth: `GOOGLE_API_KEY` env, or `[provider] google_api_key` in
-`~/.physiclaw/config.toml`.
-
-Model ref examples:  `google/gemini-3.1-pro-preview`,
-`google/gemini-3-flash-preview`, `google/gemini-2.5-pro`.
-
-Thinking rides `extra_body.google.thinking_config` in the HTTP body;
-the field follows the generation — Gemini 3 takes a
-`thinking_level` word, Gemini 2.5 a `thinking_budget` in tokens.
-The native config preserves each model's supported floor. The HTTP body
-shape and tool continuations have been checked against Google's reference
-and live Gemini 2.5 / 3 Flash calls through a proxy.
+Tool continuations preserve thought signatures, and tool-result images are sent in
+user messages.
 """
 
 import re

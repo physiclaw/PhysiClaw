@@ -1,14 +1,8 @@
-"""Capture — mine learned page geometry from on-device observations.
+"""Learn page anchor positions, tolerances, and text variants from labeled screen
+observations.
 
-Fingerprint geometry is never authored or shipped: given N observations
-of a declared page on the actual device, this module mines anchor
-positions/tolerances/variants and reports how the page's whole rule
-(every anchor shows, no forbid term does) fares on its own genuine
-observations and on same-app negatives — an inseparable page is
-visible instead of silent. First-run capture (system pages) and
-rehearsal-as-capture (pack pages) call `capture_app`, the one entry that
-produces finished `LearnedPage`s; the conductor CLI feeds it recorded
-sessions and live peeks.
+Capture evaluates the resulting page rule against the supplied observations and any
+negative examples. Without negatives it cannot measure false matches.
 """
 
 import statistics
@@ -46,6 +40,11 @@ class CaptureReport:
 
     @property
     def separable(self) -> bool:
+        """Return whether no negative example matched. This is also True when none
+        were supplied.
+
+        Check impostor_pass for None before treating this as a measured result.
+        """
         return not self.impostor_pass
 
 
@@ -55,10 +54,12 @@ def capture_app(
     observations_by_page: dict[str, list[Screen]],
     negatives: list[Screen],
 ) -> tuple[dict[str, LearnedPage], list[CaptureReport], list[str]]:
-    """Mine every declared page that has observations — the one producer
-    of finished `LearnedPage`s. Pages without observations are skipped
-    (reported in warnings). `negatives` are same-app hard negatives; each
-    report says whether the page separates from them."""
+    """Return learned pages, match reports, and warnings for the supplied
+    observations.
+
+    Skip pages with no observations. For each remaining page, test its rule against
+    the labeled observations and the supplied negatives.
+    """
     learned: dict[str, LearnedPage] = {}
     reports: list[CaptureReport] = []
     warnings: list[str] = []
@@ -81,8 +82,12 @@ def mine_anchors(
     decl: PageDecl,
     observations: list[Screen],
 ) -> tuple[dict[str, LearnedAnchor], list[str]]:
-    """Mine geometry for one page's declared anchors from ≥1 observations.
-    Anchors below MIN_FREQ stay declaration-only (warned, not learned)."""
+    """Estimate normalized anchor positions, tolerances, and alternate readings from
+    one page's observations.
+
+    Anchors seen too infrequently keep their declarations without learned geometry
+    and produce warnings.
+    """
     warnings: list[str] = []
     anchors: dict[str, LearnedAnchor] = {}
     n = len(observations)

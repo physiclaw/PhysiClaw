@@ -1,9 +1,6 @@
-"""Static MCP tool inventory — AST-parses `src/physiclaw/core/server/tools.py` to
-enumerate tool names + first-line descriptions without importing the
-module or requiring the MCP server to be running.
+"""Read MCP tool names and docstrings from server source for offline checks.
 
-Used by source conformance tests. Runtime prompts and CLI previews use
-the validated action catalog built from live or captured MCP schemas.
+Runtime prompts use the action catalog built from live or captured schemas.
 """
 
 import ast
@@ -18,9 +15,11 @@ _TOOLS_PY = Path(__file__).resolve().parents[2] / "core" / "server" / "tools.py"
 
 
 def discover_mcp_tools() -> list[dict]:
-    """Return `[{"name", "description"}]` for every `@mcp.tool()`-decorated
-    function inside `src/physiclaw/core/server/tools.py`. No import, no MCP
-    connection. Returns `[]` if the file is unreadable or unparseable."""
+    """Return the name and full docstring of each function decorated with mcp.tool.
+
+    A missing docstring gives an empty description. A missing, unreadable, or
+    unparseable source file gives an empty list.
+    """
     if not _TOOLS_PY.exists():
         log.debug("mcp_inventory: %s missing; skipping static MCP tools", _TOOLS_PY)
         return []

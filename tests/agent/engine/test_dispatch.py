@@ -28,6 +28,7 @@ async def test_regression_debug_dispatch_preserves_aborted_channel_send(mocker):
     from physiclaw.agent.engine import builtin_tool
     from physiclaw.contract.dto import TextBlock
     from physiclaw.debug import thread as vthread
+    from physiclaw.debug import thread_view
     from physiclaw.debug.interceptor import build
     from physiclaw.macros.parse import parse_macro
 
@@ -36,7 +37,7 @@ async def test_regression_debug_dispatch_preserves_aborted_channel_send(mocker):
         "inputs:\n  message:\n    description: text\nsteps:\n  - home_screen\n",
         "send",
     )
-    view = vthread.view_blocks('0 [text] "Error screen" [0.1,0.1,0.2,0.2] 0.99')
+    view = thread_view.view_blocks('0 [text] "Error screen" [0.1,0.1,0.2,0.2] 0.99')
     mcp = mocker.Mock(
         call_tool=mocker.AsyncMock(side_effect=[RuntimeError("arm busy"), view])
     )

@@ -1,8 +1,8 @@
-"""Session action catalog, complete TurnOutput validation and internal bridge.
+"""Build the session's model-visible action catalog and validate proposed turns before
+dispatch.
 
-The catalog is compiled once from live MCP and eligible local tools. Dispatch's
-broader registry is deliberately not an input. Nothing in this module writes
-state or executes an action.
+The local dispatcher may also have private handlers. Only eligible schemas enter
+this catalog, and validation itself never executes a tool.
 """
 
 import hashlib

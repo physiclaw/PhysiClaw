@@ -288,15 +288,15 @@ def write_playbook(root, name: str, text: str):
     says what it is and names itself; a fixture that writes only the
     body gets both header lines its position implies. Returns the
     entry's folder."""
-    from physiclaw.common import paths
+    from physiclaw.common import pack_format
     from physiclaw.common.text import write_text
 
     if not text.startswith("kind:"):
         text = (
-            f"kind: {paths.kind_of(name)}\nschema: {paths.PACK_SCHEMA}\n"
-            f"name: {paths.own_name(name)}\n{text}"
+            f"kind: {pack_format.kind_of(name)}\nschema: {pack_format.PACK_SCHEMA}\n"
+            f"name: {pack_format.own_name(name)}\n{text}"
         )
-    path = root / paths.playbook_file(name)
+    path = root / pack_format.playbook_file(name)
     path.parent.mkdir(parents=True, exist_ok=True)
     write_text(path, text)
     return path.parent

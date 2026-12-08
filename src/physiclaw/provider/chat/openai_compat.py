@@ -1,41 +1,8 @@
-"""OpenAI-compatible base — `/chat/completions` wire format.
+"""Serialize chat history and parse replies for OpenAI-compatible Chat Completions
+endpoints.
 
-Vendors that speak this shape (Qwen/DashScope, OpenRouter, Moonshot,
-DeepSeek, Google)
-inherit from `OpenAICompatibleProvider` and declare `BASE_URL` plus
-any auth quirks. This file owns:
-
-  - the request/response flow (`chat`)
-  - DTO → wire serialization (`_encode_message`, delegating block-
-    level encoding to `wire.py`; the inherited `serialize_history`
-    template assembles the list)
-  - default cache-control mechanics (`OpenAICacheMarkers`; system + latest
-    stubbed tool_result). Vendor adapters select their own protocol, including
-    automatic caching or the separate explicit OpenAI cache markers.
-  - response parsing (`_parse_response` + `_parse_usage` methods).
-    `_parse_usage` tolerates the known shape drift among OpenAI-compat
-    endpoints (top-level `cached_tokens` / `prompt_cache_hit_tokens`
-    when the nested location is empty); a vendor whose `usage` shape
-    differs beyond that overrides `_parse_usage` on its own class.
-
-Default cache-control layout — two anchors (of the template's four),
-chosen so cached bytes survive turns and wakes:
-
-  1. System message (index 0). Session-stable; eligible cached prefixes can
-     be reused across wakes while the provider's cache entry remains valid.
-  2. Latest superseded screen-obs `tool_result` — found via the typed
-     `is_superseded` flag on the source `ToolResultMessage` (set by
-     `compact.drop_stale_screens`). Deepest byte-stable point before
-     the live multipart image; marking through the image would cache
-     bytes that mutate away. Because this anchor MOVES (a newer stub
-     lands most screen turns), a stub's wire shape must not depend on
-     whether it currently holds the marker: `_encode_message` encodes
-     every superseded stub as a one-element text-block list, and
-     `mark_stub` adds only the `cache_control` key.
-
-Provider-specific response leakage (Qwen's `reasoning_content`) is
-stripped here at parse time so it never re-rides the wire on the next
-turn (would break the prefix cache).
+Vendor adapters select cache markers, reasoning fields, and other request options.
+The shared usage parser accepts several provider spellings for cache token counts.
 """
 
 import json

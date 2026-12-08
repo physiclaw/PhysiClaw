@@ -1,4 +1,8 @@
-"""PhysiClaw — gives AI agents a physical finger to operate any phone."""
+"""Expose the PhysiClaw controller and installed package version.
+
+Loading the controller on first access keeps metadata-only imports independent of
+the hardware and vision libraries.
+"""
 
 from importlib.metadata import PackageNotFoundError, version
 
@@ -11,9 +15,6 @@ __all__ = ["PhysiClaw", "__version__"]
 
 
 def __getattr__(name: str):
-    # Defer the heavy import chain (cv2, numpy, pyserial, onnxruntime)
-    # until someone actually touches the class. Lets `physiclaw --help`
-    # and metadata-only imports stay cheap.
     if name == "PhysiClaw":
         from physiclaw.core import PhysiClaw as _P
 

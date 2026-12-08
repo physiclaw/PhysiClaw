@@ -23,7 +23,7 @@ LISTING_B = f'{LISTING_HEADER}\n0 [text] "结算" [0.500,0.900,0.600,0.940] 0.90
 
 def test_session_listings_missing_session_raises() -> None:
     with pytest.raises(FileNotFoundError):
-        corpus.session_listings("nope")
+        corpus.session_listings(paths.sessions_dir() / "nope")
 
 
 def test_corpus_round_trip(tmp_path) -> None:
@@ -127,8 +127,8 @@ def test_session_listings_read_tool_results_in_order() -> None:
         "\n".join(json.dumps(e, ensure_ascii=False) for e in events) + "\n",
         encoding="utf-8",
     )
-    assert corpus.session_listings(sid) == [LISTING_B, LISTING_A]
-    assert corpus.session_listings(sid, deduplicate=False) == [
+    assert corpus.session_listings(d) == [LISTING_B, LISTING_A]
+    assert corpus.session_listings(d, deduplicate=False) == [
         LISTING_B,
         LISTING_B,
         LISTING_A,
@@ -141,4 +141,4 @@ def test_replay_requires_ordered_screen_results():
     directory.mkdir(parents=True)
     (directory / "events.jsonl").touch()
     with pytest.raises(ValueError, match="ordered tool results.*--listing"):
-        corpus.session_listings(sid, deduplicate=False)
+        corpus.session_listings(directory, deduplicate=False)

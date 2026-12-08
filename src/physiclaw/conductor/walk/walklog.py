@@ -1,18 +1,4 @@
-"""Per-walk outcome log — ``playbooks/runs.jsonl``, the escalation KPI's data.
-
-One machine-written line per walk, appended at its FIRST terminal
-moment (`record.py`; wakes and rehearsals alike)::
-
-    {"ts", "session", "app", "playbook", "outcome", "node", "idx",
-     "nodes", "reason", "micros", "rescues", ["values", "paid_by_currency"]}
-
-``outcome`` is an `Outcome`; ``rescues`` counts recovery actions;
-``node``/``idx`` locate where the walk ended (``node`` null past the
-last node). Payments are grouped by currency. The log is read by
-`playbooks stats` and `propose`, never into a prompt
-(the human-readable record is the daily log). Never fatal: a write
-failure logs, an unparseable line is skipped. Append-only, no cap.
-"""
+"""Append playbook outcomes to runs.jsonl for offline run statistics."""
 
 import json
 import logging
@@ -29,20 +15,14 @@ log = logging.getLogger(__name__)
 RUNS_FILENAME = "runs.jsonl"
 
 
-# The valid outcome spellings — `record` refuses anything else loudly (a
-# typo'd outcome at a call site must fail tests, never skew the KPI).
-# "abandoned" = the SESSION ended around a mid-flight walk (Ctrl-C,
-# wall-clock budget) — recorded from plugin teardown (`Program.abandon`,
-# `log_external_stop`'s twin), and deliberately NOT an escalation: the
-# next wake starts the route over, no model session was spent.
 class Outcome(StrEnum):
-    """How a walk ended — the one vocabulary the walk records, the KPI
-    counts, and a replay or a stepping driver reports."""
+    """Playbook walk outcomes shared by the run log, statistics, and replay."""
 
     COMPLETED = "completed"
     SUSPENDED = "suspended"
     HANDOVER = "handover"
     CRASHED = "crashed"
+    # The session ended mid-walk. The next wake starts the route over.
     ABANDONED = "abandoned"
 
 

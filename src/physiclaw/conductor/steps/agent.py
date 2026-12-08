@@ -1,22 +1,8 @@
-"""The `agent` step — the model's move, inside the author's fence.
+"""Execute a playbook step that delegates a bounded task to the model.
 
-No tools = one pure-text call filling the declared `returns` (prompt
-in, fields out, no screen). Tools = an EPISODE: each turn one
-constrained call over the screen as the model's own turns see it — the
-frame beside its whole element listing — with append-only, uncompressed
-context (every earlier frame and listing stays, so every request's
-prefix is byte-identical to the previous one and the provider cache
-pays for all but the newest block) answered as a tool call the walk
-carries out exactly: a tap (a box — a listed element's, a landmark's
-the step's `given:` named, or one read off the screenshot — with the
-label the model gives it), a scroll or back, `done`, `escalate`, or a
-macro its `tools:` granted, run by name. Both grants are FIXED for the
-episode, so each is said once — the landmark in the brief where the
-prompt writes its name, the macro in the system prompt's legend — and
-every turn after the first carries the screen alone. `done` is audited against the adjacent
-verify page by the matcher, never trusted, and a payment episode
-re-runs the money predicates before EVERY tap or macro the model
-proposes — on a verified own-pack page, as the payment move does.
+A text-only step asks for the declared return fields. A step with tools can request
+a series of screen actions within its grants and limits. Tap and macro restrictions
+are checked against the observed screen before dispatch.
 """
 
 from physiclaw.common import gesture_vocab

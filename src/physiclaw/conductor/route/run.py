@@ -1,8 +1,6 @@
-"""The `run` move — a playbook of this entry walked as one move, once or
-once per item (`each:`), with its `revise:` and its rounds budget.
-"""
+"""Compile calls to nested playbooks, including per-item rounds and revision limits."""
 
-from physiclaw.common.paths import (
+from physiclaw.common.pack_format import (
     playbook_file,
     run_by,
 )
@@ -40,11 +38,9 @@ _RUN_LIMIT_KEYS = {"rounds", "revisions"}
 
 
 def sub_playbook(scope: Scope, where: str, name: str) -> Playbook:
-    """The playbook a `run` names — `<name>.yml` beside this entry's
-    PLAYBOOK.yml, parsed against the same pack by the resolver the pack
-    loader wired (a playbook parsed from bare text has none to offer).
-    Only an ENTRY runs: what it runs is a file, with no folder for
-    playbooks of its own, so a run goes one level deep by shape."""
+    """Resolve a playbook file relative to its entry. Nested playbooks cannot call
+    further playbooks.
+    """
     if scope.resolve_playbook is None:
         raise PlaybookError(f"{where}: `run` names a playbook, but none are loaded")
     if run_by(scope.playbook) is not None:

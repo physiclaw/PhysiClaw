@@ -1,14 +1,7 @@
-"""Where a session's artifacts live, how a session is named, and how
-long its artifacts are kept.
+"""Locate session directories, store shared images, and prune expired sessions.
 
-Dir resolution delegates to `common.paths` per call — the same live
-seam the CLI reads through, so every sink (`Trace`, `RawLog`, the
-retention sweep) and every test re-point agrees on one source of
-truth. `SESSIONS_README` is the format documentation shipped WITH the
-data: written once to sessions/README.md and embedded in every
-``physiclaw logs --save`` zip, so an analyst — human or AI agent — can
-bootstrap from the artifacts alone, no source access needed. Update
-alongside any schema change.
+The session format documentation is written alongside the logs and included in
+exported bundles.
 """
 
 import datetime as dt

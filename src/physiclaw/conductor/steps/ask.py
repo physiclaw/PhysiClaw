@@ -1,19 +1,8 @@
-"""The `ask` step — message the user and HOLD for approval.
+"""Ask the user for approval and track the reply before the playbook continues.
 
-The playbook's `message:` goes verbatim over the channel (`speak.py`
-is the shared voice); the step polls the thread for a reply (the ask's
-own `wait:` cadence and silent rounds, then the session suspends for
-the next wake), reads the reply against the words the ask itself
-declares (`yes:` / `no:`, `reply.py`), and on consent binds the money
-numbers the following payment move spends. A deny is answered with the
-ask's own `denied:` line when it declares one, then the entry's
-`on_fail` word ends the walk (a stop, or the model's brief); a reply
-the declared words do not cover hands over — the model reads the
-thread, the conductor never guesses. A payment ask reads the sheet
-total off the waypoint before it, once that page reads — the amount
-beside the label its `total_label:` names — and quotes it in the message:
-the ask IS the consent record, and the label it read by is what the
-pay move reads the total by again before it fires.
+The step polls the messaging thread and can suspend when its waiting budget
+expires. A payment question quotes the total read from its declared label so a
+later payment can check the same amount.
 """
 
 import logging

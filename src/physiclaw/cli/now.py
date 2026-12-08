@@ -1,9 +1,6 @@
-"""``physiclaw now`` — hot-start the server, trusting the saved calibration.
+"""Start the server using saved calibration and the assumed park position.
 
-The subcommand spelling of ``physiclaw server --hot-start``: resume from
-the saved calibration bundle without touching the phone — no setup
-wizard, no bridge wait, no sanity tap. Use only when nothing moved since
-the last clean shutdown.
+Hot start skips the bridge wait and on-screen target checks.
 """
 
 from typing import Annotated
@@ -33,10 +30,10 @@ def now(
         ),
     ] = None,
 ) -> None:
-    """Start the server immediately, skipping setup and verification.
+    """Start the server with saved calibration and skip the on-screen target checks.
 
-    Trusts the saved calibration and the parked arm — same as
-    ``physiclaw server --hot-start``.
+    Use this only if the stylus is at its off-screen park position and the rig has not
+    moved.
     """
     server(
         port=port,

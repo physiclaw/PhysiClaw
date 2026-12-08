@@ -1,13 +1,5 @@
-"""The ref grammar — `{inputs.name}` and `{move.field}`, validated at
-parse (`refs_in`, `check_refs`) and filled at run (`fill_refs`).
-
-Every ref is dotted: `inputs.<name>` reads a declared input, `<move>.<field>`
-an EARLIER agent step's declared return field (or the quoting step's
-own: its last answer, empty the first time), `ask.total` a payment
-ask's quoted total. A bare `{name}` is a load error everywhere but an
-agent's prompt, where it names one of that step's `given:` values
-(`names_in`, `fill_names`). Refs are playbook-level — resolved to plain strings before any macro sees them,
-so pack macros keep the stock single-name template grammar.
+"""Validate playbook input and step-output references and substitute their values
+during a run.
 """
 
 import re

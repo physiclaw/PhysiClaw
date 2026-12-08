@@ -1,23 +1,7 @@
-"""Hook registry — subscribe event sources to the runtime loop.
+"""Register and poll the event sources that can wake the agent.
 
-A hook is a no-arg (sync or async) callable that checks some condition
-and returns a `Trigger` if it fired, or `None` if it didn't:
-
-    @register
-    async def phone_watch() -> Trigger | None:
-        if <something happened>:
-            return Trigger(description="phone screen changed", source="phone")
-        return None
-
-The runtime loop calls `check_hooks()` every interval. It runs every
-registered hook in order, collects the triggers that fired, and returns
-them as a list. An empty list means nothing fired. Exceptions in a
-single hook are logged and swallowed so one bad hook can't kill the
-loop.
-
-`Runtime` imports `check_hooks` and `load_hooks` from this module
-directly — the hook registry is not an injection point. Tests exercise
-the same path by `clear()`ing and re-`register()`ing hooks.
+Hooks run in registration order and may be synchronous or asynchronous. A failed
+hook is logged so the remaining hooks can still supply triggers.
 """
 
 import importlib
@@ -143,13 +127,10 @@ def clear() -> None:
 
 
 def load_hooks() -> None:
-    """Auto-import every module under the `physiclaw.agent.hooks` package.
+    """Import public hook modules once so their decorators register them.
 
-    Each module registers itself at import time via `@register`, so
-    simply importing it is enough. Drop a new `.py` file into
-    `src/physiclaw/agent/hooks/` and it will be picked up on the next
-    `Runtime.start()` — no metadata, no install step, no manual wiring.
-    Idempotent: subsequent calls no-op.
+    Modules whose names start with an underscore are skipped. A module that fails
+    to import is logged and discovery continues.
     """
     global _hooks_loaded
     if _hooks_loaded:

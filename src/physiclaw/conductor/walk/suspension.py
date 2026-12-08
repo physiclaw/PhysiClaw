@@ -1,16 +1,7 @@
-"""The suspension file — the one thing a walk leaves behind.
+"""Save, claim, and validate the checkpoint for a suspended playbook.
 
-``playbooks/suspended.json`` holds a walk that asked the user something
-and stepped out of the way rather than burning a session waiting: an
-ask ran out of patience polling for a reply. It carries the walk's
-whole position — cursor, agent outputs, the gate's consent numbers —
-so the next wake picks up mid-purchase instead of starting over.
-
-A successful resume consumes the file once. An unreadable or incompatible
-checkpoint is set aside for inspection.
-
-This is the ONLY cross-wake state the conductor writes: a playbook on
-disk is the grant, so nothing else needs pre-declaring.
+Claiming renames the checkpoint before reading it. This prevents cleanup for an
+earlier wake from deleting a newer save.
 """
 
 import json
@@ -55,10 +46,32 @@ def read_checkpoint(path: Path) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+def checkpoint_owner(state: dict | None) -> tuple[str, str] | None:
+    """Return the app and playbook named by a checkpoint, regardless of its schema."""
+    if state is None:
+        return None
+    app, name = state.get("app"), state.get("playbook")
+    if (
+        isinstance(app, str)
+        and app.strip()
+        and isinstance(name, str)
+        and name.strip()
+        and "/" not in app
+        and "/" not in name
+    ):
+        return app, name
+    return None
+
+
 def read_position(path: Path) -> dict | None:
-    """Only current checkpoints may resume a walk or debugger step."""
+    """Return a current-schema checkpoint with an identifiable playbook, or None."""
     data = read_checkpoint(path)
-    if data and type(data.get("schema")) is int and data["schema"] == SUSPENDED_SCHEMA:
+    if (
+        data
+        and type(data.get("schema")) is int
+        and data["schema"] == SUSPENDED_SCHEMA
+        and checkpoint_owner(data) is not None
+    ):
         return data
     return None
 
@@ -74,13 +87,7 @@ def position_index(data: dict, size: int) -> int:
 def suspended_ref() -> tuple[str, str] | None:
     """Return the active checkpoint's playbook without loading the pack."""
     data = read_position(suspended_path())
-    if (
-        data
-        and isinstance(data.get("app"), str)
-        and isinstance(data.get("playbook"), str)
-    ):
-        return data["app"], data["playbook"]
-    return None
+    return (data["app"], data["playbook"]) if data is not None else None
 
 
 def write_suspended(state: dict) -> None:

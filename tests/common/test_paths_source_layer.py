@@ -7,7 +7,7 @@ exactly the home they built."""
 
 from __future__ import annotations
 
-from physiclaw.common import paths
+from physiclaw.common import pack_format, paths
 
 
 def test_source_layer_is_suppressed_under_physiclaw_home() -> None:
@@ -42,7 +42,9 @@ def test_pack_root_prefers_home_then_falls_back_to_the_tree(monkeypatch) -> None
     # Installed at home → home shadows the tree.
     home_pack = paths.playbooks_dir() / "taobao"
     home_pack.mkdir(parents=True)
-    (home_pack / paths.PACK_FILENAME).write_text("name: taobao\n", encoding="utf-8")
+    (home_pack / pack_format.PACK_FILENAME).write_text(
+        "name: taobao\n", encoding="utf-8"
+    )
     assert paths.pack_root("taobao") == home_pack
 
     # Nowhere → the home dir (the write target), so error messages point

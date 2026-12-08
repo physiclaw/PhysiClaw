@@ -1,4 +1,4 @@
-"""Public task-local logging context; implemented by the shared logging design."""
+"""Expose helpers for binding and restoring task-local logging fields."""
 
 from physiclaw.common.log_style import (
     bind_log_context,

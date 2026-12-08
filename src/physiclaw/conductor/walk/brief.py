@@ -1,26 +1,4 @@
-"""The handover brief — the conductor's distilled report to the model.
-
-A walk that stops mints ONE last synthesized ``[note, peek]`` turn
-whose note carries these renderings, then answers None forever. The
-note summary is exactly what compaction preserves, so the brief
-outlives the turns it summarizes and the model never resumes blind;
-the peek hands it the fresh view it would have had to take anyway (and
-on a dead phone its error result is itself the evidence).
-
-Pure text: the walk passes state in, nothing here reads the world.
-The reason string arrives verbatim, and so does the advice: when a
-path owes the model an imperative (the deny back-out), the caller
-passes it beside the reason and it is rendered as its own sentence —
-this module never invents instructions.
-
-What the brief did not compose it labels: the walk's account carries
-the agent steps' return fields — the model's transcription of whatever
-the app showed — and the messages sent, so that clause wears the same
-stamp the micro calls put on untrusted text (`prompts.DATA_STAMP`). The
-model taking over holds every tool; the note it resumes from must not
-read a seller's words as the conductor's. A model-written reason is
-quoted and clipped where it enters (`steps.agent`), for the same cause.
-"""
+"""Prepare the handover summary that lets the general model continue a stopped playbook."""
 
 from physiclaw.conductor.micro.prompts import DATA_STAMP
 from physiclaw.conductor.walk import money

@@ -1,11 +1,4 @@
-"""Portable image file I/O and ingress caps for LLM-bound payloads.
-
-Lives in `common` because both sides of the provider/engine boundary
-need the cap (`provider.wire` scales MCP images on ingress; the server
-sizes its views to the same `compact.max_image_edge_px` knob) — when it
-lived in `agent.engine.compact`, the provider package had to import the
-engine's behavior module for one pure function.
-"""
+"""Read and write diagnostic images and limit the size of images sent to models."""
 
 from __future__ import annotations
 
@@ -28,7 +21,9 @@ MAX_IMAGE_DIMENSION = 16_384
 
 
 def read_image(path: str | Path) -> np.ndarray | None:
-    """Read a diagnostic image without OpenCV's narrow Windows path API."""
+    """Return a color image in OpenCV's BGR order, or None if the file cannot be read
+    or decoded.
+    """
     import cv2
     import numpy as np
 
@@ -107,7 +102,7 @@ def checked_image_size(raw: bytes) -> tuple[int, int] | None:
 
 
 def image_dimensions(raw: bytes) -> tuple[int, int]:
-    """Validate an encoded image and return its actual (width, height)."""
+    """Validate an encoded image and return its decoded width and height in pixels."""
     import cv2
     import numpy as np
 
@@ -124,22 +119,17 @@ def image_dimensions(raw: bytes) -> tuple[int, int]:
 
 
 def scale_image_bytes(raw: bytes) -> tuple[bytes, str]:
-    """Decode, scale long-edge to `compact.max_image_edge_px` if larger,
-    re-encode JPEG.
+    """Return image bytes and a MIME type for message history.
 
-    A JPEG already within the cap (the steady state — the server sizes
-    views to the same knob) passes through byte-identical rather than
-    stacking a second generation of JPEG loss onto on-screen text.
-
-    Returns (bytes, mime_type). On decode/encode failure returns the input
-    unchanged with a generic mime so the caller still has something to
-    forward — context bloat is preferable to a dropped screenshot.
+    Resize to fit the configured long-edge limit in pixels and encode as JPEG.
+    A JPEG already within the limit is returned unchanged. Dimensions over the
+    decode limit raise ImageSizeError. If the format is unrecognized or the
+    codec fails, return the original bytes as application/octet-stream.
     """
-    # Lazy cv2/numpy: common stays import-light. Config reads go through
-    # the module — `set_dotted`/`unset_dotted` rebind `config.CONFIG`.
     import cv2
     import numpy as np
 
+    # A configuration edit can replace CONFIG between calls.
     max_edge = config.CONFIG.compact.max_image_edge_px
     quality = config.CONFIG.compact.jpeg_quality
     if checked_image_size(raw) is None:
