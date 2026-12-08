@@ -63,6 +63,12 @@ def test_step_path_for_names_variant_step_in_step_dir():
     assert path == scheme.STEP_DIR / "belt_20_clamp_exploded.step"
 
 
+@pytest.mark.parametrize("index", [True, False, 0.5, -1])
+def test_svg_path_rejects_indices_that_cannot_name_a_camera(index):
+    with pytest.raises(ValueError, match="camera index"):
+        scheme.svg_path_for("belt_20_clamp", exploded=False, index=index)
+
+
 def test_svg_path_for_defaults_to_cam0():
     path = scheme.svg_path_for("belt_20_clamp", exploded=False)
 

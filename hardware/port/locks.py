@@ -11,7 +11,7 @@ from hardware.port._select import native as _native
 
 @contextmanager
 def file_lock(path: Path) -> Iterator[None]:
-    """Acquire without waiting; contention raises BlockingIOError."""
+    """Acquire the file lock without waiting. Raise BlockingIOError on contention."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a+b") as stream:
         _native.lock_stream(stream)

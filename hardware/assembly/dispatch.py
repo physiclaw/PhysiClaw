@@ -1,16 +1,8 @@
-"""Procedure-build orchestration shared by the two drivers — the render
-pipeline (``build_procedures``) and the BOM generator (``bom``).
+"""Load assembly classes and retry incomplete procedures in fresh workers.
 
-Loads assembly classes and retries incomplete workers. CAD-free discovery,
-family batching and predecessor selection live in ``discovery``. The discovery
-and batching functions are re-exported here for existing callers. Neither
-rendering nor BOM policy belongs in this module.
-
-A worker can crash (SIGSEGV) mid-batch: an intermittent OCCT hazard
-(geometry kernel, or exact HLR in the render pipeline), not an OOM. It's
-nondeterministic, so re-running a crashed stem in a fresh process
-eventually succeeds — but the worst stems fail most attempts, hence
-``retry_stems`` and the deep ``MAX_STEM_RETRIES`` budget.
+CAD kernel failures can interrupt a batch during geometry construction or
+hidden-line removal. The dispatcher can retry individual procedures and
+check which outputs are still missing after each attempt.
 """
 
 from __future__ import annotations

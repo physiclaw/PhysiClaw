@@ -209,14 +209,13 @@ _PROFILE_FNS = {
 
 
 class Screw(BaseStandardPart):
-    """Metric socket screw (SHCS / FHCS / BHCS / SHOULDER).
+    """Socket screws used in the assembly, including the 1/4-20 camera screw.
 
-    Z = 0 sits at the underhead seating plane; head at +Z, shank at −Z so the
-    part drops into an assembly hole naturally. `length` semantics depend on
-    the type:
-      • SHCS / BHCS — underhead length (head excluded).
-      • FHCS       — overall length (head included).
-      • SHOULDER   — shoulder length (smooth rod between head and thread)."""
+    The shank extends along -Z and the head along +Z. BHCS and SHCS lengths
+    are measured from under the head. FHCS length includes the countersunk
+    head, and a shoulder screw's length covers only the smooth shoulder.
+    All lengths used to build the model are in millimetres.
+    """
 
     def __init__(
         self,

@@ -227,6 +227,31 @@ def test_unknown_view_tag_is_flagged(world):
     assert_finding("unknown view tag ('weird', 0)")
 
 
+def test_camera_beyond_the_named_shortcuts_uses_a_literal_view_tag(world):
+    path = world.procedures / "frame_20_extra.py"
+    path.write_text(
+        "from hardware.assembly.base import ASSEMBLED_CAM2, BaseAssembly\n"
+        "class A(BaseAssembly):\n    views = [ASSEMBLED_CAM2]\n",
+        encoding="utf-8",
+    )
+    assert_finding("unknown view name ASSEMBLED_CAM2")
+    path.write_text(
+        'class A(BaseAssembly):\n    views = [("assembled", 2)]\n', encoding="utf-8"
+    )
+    findings, views = check.check_procedures()
+    assert findings == []
+    assert views[path.stem] == {("assembled", 2)}
+
+
+@pytest.mark.parametrize("index", [-1, True, 0.0, []])
+def test_invalid_camera_index_is_reported_as_a_finding(world, index):
+    (world.procedures / "frame_20_bad.py").write_text(
+        f'class A(BaseAssembly):\n    views = [("assembled", {index!r})]\n',
+        encoding="utf-8",
+    )
+    assert_finding(f"unknown view tag ('assembled', {index!r})")
+
+
 def test_computed_views_expression_is_flagged(world):
     (world.procedures / "frame_20_dyn.py").write_text(
         "class A(BaseAssembly):\n    views = make_views()\n", encoding="utf-8"
@@ -235,16 +260,21 @@ def test_computed_views_expression_is_flagged(world):
     assert_finding("views is not a plain list literal")
 
 
-def test_subclassing_procedure_inherits_parent_views(world):
+@pytest.mark.parametrize("body", ["pass", "views: list[tuple[str, int]]"])
+def test_subclassing_procedure_inherits_parent_views(world, body):
     (world.procedures / "frame_20_child.py").write_text(
         "from hardware.assembly.procedures.frame_10_base import FR10Base\n"
-        "class FR20Child(FR10Base):\n    pass\n",
+        f"class FR20Child(FR10Base):\n    {body}\n",
         encoding="utf-8",
     )
     figure = Figure(view="frame_20_child_assembled_cam0", name="child")
     world.figures[figure.filename] = figure
 
     assert run_check() == []
+    assert check.check_procedures()[1]["frame_20_child"] == {
+        ("assembled", 0),
+        ("exploded", 0),
+    }
 
 
 def test_explicit_views_none_renders_all_and_is_permissive(world):
@@ -542,6 +572,14 @@ def test_duplicate_vendor_part_ids_are_flagged(world, vendor_filename):
     )
 
     assert_finding(f"duplicate part_id(s) in {vendor_filename}: p1")
+
+
+@pytest.mark.parametrize("entry", [{}, {"part_id": []}, "extra row"])
+def test_malformed_vendor_row_is_flagged_even_if_all_parts_are_present(world, entry):
+    path = world.vendors / "global.json"
+    rows = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps([entry, *rows]), encoding="utf-8")
+    assert_finding("global.json row 1")
 
 
 # ── extrusions ────────────────────────────────────────────────────────────────

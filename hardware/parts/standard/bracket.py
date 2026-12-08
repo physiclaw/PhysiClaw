@@ -36,7 +36,7 @@ motor_shaft_d = 25 * MM  # shaft / pilot pass-through
 motor_shaft_x_offset = 20 * MM  # shaft hole center, from -X (left) edge
 
 motor_mount_hole_d = 3.3 * MM  # M3 clearance
-motor_mount_pitch = 31 * MM  # NEMA 17 square pattern, corner-to-corner
+motor_mount_pitch = 31 * MM  # spacing between adjacent hole centers along X and Y
 
 # Two M5 clearance holes inset from the +X (right) edge, aligned along
 # Y with 25 mm pitch and centered top-to-bottom.
@@ -93,10 +93,8 @@ class MotorBracket(BaseStandardPart):
         return ("MotorBracket",)
 
     def _build(self):
-        # Plate centered on the origin. Shaft hole offset in -X from
-        # center so that x_offset measured from the left edge lands
-        # at the user-spec'd 20 mm. M5 pair offset in +X from center
-        # so the inset measures from the right edge.
+        # The plate is centered at X = 0. Measure the shaft offset from
+        # the left edge and the two M5 holes from the right edge.
         shaft_x = -motor_plate_length / 2 + motor_shaft_x_offset
         m5_x = motor_plate_length / 2 - motor_m5_x_inset
         with BuildPart() as p:

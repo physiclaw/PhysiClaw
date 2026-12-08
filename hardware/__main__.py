@@ -1,25 +1,27 @@
-"""Unified CLI for the PhysiClaw hardware pipeline — one front door for
-every generator.
+"""Build and check PhysiClaw hardware from the repository root.
 
-    uv run --group cad python -m hardware parts     [--custom] [--standard]   export part STEPs
-    uv run --group cad python -m hardware build     [--bom] [--bom-delta]     build assembly steps (STEP + SVG + annotations)
-    uv run --group cad python -m hardware step      <stem>                    build one step via `build --bom --stems`
-    uv run --group cad python -m hardware print                               3D-print package (zip)
-    uv run            python -m hardware check                                static consistency check (CI-friendly)
-    uv run            python -m hardware manual     [--pdf] [--lang …] …      bilingual build manual
-    uv run            python -m hardware sourcing   [--lang …] [--scaffold]   sourcing guide
-    uv run            python -m hardware url                                recommend sourcing URLs; record this round
-    uv run            python -m hardware drawing    [--pdf] [--lang …]        extrusion tech drawing (cut & drill)
-    uv run --group cad python -m hardware release prepare --version X.Y       build a verified local release bundle
-    uv run            python -m hardware release verify --version X.Y        verify a prepared bundle
-    uv run            python -m hardware release publish --version X.Y       publish the verified bundle via a draft
+CAD commands (prefix these with uv run --locked --group cad)
 
-Geometry commands need ``--group cad`` (build123d); ``check`` and the manual,
-sourcing and drawing builders are standard-library only. Run all commands from the
-repo root.
+    python -m hardware parts [--custom] [--standard]   Export part STEP files
+    python -m hardware build [--bom] [--bom-delta]     Build assembly STEP models and SVG illustrations
+    python -m hardware step <stem>                     Build one assembly step and its cumulative parts list
+    python -m hardware print                           Package custom parts for printing
 
-Generators can also run directly as modules, e.g.
-``uv run --group cad python -m hardware.assembly.build_procedures``.
+Documents and source checks (prefix these with uv run --locked)
+
+    python -m hardware check                           Check hardware source consistency
+    python -m hardware manual [--pdf]                  Build the assembly manual
+    python -m hardware sourcing [--scaffold]           Build the sourcing guide
+    python -m hardware url                             Select and record supplier links for review
+    python -m hardware drawing [--pdf]                 Build frame cut-and-drill drawings
+
+Hardware releases
+
+    uv run --locked --group cad python -m hardware release prepare --version X.Y
+    uv run --locked python -m hardware release verify --version X.Y
+    uv run --locked python -m hardware release publish --version X.Y
+
+Each subcommand accepts --help. PDF output requires a supported browser.
 """
 
 import argparse
@@ -35,8 +37,7 @@ from hardware.port.processes import (
     owned_process,
 )
 
-# Subcommand → argv it delegates to (after ``sys.executable``), every one a
-# ``-m`` module run.
+# Arguments passed to the Python interpreter for each delegated command.
 _DELEGATED: dict[str, list[str]] = {
     "build": ["-m", "hardware.cached_build"],
     "check": ["-m", "hardware.check"],
@@ -50,8 +51,7 @@ _DELEGATED: dict[str, list[str]] = {
 
 
 def _parts(argv: list[str]) -> int:
-    """Export part STEPs. Import lazily so
-    non-geometry subcommands (manual, sourcing, drawing) don't need ``--group cad``."""
+    """Export the selected parts. Import CAD modules only when this command runs."""
     parser = argparse.ArgumentParser(prog="python -m hardware parts")
     parser.add_argument(
         "--custom", action="store_true", help="export custom parts (default)"
@@ -60,15 +60,18 @@ def _parts(argv: list[str]) -> int:
     buildlog.add_arguments(parser)
     args = parser.parse_args(argv)
 
-    from hardware.parts.base import export_all
-    from hardware.parts.export_custom import ALL_PARTS as CUSTOM_PARTS
-    from hardware.parts.export_standard import ALL_PARTS as STANDARD_PARTS
+    from hardware.parts.export import export_all
     from hardware.scheme import STEP_DIR
 
-    export_custom = args.custom or not args.standard
-    parts = (STANDARD_PARTS if args.standard else []) + (
-        CUSTOM_PARTS if export_custom else []
-    )
+    parts = []
+    if args.standard:
+        from hardware.parts.export_standard import ALL_PARTS as standard_parts
+
+        parts.extend(standard_parts)
+    if args.custom or not args.standard:
+        from hardware.parts.export_custom import ALL_PARTS as custom_parts
+
+        parts.extend(custom_parts)
     with buildlog.command(
         "Hardware part exports", args, name="parts", output_dir=STEP_DIR
     ) as run:
@@ -81,9 +84,11 @@ def _parts(argv: list[str]) -> int:
 def _delegate(
     prefix: list[str], argv: list[str], *, cooperative_cancel: bool = False
 ) -> int:
-    """Run a sibling entry point in its own process, forwarding ``argv``.
-    A subprocess (rather than an in-process import) keeps each script's
-    behaviour, sys.path, and exit code identical to its standalone form."""
+    """Run the module in a child process and forward its arguments.
+
+    Return 130 on interruption. The CAD dispatcher can stop its workers
+    cooperatively before the parent exits.
+    """
     if prefix[:1] == ["-m"]:
         prefix = ["-m", "hardware._run", *prefix[1:]]
     cancelled = CancellationEvent()
@@ -127,9 +132,7 @@ def main(argv: list[str] | None = None) -> int:
         if rest[0] in ("-h", "--help"):
             return _delegate(_DELEGATED["build"], rest)
         stem, *step_args = rest
-        # One stem through the full `build` pipeline (STEP + SVG + generated annotations
-        # + its BOM) — i.e. `build --bom --stems <stem>`, reusing build's own
-        # stem resolution rather than hand-building a procedures.<stem> path.
+        # Use the regular build pipeline for one procedure and request its BOM.
         return _delegate(
             ["-m", "hardware.assembly.build_procedures", "--bom", "--stems", stem],
             step_args,

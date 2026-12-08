@@ -18,14 +18,11 @@ from hardware.scheme import (
 
 
 def list_procedures() -> list[str]:
-    """All procedure module stems, in build order: family dependency
-    order (``FAMILIES``), then NN within the family.
+    """Return procedure stems ordered by family, then numeric step, then name.
 
-    Fails fast on a ``.py`` that doesn't match the stem convention or
-    names an unknown family — either would otherwise be silently skipped
-    (a typo'd stem never builds) or silently ordered last (an unlisted
-    family). Underscore-prefixed files are non-procedures by convention
-    and stay exempt."""
+    Ignore files starting with an underscore. Raise ValueError for other
+    Python filenames that do not match a known family and step number.
+    """
     keyed = []
     bad: list[str] = []
     for path in PROCEDURES_DIR.glob("*.py"):
@@ -60,12 +57,11 @@ def _batches(batch_size: int) -> list[list[str]]:
 def predecessor_module(
     module_name: str, *, directory: Path | None = None
 ) -> str | None:
-    """Return the predecessor procedure's module name (e.g.
-    'hardware.assembly.procedures.belt_10_motor_a') or None if this is
-    the first step in its family.
+    """Return the module with the nearest lower step number in the same family.
 
-    Convention: predecessor = same family prefix, largest NN strictly
-    less than this file's NN. Cross-family chains aren't auto-resolved."""
+    Return None for an unrecognized stem or the first step in a family.
+    This ordering defines the baseline for a delta BOM.
+    """
     stem = module_name.rsplit(".", 1)[-1]
     m = STEM_RE.match(stem)
     if not m:

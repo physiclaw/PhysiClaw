@@ -1,9 +1,9 @@
-"""Recommend sourcing-guide URLs in small groups and record them as checked.
+"""Review up to three Taobao/Tmall links and up to three AliExpress links.
 
-Vendor pages open only on keypress. Unchecked or changed selections come first;
-otherwise priority is elapsed days * BOM weight (2..1) * vendor weight (3..1).
-Each pool completes rounds using recommendation counts from the last 30 days.
-Recommendation history is local and independent of generated document cleanup.
+For each marketplace, choose from the links shown least often in the past
+30 days. A new or changed link starts with a count of zero. Record the
+displayed links as checked before opening any of them. In a terminal,
+press a key to open the next link or q or Esc to quit.
 """
 
 from __future__ import annotations
@@ -12,7 +12,6 @@ import argparse
 import hashlib
 import json
 import random
-import re
 import shutil
 import sys
 import tempfile
@@ -21,7 +20,6 @@ from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
-from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -30,15 +28,17 @@ from hardware.documents import BuildError
 from hardware.documents.bom.loader import load_bom_rows
 from hardware.documents.common import loc
 from hardware.documents.dimensions import resolve_dimensions
-from hardware.documents.sourcing import VENDOR_FILES
-from hardware.documents.sourcing.build import (
-    OPTIONAL_TOOLS_FILE,
+from hardware.documents.sourcing import VENDOR_FILES, load_sourcing_data
+from hardware.documents.sourcing.links import (
     clean_supplier_url,
-    ditto_walk,
-    load_sourcing_data,
-    supplier_columns,
-    sync_entries,
+    extract_urls,
+    platform_for,
 )
+from hardware.documents.sourcing.loader import (
+    OPTIONAL_TOOLS_FILE as OPTIONAL_TOOLS_FILE,
+)
+from hardware.documents.sourcing.loader import load_optional_tools
+from hardware.documents.sourcing.rows import ditto_walk, supplier_columns, sync_entries
 from hardware.log_style import _color_enabled, _encode, _fit_line
 from hardware.port import terminal
 from hardware.port.locks import file_lock
@@ -116,91 +116,6 @@ class Candidate:
         return hashlib.sha256(payload.encode()).hexdigest()
 
 
-def platform_for(url: str) -> str | None:
-    parsed = urlsplit(url)
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-        return None
-    host = parsed.hostname
-    for platform, domains in (
-        ("taobao", ("taobao.com", "tmall.com")),
-        ("aliexpress", ("aliexpress.com", "aliexpress.us")),
-    ):
-        if any(host == domain or host.endswith("." + domain) for domain in domains):
-            return platform
-    return "other"
-
-
-class _Links(HTMLParser):
-    def __init__(self) -> None:
-        super().__init__()
-        self.urls: list[str] = []
-        self.text: list[str] = []
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        self.urls.extend(
-            value for key, value in attrs if key in {"href", "src"} and value
-        )
-
-    def handle_data(self, data: str) -> None:
-        self.text.append(data)
-
-
-def extract_urls(value: object, lang: str) -> list[str]:
-    """Read structured URLs, inline HTML and bare links in localized source data."""
-    found: dict[str, None] = {}
-
-    def add(url: str) -> None:
-        if platform_for(url) is not None:
-            found[clean_supplier_url(url)] = None
-
-    def walk(item: object) -> None:
-        if isinstance(item, dict):
-            if item and set(item) <= {"en", "zh"}:
-                walk(loc(item, lang))
-            else:
-                for child in item.values():
-                    walk(child)
-        elif isinstance(item, list):
-            for child in item:
-                walk(child)
-        elif isinstance(item, str):
-            text = item.strip()
-            if text.startswith(("https://", "http://")) and not re.search(
-                r"[\s<>]", text
-            ):
-                add(text)
-                return
-            parser = _Links()
-            parser.feed(text)
-            for url in parser.urls:
-                add(url)
-            for url in re.findall(
-                r"https?://[^\s<>\"'，。；！？]+", " ".join(parser.text)
-            ):
-                url = url.rstrip(".,;!?")
-                for opening, closing in (("(", ")"), ("[", "]"), ("{", "}")):
-                    while url.endswith(closing) and url.count(closing) > url.count(
-                        opening
-                    ):
-                        url = url[:-1]
-                add(url)
-
-    walk(value)
-    return list(found)
-
-
-def load_optional_tools() -> list[dict]:
-    try:
-        tools = json.loads(OPTIONAL_TOOLS_FILE.read_text(encoding="utf-8"))
-        if not isinstance(tools, list):
-            raise ValueError("expected a JSON array")
-        return tools
-    except (OSError, ValueError) as exc:
-        raise BuildError(
-            f"Cannot read optional tools {OPTIONAL_TOOLS_FILE}: {exc}"
-        ) from exc
-
-
 def collect_candidates(
     rows: list[dict],
     vendors: dict[str, list[dict]],
@@ -243,7 +158,9 @@ def collect_candidates(
 
     for lang, authored in vendors.items():
         authored = resolve_dimensions(authored, source=str(VENDOR_FILES[lang]))
-        entries, added, stale = sync_entries(rows, authored)
+        entries, added, stale = sync_entries(
+            rows, authored, source=VENDOR_FILES[lang].name
+        )
         if added or stale:
             raise BuildError(
                 f"Supplier rows for {lang} are out of sync; run make hw-check"
@@ -613,7 +530,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         candidates = collect_candidates(
             load_bom_rows(),
-            {lang: load_sourcing_data(path) for lang, path in VENDOR_FILES.items()},
+            {
+                lang: load_sourcing_data(path, missing_ok=False)
+                for lang, path in VENDOR_FILES.items()
+            },
             load_optional_tools(),
         )
         with history_lock(args.state) as state_path:

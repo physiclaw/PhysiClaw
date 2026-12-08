@@ -1,30 +1,8 @@
-"""Camera mount (corner bracket) — an L-shaped CornerBracket fastened to a
-frame extrusion through its horizontal face, carrying a 1/4-20 camera screw
-on its vertical face.
+"""Prepare the corner bracket for the camera arm.
 
-  * Horizontal face (frame side, one centered hole): 1 x BHCS M5 x 10
-    dropped from the top, catching a hammer M5 T-nut in the extrusion slot
-    below (the extrusion isn't modelled here).
-  * Vertical face (camera side, one centered hole): a SHCS 1/4-20 (the
-    photographic-tripod thread) with a 1/4-20 hex nut on the far face. The
-    screw axis is horizontal (along X); the nut clamps the 4 mm plate from
-    the back.
-
-Variants (same convention as idler_11_lu / frame_30_bracket_tnut):
-  * exploded — horizontal stack opens along +Z (T-nuts on the floor,
-    bracket lifted by BRACKET_GAP, BHCS shank tips floating SCREW_GAP above
-    the deck); the camera screw and nut slide apart along their own ±X axis.
-  * assembled — the bracket deck sits on the T-nut bosses, BHCS dropped
-    through, and the camera screw + nut closed onto the vertical face.
-
-Parts:
-  * 1 x CornerBracket (26 mm bend, two 30 mm faces, 4 mm thick)
-  * 1 x BHCS M5 x 10 + 1 x TNut "hammer" M5  (horizontal / frame side)
-  * 1 x SHCS 1/4-20 x 16 + 1 x Nut "hex" 1/4-20  (vertical / camera side)
-
-Run from the repo root:
-
-    uv run --group cad python -m hardware step camera_10_bracket
+The horizontal face takes an M5 button-head screw and a loosely threaded
+hammer T-nut for the frame slot. A 1/4-20 screw passes through the vertical
+face and a hex nut, leaving thread exposed for the gooseneck.
 """
 
 from build123d import Compound, Location, Plane
@@ -85,12 +63,8 @@ class Camera10Bracket(BaseAssembly):
             TNUT_LENGTHS["hammer"] / 2
         )  # centres the T-nut bore under the hole
 
-        # Vertical placement: assembled is the base pose, exploding just adds
-        # gaps. ``bracket_z`` lifts the deck (horizontal face, local z
-        # 0..plate_thick) to its mounted height — one HAMMER_TOTAL_HEIGHT above
-        # the (notional) slot face, where the boss would seat it once dropped
-        # into a 2020 slot at camera_40. BHCS underheads seat on the deck top;
-        # ``cam_offset`` slides the camera screw / nut apart along ±X.
+        # camera_40 uses the underside of the assembled deck as the contact
+        # face on the extrusion. The exploded view lifts it away from the nut.
         bracket_z = HAMMER_TOTAL_HEIGHT + (BRACKET_GAP if self.exploded else 0)
         screw_z = (
             bracket_z + plate_thick + (SCREW_GAP + BHCS_LENGTH if self.exploded else 0)
@@ -102,16 +76,9 @@ class Camera10Bracket(BaseAssembly):
         bhcs.move(Location((hx, 0, screw_z)))
 
         # ── Frame side: hammer T-nut on the BHCS shank ────────────────────────
-        # T-nut bore vertical, boss up: local +Y → world +Z, length runs along
-        # world −Y (z_dir = −Y), so the +hammer_half Y offset centres the bore
-        # under the hole. ``tnut_z`` is the world Z of the T-nut origin (local
-        # y = 0); its boss top sits HAMMER_TOTAL_HEIGHT above that.
-        #   * exploded  — on the deck floor (z = 0), screw floating above it.
-        #   * assembled — no extrusion here to clamp against, so the nut is NOT
-        #     pulled flush to the bracket; it hangs LOOSE on the BHCS shank tip,
-        #     threaded on HAMMER_LOOSE_ENGAGE mm with a gap below the deck — the
-        #     pre-mount state. (Once mounted at camera_40 it ends up in the slot,
-        #     hidden inside the extrusion — the loose pose there isn't visible.)
+        # Center the bore under the deck hole with the boss facing up.
+        # Before installation the nut hangs on the screw tip. In the
+        # exploded view its base stays at Z = 0 as the bracket lifts.
         if self.exploded:
             tnut_z = 0
         else:

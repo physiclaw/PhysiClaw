@@ -1,38 +1,14 @@
 #!/usr/bin/env python3
 """Render the bilingual PhysiClaw assembly manual from JSON content files.
 
-The manual's content lives as a sequence of ``content/*.json`` files, each a
-list of *page* dicts in visual (DOM) order. This script turns those pages into
-one HTML document per language, laid out by ``styles.css`` (always inlined).
-The build rejects bare non-zero numbers in common inline length properties,
-with the chapter, page and field to fix, before clearing existing outputs.
+Each chapter in content/ supplies pages in reading order. The builder
+validates them, numbers the pages, and writes an HTML file per language.
+By default it copies the illustrations into an assets directory beside
+the HTML. Use --assets inline to embed them for offline reading.
 
-Image assets (the SVG renders + the crab logo) are handled by one of two
-strategies, chosen with ``--assets`` (see ``hardware.documents.manual.assets``):
-
-- ``external`` (default) — best for the web. SVGs are written as separate files
-  under ``assets/`` and referenced with ``loading="lazy" decoding="async"`` so
-  the browser fetches only what scrolls into view, in parallel, and caches each
-  file. The above-the-fold cover render loads eagerly and is preloaded for a
-  fast LCP. The HTML itself stays tiny (~100 KB).
-- ``inline`` — a single self-contained file. Every image is embedded as a
-  base64 ``data:`` URI (no external requests, no lazy loading — best for
-  offline use / emailing one file around, at the cost of a large document).
-
-Run under ``uv`` from the repo root (standard library only, Python 3.12+)::
-
-    uv run python -m hardware.documents.manual.build                  # en + zh, external assets, HTML only
-    uv run python -m hardware.documents.manual.build --pdf            # also render a PDF per language
-    uv run python -m hardware.documents.manual.build --pdf --browser chrome  # select the PDF browser
-    uv run python -m hardware.documents.manual.build --lang en        # English only -> physiclaw_manual.html
-    uv run python -m hardware.documents.manual.build --assets inline  # single self-contained file
-    uv run python -m hardware.documents.manual.build --out /tmp/out   # custom output directory
-
-PDF output uses Chrome / Chromium by default. ``--browser`` also supports Edge
-on Windows.
-A requested PDF fails the build if the selected browser is unavailable or
-rendering fails (see ``hardware.documents.pdf``). HTML-only builds do not need
-a browser.
+Run make hw-manual for HTML or make hw-manual-pdf for HTML and PDF.
+PDF output requires Chrome or Chromium, or Edge on Windows with
+--browser edge. HTML builds need the source illustrations but no browser.
 """
 
 from __future__ import annotations
@@ -52,11 +28,11 @@ from hardware.documents.common import (
     HTML_LANG,
     URL_MARK,
     _rowspans,
-    _step,
     loc,
     manual_version,
     typeset_quantities,
 )
+from hardware.documents.filenames import MANUALS as LANG_FILENAME
 from hardware.documents.manual.assets import (
     ASSETS_SUBDIR,
     Assets,
@@ -81,7 +57,6 @@ STYLES_CSS = ASSETS_DIR / "styles.css"
 OUTPUT_DIR = _OUTPUT_ROOT / "manual"
 
 # Output filename per language.
-LANG_FILENAME = {"en": "physiclaw_manual.html", "zh": "physiclaw装配手册.html"}
 
 
 @dataclass(frozen=True)
@@ -201,10 +176,9 @@ def render_notes_and_bom(page: dict, ctx: Ctx) -> str:
 # Shared page chrome
 # --------------------------------------------------------------------------- #
 def render_head(head: dict | None, ctx: Ctx) -> str:
-    """Render the masthead: a (possibly empty) title + the PhysiClaw.ai mark.
+    """Render the masthead, including the site mark even when the title is empty.
 
-    Openers omit `head` entirely (their big title lives in the body), so the
-    title span renders empty — matching the original markup.
+    Chapter openers put the title in the body and can omit the head field.
     """
     title_html = ""
     if head and "title" in head:
@@ -391,11 +365,8 @@ def render_wide_top(page: dict, ctx: Ctx) -> str:
 
 
 def render_main_inset_br(page: dict, ctx: Ctx) -> str:
-    # The main (and optional inset) figure always live inside .main-inset-br.
-    # The overlay notes/BOM normally sit *outside* it (siblings under
-    # .page-inner) so they position against the full page; pages that set
-    # "notesInside" instead keep them within the figure box (its positioning
-    # context) — the original manual does both, so this is per-page.
+    # By default overlays are positioned relative to the page. With
+    # notesInside they use the main figure's box as their reference.
     figs = [render_figure(page["main"], ctx, "main", style_on="fig")]
     if page.get("inset"):
         figs.append(render_figure(page["inset"], ctx, "inset", style_on="fig"))
@@ -530,11 +501,11 @@ def render_document(pages: list[dict], css: str, ctx: Ctx) -> str:
 
 
 def _clear_output_dir(out_dir: Path) -> None:
-    """Wipe stale manual artifacts so each run starts clean — a figure no
-    longer referenced, the other language's HTML after a ``--lang`` build, or
-    the sidecar assets after switching to ``--assets inline``. Mirrors
-    ``build_procedures._clear_outputs``: only the extensions this script
-    generates are touched, so user-placed files are left alone."""
+    """Remove HTML and PDF files in out_dir and SVG files in its assets subdirectory.
+
+    Cleanup matches by extension, including files left by a different language
+    or asset mode. Use a directory dedicated to manual output.
+    """
     targets = [
         (out_dir, "*.html"),
         (out_dir, "*.pdf"),
@@ -570,7 +541,7 @@ def build(
     browser_path = find_browser(browser) if pdf else None
     if pdf and browser_path is None:
         raise BuildError(f"PDF requested but browser '{browser}' was not found")
-    with _step("Load and number pages"):
+    with buildlog.step("Load and number pages"):
         css = STYLES_CSS.read_text(encoding="utf-8")
         pages = load_pages()
         paginate_bom_pages(
@@ -588,12 +559,12 @@ def build(
     docs: dict[str, tuple[Path, str]] = {}
     for lang in langs:
         path = out_dir / LANG_FILENAME[lang]
-        with _step(f"Render HTML [{lang}]"):
+        with buildlog.step(f"Render HTML [{lang}]"):
             html = render_document(pages, css, Ctx(lang, assets))
             path.write_text(html, encoding="utf-8", newline="\n")
         written.append(path)
         docs[lang] = (path, html)
-    with _step("Write assets"):
+    with buildlog.step("Write assets"):
         assets.emit(out_dir)  # external mode writes the shared assets/ dir once.
 
     # PDFs print from the just-written HTML against the on-disk assets/, so
@@ -603,7 +574,7 @@ def build(
         for lang in langs:
             path, html = docs[lang]
             pdf_path = path.with_suffix(".pdf")
-            with _step(f"Render PDF [{lang}]"):
+            with buildlog.step(f"Render PDF [{lang}]"):
                 if not render_pdf(html, pdf_path, browser_path):
                     raise BuildError(f"PDF render failed: {pdf_path.name}")
             written.append(pdf_path)

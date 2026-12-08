@@ -1,17 +1,7 @@
-"""Idler-mount bracket (right-up) — geometrically identical to
-idler_11_lu (1 flat bracket + 1 M5×10 BHCS (frame side) + 1 M5×12 BHCS
-(block side) + 1 hammer M5 T-nut on the LEFT hole). The two files exist as separate sub-assemblies so each can
-be placed independently at its own corner of the frame; the build
-logic lives in idler_11_lu and is reused here via inheritance, with
-just the Compound label retargeted so the STEP / SVG outputs land at
-``idler_21_ru_*`` instead of ``idler_11_lu_*``.
+"""Build the right motor-side bracket with the same hardware as the left.
 
-See idler_11_lu for the full part list, variant descriptions, and
-placement math.
-
-Run from the repo root:
-
-    uv run --group cad python -m hardware step idler_21_ru
+The frame-side screw engages a hammer T-nut. The block-side screw
+engages the square nut already seated in the idler mount.
 """
 
 from hardware.assembly.base import ASSEMBLED_CAM0, EXPLODED_CAM0

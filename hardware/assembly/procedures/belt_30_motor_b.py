@@ -1,22 +1,8 @@
-"""Motor B belt on the assembled stage — extends belt_20_clamp by
-routing the RIGHT motor's GT2 belt across all of its pulleys and idlers.
+"""Route motor B's GT2 belt through the upper pockets of the carriage clamp.
 
-Motor B's idler route is the world-X mirror of motor A's route shifted
-to the UPPER belt plane (Y = -51.75). Its ends are seated in the upper
-clamp pocket; both belts remain separate. See ``motor_path`` in
-hardware.assembly.belt_routing for the mirror+shift convention and the
-LJ2↔RJ2 / RJ1↔LJ1 / LU.down2↔RU.top1 / RU.down2↔LU.top1 mapping.
-
-The base (belt_20_clamp) is always shown assembled — motor A's belt,
-the X-rail slider, and the belt clamp are all already in place from
-that step. Only motor B's belt has an exploded variant: lifted along
-world -Y so its routing reads cleanly above the assembled stack. Its clamp
-folds use the same 0.2 mm edge gap and seamless approach as motor A's
-clamp illustration, with 15.8 mm downward return tails.
-
-Run from the repo root:
-
-    uv run --group cad python -m hardware step belt_30_motor_b
+The idler route mirrors motor A's across the frame centerline and shifts
+to the upper belt plane. The exploded view lifts only motor B's belt away
+from the frame and opens its folded ends.
 """
 
 from build123d import Compound, Location

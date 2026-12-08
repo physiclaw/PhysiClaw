@@ -1,33 +1,11 @@
-"""Extrusion + T-nut preload — slide standard T-nuts into 2040 slots.
+"""Preload the four 2040 frame members with slide-in M5 T-nuts.
 
-The two variants use intentionally different layouts:
-
-  * exploded — four extrusions stacked in Y rows.
-      Solid:  extrusion + loose T-nuts queued past its +Z end, ready
-              to slide in.
-      Ghost:  destination silhouettes inside the slot — the seat
-              positions the loose nuts will end up at.
-      Each row's prep queue extends along its OWN +Z direction with no
-      neighbor in the way; the install motion (slide along +Z into
-      slot) reads cleanly per row. Row layout is intentional — easier
-      to follow than a frame layout where prep queues from different
-      members would collide.
-
-  * assembled — the four members arranged as a rectangular frame:
-                longs flush against shorts (separation=0), counterbore
-                faces outboard, each long CB axis collinear with the
-                matching short's end-cell bore. Nuts seated at their
-                destinations; single layer.
-
-  * 2 x LONG_LENGTH extrusions (cb), each with 2 standard M5 T-nuts
-    (top nut LONG_TOP_GAP from the frame top edge, bottom nut
-    LONG_BOT_GAP from the frame bottom edge)
-  * 1 x SHORT_LENGTH extrusion (top) with 4 standard M5 T-nuts
-  * 1 x SHORT_LENGTH extrusion (bottom), plain
-
-Run from the repo root:
-
-    uv run --group cad python -m hardware step frame_10_extrusion_tnut
+Each long member carries two nuts. The short member at the motor end
+carries four, and the opposite short member is bare. The exploded view
+lays the members in separate rows, with loose nuts beyond each loaded
+member's +Z end and dashed outlines at their seats. The assembled variant
+uses the frame layout with the long members offset by the requested gap.
+The frame-fastening step closes that gap.
 """
 
 from build123d import Compound, Location, Plane
@@ -96,16 +74,12 @@ def ext_with_nuts(
     cb: bool = False,
     with_prep: bool = True,
 ) -> tuple:
-    """Build one 2040 + T-nut sets. Returns (ext, destinations, prep):
-    * ext            — the extrusion itself
-    * destinations   — one nut per entry in ``positions``, seated inside
-                       the +X slot at that local-Z position
-    * prep           — same count, loose nuts queued past the +Z end,
-                       solid; empty list when ``with_prep=False`` so
-                       callers that only want the seated state don't
-                       pay for unused TNut builds.
+    """Return the extrusion, seated nuts, and optional loose nuts for its exploded view.
 
-    Pass ``positions=[]`` for a bare extrusion with no nuts."""
+    Positions are bore centers along the extrusion's local Z axis. The seated
+    nuts go in the +X slot. Loose nuts line up beyond the +Z end. Set
+    with_prep to False to build only the seated nuts.
+    """
     ext = Extrusion2040(length=length, cb=cb).build()
     destinations = _seat_nuts(ext, positions)
     if not with_prep:

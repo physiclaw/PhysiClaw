@@ -68,6 +68,8 @@ cube_corner_fillet_radius = 2 * MM
 
 
 class IdlerMountMotor(BaseCustomPart):
+    """Motor-side idler block with two axle holes and side pockets for their nuts."""
+
     def _build(self):
         with BuildPart() as my_part:
             Box(length, width, thickness)

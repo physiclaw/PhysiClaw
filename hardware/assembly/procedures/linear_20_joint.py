@@ -1,40 +1,8 @@
-"""XY joints on the Y carriages — extends linear_11_y by mounting
-XyJointRight on the LEFT slider and XyJointLeft on the RIGHT slider
-(yes, swapped), each rotated 180° about its native Z so the cutout
-and slant features end up on the correct side once mounted. Each
-joint's four CSK M3 through-holes align with the slider's four M3
-mount holes; an M3 × 10 FHCS through each pair seats the joint to
-the slider (head sunk into the CSK pocket, shank through the joint
-into the slider's M3 mount).
+"""Fasten one XY joint to each Y slider with four M3 countersunk screws.
 
-Joint orientation (both sides — the 180° Z spin is baked into the
-placement plane as x_dir = (-1, 0, 0)):
-  * joint native +Z (top face, where the CSK head pockets open) →
-    world -Y (outboard, where the screws are turned from).
-  * joint native +X → world -X.
-  * joint native +Y → world -Z (derived from z_dir × x_dir).
-
-XyJointRight is XyJointLeft mirrored across YZ, so its hole-grid
-center is at native (+9, 1) (vs the left's (-9, 1)). The placement
-origin is offset from the slider mount-grid center by the joint's
-in-part hole-grid center so the holes land where they need to.
-
-Two variants:
-  * exploded — joints lifted outboard along world -Y by
-               JOINT_EXPLODE, AND each FHCS additionally lifted
-               SCREW_EXPLODE above its CSK pocket along the joint's
-               native +Z (which the placement plane maps to world
-               -Y). Screws end up floating above the joint so the
-               install path reads "screw drops into CSK pocket, joint
-               sits on slider top".
-  * assembled — joint bottom flush on the slider top face; FHCS
-                head top flush with the joint top face.
-
-The base (linear_11_y) is always shown assembled.
-
-Run from the repo root:
-
-    uv run --group cad python -m hardware step linear_20_joint
+The right-hand part goes on the left slider and the left-hand part on the
+right. Their local +X points toward world -X, and their countersinks open
+toward world -Y. Each mirrored hole pattern is centered on its slider.
 """
 
 from build123d import Compound, Location, Plane

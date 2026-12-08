@@ -1,14 +1,4 @@
-"""Base class for assembly-step drawings.
-
-``BaseAssembly`` inherits from ``BasePart`` — assemblies share the
-build/export/output_path machinery (so ``.export()`` writes a STEP of
-the composed assembly, handy for CAD inspection) and add ``.render()``
-for the SVG drawing used in the manual.
-
-Default filenames:
-  * ``hardware/output/step/<module_name>_<variant>.step`` (inherited)
-  * ``hardware/output/svg/<module_name>_<variant>_cam<i>.svg`` (this class)
-"""
+"""Export assembly steps as STEP models and render their selected views as SVG."""
 
 import warnings
 from pathlib import Path
@@ -19,59 +9,48 @@ from hardware.assembly import render_checkpoint
 from hardware.assembly.projection import ISO, Camera, camera_view
 from hardware.assembly.svg_utils import inject_non_scaling_strokes, strip_root_dims
 from hardware.parts.base import BasePart
-from hardware.scheme import RENDER_WORK_DIR, svg_path_for, variant_suffix
+from hardware.scheme import (
+    NAMED_VIEW_TAGS,
+    RENDER_WORK_DIR,
+    svg_path_for,
+    validate_view_tag,
+    variant_suffix,
+)
 
 # Top-level Compound labels recognised by BaseAssembly.render() for the
-# two-layer split. The ``layer_`` prefix namespaces them as render-routing
+# two-layer split. The ``_layer_`` prefix namespaces them as render-routing
 # tags so they can't collide with a normal part label like "solid" or
 # "ghost" that a procedure might choose for an unrelated reason.
 SOLID_LABEL = "_layer_solid"
 GHOST_LABEL = "_layer_ghost"
 
 
-# View tags for the ``views`` declaration — (variant, camera index) pairs
-# named after the SVG they produce, so a declaration reads like the output
-# filenames: ``views = [EXPLODED_CAM1, ASSEMBLED_CAM0]`` renders
-# ``<stem>_exploded_cam1.svg`` and ``<stem>_assembled_cam0.svg``. A stem
-# with a third camera can tag it inline as ``("exploded", 2)``.
-EXPLODED_CAM0 = ("exploded", 0)
-EXPLODED_CAM1 = ("exploded", 1)
-ASSEMBLED_CAM0 = ("assembled", 0)
-ASSEMBLED_CAM1 = ("assembled", 1)
+# These shortcuts select cameras 0 and 1. A procedure with more cameras
+# can use a literal tag such as ("exploded", 2) in its views list.
+EXPLODED_CAM0 = NAMED_VIEW_TAGS["EXPLODED_CAM0"]
+EXPLODED_CAM1 = NAMED_VIEW_TAGS["EXPLODED_CAM1"]
+ASSEMBLED_CAM0 = NAMED_VIEW_TAGS["ASSEMBLED_CAM0"]
+ASSEMBLED_CAM1 = NAMED_VIEW_TAGS["ASSEMBLED_CAM1"]
 
 
 class BaseAssembly(BasePart):
-    """Buildable assembly — STEP via .export() (inherited), SVG via .render().
+    """Build an assembled or exploded model and project its declared camera views.
 
-    Two-layer SVG: if ``_build`` returns a Compound with top-level children
-    labeled ``SOLID_LABEL`` and ``GHOST_LABEL``, they are projected to
-    separate SVG layers (ghost = lighter + phantom dashes) — exploded-view
-    illustration of prep state vs result. Otherwise the whole assembly is
-    one layer.
-
-    Every assembly has two variants: ``exploded=True`` shows the install
-    motion (gaps + ghosts), ``exploded=False`` shows the finished state.
-    The flag is exposed as a ctor kwarg so callers can ``export()`` both
-    from one ``__main__``, and so a downstream assembly can embed an
-    upstream one in its assembled form (e.g. ``FR20SHCS(exploded=False)``).
-    Output filenames are suffixed ``_exploded`` / ``_assembled`` to keep
-    both on disk side by side, plus ``_cam<i>`` (always present, ``cam0``
-    for single-camera assemblies) so the scheme is uniform whether
-    ``camera`` is a single Camera or a list.
+    STEP filenames identify the procedure and variant. SVG filenames also
+    include the camera index. For exploded drawings a procedure can label
+    two top-level compounds SOLID_LABEL and GHOST_LABEL. The ghost layer
+    shows the destination of a part with a lighter, dashed outline.
     """
 
-    # One camera → one SVG per variant; a list of cameras → one SVG per
-    # camera per variant, filenames suffixed ``_cam0``, ``_cam1``, ….
+    # Camera indices in SVG filenames refer to positions in this list.
+    # A single Camera has index 0.
     camera: "Camera | list[Camera]" = ISO
     # With views=None, both variants render all cameras. Limiting
     # views saves exact HLR passes without changing STEP exports or
     # camera indices in filenames.
     views: "list[tuple[str, int]] | None" = None
-    # With `vector-effect: non-scaling-stroke` baked into every render,
-    # these values are interpreted as ~device pixels (not millimetres) —
-    # sub-pixel widths still render via anti-aliasing. 0.8 / 0.4 chosen
-    # by eye: heavy enough to read at full zoom, light enough not to
-    # crowd the drawing.
+    # SVG strokes keep a constant width as the drawing scales. A lighter
+    # stroke distinguishes ghost positions from the solid geometry.
     line_weight: float = 0.8
     page_margin: float = 5 * MM
     ghost_line_weight: float = 0.4
@@ -82,9 +61,7 @@ class BaseAssembly(BasePart):
         self.exploded = exploded
 
     def name_suffix(self) -> str:
-        # Assemblies are one-offs; drop the inherited "_x{qty}" suffix and
-        # use the variant tag instead, so the STEP filename is e.g.
-        # solenoid_tip_exploded.step / solenoid_tip_assembled.step.
+        """Identify the assembly variant in its STEP filename."""
         return variant_suffix(self.exploded)
 
     def bom_key(self):
@@ -93,40 +70,34 @@ class BaseAssembly(BasePart):
     def svg_path(self, index: int | None = None) -> Path:
         return svg_path_for(self._module_stem(), self.exploded, index=index)
 
-    # Leave geom_key unset. Copying a cached assembly duplicates the child tree,
-    # costing half the build time and 10 times the peak memory in the deepest
-    # procedure. Reuse cached leaf parts instead.
-
     def _build(self) -> Compound:
         raise NotImplementedError
 
     @property
     def cameras(self) -> "list[Camera]":
-        """``camera`` normalized to a list; ``_cam<i>`` filenames index
-        into it. Which entries actually render is ``view_indices``."""
+        """Camera list indexed by the camera number in each SVG filename."""
         return self.camera if isinstance(self.camera, list) else [self.camera]
 
     @property
     def view_indices(self) -> "list[int]":
-        """Camera indices rendered for THIS variant (``self.exploded``) —
-        the single source of truth shared by ``render()`` (producer) and
-        the build dispatcher's completeness check (verifier) so they
-        cannot drift. ``views`` unset → every camera. Validates the
-        declaration so a typo'd variant name or out-of-range index fails
-        the build instead of silently rendering nothing."""
+        """Return the camera indices to render for the current variant.
+
+        With views set to None, use every camera. An explicit declaration may
+        select no cameras for this variant. Unknown variants, duplicate tags,
+        and out-of-range indices for this variant raise ValueError.
+        """
         n = len(self.cameras)
         if self.views is None:
             return list(range(n))
         name = type(self).__name__
-        if unknown := {v for v, _ in self.views} - {"exploded", "assembled"}:
-            raise ValueError(
-                f"{name}.views has unknown variant(s) {sorted(unknown)}; "
-                f"use the EXPLODED_CAM* / ASSEMBLED_CAM* tags"
-            )
-        if len(set(self.views)) != len(self.views):
+        try:
+            tags = [validate_view_tag(tag) for tag in self.views]
+        except ValueError as exc:
+            raise ValueError(f"{name}.views: {exc}") from exc
+        if len(set(tags)) != len(tags):
             raise ValueError(f"{name}.views has duplicate view tags")
         variant = "exploded" if self.exploded else "assembled"
-        indices = [i for v, i in self.views if v == variant]
+        indices = [i for v, i in tags if v == variant]
         if bad := [i for i in indices if not 0 <= i < n]:
             raise ValueError(
                 f"{name}.views: camera indices {bad} out of range for {n} camera(s)"
@@ -134,16 +105,12 @@ class BaseAssembly(BasePart):
         return indices
 
     def render(self, *, only_missing: bool = False) -> None:
-        """Project every declared view (``view_indices``) to its SVG. With
-        ``only_missing``, skip cameras whose SVG already exists — the
-        crash-retry path uses this
-        so a re-run never repeats an HLR projection that already landed
-        (each exact-HLR pass is another roll of the OCCT SIGSEGV dice).
-        Callers own the staleness guarantee: an existing SVG must be from
-        the current build cycle (the build dispatcher ensures this by
-        clearing a stem's outputs before its first attempt) — and the
-        whole-variant skip that avoids ``build()`` entirely lives with
-        them too, since only they can also skip the STEP export."""
+        """Write one SVG per selected camera, using a shared projection for both layers.
+
+        On a retry, only_missing reuses an intact geometry checkpoint if available
+        and skips SVGs already written. The caller must clear stale outputs before
+        the first attempt because retries check for file presence.
+        """
         indices = self.view_indices
         if not indices:  # variant renders no views — skip the build
             return
@@ -162,11 +129,8 @@ class BaseAssembly(BasePart):
             solid, ghost, views = resumed
 
         with warnings.catch_warnings():
-            # OCCT's hidden-line removal can split a projected circular rim (every
-            # pulley/idler flange/bore) at its silhouette-tangent point and leave a
-            # sub-micron degenerate ellipse; ExportSVG then warns it is "too small
-            # to export safely". The skipped remnant is ~1e-6 mm — invisible — so
-            # the warning is pure noise. Silence just that one message.
+            # Hidden-line removal can leave a sub-micron ellipse at the edge of
+            # a projected rim. Ignore only the warning for that invisible remnant.
             warnings.filterwarnings(
                 "ignore", message="Skipping ellipse that is too small"
             )
@@ -217,19 +181,12 @@ class BaseAssembly(BasePart):
 
 
 def _split_solid_ghost(assembly):
-    """Return (solid, ghost) Compounds. Looks for top-level children
-    labeled SOLID_LABEL / GHOST_LABEL; if no SOLID_LABEL child is
-    present, the whole assembly is treated as solid so existing
-    single-layer assemblies render unchanged.
+    """Return the solid geometry and optional ghost geometry for projection.
 
-    Uses ``dict.get`` (not a truthiness fallback) so an empty Compound
-    is still recognised as the solid layer rather than slipping through
-    to the assembly-root fallback — empty Compounds are falsy in
-    build123d but a labeled-but-empty solid layer is still meaningful.
-
-    Raises ValueError if either label appears more than once — last-wins
-    silent overwrite is a footgun; merge the shapes under one Compound
-    explicitly instead."""
+    Each reserved label may occur at most once among the top-level children.
+    A missing solid label selects the entire assembly. An explicitly empty
+    solid compound remains empty.
+    """
     found: dict[str, Compound] = {}
     for child in getattr(assembly, "children", []):
         label = getattr(child, "label", None)

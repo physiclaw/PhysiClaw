@@ -5,14 +5,14 @@ from typing import Literal
 
 from build123d import export_step
 
+from hardware.parts.export import export_all as export_all
+from hardware.parts.export import export_main as export_main
 from hardware.scheme import STEP_DIR
 
 BomCategory = Literal["standard", "custom"]
 
-# Append-only registry; collect() clears + reaggregates. A list rather
-# than a dict keyed by id(shape) because shape transforms (.move /
-# .rotate) return new objects — id-lookups would silently drop any
-# transformed part.
+# Register each built part before assembly placement. The BOM can then
+# count moved or rotated parts without tracking their shape objects.
 BOM_REGISTRY: list[tuple[tuple, int, BomCategory, str | None]] = []
 
 # Geometry cache: geom_key → pristine _build() shape. Each instance gets a
@@ -23,21 +23,14 @@ _BUILD_CACHE: dict[tuple, object] = {}
 
 
 class BasePart:
-    """Base class for parts. Subclasses implement `_build()` to return the
-    build123d shape; calling `build()` returns the labeled shape, `export()`
-    writes a STEP file to `output_path()`.
+    """Build and export a part, and record its quantity in the assembly BOM.
 
-    Default filename: `<repo>/hardware/output/step/<module_name>_x<qty>.step`,
-    derived from the defining file's basename — so `python -m` invocation
-    produces the right name instead of `__main__.step`. Subclasses with extra
-    naming dimensions (e.g. length) override `name_suffix()`.
-
-    BOM identity: ``bom_key()`` returns a hashable spec tuple (default the
-    class name); ``bom_category`` is "standard" (purchasable) or "custom"
-    (manufactured). Override ``bom_key`` on subclasses with parameters
-    (Screw, TNut, …) and use ``BaseCustomPart`` for manufactured parts
-    instead of setting ``bom_category`` by hand. Assemblies opt out by
-    returning None from ``bom_key``."""
+    Implement _build to produce the shape. The default STEP filename combines
+    the module stem and quantity. Override name_suffix for parts sold in
+    multiple sizes, and include those dimensions in bom_key so the BOM can
+    distinguish them. Assemblies return None from bom_key so only their
+    component parts contribute to the total.
+    """
 
     bom_category: BomCategory = "standard"
 
@@ -71,34 +64,25 @@ class BasePart:
         return None
 
     def geom_key(self):
-        """Identity for the SHAPE (geometry-cache key). Default returns
-        ``None`` — no caching, no implicit aliasing of ``bom_key``.
+        """Return the geometry cache key, or None to build a fresh shape.
 
-        Standard / custom parts opt in to caching by inheriting from
-        ``BaseStandardPart`` / ``BaseCustomPart``, which alias
-        ``geom_key`` to ``bom_key`` (correct when matching BOM keys
-        always produce identical geometry — the common case).
-        Parts whose geometry varies beyond what ``bom_key`` captures
-        (e.g. fractional dimensions, MGN9H ``slider_position``, Belt
-        ``path``) override ``geom_key`` directly with their own tuple."""
+        Standard and custom parts default to their BOM key. Override this when a
+        part can have the same purchasing specification but a different shape,
+        such as a belt route or the position of a rail slider.
+        """
         return None
 
     def _build(self):
         raise NotImplementedError
 
     def build(self):
-        """Return the build123d shape (labeled, no STEP export).
+        """Return the labeled shape and record this instance in the BOM once.
 
-        Memoized on the instance via ``self._built``. Leaf parts
-        (``BaseStandardPart`` / ``BaseCustomPart``) also reuse a
-        process-wide ``_BUILD_CACHE`` keyed by ``geom_key()``: the first
-        instance of each unique geometry runs ``_build()``; subsequent
-        instances return ``copy.copy()`` of the cached pristine shape.
-        build123d's ``copy.copy`` deep-copies the wrapper before sharing the
-        OCCT TShape. Copying a whole assembly is expensive, so assemblies
-        opt out (``geom_key`` → None) and recompose their cached leaves.
-        A cached leaf must not depend on instance attributes set by ``_build``;
-        compute such attributes in ``__init__`` or opt out of caching.
+        Repeated calls on an instance return the same shape. When geom_key is set,
+        instances with matching geometry share a cached template but each gets a
+        separate shape wrapper for placement and labeling. A cache hit bypasses
+        _build, so initialize any required instance attributes elsewhere. Assemblies
+        use the uncached path to build their child trees and placement anchors.
         """
         if (cached := getattr(self, "_built", None)) is not None:
             return cached
@@ -155,38 +139,3 @@ class BaseCustomPart(BasePart):
 
     def geom_key(self):
         return self.bom_key()
-
-
-def export_all(parts):
-    from hardware import buildlog
-
-    for part in parts:
-        with buildlog.step(part.output_path().stem):
-            part.export()
-        buildlog.event(
-            "artifact_written",
-            str(part.output_path()),
-            level="debug",
-            path=str(part.output_path()),
-            part=type(part).__name__,
-        )
-
-
-def export_main(parts, description, argv=None):
-    """Run a standalone part exporter with the shared options, logging and lock."""
-    import argparse
-
-    from hardware import buildlog
-    from hardware.build_lock import build_lock
-
-    parser = argparse.ArgumentParser(description=description)
-    buildlog.add_arguments(parser)
-    args = parser.parse_args(argv)
-    with (
-        buildlog.command(
-            "Hardware part exports", args, name="parts", output_dir=STEP_DIR
-        ) as run,
-        build_lock(),
-    ):
-        export_all(parts)
-        run.summary = f"{len(parts)} parts"

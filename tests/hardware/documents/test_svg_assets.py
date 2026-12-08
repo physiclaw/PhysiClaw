@@ -9,6 +9,7 @@ from xml.etree import ElementTree as ET
 import pytest
 
 from hardware.documents import assets
+from hardware.documents.assets import svg
 from hardware.documents.manual import assets as manual_assets
 from hardware.documents.manual import build as manual
 
@@ -17,7 +18,7 @@ from hardware.documents.manual import build as manual
 def asset_root(tmp_path, monkeypatch):
     for folder in ("icon", "figure"):
         (tmp_path / folder).mkdir()
-    monkeypatch.setattr(assets, "__file__", str(tmp_path / "__init__.py"))
+    monkeypatch.setattr(svg, "ASSET_DIR", tmp_path)
     yield tmp_path
     manual_assets._read_svg.cache_clear()
 

@@ -489,21 +489,15 @@ td.note button.copy { margin-top: 0; vertical-align: -1px; }
 }
 .accessory-spec { font-size: 12px; }
 
-/* Bought dimming. Row-level dimming covers only single-row cells; a cell
-   spanning several rows ([rowspan]) greys via its own `done` class, which
-   the page script sets only when every covered row is bought. :is() gives
-   the group its most specific argument's weight, so the dim color outranks
-   the per-column color rules (td.cls, td.note, td.ref, .v-prod) regardless
-   of source order. */
+/* A single-row cell inherits the row's purchase state. A merged cell gets
+   its own done class when every part it covers is bought. Keep the selector
+   specific enough to override the text colors for individual columns. */
 :is(tr.done td:not([rowspan]), td.done),
 :is(tr.done td:not([rowspan]), td.done) :is(a:not(.report-link), .v-prod, button.copy, .guide-open) {
   color: var(--ink-faint);
 }
 
-/* Highlight (body.hl): unbought rows wash their Spec and Qty cells —
-   exactly what the buyer reads at the shop — in the accent's own light
-   wash, strong enough to eyeball scanning down the column. Both are
-   always single-row cells, so row state alone decides. */
+/* Highlight the specification and quantity for each part still to buy. */
 body.hl tbody tr:not(.done) :is(td.spec, td.qty) { background: var(--mark); }
 
 /* ---- narrow screens ------------------------------------------------------ */

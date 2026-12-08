@@ -1,8 +1,8 @@
-"""Image-asset strategies for the manual build.
+"""Resolve manual illustrations to image URLs and write any required SVG files.
 
-Resolve an SVG name to an ``<img src>`` and emit whatever files the chosen
-build mode needs. Images stay ``<img>`` (not inline ``<svg>``) so the figure
-framing can rely on object-fit / object-position.
+External mode copies images alongside the HTML. Inline mode embeds SVG
+data in each image URL. Both use img elements so figure layouts can set
+the image fit and position in the same way.
 """
 
 from __future__ import annotations

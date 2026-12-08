@@ -1,33 +1,9 @@
-"""Motor A belt on the assembled stage — extends linear_47_idler_rj2 by
-routing the LEFT motor's GT2 belt across all of its pulleys and idlers.
+"""Route motor A's GT2 belt from the left clamp pocket to the right.
 
-The belt is one continuous strip, both ends clamped on the X-carriage.
-Each end follows the clamp's diagonal pocket, bends downward around its
-post, and returns into the entry slot with meshed teeth. The route is:
-
-    left clamp return → left clamp entry
-        → LJ2     (X-gantry LEFT joint, lower idler — toothed)
-        → LD      (front-LEFT corner idler)
-        → LU.down2 (LU 1-idler stack)
-        → MOTOR_A pulley
-        → LU.down1 (LU 2-stack, BOTTOM idler)
-        → RU.down2 (RU 1-idler stack)
-        → RJ1     (X-gantry RIGHT joint, lower idler — smooth)
-    → right clamp entry → right clamp return
-
-The idler waypoints sit at world Y = -42.75 (the lower belt plane),
-with a small Y offset at the carriage to center the belt in the clamp's
-lower pocket and clear the slider. The motor pulley Y is set by the
-LEFT_PULLEY_GAP constant in motor_30_pulley; coplanarity is part of
-that assembly's calibration.
-
-The base (linear_47_idler_rj2) stays assembled. The exploded manual view
-lifts the belt outboard and opens its return folds with a 0.2 mm edge gap
-so the highlighted incoming runs and 15.8 mm tails remain distinct.
-
-Run from the repo root:
-
-    uv run --group cad python -m hardware step belt_10_motor_a
+On the lower belt plane the strip passes LJ2, the front-left idler, the
+left motor-side idlers and drive pulley, the right motor-side idler, and
+RJ1. Both ends fold around posts in the carriage clamp. The exploded view
+moves the belt clear of the pulleys and opens the folds to show each tail.
 """
 
 from build123d import Compound, Location

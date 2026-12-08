@@ -1,37 +1,8 @@
-"""Linear Y rail sub-assembly — one MGN9H 240 mm guideway with an
-M3 × 8 BHCS in every mounting hole (see ``mgn9h.rail_hole_xs`` for
-why every hole) and an M3 hammer T-nut ready to engage each.
+"""Prepare a Y rail and slider with a fastener in every rail mounting hole.
 
-Geometry in the rail's native frame (matches MGN9H — rail bottom
-face at native Z = 0, length axis along native X):
-  * Each BHCS seats on the floor of the rail's flat-bottom
-    counterbore (mgn9h.rail_cbore_floor_z — see the hole constants
-    there for why a cylindrical head, and why M3 × 8). Its head stays
-    below the rail top; the shank protrudes BHCS_LENGTH minus the rail
-    under the seat into the slot, where the hammer T-nut catches it,
-    and must end above extrusion_spec.slot_depth.
-  * Each hammer T-nut HANGS LOOSELY from its screw's shank tip —
-    only TNUT_LOOSE_ENGAGEMENT mm of the shank is inside the bore.
-    This is the pre-install state: the bundle (rail + screws +
-    t-nuts) is ready to be pressed onto an extrusion slot. Final
-    tightening on the slot pulls each t-nut up the shank until the
-    plate top catches the slot lip (1.8 mm inside the slot face,
-    derived from leg - slot_lip_under_y) — not modeled here.
-  * The t-nut's placement plane maps its native +Y (plate depth /
-    bore axis) → rail +Z so the bore aligns with the screw shank,
-    and native +Z (slot length) → rail +X.
-
-Two variants:
-  * exploded — screws lifted SCREW_EXPLODE above the rail top face;
-               t-nuts dropped TNUT_EXPLODE below their loose-hang
-               position. Reads as "fasteners ready to assemble onto
-               the rail."
-  * assembled — screws seated in the rail with t-nuts hanging
-                loosely from each shank tip.
-
-Run from the repo root:
-
-    uv run --group cad python -m hardware step linear_10_y
+Each M3 button-head screw seats in a rail counterbore. A hammer T-nut
+hangs loosely from its tip so the nuts can enter the extrusion slot when
+the rail is mounted. X and Y rails share this layout.
 """
 
 from build123d import Compound, Location, Plane

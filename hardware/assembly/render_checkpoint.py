@@ -1,9 +1,8 @@
-"""Temporary exact geometry for resuming a native HLR crash.
+"""Save exact geometry and camera positions for retries within one build.
 
-These checkpoints belong to one build attempt, not the persistent build
-cache. The dispatcher clears them before rebuilding a stem. BREP preserves
-the analytic geometry; cameras are saved from the original full assembly so
-the independently loaded solid/ghost layers stay aligned.
+The BREP files preserve the solid and optional ghost layer. Both reuse the
+camera computed from the full assembly so their projections align. The
+dispatcher clears these checkpoints before a fresh build of the step.
 """
 
 from __future__ import annotations
@@ -23,7 +22,7 @@ def _digest(path: Path) -> str:
 
 
 def save(directory: Path, solid, ghost, views: dict) -> None:
-    """Commit the manifest last, after both optional geometry layers land."""
+    """Write the manifest after the geometry files and their hashes are ready."""
     directory.mkdir(parents=True, exist_ok=True)
     manifest = directory / "checkpoint.json"
     manifest.unlink(missing_ok=True)
@@ -43,7 +42,7 @@ def save(directory: Path, solid, ghost, views: dict) -> None:
 
 
 def load(directory: Path, view_indices: list[int]):
-    """Return intact layers and cameras, or rebuild if a checkpoint is damaged."""
+    """Load the geometry and views, or return None if the checkpoint is missing or invalid."""
     try:
         data = json.loads((directory / "checkpoint.json").read_text(encoding="utf-8"))
         layers, views = data["layers"], data["views"]

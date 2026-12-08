@@ -22,7 +22,7 @@ from pathlib import Path
 from hardware import buildlog
 from hardware.build_lock import locked_main
 from hardware.documents import BuildError
-from hardware.documents.common import HTML_LANG, URL_MARK, _step, loc, manual_version
+from hardware.documents.common import HTML_LANG, URL_MARK, loc, manual_version
 
 # Re-export the established drawing API; cut-list validation is independent of SVG.
 from hardware.documents.drawing.extrusion_parts import (
@@ -38,6 +38,15 @@ from hardware.documents.drawing.extrusion_parts import (
 )
 from hardware.documents.drawing.extrusion_parts import SPECS as SPECS
 from hardware.documents.drawing.extrusion_parts import CutSpec as CutSpec
+from hardware.documents.drawing.profiles import SYMMETRIES as SYMMETRIES
+from hardware.documents.drawing.profiles import (
+    Point,
+    channel_2040,
+    outline_1020,
+    outline_2040,
+)
+from hardware.documents.filenames import DRAWING_PDFS as PDF_FILENAME
+from hardware.documents.filenames import DRAWINGS as LANG_FILENAME
 from hardware.documents.pdf import render_pdf
 from hardware.parts.standard import extrusion_spec as spec
 from hardware.port.desktop import find_browser
@@ -48,121 +57,6 @@ from hardware.scheme import OUTPUT_DIR as _OUTPUT_ROOT
 # --------------------------------------------------------------------------- #
 # Own output dir, beside the sourcing guide's — the release packages both.
 OUTPUT_DIR = _OUTPUT_ROOT / "drawing"
-
-# ASCII names in both languages, unlike the manual and the sourcing guide:
-# the PDFs are published as direct release assets (the sourcing guide's
-# note links them), and a release asset's name must survive GitHub's
-# asset-name rules, which the 中文 manual filename would not.
-LANG_FILENAME = {
-    "en": "physiclaw_extrusion_drawing_en.html",
-    "zh": "physiclaw_extrusion_drawing_zh.html",
-}
-PDF_FILENAME = {
-    lang: str(Path(name).with_suffix(".pdf")) for lang, name in LANG_FILENAME.items()
-}
-
-
-# --------------------------------------------------------------------------- #
-# Section outlines — traced from the CAD's profile vertices
-# --------------------------------------------------------------------------- #
-Point = tuple[float, float]
-
-# The square's eight symmetries in order round the profile, each with
-# whether it reverses the traversal direction (the reflections do). The
-# 2020 cell's eighth-wedge chain runs from the +X slot floor to the
-# top-right corner; its images under these, joined in this order, are the
-# cell's boundary.
-SYMMETRIES = (
-    (lambda x, y: (x, y), False),
-    (lambda x, y: (y, x), True),
-    (lambda x, y: (-y, x), False),
-    (lambda x, y: (-x, y), True),
-    (lambda x, y: (-x, -y), False),
-    (lambda x, y: (-y, -x), True),
-    (lambda x, y: (y, -x), False),
-    (lambda x, y: (x, -y), True),
-)
-
-
-def _trace(chain, groups) -> list[Point]:
-    """Join the images of ``chain`` under ``groups`` — (symmetry, offset)
-    pairs, in order — into one closed polygon. Each image continues from
-    the last (a shared seam vertex is dropped), as is the closing vertex."""
-    pts: list[Point] = []
-    for (fn, reverse), (dx, dy) in groups:
-        image = [fn(x, y) for x, y in chain]
-        if reverse:
-            image.reverse()
-        image = [(x + dx, y + dy) for x, y in image]
-        if pts and _same(image[0], pts[-1]):
-            image = image[1:]
-        pts.extend(image)
-    if _same(pts[0], pts[-1]):
-        pts.pop()
-    return pts
-
-
-def _same(a: Point, b: Point) -> bool:
-    return abs(a[0] - b[0]) < 1e-9 and abs(a[1] - b[1]) < 1e-9
-
-
-def outline_2040() -> list[Point]:
-    """The 2040's outer boundary: two 2020 cells at ±cell_offset, joined
-    where their facing slots meet. The right cell contributes its six
-    outward chains (from the bottom seam round to the top seam), the left
-    cell its six; the facing-slot chains become the channel."""
-    chain = spec.wedge_vertices[1:]  # the centre point is interior
-    right = [(SYMMETRIES[k], (spec.cell_offset, 0.0)) for k in (5, 6, 7, 0, 1, 2)]
-    left = [(SYMMETRIES[k], (-spec.cell_offset, 0.0)) for k in (1, 2, 3, 4, 5, 6)]
-    return _trace(chain, right + left)
-
-
-def channel_2040() -> list[Point]:
-    """The 2040's central channel: the two facing T-slot voids merged with
-    the rectangular through-channel the model subtracts. The rectangle's
-    sides must fall on the voids' flat cavity tops and its height must stay
-    inside the cell, which is what makes this a sixteen-vertex polygon; the
-    spec is checked for that rather than trusted."""
-    w1, w2, w3, w4 = spec.wedge_vertices[1:5]
-    floor = spec.cell_offset - w1[0]  # slot floor, from the profile centre
-    belly = spec.cell_offset - w3[0]  # where the rib meets the cavity top
-    inner = spec.cell_offset - w4[0]  # where the cavity top ends
-    hx, hy = spec.slot_w / 2, spec.slot_h / 2
-    if not (inner < hx < belly and w3[1] < hy < spec.leg):
-        raise BuildError(
-            "the 2040 channel rectangle no longer meets the T-slot voids where "
-            "this drawing traces it — extrusion_spec changed; revisit channel_2040()"
-        )
-    top = w3[1]
-    return [
-        (-floor, -w2[1]),
-        (-floor, w2[1]),
-        (-belly, top),
-        (-hx, top),
-        (-hx, hy),
-        (hx, hy),
-        (hx, top),
-        (belly, top),
-        (floor, w2[1]),
-        (floor, -w2[1]),
-        (belly, -top),
-        (hx, -top),
-        (hx, -hy),
-        (-hx, -hy),
-        (-hx, -top),
-        (-belly, -top),
-    ]
-
-
-def outline_1020() -> list[Point]:
-    """The 1020's boundary, centred like the 2040's: the right half-profile
-    and its mirror, shifted down by half the height (the CAD's native Y=0
-    is the bottom face)."""
-    half = spec.half_vertices_1020
-    dy = spec.half_x_1020 / 2
-    right = [(x, y - dy) for x, y in half]
-    return right + [(-x, y) for x, y in reversed(right[1:-1])]
-
 
 # --------------------------------------------------------------------------- #
 # Localized strings
@@ -824,7 +718,7 @@ def render_sheet(items: list[CutItem], lang: str, *, include_defs: bool = True) 
     length = {it.spec.machining: it.spec.length for it in items}
     face_x = x0 + 66
     # Keep the dimension lines clear of the fixed 1:1 end/section details.
-    # Default lengths keep their original 1:2 views and byte-identical SVG.
+    # Start at half scale and reduce each face view further if needed to fit.
     clearance = DIM_STANDOFF + DIM_OVER + 2
     right_edges = {
         CB: x0 + w - 21 - spec.cb_head_d,
@@ -976,7 +870,7 @@ def render_document(items: list[CutItem], lang: str) -> str:
 # --------------------------------------------------------------------------- #
 def build(langs: list[str], out_dir: Path, pdf: bool = False) -> list[Path]:
     """Write selected editions as HTML; optionally print PDFs if Chrome is available."""
-    with _step("Load cut list"):
+    with buildlog.step("Load cut list"):
         items = cut_list()
     chrome = find_browser() if pdf else None
     if pdf and chrome is None:
@@ -985,13 +879,13 @@ def build(langs: list[str], out_dir: Path, pdf: bool = False) -> list[Path]:
     written: list[Path] = []
     for lang in langs:
         path = out_dir / LANG_FILENAME[lang]
-        with _step(f"Render HTML [{lang}]"):
+        with buildlog.step(f"Render HTML [{lang}]"):
             doc = render_document(items, lang)
             path.write_text(doc, encoding="utf-8", newline="\n")
         written.append(path)
         if chrome:
             pdf_path = out_dir / PDF_FILENAME[lang]
-            with _step(f"Render PDF [{lang}]"):
+            with buildlog.step(f"Render PDF [{lang}]"):
                 if not render_pdf(doc, pdf_path, chrome):
                     raise BuildError(f"PDF render failed: {pdf_path.name}")
             written.append(pdf_path)

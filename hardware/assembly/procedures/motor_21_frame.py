@@ -1,40 +1,8 @@
-"""Motor + bracket on the frame (right motor) — extends motor_11_frame
-(frame + 4 corner idler mounts + their brackets + LEFT motor) by
-adding motor_20_bracket (NEMA 17 motor without the 180° Z flip) onto
-the RIGHT TWO standard M5 T-nuts on short_top.
+"""Mount motor B on the right pair of T-nuts in the short motor-end extrusion.
 
-Mirror of motor_11_frame across the world YZ plane: the two M5 BHCS
-land 25 mm apart along world X, but on the right-side pair of
-short_top t-nuts (at world x = SHORT_LENGTH/2 - SHORT_TOP_END_GAP and
-SHORT_LENGTH/2 - SHORT_TOP_END_GAP - SHORT_TOP_INNER_GAP). The
-bracket's frame-mount orientation is identical to motor_11_frame's —
-only the origin's world X flips sign. The bracket sub-assembly is
-swapped from MO10Bracket to MO20Bracket so the cable connector lands
-on world +X (RIGHT side from the top view, outward from the frame
-centre) rather than world -X.
-
-Placement:
-
-  * Base layer — MO11Frame(exploded=False) at world origin. Bundles
-    the full frame + 4 corner idler mounts + their brackets + the
-    left motor.
-  * Motor bracket — MO20Bracket(exploded=False) translated so its two
-    M5 BHCS shanks land at the RIGHT TWO short_top t-nuts, with the
-    bracket bottom one ring-height in front of the slot face. Same
-    orientation as motor_11_frame (x_dir=(0,0,+1), z_dir=(0,-1,0)),
-    so the motor body extends INSIDE the frame rectangle.
-
-Two variants:
-  * exploded — motor assembly pulled outboard along world -Y by
-               MOTOR_EXPLODE so the BHCS install path reads clearly.
-  * assembled — rings flush against the slot face.
-
-The base MO11Frame layer is always shown assembled — it's the prior
-step's finished state that this composition builds onto.
-
-Run from the repo root:
-
-    uv run --group cad python -m hardware step motor_21_frame
+The spacers sit against the slot face and the cable connector faces
+outward. The mounted bracket and shaft define the plane used later to
+position the drive pulley and align its set screw with the shaft flat.
 """
 
 from build123d import Compound, Location, Plane

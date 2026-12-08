@@ -95,6 +95,31 @@ def test_document_families_do_not_import_each_other():
 
 
 @pytest.mark.parametrize(
+    "module", ["hardware.release", "hardware.documents.sourcing.urls"]
+)
+def test_release_and_url_review_do_not_load_document_renderers(module):
+    script = """
+import importlib
+import sys
+importlib.import_module(sys.argv[1])
+renderers = {
+    'hardware.documents.drawing.extrusion',
+    'hardware.documents.manual.build',
+    'hardware.documents.sourcing.build',
+}
+assert not (loaded := renderers.intersection(sys.modules)), loaded
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script, module],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=PROCESS_TIMEOUT,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
     "module",
     [
         "hardware.assembly.cache",

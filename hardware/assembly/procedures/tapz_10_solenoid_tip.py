@@ -1,20 +1,7 @@
-"""Solenoid + tip — stylus tip pressed onto the solenoid's bottom rod.
+"""Seat the stylus tip on the lower rod of the solenoid.
 
-Two variants:
-
-  * exploded — two-layer drawing. Solid: solenoid + tip in its prep
-               position, dropped along -Z below the rod (slides UP to
-               install). Ghost (dashed): the tip at its seated
-               destination on the rod tip.
-  * assembled — single-layer drawing of the finished state: solenoid
-                + tip mated at the rod.
-
-The rod's lower 4 mm is grooved (thread-like) and grips the tip's M3
-hole bore until the rod tip bottoms in the hole.
-
-Run from the repo root:
-
-    uv run --group cad python -m hardware step tapz_10_solenoid_tip
+In the exploded view the solid outline shows the tip below the rod,
+and the dashed outline shows its final position on the grooved end.
 """
 
 from build123d import Compound, Location

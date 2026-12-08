@@ -1,40 +1,16 @@
-"""Persistent per-step build cache for the procedure pipeline.
+"""Cache each procedure's geometry and annotated drawings in two layers.
 
-Two invalidation layers:
+The source layer holds both STEP variants, raw SVG views, and any requested
+BOMs. Its key covers the source files used to build them, including the
+delta BOM predecessor, plus the CAD toolchain and platform.
 
-  * ``.step`` (geometry) and the raw ``.svg`` (render) share one **source
-    key** — a content hash of the procedure's transitive hardware
-    import closure plus
-    the CAD dependency group's locked transitive toolchain and platform.
-    Unrelated application metadata and agent/dev dependencies are excluded.
-    Source tracking is conservative at file granularity and includes the
-    dynamically selected predecessor's closure for delta BOMs. Change a part →
-    source key changes → rebuild geometry, re-render, re-aggregate BOM.
-  * Generated annotation path SVGs and the manual's composited figures
-    carry an extra annotation key: the drawing declarations, generator and
-    exact source-layer manifest. An annotation-only edit keeps the STEP and
-    raw SVG cache. It reconstructs the model for highlights without repeating
-    the full assembly's hidden-line rendering.
+The annotation layer holds SVG paths and the manual's annotated figures.
+Its key includes the annotation sources and the source manifest. This lets
+annotation edits reuse geometry and raw renders.
 
-No stale cache, three ways:
-  * stale HIT — the keys fold in every input file (import closure, kernel
-    version, drawing declarations, annotation generator), so any change that
-    could alter an output changes that output's key and forces a rebuild;
-  * stale FILE — each stem keeps exactly one entry; ``store_source`` /
-    ``store_annotations`` replace their layer's files wholesale, and
-    ``prune()`` drops entries for stems that no longer exist;
-  * damaged ENTRY — each layer's key file is a manifest (key + each stored
-    file's sha256), written last; a hit requires the key to match AND every
-    listed file to be present with its recorded hash, so a partial entry
-    (store killed mid-copy), a deleted file, or a corrupted/edited one all
-    fall back to a rebuild instead of restoring a bad set. Restored copies are
-    hashed again before use. (Output files are
-    reconstructed from the entry on every hit, so tampering there self-heals
-    on the next build.)
-
-The cache lives at ``hardware/output/.cache`` (git-ignored with the rest of
-``output/``) and needs no build123d import — only the stdlib — so the
-dispatcher can decide hit/miss before spawning a worker.
+Each layer records its file hashes in a manifest written after the files.
+Restore checks the required outputs and hashes before using the entry.
+The default cache directory is hardware/output/.cache.
 """
 
 from __future__ import annotations
@@ -608,10 +584,11 @@ def source_cached(
     expected_key: str | None = None,
     reasons: list[str] | None = None,
 ) -> bool:
-    """True only if the source key matches AND every recorded file is present
-    with its recorded hash — a changed, damaged, incomplete, or corrupted entry
-    all fall back to a rebuild. Cheap checks first; the integrity hash runs only
-    on a key match (a rebuild from a source edit pays no hashing)."""
+    """Check the source key, required outputs, and hashes of stored files.
+
+    When expected_svgs is supplied, the manifest must include those views.
+    Both STEP variants and any requested BOMs must also be present.
+    """
     key, files = _read_layer(stem, _SOURCE_KEY)
     if key is None:
         return _miss(reasons, _missing_manifest(stem, _SOURCE_KEY))

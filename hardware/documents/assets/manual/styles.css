@@ -152,20 +152,14 @@
   .note.sm p    { font-size: 9.5pt; }
   .note.sm .ref { font-size: 9.5pt; }
 
-  /* Pages 3–5 (intro, hardware reference, printed parts) match page 7's
-     small note type — 9.5pt header and content, same as the .sm variant. */
+  /* Use the small note size throughout the introduction and reference pages. */
   .intro-body .note h3,  .hw-entry .note h3,  .print-page .note h3   { font-size: 9.5pt; }
   .intro-body .note p,   .hw-entry .note p,   .print-page .note p    { font-size: 9.5pt; }
   .intro-body .note .ref,.hw-entry .note .ref,.print-page .note .ref { font-size: 9.5pt; }
 
   /* ---------- Figure ---------- */
-  /* Absolute-positioning the img inside a relative .fig is the only
-     reliable way to scale an SVG <img> to its container's *computed*
-     height. The naive `width:100%; height:100%; object-fit:contain`
-     fails when the .fig's height comes from flex (the img's intrinsic
-     SVG size leaks back into the flex track and lets near-square
-     drawings overflow). overflow:hidden is a safety belt for the
-     rare case where the image still exceeds bounds. */
+  /* Keep the image out of the flex size calculation so its intrinsic SVG
+     dimensions cannot enlarge the figure beyond the space on the page. */
   .fig {
     position: relative;
     overflow: hidden;
@@ -375,9 +369,8 @@
   .intro-links > div:nth-of-type(2) .word { grid-area: 1 / 4 / 2 / 5; align-self: end; }
   .intro-links > a:nth-of-type(2)          { grid-area: 2 / 4 / 3 / 5; align-self: start; }
 
-  /* 3D PRINTED PARTS (SLS/MJF) — Voron-style two-column spec sheet.
-     Content (intro + grid) is vertically centred in the page body so the
-     sheet stays balanced now that there is no closing section below it. */
+  /* Center the printed-parts introduction and two-column specifications
+     vertically within the page body. */
   .print-page {
     padding-left: 40mm;
     min-height: 155mm;
@@ -640,7 +633,7 @@
     background: var(--page);
   }
 
-  /* GRID-4 (2 × 2 tiles per page, used by every section's body) */
+  /* GRID-4 (two rows of two figures) */
   .grid-4 {
     display: grid;
     grid-template-columns: 1fr 1fr;

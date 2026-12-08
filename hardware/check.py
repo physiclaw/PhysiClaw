@@ -1,46 +1,20 @@
-"""Static consistency check for the hardware pipeline — catches
-cross-artifact drift in milliseconds instead of mid-way through a full
-rebuild or a manual build.
+"""Check that hardware sources agree before building CAD models or documents.
 
-What a rename or typo breaks quietly, this catches loudly:
+Check procedure names and declared views, annotated figures, manual page
+references, vendor part IDs, and the extrusion cut list. The checks read
+Python declarations and document data without loading the CAD kernel.
+Camera lists can depend on the assembly variant, so the renderer checks
+camera indices at build time.
 
-  procedures/  stem naming + known family; exactly one assembly class per
-               module; a well-formed class-level ``views`` declaration.
-  annotations  every figure names a procedure stem and a declared view;
-               its optional crop is valid.
-  manual       every figure ``src``/``render`` in ``documents/manual/content/*.json``
-               resolves to a declared view's raw render, one of its generated
-               annotated figures, or a hand figure the manual builder
-               generates itself (``HAND_FIGURES``).
-  sourcing     Both vendor files’ part_ids match the BOM content
-               rows one-to-one (no missing, stale, or duplicate ids).
-  extrusions   every extrusion the model cuts has a BOM row whose spec
-               states that length — the drawing builder's own refusal,
-               surfaced here so a travel-range edit that skipped
-               ``documents/bom/bom.json`` fails CI, not the release build.
-
-Static only: everything is read via AST / JSON — no build123d import, no
-``--group cad`` — so it runs anywhere (CI included) in under a second. The
-one dynamic rule it cannot see is a camera index out of range for a
-variant's camera *list* (``self.camera`` can be set per variant at runtime);
-``BaseAssembly.view_indices`` still validates that at build time.
-
-Run from the repo root::
-
-    uv run python -m hardware.check      # or: python -m hardware check
-
-Exit 0 when clean; exit 1 with one line per finding.
+Run from the repository root with make hw-check. A finding gives exit code 1.
 """
 
 from __future__ import annotations
 
 import argparse
 import ast
-import json
 import math
-import re
 import sys
-from collections import Counter
 
 from hardware import buildlog
 from hardware.assembly.annotation.specs import FIGURES
@@ -51,18 +25,20 @@ from hardware.documents.drawing.extrusion_parts import cut_list
 from hardware.documents.manual.assets import HAND_FIGURES
 from hardware.documents.manual.pages import CONTENT_DIR, load_chapter
 from hardware.documents.manual.schema import validate_page_links
-from hardware.documents.sourcing import VENDOR_FILES
+from hardware.documents.sourcing import (
+    VENDOR_FILES,
+    index_vendor_entries,
+    load_sourcing_data,
+)
 from hardware.scheme import (
     FAMILY_PRIORITY,
+    NAMED_VIEW_TAGS,
     PROCEDURES_DIR,
     STEM_CONVENTION,
     STEM_RE,
     SVG_NAME_RE,
-    VARIANTS,
+    validate_view_tag,
 )
-
-# A view tag name as written in a ``views`` declaration (EXPLODED_CAM1, …).
-_TAG_RE = re.compile(rf"^({'|'.join(v.upper() for v in VARIANTS)})_CAM(\d+)$")
 
 # Sentinel for "views not declared on this class" (inherit / render-all).
 _UNDECLARED = object()
@@ -72,9 +48,11 @@ _UNDECLARED = object()
 
 
 def _parse_views(node: ast.expr, where: str, findings: list[str]):
-    """A ``views`` assignment value → set of (variant, cam) pairs, None for
-    an explicit ``views = None`` (render every camera), or _UNDECLARED when
-    the expression isn't statically readable (reported as a finding)."""
+    """Read a views declaration and report malformed tags.
+
+    Return the set of declared (variant, camera index) pairs. None means all
+    cameras. An unreadable list expression returns _UNDECLARED.
+    """
     if isinstance(node, ast.Constant) and node.value is None:
         return None
     if not isinstance(node, ast.List):
@@ -82,20 +60,24 @@ def _parse_views(node: ast.expr, where: str, findings: list[str]):
         return _UNDECLARED
     views: list[tuple[str, int]] = []
     for elt in node.elts:
-        if isinstance(elt, ast.Name) and (m := _TAG_RE.match(elt.id)):
-            views.append((m[1].lower(), int(m[2])))
+        if isinstance(elt, ast.Name):
+            if elt.id not in NAMED_VIEW_TAGS:
+                findings.append(f"{where}: unknown view name {elt.id}")
+                continue
+            tag = NAMED_VIEW_TAGS[elt.id]
         elif isinstance(elt, ast.Tuple):
             try:
-                variant, cam = ast.literal_eval(elt)
+                tag = ast.literal_eval(elt)
             except (ValueError, SyntaxError):
                 findings.append(f"{where}: unreadable views entry")
                 continue
-            views.append((variant, cam))
         else:
             findings.append(f"{where}: unreadable views entry")
-    for variant, cam in views:
-        if variant not in VARIANTS or not isinstance(cam, int):
-            findings.append(f"{where}: unknown view tag ({variant!r}, {cam!r})")
+            continue
+        try:
+            views.append(validate_view_tag(tag))
+        except ValueError as exc:
+            findings.append(f"{where}: {exc}")
     if len(set(views)) != len(views):
         findings.append(f"{where}: duplicate view tags")
     return set(views)
@@ -129,7 +111,7 @@ def check_procedures() -> tuple[list[str], dict[str, set | None]]:
                     stmt.targets
                     if isinstance(stmt, ast.Assign)
                     else [stmt.target]
-                    if isinstance(stmt, ast.AnnAssign)
+                    if isinstance(stmt, ast.AnnAssign) and stmt.value is not None
                     else []
                 )
                 if any(isinstance(t, ast.Name) and t.id == "views" for t in targets):
@@ -310,11 +292,6 @@ def check_manual(
 # ── sourcing ──────────────────────────────────────────────────────────────────
 
 
-def _duplicates(ids: list) -> list[str]:
-    """Non-empty ids appearing more than once, sorted."""
-    return sorted(i for i, n in Counter(filter(None, ids)).items() if n > 1)
-
-
 def load_purchasing_bom() -> tuple[list[str], list]:
     """Check the purchasing list independently of the manual's page structure."""
     try:
@@ -324,10 +301,7 @@ def load_purchasing_bom() -> tuple[list[str], list]:
 
 
 def check_sourcing(rows: list) -> list[str]:
-    """The shared purchasing rows and each vendor file must join one-to-one
-    on part_id — the same invariants the sourcing builder enforces at build
-    time (missing/duplicate row ids) plus the sync drift it only reports
-    (stale / missing vendor entries)."""
+    """Check that each vendor file has one entry per purchasing part ID."""
     findings = [f"sourcing: {finding}" for finding in bom_row_findings(rows)]
     row_set = {
         row["part_id"]
@@ -337,25 +311,13 @@ def check_sourcing(rows: list) -> list[str]:
         and row["part_id"]
     }
     for lang, vendor_file in VENDOR_FILES.items():
-        if not vendor_file.exists():
-            findings.append(f"sourcing: {vendor_file.name} not found")
-            continue
         try:
-            entries = json.loads(vendor_file.read_text(encoding="utf-8"))
-        except ValueError as exc:
-            findings.append(f"sourcing: {vendor_file.name} is not valid JSON ({exc})")
-            continue
-        try:
+            entries = load_sourcing_data(vendor_file, missing_ok=False)
             entries = resolve_dimensions(entries, source=str(vendor_file))
+            vendor_set = set(index_vendor_entries(entries, source=vendor_file.name))
         except BuildError as exc:
             findings.append(f"sourcing: {exc}")
             continue
-        vendor_ids = [e.get("part_id") for e in entries if isinstance(e, dict)]
-        if dupes := _duplicates(vendor_ids):
-            findings.append(
-                f"sourcing: duplicate part_id(s) in {vendor_file.name}: {', '.join(dupes)}"
-            )
-        vendor_set = set(filter(None, vendor_ids))
         if stale := sorted(vendor_set - row_set):
             findings.append(
                 f"sourcing: {vendor_file.name} has stale part_id(s) with no BOM "
@@ -373,10 +335,7 @@ def check_sourcing(rows: list) -> list[str]:
 
 
 def check_extrusions(rows: list) -> list[str]:
-    """Each extrusion the model cuts (``drawing.extrusion_parts.SPECS``,
-    lengths from ``travel_ranges``) needs a BOM row stating that length in
-    both languages — the join the drawing builder makes; its refusal is the
-    finding."""
+    """Check that both language editions of each extrusion spec match its cut length."""
     try:
         cut_list(
             [

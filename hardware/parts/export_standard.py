@@ -1,11 +1,13 @@
-"""Export every standard part — one .step file per part written to
-hardware/output/step/. Run: `uv run python -m hardware.parts.export_standard`."""
+"""Export each standard part as a STEP file.
+
+From the repository root, run uv run --locked --group cad python -m hardware parts --standard.
+"""
 
 from build123d import MM
 
 from hardware.assembly.travel_ranges import X_RAIL_LENGTH, Y_RAIL_LENGTH
-from hardware.parts.base import export_all as export_all
-from hardware.parts.base import export_main
+from hardware.parts.export import export_all as export_all
+from hardware.parts.export import export_main
 from hardware.parts.standard.board import MksBoard
 from hardware.parts.standard.bracket import CornerBracket, FlatBracket, MotorBracket
 from hardware.parts.standard.bumper import Bumper

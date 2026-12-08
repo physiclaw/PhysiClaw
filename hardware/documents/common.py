@@ -1,4 +1,4 @@
-"""Shared localization, typography, table grouping and document build timing."""
+"""Shared localization, typography and table grouping."""
 
 from __future__ import annotations
 
@@ -7,8 +7,6 @@ from collections.abc import Callable
 from itertools import groupby
 from pathlib import Path
 from typing import Any
-
-from hardware.buildlog import step as _step  # noqa: F401 — shared by document builders
 
 MANUAL_VERSION_FILE = Path(__file__).resolve().parent / "MANUAL_VERSION"
 

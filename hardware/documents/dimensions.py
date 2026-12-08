@@ -9,16 +9,14 @@ import re
 from hardware.assembly import travel_ranges as travel
 from hardware.documents import BuildError
 from hardware.parts.standard import extrusion_spec
+from hardware.parts.standard.mgn9h_spec import rail_hole_count
 
 _TOKEN = re.compile(r"\{([A-Z][A-Z0-9_]*)\}")
 
 
 def dimension_values() -> dict[str, float]:
-    # MGN9H mounting pitch in mm; travel consistency tests check these counts
-    # against the CAD assemblies without making documents import the CAD kernel.
-    hole_pitch = 20
-    x_holes = max(1, int(travel.X_RAIL_LENGTH // hole_pitch))
-    y_fasteners = 2 * max(1, int(travel.Y_RAIL_LENGTH // hole_pitch))
+    x_holes = rail_hole_count(travel.X_RAIL_LENGTH)
+    y_fasteners = 2 * rail_hole_count(travel.Y_RAIL_LENGTH)
     return {
         "X_TRAVEL": travel.X_TRAVEL,
         "Y_TRAVEL": travel.Y_TRAVEL,
@@ -42,7 +40,7 @@ def dimension_values() -> dict[str, float]:
 
 
 def resolve_dimensions(data, *, source: str):
-    """Return resolved JSON data without changing the authored templates."""
+    """Expand dimensions in document content. Keep part IDs literal for BOM joins."""
     values = dimension_values()
 
     def replace(match: re.Match) -> str:
@@ -57,7 +55,10 @@ def resolve_dimensions(data, *, source: str):
         if isinstance(value, list):
             return [walk(item) for item in value]
         if isinstance(value, dict):
-            return {key: walk(item) for key, item in value.items()}
+            return {
+                key: item if key == "part_id" else walk(item)
+                for key, item in value.items()
+            }
         return value
 
     return walk(data)

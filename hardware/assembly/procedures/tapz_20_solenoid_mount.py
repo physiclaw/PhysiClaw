@@ -1,59 +1,12 @@
-"""Solenoid mount on the BeltClamp — extends belt_30_motor_b by
-placing the tapz_11_solenoid_attach sub-assembly onto the BeltClamp's
-top face. The SolenoidMount's keyboard plate flushes on the clamp top;
-its 32 × 17 corner-hole pattern aligns with the clamp's top corner
-holes, and the wall wraps DOWN over the clamp's front face so the
-wall's CSK pair engages the clamp's front-face holes.
+"""Attach the solenoid and its mount to the belt clamp on the X carriage.
 
-Orientation in tapz_20 world (rooted in BE30MotorB / BE20Clamp frame —
-clamp native +X → world +X, +Y → world +Z, +Z → world -Y):
-  * SolenoidMount native +Z (wall direction) → world +Y — wall hangs
-    DOWN from the plate, parallel to the clamp's front face (which
-    spans clamp native +Z → -Z, i.e. world -Y → +Y).
-  * SolenoidMount native +Y (toward the wall) → world -Z — the +Y end
-    of the plate is on the clamp's front-face side (world -Z), so the
-    wall's screen face (native Y = width/2 - wall_thickness) lands
-    flush against the clamp's front face (world Z = clamp front face).
-  * SolenoidMount native +X (length axis) → world +X (forced by
-    right-handed composition of the two axes above).
+The mount moves as one subassembly. Its plate seats on top of the clamp
+and its wall wraps over the front face. Four button-head screws through
+the plate engage square nuts in the horizontal pockets. Two countersunk
+screws through the wall engage nuts in the vertical pockets.
 
-A single Location is applied to the tapz_11_solenoid_attach compound
-to bring its tapz_11-world placement into tapz_20 world; the solenoid,
-tip, and wall-to-solenoid BHCS travel with the mount as one rigid
-sub-assembly.
-
-Fasteners added at this step:
-  * 4 × BHCS M3 × 8 — through the SolenoidMount plate's corner holes,
-    into the BeltClamp's top corner holes. Each engages an M3 square
-    nut captive in one of the BeltClamp's horizontal side pockets
-    (2 per side after mirror = 4 total).
-  * 2 × FHCS M3 × 10 — heads sunk into the wall's corner CSK holes
-    (CSK from back). The CSK pair sits 12 mm up the wall (mount native
-    Z = +13); after the wall is flipped DOWN that lands at world Y =
-    CLAMP_TOP_Y + 12, exactly on the clamp's front-face holes. The
-    shanks pass through the 4 mm wall and thread into the M3 square
-    nuts captive in the clamp's vertical side pockets.
-  * 2 × M3 square nuts — captive in the BeltClamp's vertical side
-    pockets (1 per side after mirror), aligned with the clamp's
-    front-face holes.
-
-Two variants:
-  * exploded — TZ11SolenoidAttach sub-assembly lifted outboard along
-               world -Y by EXPLODE_OUT (away from the clamp top); each
-               BHCS shank tip floats SCREW_EXPLODE further along the
-               same axis. The FHCS travel with the sub-assembly in -Y
-               and additionally lift out of their CSK along world -Z
-               by FHCS_EXPLODE (their own outboard axis). The 6 captive
-               nuts pull out along their slot install axes (world ±X)
-               by NUT_EXPLODE.
-  * assembled — plate flush on clamp top, BHCS heads bottomed on the
-                plate exposed face, FHCS heads sunk into the wall CSK
-                (wide top flush with wall back face), nuts in their
-                pockets.
-
-Run from the repo root:
-
-    uv run --group cad python -m hardware step tapz_20_solenoid_mount
+In the exploded view the assembly lifts along world -Y, the wall screws
+also withdraw along -Z, and the nuts slide out to either side along X.
 """
 
 from build123d import Compound, Location, Plane
@@ -132,7 +85,7 @@ _clamp_origin_y = SLIDER_MOUNT_Y - clamp_thickness / 2
 _clamp_origin_z = SLIDER_MOUNT_Z - _clamp_grid_y
 
 
-# Clamp top face (mating with plate's -Z face).
+# The plate's native +Z face seats against the top of the clamp.
 CLAMP_TOP_Y = (
     _clamp_origin_y - clamp_thickness / 2
 )  # = SLIDER_MOUNT_Y - clamp_thickness
@@ -170,41 +123,18 @@ VNUT_Y = _clamp_origin_y - _VNUT_NZ
 VNUT_Z = _clamp_origin_z + _VNUT_NY
 
 # ── SolenoidMount placement in tapz_20 world ──────────────────────────────────
-# Mount native +X → world +X, +Y → world -Z, +Z → world +Y (right-handed).
-# Constraints:
-#   • plate native +Z face (top face of the box, from which the wall extrudes)
-#     is the mating face — it lands flush on the clamp top face (world Y =
-#     CLAMP_TOP_Y). Native +Z → world +Y, so the +Z face at native z =
-#     +thickness/2 sits at world Y = origin_y + thickness/2; setting that
-#     equal to CLAMP_TOP_Y gives origin_y = CLAMP_TOP_Y - mount_plate_thickness/2.
-#   • plate keyboard hole-grid centre (native (0, mount_keyboard_center_y, 0))
-#     lands on the clamp top corner-hole grid centre (world (SLIDER_MOUNT_X,
-#     CLAMP_TOP_Y, _clamp_origin_z)). With native +Y → world -Z, the world Z
-#     contribution of the grid centre is -mount_keyboard_center_y; setting
-#     origin_z + (-mount_keyboard_center_y) = _clamp_origin_z gives origin_z
-#     = _clamp_origin_z + mount_keyboard_center_y.
+# The plate's native +Z face seats on CLAMP_TOP_Y. Its hole-grid center
+# must line up with the clamp grid at _clamp_origin_z. Native +Y points
+# toward world -Z, so add the native grid offset to get the mount origin.
 MOUNT_ORIGIN_X = SLIDER_MOUNT_X
 MOUNT_ORIGIN_Y = CLAMP_TOP_Y - mount_plate_thickness / 2
 MOUNT_ORIGIN_Z = _clamp_origin_z + mount_keyboard_center_y
 
 # ── tapz_11-world → tapz_20-world transform ───────────────────────────────────
-# In tapz_11 the SolenoidMount native origin sits at (_TZ11_MOUNT_X,
-# _TZ11_MOUNT_Y, _TZ11_MOUNT_Z) with mount native +X → tapz_11 +Y, +Y →
-# tapz_11 +X, +Z → tapz_11 -Z. The transform below maps tapz_11 world
-# coordinates to the new placement so the entire TZ11SolenoidAttach compound
-# lands in tapz_20 world without rebuilding any of its parts.
-#
-# Rotation R takes mount-native axes as expressed in tapz_11 world to the
-# same axes as expressed in tapz_20 world:
-#   tapz_11 world +X (= mount +Y) → tapz_20 world -Z
-#   tapz_11 world +Y (= mount +X) → tapz_20 world +X
-#   tapz_11 world +Z (= mount -Z) → tapz_20 world -Y
-# i.e. R·(a, b, c) = (b, -c, -a), expressed as Plane(x_dir=(0,0,-1),
-# z_dir=(0,-1,0)). Translation O = M_20_origin − R · M_11_origin lands the
-# tapz_11 mount origin on (MOUNT_ORIGIN_X, MOUNT_ORIGIN_Y, MOUNT_ORIGIN_Z).
-# Derived from the imported tapz_11 origin (not hardcoded), so it tracks the
-# screen-pattern position automatically — e.g. shifting
-# screen_pattern_base_from_bottom moves _TZ11_MOUNT_Z and the placement follows.
+# Move the whole tapz_11 assembly using the mount as the reference part.
+# The rotation maps (x, y, z) in the old frame to (y, -z, -x) here.
+# Subtract the rotated old mount origin from the target mount origin
+# to get the translation.
 TAPZ11_TO_TAPZ20 = Location(
     Plane(
         origin=(

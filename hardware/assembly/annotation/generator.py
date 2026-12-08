@@ -39,12 +39,11 @@ def _write_figure(output: Path, result: str, intermediate: Path, paths: str) -> 
 
 
 def generate(assembly: BaseAssembly, *, only_missing: bool = False) -> list[Path]:
-    """Write path intermediates and composed figures for one procedure variant.
+    """Write the declared annotations for a variant whose raw SVGs already exist.
 
-    Input: a procedure instance whose raw SVG views have already been rendered.
-    Output: path-only intermediates and final figures; return the final paths
-    written. CAD is built only when a declared figure needs output. Both files
-    must exist for only_missing to skip it; the raw drawing is never modified.
+    Return the paths of the final figures written. Each has a separate path-only
+    SVG in the annotation directory. With only_missing, skip a figure if both
+    files exist. The raw render is left unchanged.
     """
     pending_figures = []
     for filename, figure in figures_for(

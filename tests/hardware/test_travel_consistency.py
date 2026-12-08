@@ -5,7 +5,19 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
+from hardware.parts.standard.mgn9h_spec import rail_hole_count, rail_hole_xs
 from hardware.scheme import REPO_ROOT
+
+
+@pytest.mark.parametrize(
+    ("length", "centers"),
+    [(10, [0]), (20, [0]), (39.9, [0]), (40, [-10, 10]), (60, [-20, 0, 20])],
+)
+def test_rail_fastener_count_and_positions_at_pitch_boundaries(length, centers):
+    assert rail_hole_count(length) == len(centers)
+    assert rail_hole_xs(length) == centers
 
 
 def _probe() -> None:

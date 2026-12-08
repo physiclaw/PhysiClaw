@@ -144,6 +144,8 @@ def _lightening_centers():
 
 
 class PcbHolder(BaseCustomPart):
+    """Support the control board on four standoffs above a frame-mounting rib."""
+
     def _build(self):
         with BuildPart() as my_part:
             # Base plate: z = 0 .. thickness.

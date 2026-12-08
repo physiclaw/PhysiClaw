@@ -36,6 +36,8 @@ edge_chamfer = 0.2 * MM  # capped by 0.3 mm radial gap at seg1↔seg2 junction
 
 
 class Tip(BaseStandardPart):
+    """Stylus tip with its rod socket at Z = 0 and its rounded contact surface toward -Z."""
+
     def _build(self):
         segments = [
             (seg1_diameter, seg1_height),

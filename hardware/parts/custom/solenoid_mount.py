@@ -88,6 +88,8 @@ x_edge_fillet_radius = 0.5 * MM  # all X-parallel edges except the keyboard↔sc
 
 
 class SolenoidMount(BaseCustomPart):
+    """L-shaped mount with a base plate on the belt clamp and an upright wall for the solenoid."""
+
     def _build(self):
         with BuildPart() as my_part:
             Box(length, width, thickness)

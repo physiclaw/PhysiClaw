@@ -1,16 +1,4 @@
-"""Idler — fastener reference shape.
-
-Renders a single GT2 20-tooth idler wheel on its own as a hardware
-reference icon for the manual's HARDWARE — REFERENCE page (page 4).
-
-An exhibit, not an install step — no install motion, so the exploded
-and assembled variants are identical; ``views`` keeps only the
-assembled drawing (cf. belt_11_clamp_show).
-
-Run from the repo root:
-
-    uv run --group cad python -m hardware step fastener_31_idler
-"""
+"""Render the 20-tooth GT2 idler for the manual's hardware reference."""
 
 from build123d import Compound
 

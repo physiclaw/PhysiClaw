@@ -57,6 +57,42 @@ def test_sync_entries_with_duplicate_entry_ids_raises():
         bsg.sync_entries([bom_row("p1")], entries)
 
 
+def test_scaffold_preserves_vendor_file_when_an_entry_has_no_id(tmp_path, monkeypatch):
+    path = tmp_path / "global.json"
+    original = json.dumps([{"part_id": "p1"}, {"suppliers": [{"name": "Shop"}]}])
+    path.write_text(original, encoding="utf-8")
+    monkeypatch.setattr(bsg, "VENDOR_FILES", {"en": path})
+    monkeypatch.setattr(bsg, "load_bom_rows", lambda: [bom_row("p1")])
+
+    with pytest.raises(BuildError, match=r"global\.json row 2.*part_id"):
+        bsg.build(["en"], tmp_path / "out", scaffold=True)
+
+    assert path.read_text(encoding="utf-8") == original
+
+
+def test_invalid_vendor_json_is_reported_before_scaffolding(tmp_path, monkeypatch):
+    path = tmp_path / "global.json"
+    path.write_text("{", encoding="utf-8")
+    monkeypatch.setattr(bsg, "VENDOR_FILES", {"en": path})
+    monkeypatch.setattr(bsg, "load_bom_rows", lambda: [bom_row("p1")])
+    with pytest.raises(BuildError, match="global.json is not valid JSON"):
+        bsg.build(["en"], tmp_path / "out", scaffold=True)
+    assert path.read_text(encoding="utf-8") == "{"
+
+
+def test_scaffold_preserves_source_when_a_vendor_dimension_is_unknown(
+    tmp_path, monkeypatch
+):
+    path = tmp_path / "global.json"
+    original = json.dumps([{"part_id": "p1", "note": "{UNKNOWN_LENGTH}"}])
+    path.write_text(original, encoding="utf-8")
+    monkeypatch.setattr(bsg, "VENDOR_FILES", {"en": path})
+    monkeypatch.setattr(bsg, "load_bom_rows", lambda: [bom_row("p1"), bom_row("p2")])
+    with pytest.raises(BuildError, match="unknown hardware dimension"):
+        bsg.build(["en"], tmp_path / "out", scaffold=True)
+    assert path.read_text(encoding="utf-8") == original
+
+
 # ── ditto_walk / supplier_columns ─────────────────────────────────────────────
 
 

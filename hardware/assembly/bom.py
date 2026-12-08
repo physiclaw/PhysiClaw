@@ -1,19 +1,9 @@
-"""BOM (bill of materials) for assembly steps — library.
+"""Collect a bill of materials (BOM) from the parts built for one assembly step.
 
-Each ``BasePart`` instance pushes one entry (``bom_key``, ``qty``,
-``category``) into a process-wide ``BOM_REGISTRY`` (in
-``hardware.parts.base``) the first time it builds — memo-guarded, so
-re-builds of the same instance don't double-push. To get the BOM for a
-procedure step, ``collect()`` clears the registry, drives the step's
-build (which transitively builds every prior step in the chain), then
-aggregates the registry by ``bom_key``.
-
-Predecessor for a delta is found by convention: same family prefix
-(``belt_`` / ``frame_`` / …), next-lower ``NN`` index in the filename.
-
-``write_bom`` is the public entry point: ``hardware.assembly.build_procedures``
-calls it during a render pass so one build also emits the Markdown BOM to
-``output/bom/`` (cheap there because the leaf-part cache is already warm).
+The cumulative list sums quantities by part key. The delta lists positive
+quantity changes from the preceding numbered step in the same family. The
+build can write either list as Markdown before rendering. The documents
+use their own authored purchasing list.
 """
 
 from __future__ import annotations
@@ -53,11 +43,7 @@ class BomEntry:
 
 
 def collect(step: BaseAssembly) -> list[BomEntry]:
-    """Build the step and aggregate its BOM. Returns a sorted list.
-
-    Clears the registry up front (and the step's memo) so a re-collect
-    rebuilds cleanly. Every ``BasePart.build()`` in the chain pushes one
-    entry; we just aggregate by ``bom_key``."""
+    """Rebuild the step with an empty registry and return totals sorted by category and key."""
     BOM_REGISTRY.clear()
     if hasattr(step, "_built"):
         delattr(step, "_built")
@@ -80,9 +66,7 @@ def collect(step: BaseAssembly) -> list[BomEntry]:
 
 
 def delta(current: list[BomEntry], previous: list[BomEntry]) -> list[BomEntry]:
-    """Entries added at the current step that weren't at the previous
-    step. Quantity is the cumulative delta (current − previous, omitting
-    zero/negative deltas). Categories follow the current step."""
+    """Return positive quantity increases, including the full quantity of any new part."""
     prev_qty = {e.key: e.qty for e in previous}
     out: list[BomEntry] = []
     for e in current:

@@ -225,6 +225,13 @@ def _build_shape():
 
 
 class XyJointLeft(BaseCustomPart):
+    """XY joint with a front nut pocket and a second pocket on the slanted face.
+
+    This is the source shape for both hands. The right-hand part mirrors
+    it across the local YZ plane. In the frame assembly this left-hand
+    part mounts on the right Y slider.
+    """
+
     def _build(self):
         return _build_shape()
 

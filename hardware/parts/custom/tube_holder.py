@@ -1,18 +1,8 @@
-"""PTFE-tube holder — a frame-mounted anchor for the solenoid wire's stiffener
-tube.
+"""Model the frame-mounted socket for the PTFE tube that supports the solenoid wire.
 
-Carries the same rib mount as the PCB holder (two M5 countersinks at
-``mount_hole_pitch``, each dropping a hammer T-nut into a 2040 top slot). The
-plate and the underside rib both run along Y out to the tube spigot's tip, so
-they back the full length of the tall cylinder boss on the +Y end. The boss
-holds a Ø4.3 coaxial bore that the OD4 PTFE tube plugs into. The wire is
-spiral-wrapped to the tube alongside it (it does not pass through the bore); the
-tube just gives the bundle stiffness and this socket anchors its fixed end to
-the frame — so carriage motion never loads the control board.
-
-Run from the repo root:
-
-    uv run --group cad python -m hardware.parts.custom.tube_holder
+The mounting rib spans two slots on the frame extrusion. The boss and its
+coaxial bore extend along local +Y, with the plate and rib supporting the
+boss to its tip. The tube fits the bore and the wire wraps around its outside.
 """
 
 from build123d import (
@@ -48,8 +38,8 @@ rib_cy = 0 * MM  # M5 mount-hole center (rib geometry extends to +Y)
 mount_hole_pitch = 20 * MM  # along Y, one nut per slot
 
 # ── Tube socket: cylinder boss along the +Y region with a Ø4.3 coaxial bore ────
-# The PTFE tube (OD4) plugs into the bore. Axis along +Y (outward), centered in
-# X at mid-thickness — same boss/bore idiom the PCB holder used to carry.
+# The bore opens toward +Y. Its axis passes through X = 0 halfway
+# through the plate thickness.
 boss_d = 8 * MM  # → ~1.85 mm wall around the 4.3 mm bore
 boss_len = 25 * MM  # overall cylinder length (tall spigot for the tube)
 boss_embed = 0.5 * MM  # how far the boss base sits inboard of the plate's +Y datum
@@ -131,8 +121,7 @@ class TubeHolder(BaseCustomPart):
                     mode=Mode.SUBTRACT,
                 )
 
-            # Round the four plate corners — last, after all cuts. The +Y corners
-            # are now at the boss tip (the plate runs out there).
+            # The plate's +Y corners share the Y coordinate of the boss tip.
             plate_corners = [
                 e
                 for e in my_part.edges().filter_by(Axis.Z)

@@ -5,7 +5,7 @@
   try {
     Object.keys(localStorage).forEach(function (k) {
       if (k.indexOf(PREFIX) === 0 && k !== KEY)
-        localStorage.removeItem(k);  // older guide revisions start clean
+        localStorage.removeItem(k);  // discard checklists from other guide revisions
     });
     // Older guides stored only an array of bought part IDs.
     var stored = JSON.parse(localStorage.getItem(KEY) || '[]');
@@ -15,14 +15,11 @@
     if (stored.hl) document.body.classList.add('hl');
   } catch (e) {}
 
-  // The row anatomy, resolved once: the tr, its part id, its checkbox.
   var items = Array.from(document.querySelectorAll('.sourcing > tbody > tr[data-pid]')).map(function (tr) {
     return {tr: tr, pid: tr.dataset.pid, box: tr.querySelector('td.get input')};
   });
-  // A cell that spans several rows (class group, component group, Ditto
-  // block) belongs to its anchor row, so row-level dimming would grey it
-  // while spanned rows are still unbought. Map each spanning cell to the
-  // part ids it covers; render() greys it only when all are ticked.
+  // A merged cell belongs to its first row in the DOM. Track all the part
+  // IDs it covers so it dims only after every part is marked as bought.
   var spans = [];
   items.forEach(function (it, i) {
     Array.from(it.tr.children).forEach(function (td) {
@@ -61,20 +58,17 @@
     tally.textContent = (n === items.length ? tally.dataset.done : tally.dataset.fmt)
       .replace('{n}', n).replace('{t}', items.length);
     reset.hidden = n === 0;
-    // The highlight only means something once sourcing has started; an
-    // empty list would just wash every row. body.hl is its only state.
+    // With no purchases, highlighting missing parts would highlight every row.
     if (n === 0) document.body.classList.remove('hl');
     hl.hidden = n === 0;
   }
 
-  // render() before save(): render may auto-clear the highlight (empty
-  // list), and save() records the settled DOM state.
+  // Render before saving so unchecking the last part also clears the saved highlight.
   items.forEach(function (it) {
     it.box.addEventListener('change', function (ev) {
       if (ev.target.checked) {
         bought[it.pid] = true;
-        // Marks a hand-made tick: only these play the landing flash, so
-        // restored checks on reload settle without animating.
+        // Animate a newly checked box. Restoring saved checks skips this handler.
         ev.target.classList.add('ticked');
       } else {
         delete bought[it.pid];

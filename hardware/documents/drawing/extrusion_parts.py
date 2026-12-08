@@ -83,12 +83,11 @@ def fmt(value: float) -> str:
 
 
 def cut_list(rows: list[dict] | None = None) -> list[CutItem]:
-    """The four specifications joined to their BOM rows, in SPECS order.
+    """Return cut specifications in drawing order with their BOM quantities and uses.
 
-    Raises ``BuildError`` when a spec's BOM row is missing, or when the
-    row's spec text (either language) no longer states the length the model
-    cuts — the BOM is hand-written, so this is where a dimension change
-    that was not carried into the manual surfaces."""
+    Each spec needs a purchasing row whose localized description of the
+    specification states the model's cut length.
+    """
     rows = load_bom_rows() if rows is None else rows
     by_id = {r.get("part_id"): r for r in rows}
     items: list[CutItem] = []

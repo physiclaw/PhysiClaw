@@ -1,15 +1,8 @@
-"""The hardware pipeline's shared naming scheme — output directories,
-variant names, procedure-stem convention, and the output-filename builders
-with their matching regexes.
+"""Shared output paths and filename conventions for the hardware build.
 
-Single source of truth: every stage (parts export, assembly render, build
-cache, dispatcher, annotation generator) imports its paths and filename logic from
-here, so a producer (``svg_path_for``) and its verifiers (``raw_svg_re``,
-the cache's layer membership) cannot drift apart.
-
-Deliberately stdlib-only — no build123d import — so the cache/dispatch
-layer can decide hit/miss and classify filenames without loading the CAD
-kernel.
+The exporters, renderer, and cache use these helpers to name and identify
+the files for each procedure, assembly variant, and camera. The module
+can be imported without loading the CAD kernel.
 """
 
 from __future__ import annotations
@@ -35,7 +28,7 @@ PROCEDURES_DIR = _HW / "assembly" / "procedures"
 # ── procedure-stem convention ─────────────────────────────────────────────────
 
 # Filename convention: <family>_<NN>_<descriptor>.py (e.g. belt_20_clamp),
-# NN ordering steps within a family in gaps of 10.
+# NN determines the numeric order within a family.
 STEM_RE = re.compile(r"^(?P<family>[a-z]+)_(?P<nn>\d+)_(?P<descriptor>.+)$")
 # Human-readable form of STEM_RE, for error messages.
 STEM_CONVENTION = "<family>_<NN>_<descriptor>"
@@ -65,6 +58,28 @@ def family_of(stem: str) -> str:
 # ── variants & output filenames ───────────────────────────────────────────────
 
 VARIANTS = ("exploded", "assembled")
+# Procedures can use these shortcuts or write a (variant, index) tuple directly.
+NAMED_VIEW_TAGS = {
+    f"{variant.upper()}_CAM{index}": (variant, index)
+    for variant in VARIANTS
+    for index in (0, 1)
+}
+
+
+def _is_camera_index(index: object) -> bool:
+    # Booleans can index Python lists but do not produce numeric camera filenames.
+    return type(index) is int and index >= 0
+
+
+def validate_view_tag(tag: object) -> tuple[str, int]:
+    """Return a valid (variant, camera index) pair from a procedure declaration."""
+    if isinstance(tag, tuple) and len(tag) == 2:
+        variant, index = tag
+        if variant in VARIANTS and _is_camera_index(index):
+            return variant, index
+    raise ValueError(
+        f"unknown view tag {tag!r}, expected a variant and a non-negative integer camera index"
+    )
 
 
 def variant_suffix(exploded: bool) -> str:
@@ -77,9 +92,12 @@ def step_path_for(stem: str, exploded: bool) -> Path:
 
 
 def svg_path_for(stem: str, exploded: bool, index: int | None = None) -> Path:
-    """Output path for a rendered SVG. Single-camera assemblies use
-    ``_cam0`` so the filename scheme is uniform with multi-camera ones."""
-    return SVG_DIR / f"{stem}{variant_suffix(exploded)}_cam{index or 0}.svg"
+    """Name the SVG for a non-negative camera index. The default is camera 0."""
+    if index is None:
+        index = 0
+    if not _is_camera_index(index):
+        raise ValueError(f"expected a non-negative integer camera index, got {index!r}")
+    return SVG_DIR / f"{stem}{variant_suffix(exploded)}_cam{index}.svg"
 
 
 # Regex counterparts of the builders above. Two shapes for two questions:

@@ -1,40 +1,8 @@
-"""Right-joint idler (RJ2) on the assembled X stage — extends
-linear_45_idler_rj1 by mounting one linear_46_idler_rj2 bundle on
-the RIGHT XY joint's second M4 hole (extra_hole2, near the slant
-cutout), plus an M4 square nut captured in the SLANT ("side") pocket
-to receive the bundle's shoulder-bolt thread.
+"""Mount the raised toothed idler on the right XY joint (RJ2).
 
-This mirrors linear_43_idler_lj2 to the RIGHT joint: same hole +
-pocket pair (extra_hole2 + slant_pocket), same outboard install
-direction (world -Y), same nut convention (flat face outboard /
-camera-facing, chamfered face inboard). The bundle itself differs
-(linear_46_idler_rj2 = toothed idler, with spacer, 20 mm shoulder),
-but the joint-mount geometry is identical to LJ2.
-
-Placement (read from the LI20Joint feature hooks forwarded through
-LI31X / LI33X / LI41IdlerLj1 / LI43IdlerLj2 / LI45IdlerRj1 — no
-joint math repeated here):
-  * Bundle origin = RIGHT joint extra_hole2 world center. Bundle
-    native +Z → world -Y (outboard).
-  * Nut center XZ = bolt XZ (so the bolt thread passes through the
-    bore center); nut center Y = slant_pocket Y - thickness/2. Nut
-    native +X aligns with the slant edge in world; nut native +Z
-    (bore + chamfer) → world +Y.
-
-Two variants:
-  * exploded — bundle lifted along world -Y by BUNDLE_EXPLODE; nut
-               shifted along the slant face outward normal by
-               NUT_EXPLODE. The bundle itself is shown assembled —
-               its own fastener-explode reading belongs to
-               linear_46_idler_rj2.
-  * assembled — bundle install face flush on joint top, nut seated in
-                the slant pocket, shoulder thread engaging the nut.
-
-The base (linear_45_idler_rj1) is always shown assembled.
-
-Run from the repo root:
-
-    uv run --group cad python -m hardware step linear_47_idler_rj2
+The stack seats on the joint face. Its shoulder screw passes through the
+joint into the square nut in the slanted pocket. In the exploded view the
+idler moves along world -Y and the nut moves perpendicular to the slanted face.
 """
 
 from build123d import Compound, Location, Plane

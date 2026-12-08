@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 from symlink_helpers import symlink_to
 
-from hardware import buildlog, scheme
+from hardware import buildlog, release_bundle, scheme
 from hardware import release as rel
 
 VERSION = "1.2"
@@ -188,18 +188,19 @@ def test_prepare_excludes_unrelated_files_but_keeps_referenced_assets(
 
     monkeypatch.setattr(rel, "_stage", stage_with_extras)
     bundle = rel.prepare(VERSION)
-    manual = rel._read_zip(bundle / rel.MANUAL_ZIP)
+    manual = release_bundle._read_zip(bundle / rel.MANUAL_ZIP)
     assert set(manual) == rel.DOCUMENTS[rel.MANUAL_ZIP] | assets.keys()
     assert all(manual[name] == data for name, data in assets.items())
     assert (
-        set(rel._read_zip(bundle / rel.SOURCING_ZIP)) == rel.DOCUMENTS[rel.SOURCING_ZIP]
+        set(release_bundle._read_zip(bundle / rel.SOURCING_ZIP))
+        == rel.DOCUMENTS[rel.SOURCING_ZIP]
     )
-    assert set(rel._read_zip(bundle / rel.PRINT_ZIP)) == {
+    assert set(release_bundle._read_zip(bundle / rel.PRINT_ZIP)) == {
         "part_x1.step",
         "3d_printed_parts_guide.txt",
         "3d打印零件说明.txt",
     }
-    assert set(rel._read_zip(bundle / rel.FRAME_ZIP)) == {rel.FRAME_STEP}
+    assert set(release_bundle._read_zip(bundle / rel.FRAME_ZIP)) == {rel.FRAME_STEP}
     rel.verify(VERSION)
 
 
@@ -308,7 +309,7 @@ def test_stale_source_bundle_is_rejected(bundle, monkeypatch):
 
 
 def test_manifest_cannot_bless_broken_offline_document(bundle):
-    members = rel._read_zip(bundle / rel.MANUAL_ZIP)
+    members = release_bundle._read_zip(bundle / rel.MANUAL_ZIP)
     name = f"manual/{rel.MANUALS['en']}"
     members[name] = b'<html><img src="assets/missing.svg"></html>'
     rewrite_zip_and_rehash(bundle, rel.MANUAL_ZIP, members)
@@ -332,7 +333,7 @@ def test_manifest_cannot_bless_broken_offline_document(bundle):
     ],
 )
 def test_manifest_cannot_bless_unexpected_archive_files(bundle, archive, name, data):
-    members = rel._read_zip(bundle / archive)
+    members = release_bundle._read_zip(bundle / archive)
     members[name] = data
     rewrite_zip_and_rehash(bundle, archive, members)
     with pytest.raises(rel.ReleaseError, match="unexpected|exactly"):
@@ -350,7 +351,7 @@ def test_manifest_cannot_bless_unexpected_archive_files(bundle, archive, name, d
     ],
 )
 def test_print_inventory_must_match_bilingual_guides(bundle, guide):
-    members = rel._read_zip(bundle / rel.PRINT_ZIP)
+    members = release_bundle._read_zip(bundle / rel.PRINT_ZIP)
     members["3d_printed_parts_guide.txt"] = guide
     rewrite_zip_and_rehash(bundle, rel.PRINT_ZIP, members)
 
@@ -369,14 +370,14 @@ def test_print_inventory_must_match_bilingual_guides(bundle, guide):
 )
 def test_truncated_formats_are_rejected(name, data):
     with pytest.raises(rel.ReleaseError):
-        rel._validate_bytes(name, data)
+        release_bundle._validate_bytes(name, data)
 
 
 def test_archive_traversal_rejected(tmp_path):
     path = tmp_path / "bad.zip"
     write_zip(path, {"../outside.txt": b"bad"})
     with pytest.raises(rel.ReleaseError, match="Unsafe archive"):
-        rel._read_zip(path)
+        release_bundle._read_zip(path)
 
 
 def draft(bundle, names=None):

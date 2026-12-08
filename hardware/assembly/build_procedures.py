@@ -1,37 +1,16 @@
-"""Build & render every procedure in hardware/assembly/procedures.
+"""Build assembly procedures and render their selected views.
 
-Family-ordered batches run in separate processes so the OS reclaims OCCT
-memory after each batch. Two batches run concurrently by default; ``--jobs``
-allows 1–4 workers (about 1.2 GB each for heavy steps). The output lock prevents
-two dispatchers from writing the same tree.
+Each procedure exports an assembled and an exploded STEP model. Its views
+select the SVGs to render, and its figure declarations select the manual
+annotations. Requested cumulative or delta BOMs are written before rendering.
 
-The dispatcher retries incomplete stems up to ``MAX_STEM_RETRIES`` after
-native HLR crashes. ``--only-missing`` retains finished outputs, and exact
-BREP checkpoints let unfinished views resume without rebuilding geometry.
-Workers line-buffer progress and write native stacks to a per-run
-``output/logs/build-*.crash.log``.
+The dispatcher restores validated cache entries, then builds the remaining
+steps in family-ordered batches. Separate processes release CAD kernel memory
+between batches. After a worker crash, retries keep finished outputs and can
+resume projection from a saved geometry checkpoint.
 
-Both variants export STEP; only declared ``views`` render SVG. Matching
-annotation path SVGs and manual figures are generated after rendering. Optional
-``--bom`` and ``--bom-delta`` outputs are written first, warming the leaf cache
-and surviving render crashes.
-
-Unchanged stems restore from ``output/.cache``; annotation-only edits generate
-new paths and figures while retaining cached STEP files and raw renders.
-``--no-cache`` forces a fresh build and refreshes the cache. See
-``assembly/cache.py`` for invalidation rules.
-
-Run from the repo root:
-
-    uv run --group cad python -m hardware.assembly.build_procedures
-    uv run --group cad python -m hardware.assembly.build_procedures --bom
-    uv run --group cad python -m hardware.assembly.build_procedures --bom --bom-delta
-
-Selected builds use the same cache validation and worker recovery as a full
-build. Internal workers add ``--worker-events``; crash retries also add
-``--only-missing`` to skip outputs from the current attempt:
-
-    uv run --group cad python -m hardware.assembly.build_procedures --stems frame_10_extrusion_tnut frame_20_SHCS ...
+Run all procedures from the repository root with make hw-build. To build a
+single step and its cumulative BOM, use make hw-step ARGS=belt_20_clamp.
 """
 
 from __future__ import annotations
@@ -108,12 +87,11 @@ def _shown(path: Path) -> Path:
 
 
 def _clear_outputs(clear_bom: bool = False) -> None:
-    """Wipe stale .step / .svg artifacts (and .md BOMs when ``clear_bom``)
-    so deleted procedures and renamed variants don't survive across runs.
-    Also sweeps in-progress .tmp files a SIGSEGV'd render or export left
-    behind.
-    Only touches the file extensions we generate — user-placed files in the
-    output dirs are left alone."""
+    """Clear render checkpoints and files matching the assembly output patterns.
+
+    This includes temporary files from interrupted exports. With clear_bom,
+    also remove Markdown and temporary files in the per-step BOM directory.
+    """
     shutil.rmtree(RENDER_WORK_DIR, ignore_errors=True)
     targets = [
         (STEP_DIR, "*_exploded.step"),

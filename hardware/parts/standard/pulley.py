@@ -93,13 +93,12 @@ def _build_set_screw():
 
 
 class Pulley2GT20T(BaseStandardPart):
-    """GT2 20-tooth timing pulley or idler.
+    """Model a GT2 drive pulley or idler with its mounting face at Z = 0.
 
-    `pulley` — sits on the motor: always toothed, with an extended hub and
-    an M3 set screw aimed at the motor's D-flat (+Y face, per motor.py).
-    `idler` — free-spinning tension wheel: no hub. The `toothed` flag picks
-    between toothed (belt-tracking) and smooth (low-friction) idlers.
-    Stacks upward from z = 0 (the motor-facing / mount-facing bottom face)."""
+    The 20-tooth drive pulley has a hub with a set screw facing the shaft
+    flat. Idlers have no hub. A toothed idler engages the belt teeth and a
+    smooth idler supports the back of the belt.
+    """
 
     def __init__(self, kind: str = "pulley", toothed: bool = True, qty: int = 1):
         super().__init__(qty=qty)

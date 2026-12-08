@@ -1,45 +1,9 @@
-"""Belt clamp on the X-rail slider — extends belt_10_motor_a by mounting
-one BeltClamp part to the X-rail's MGN9H slider via four M3 × 8 BHCS
-driven through the clamp's four mount holes (which form a 16 × 15 mm
-grid matching the slider's M3 mount pattern).
+"""Mount the belt clamp on the X-rail slider with four M3 button-head screws.
 
-Placement:
-  * BeltClamp — oriented with native +X (length axis, also the mirror
-    axis) along world +X (along the X-rail), native +Z (top face, where
-    the screw heads bottom in the stadium-slot floors) outboard toward
-    world -Y. The clamp's hole-grid center sits on the slider's M3
-    mount-grid center; the bottom face lands flush on the slider top.
-  * 4 × BHCS M3 × 8 — one per slot round-end. Underhead seats on the
-    stadium-slot floor (slot_depth below the clamp top face); shank
-    threads world +Y direction into the slider's M3 mount hole.
-
-World position of the slider mount-grid center is derived from the
-upstream assembly chain (no hardcoded numbers):
-  * SLIDER_MOUNT_Y = -EXT_THICKNESS - 2·slider_top_z
-    (slot face at -EXT_THICKNESS, joint bottom 10 mm inboard of that,
-    1020 beam slot face there too, X-rail bottom on it, slider top
-    one block-height further outboard).
-  * SLIDER_MOUNT_Z = beam_center_world_z = LEFT joint big_csk world Z,
-    available from the LI11Y / LI20Joint / LI31X chain.
-  * SLIDER_MOUNT_X = 0 (LI32X has slider_position = 0.5 along a
-    rail centered on world X = 0).
-
-Two variants:
-  * exploded — clamp pulled CLAMP_EXPLODE outboard along world -Y so
-               the bracket-to-slider interface reads clearly; each
-               BHCS shank-tip floats SCREW_EXPLODE further along the
-               same axis (shared shank-tip line, motor_10_bracket
-               convention).
-  * assembled — clamp bottom flush on slider top, BHCS heads bottomed
-                in the stadium-slot floors.
-
-The base frame and slider stay assembled. In the exploded illustration,
-the belt ends float clear of the carriage and the downward folds are
-opened so the incoming run and short return tail are easy to distinguish.
-
-Run from the repo root:
-
-    uv run --group cad python -m hardware step belt_20_clamp
+The clamp's recessed slots face outward (world -Y). Their hole pattern is
+centered on the slider, and the screw heads seat on the slot floors. In
+the exploded view the slider stays in place while the clamp and screws
+move outward and the belt folds open to show the return tails.
 """
 
 from build123d import Compound, Location, Plane
@@ -102,13 +66,9 @@ SCREW_EXPLODE = 30  # mm — exploded: each BHCS shank tip floats this far
 #      the screws read as separate parts that drop
 #      into the stadium-slot floors
 
-# ── Slider mount-grid center (X-rail's MGN9H slider top face) ─────────────────
-# Chain: 1020 beam slot face at world Y = joint_bottom = -EXT - slider_top_z
-# (because the LEFT joint sits on the Y carriage with bottom at slider top,
-# which is one slider_top_z outboard of the 1020 slot face... — see LI31X /
-# LI11Y for the full derivation). The X-rail bottom flushes on the 1020
-# slot face, and its slider extends one more slider_top_z outboard.
-# Net: SLIDER_MOUNT_Y = -EXT_THICKNESS - 2 * slider_top_z.
+# Start at the frame's slot face. The Y slider puts the underside of the
+# joint one slider height outboard of it. The X rail sits on the beam at
+# that depth, so its slider adds a second height toward world -Y.
 SLIDER_MOUNT_X = 0
 SLIDER_MOUNT_Y = -EXT_THICKNESS - 2 * slider_top_z
 

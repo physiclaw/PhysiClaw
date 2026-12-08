@@ -1,118 +1,73 @@
 #!/usr/bin/env python3
 """Render the bilingual PhysiClaw sourcing guide from purchasing and supplier data.
 
-The parts list is read from ``documents/bom/bom.json``, also used by the
-assembly manual and technical drawings. Class, component, spec, qty and application
-render verbatim from those rows, each carrying a short stable ``part_id``
-(e.g. ``rail-y``).
+Rows come from the shared purchasing BOM. The English guide joins them
+to vendors/global.json by part_id, and the Chinese guide uses vendors/cn.json.
+With --scaffold each edition saves its vendor rows after its HTML renders.
+Rows follow BOM order. Missing IDs get an empty entry, stale IDs are removed,
+and matching entries keep their authored data.
 
-``vendors/cn.json`` supplies the Chinese guide;
-``vendors/global.json`` supplies the English guide. Each is an array
-with one entry per BOM row, in BOM order, keyed by ``part_id``. Each entry
-adds the sourcing columns of the table — all optional:
+A vendor entry can supply a reference price (ref), a shop message (inquiry),
+up to three suppliers, a note, and accessories. A supplier can include a
+name, URL, product description, and details for an ordering dialog. A details
+object supplies a button label, a dialog title, and a heading. It can also
+include instructions, parts, and steps. Each part has a part_number, qty,
+and description. Each step has a title, text, and optional label/value settings.
+Notes and dialog instructions accept trusted inline HTML. Include {inquiry}
+in a note to show the copy button for the shop message.
 
-- ``ref`` — 参考价: a rough expected cost for the needed quantity, so the
-  buyer can judge whether a shop's price is reasonable (missing -> em dash);
-- ``inquiry`` — a ready-to-paste message for the shop (one fact per line).
-  It has no cell of its own: the part's ``note`` embeds it via the
-  ``{inquiry}`` placeholder as a click-to-copy "询价信息" control (hover
-  previews the message). Only custom / cut-to-order parts carry one;
-  standard parts are bought off the shelf by spec;
-- ``suppliers`` — 商家 1..3: up to three shops, each ``{name, url?,
-  product?, details?}``: the name (linked to the shop's ``url`` when filled in)
-  over the shop's own ``product`` spec. Missing slots render as pending;
-  a slot whose name is ``—`` renders as a muted dash (nothing to buy —
-  e.g. the part comes bundled with another purchase).
-  Localizable values take ``{"en":…,"zh":…}``; plain strings show in both
-  languages. Optional ``details`` opens a dialog with ``label`` (trigger),
-  ``title`` (accessible name), ``heading``, ``instructions`` (trusted inline
-  HTML, like notes), and optional ``parts`` or ``steps``. Each part has
-  ``part_number``, ``qty`` and ``description``; the renderer builds the table
-  and part-number copy controls. Steps have ``title``, inline-HTML ``text``,
-  and optional ``settings`` (``label`` / ``value`` pairs);
-- ``note`` — 备注: a free remark column at the table's end (missing -> em
-  dash). Notes are prose and emitted as trusted HTML, the manual's
-  convention for content strings (inline ``<a>`` is fine); data fields
-  (names, products, refs) are escaped instead. The placeholder ``{inquiry}``
-  renders as the same click-to-copy 询价信息 control as in the supplier
-  cells.
-- ``accessories`` — purchases needed with a particular supplier variant,
-  kept inside the Notes cell rather than added to the BOM or checklist.
-  Each has ``name``, ``url`` and optional ``spec`` (name/spec may be
-  localized). Each vendor link appears above its optional spec.
-  When present, purchase links render automatically after the note text,
-  including when no note text is supplied.
+Use "Ditto" to share a value with the preceding row. It works for ref,
+inquiry, note, the whole supplier list, or an individual supplier slot.
+There must be a preceding value. Shared table cells span the covered rows.
 
-The special value ``"Ditto"`` makes a field merge with the row above — the
-table cell spans both rows, exactly like a ditto mark in a paper ledger. Use
-it when consecutive parts are sourced together: the frame extrusions carry
-one ref / inquiry / suppliers set on their first row and ``"Ditto"`` on the
-rest, so the cutting order reads as one spanned block. ``"Ditto"`` works per
-field (``ref`` / ``inquiry`` / ``suppliers`` / ``note``), or per supplier
-slot inside the ``suppliers`` array; on the first row it is an error.
-
-The page is also the builder's own checklist: every row carries a
-"bought" checkbox between the BOM columns and the supplier columns,
-ticked rows dim, and a tally just above the table counts progress
-(``12/57 bought``). A cell that spans several rows (a class group or a
-Ditto block) dims only once every row it covers is bought. The list
-persists in ``localStorage`` keyed by the manual version, so state
-survives sessions but a new guide revision starts a clean list, and the
-EN / ZH pages share one list. Beside the reset control, a "highlight"
-toggle washes the unbought rows' Spec and Qty cells (what the buyer
-reads at the shop) in the accent's light wash; it persists with the
-list and hides, off, while the list is empty. Bought state changes only
-through its checkbox or reset. A small corner mark identifies only the last
-opened supplier cell until reload, without ticking Bought.
-On narrow screens the table scrolls sideways.
-
-``optional_tools.json`` supplies the optional tools
-section. Each item has localized ``name``, optional ``spec`` (shown beneath the
-tool name), and ``purpose``.
-Its ``sources`` maps ``en`` / ``zh`` to any number of ``{name, url, product?}``
-suppliers, using the same presentation as BOM suppliers. Missing suppliers
-show a pending placeholder. These extras are outside the BOM checklist and
-do not affect the required-parts tally.
-
-Run under ``uv`` from the repo root (standard library only, Python 3.12+)::
-
-    uv run python -m hardware.documents.sourcing.build              # en + zh
-    uv run python -m hardware.documents.sourcing.build --lang en    # English only -> sourcing_guide.html
-    uv run python -m hardware.documents.sourcing.build --scaffold   # sync both vendor files with the BOM, then build
-
-``--scaffold`` inserts a bare ``{"part_id": …}`` entry for every BOM row
-missing from the file, reorders entries to BOM order, and reports stale ids;
-it never expands entries with defaults.
+A missing supplier shows as pending. A supplier named "—" marks the slot
+as inapplicable. Accessories appear in the notes for their part. Optional
+tools come from optional_tools.json and do not count toward the checklist.
+Both languages share checklist progress for the same manual version when
+served from the same origin.
 """
 
 from __future__ import annotations
 
 import argparse
 import html
-import json
-import re
-from collections import Counter
 from pathlib import Path
-from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
+from urllib.parse import urlencode
 
 from hardware import buildlog
 from hardware.build_lock import locked_main
 from hardware.documents import BuildError
 from hardware.documents.assets import icon
 from hardware.documents.bom.loader import load_bom_rows
-
-# Shared localization, table grouping, timing and document chrome conventions.
 from hardware.documents.common import (
     HTML_LANG,
     URL_MARK,
     _rowspans,
-    _step,
     loc,
     manual_version,
     typeset_quantities,
 )
 from hardware.documents.dimensions import resolve_dimensions
-from hardware.documents.sourcing import VENDOR_FILES
+
+# Shared localization, table grouping, timing and document chrome conventions.
+from hardware.documents.filenames import SOURCING as LANG_FILENAME
+from hardware.documents.sourcing import (
+    VENDOR_FILES,
+    load_sourcing_data,
+)
+from hardware.documents.sourcing.links import clean_supplier_url
+from hardware.documents.sourcing.loader import (
+    OPTIONAL_TOOLS_FILE,
+    load_optional_tools,
+    write_sourcing_file,
+)
+from hardware.documents.sourcing.rows import DITTO as DITTO
+from hardware.documents.sourcing.rows import (
+    SUPPLIERS_PER_ROW,
+    ditto_walk,
+    supplier_columns,
+    sync_entries,
+)
 from hardware.scheme import OUTPUT_DIR as _OUTPUT_ROOT
 
 # --------------------------------------------------------------------------- #
@@ -122,19 +77,14 @@ from hardware.scheme import OUTPUT_DIR as _OUTPUT_ROOT
 SCRIPT_DIR = Path(__file__).resolve().parent
 ASSETS_DIR = SCRIPT_DIR.parent / "assets" / "sourcing"
 STYLES_CSS = ASSETS_DIR / "styles.css"
-OPTIONAL_TOOLS_FILE = SCRIPT_DIR / "optional_tools.json"
 # Each document owns its output directory and cleanup.
 OUTPUT_DIR = _OUTPUT_ROOT / "sourcing"
 
-LANG_FILENAME = {"en": "sourcing_guide.html", "zh": "physiclaw采购指南.html"}
 
 # localStorage key prefix for the bought checklist; the version-suffixed key
 # and the prefix both reach the page as body data attributes, so the JS never
 # restates this literal.
 STORE_PREFIX = "physiclaw-sourcing-"
-
-SUPPLIERS_PER_ROW = 3  # supplier slots per part
-DITTO = "Ditto"  # field value: merge this cell with the row above
 
 # UI chrome strings (content strings come localized from the JSON sources).
 UI = {
@@ -184,125 +134,6 @@ def ui(key: str, lang: str) -> str:
     return loc(UI[key], lang)
 
 
-def clean_supplier_url(url: str) -> str:
-    """Clean supplier links at render time without rewriting vendor JSON.
-
-    AliExpress item links keep only the scheme, host and product path.
-    Taobao/Tmall links retain ``id`` and ``skuId``. Other URLs pass through.
-    """
-    parts = urlparse(url)
-    host = parts.hostname or ""
-    if (
-        host in ("aliexpress.us", "aliexpress.com")
-        or host.endswith((".aliexpress.us", ".aliexpress.com"))
-    ) and re.fullmatch(r"/item/[0-9]+\.html", parts.path):
-        return urlunparse(parts._replace(query="", fragment=""))
-    if not host.endswith(("taobao.com", "tmall.com")):
-        return url
-    params = parse_qs(parts.query)
-    if "id" not in params:
-        return url
-    kept = {key: params[key] for key in ("id", "skuId") if key in params}
-    return urlunparse(parts._replace(query=urlencode(kept, doseq=True)))
-
-
-# --------------------------------------------------------------------------- #
-# Data — shared purchasing rows and market-specific supplier entries.
-# --------------------------------------------------------------------------- #
-def load_sourcing_data(vendor_file: Path) -> list[dict]:
-    """Read a vendor file (an array, one entry per BOM row),
-    bootstrapping an empty list on first run."""
-    if not vendor_file.exists():
-        return []
-    data = json.loads(vendor_file.read_text(encoding="utf-8"))
-    if not isinstance(data, list):
-        raise BuildError(
-            f"{vendor_file.name} must be a JSON array "
-            "(one entry per BOM row, keyed by part_id)"
-        )
-    return data
-
-
-def sync_entries(
-    rows: list[dict], entries: list[dict]
-) -> tuple[list[dict], list[str], list[str]]:
-    """Align the entry array with the BOM: one entry per row, in BOM order.
-    Missing rows get a bare ``{"part_id": …}``; entries whose id no longer
-    matches a row are dropped and reported. Authored entries pass through
-    untouched. Returns ``(synced, added_ids, stale_ids)``."""
-    ids = [e.get("part_id") for e in entries]
-    dupes = sorted(i for i, count in Counter(filter(None, ids)).items() if count > 1)
-    if dupes:
-        raise BuildError(
-            "duplicate part_id(s) in sourcing entries:\n"
-            + "\n".join(f"    {i}" for i in dupes)
-        )
-    by_id = {e.get("part_id"): e for e in entries}
-    row_ids = {r["part_id"] for r in rows}
-    synced: list[dict] = []
-    added: list[str] = []
-    for row in rows:
-        pid = row["part_id"]
-        if pid not in by_id:
-            added.append(pid)
-        synced.append(by_id.get(pid) or {"part_id": pid})
-    stale = [i for i in ids if i not in row_ids]
-    return synced, added, stale
-
-
-def write_sourcing_file(entries: list[dict], vendor_file: Path) -> None:
-    vendor_file.write_text(
-        json.dumps(entries, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
-
-
-# --------------------------------------------------------------------------- #
-# Ditto resolution — per column, "Ditto" merges a cell with the row above.
-# --------------------------------------------------------------------------- #
-def ditto_walk(values: list, col: str, ids: list[str]) -> tuple[list[int], list]:
-    """Resolve one column's ``"Ditto"`` marks in a single walk, returning
-    ``(spans, resolved)``: a non-Ditto value opens a cell of span 1; each
-    following ``"Ditto"`` extends that cell (span 0 — no cell emitted) and
-    inherits the anchor's value into ``resolved``. ``"Ditto"`` on the first
-    row has nothing to merge with."""
-    spans = [0] * len(values)
-    resolved: list = []
-    anchor = -1
-    for i, value in enumerate(values):
-        if value == DITTO:
-            if anchor < 0:
-                raise BuildError(
-                    f'"{DITTO}" in {col!r} of entry {ids[i]!r} '
-                    "has no row above to merge with"
-                )
-            spans[anchor] += 1
-            resolved.append(resolved[anchor])
-        else:
-            anchor = i
-            spans[i] = 1
-            resolved.append(value)
-    return spans, resolved
-
-
-def supplier_columns(entries: list[dict]) -> list[list]:
-    """The three supplier columns as per-row value lists. An entry's
-    ``suppliers`` may be ``"Ditto"`` (all three slots merge), an array of up
-    to three slots (each a supplier dict or ``"Ditto"``), or missing."""
-    columns: list[list] = [[] for _ in range(SUPPLIERS_PER_ROW)]
-    for entry in entries:
-        suppliers = entry.get("suppliers")
-        if suppliers == DITTO:
-            slots = [DITTO] * SUPPLIERS_PER_ROW
-        elif suppliers is None:
-            slots = [None] * SUPPLIERS_PER_ROW
-        else:
-            slots = list(suppliers)[:SUPPLIERS_PER_ROW]
-            slots += [None] * (SUPPLIERS_PER_ROW - len(slots))
-        for j in range(SUPPLIERS_PER_ROW):
-            columns[j].append(slots[j])
-    return columns
-
-
 # --------------------------------------------------------------------------- #
 # Rendering
 # --------------------------------------------------------------------------- #
@@ -335,7 +166,7 @@ def _inquiry_button(
 
 
 def _report_link(supplier: dict, lang: str, item: str, source: str = "") -> str:
-    """Open an editable issue draft; static links also work in downloaded guides."""
+    """Return a link to an editable issue draft with this supplier's details."""
     name = loc(supplier.get("name") or "", lang)
     if not supplier.get("url") or not name or name == "—":
         return ""
@@ -542,9 +373,10 @@ def render_optional_tools(tools: list[dict], lang: str) -> str:
 
 
 def render_table(rows: list[dict], entries: list[dict], lang: str) -> str:
-    """The grouped parts table: BOM columns rendered verbatim from the manual
-    content, then the sourcing columns (ref price / one column per supplier
-    slot / notes). ``"Ditto"`` fields merge their cell with the row above."""
+    """Render the shared purchasing rows and their matching vendor entries.
+
+    Consecutive rows can share supplier, reference-price, or note cells.
+    """
     ids = [r["part_id"] for r in rows]
     cls_span = _rowspans(rows, lambda r: r["cls"]["en"])
     comp_span = _rowspans(rows, lambda r: (r["cls"]["en"], r["component"]["en"]))
@@ -574,9 +406,7 @@ def render_table(rows: list[dict], entries: list[dict], lang: str) -> str:
             cells += f'<td class="cls"{_span_attr(cls_span[idx])}>{loc(row["cls"], lang)}</td>'
         if comp_span[idx]:
             cells += f'<td class="comp"{_span_attr(comp_span[idx])}>{comp}</td>'
-        # The bought checkbox — the only control that changes checklist
-        # state — sits between the BOM identity columns (what the part is)
-        # and the sourcing columns (where to buy it): tick as you cross over.
+        # Identify the checkbox by part name as well as its column heading.
         aria = html.escape(f"{bought_label}: {comp}", quote=True)
         cells += (
             f'<td class="spec">{loc(row["spec"], lang)}</td>'
@@ -642,17 +472,15 @@ def render_table(rows: list[dict], entries: list[dict], lang: str) -> str:
     )
 
 
-# Page script: checklist, last opened link and inquiry-message copying.
-# Both editions share this script; localized text comes from data attributes.
-# file:// and https:// are secure contexts, so navigator.clipboard is always
-# there; localStorage may still be denied (e.g. some file:// policies) — the
-# try/catch degrades to per-visit state instead of breaking the page.
+# Both editions use the same checklist script and supply localized labels
+# through HTML data attributes. If storage is unavailable, checkboxes still
+# work for the current visit. Copy buttons use the browser's Clipboard API.
 PAGE_JS = (ASSETS_DIR / "checklist.js").read_text(encoding="utf-8")
 
 
 def render_document(rows: list[dict], entries: list[dict], css: str, lang: str) -> str:
     entries = resolve_dimensions(entries, source=str(VENDOR_FILES[lang]))
-    optional_tools = json.loads(OPTIONAL_TOOLS_FILE.read_text(encoding="utf-8"))
+    optional_tools = load_optional_tools(OPTIONAL_TOOLS_FILE)
     # The checklist line sits left-aligned just above the table: the tally
     # (JS fills it from the localized templates) and the reset / highlight
     # buttons (hidden until something is ticked; reset's confirm text rides
@@ -703,8 +531,18 @@ def build(langs: list[str], out_dir: Path, scaffold: bool) -> list[Path]:
     written: list[Path] = []
     for lang in langs:
         vendor_file = VENDOR_FILES[lang]
-        with _step(f"Load sourcing [{lang}]"):
-            entries, added, stale = sync_entries(rows, load_sourcing_data(vendor_file))
+        with buildlog.step(f"Load sourcing [{lang}]"):
+            entries, added, stale = sync_entries(
+                rows, load_sourcing_data(vendor_file), source=vendor_file.name
+            )
+        # Finish this edition before replacing its authored vendor rows.
+        path = out_dir / LANG_FILENAME[lang]
+        with buildlog.step(f"Render HTML [{lang}]"):
+            path.write_text(
+                render_document(rows, entries, css, lang),
+                encoding="utf-8",
+                newline="\n",
+            )
         if scaffold or not vendor_file.exists():
             write_sourcing_file(entries, vendor_file)
             buildlog.event(
@@ -730,14 +568,6 @@ def build(langs: list[str], out_dir: Path, scaffold: bool) -> list[Path]:
                 path=str(vendor_file),
                 stale=stale,
             )
-
-        path = out_dir / LANG_FILENAME[lang]
-        with _step(f"Render HTML [{lang}]"):
-            path.write_text(
-                render_document(rows, entries, css, lang),
-                encoding="utf-8",
-                newline="\n",
-            )
         written.append(path)
     return written
 
@@ -760,7 +590,7 @@ def main() -> None:
     parser.add_argument(
         "--scaffold",
         action="store_true",
-        help="sync the selected language vendor files with the BOM (add bare part_id entries) before building",
+        help="after each edition builds, save its vendor rows in BOM order, adding missing IDs and removing stale ones",
     )
     buildlog.add_arguments(parser)
     args = parser.parse_args()

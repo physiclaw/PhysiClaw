@@ -127,7 +127,8 @@ def test_2040_outline_spans_two_cells_and_is_mirror_symmetric():
     pts = bed.outline_2040()
 
     assert bbox(pts) == (-2 * spec.leg, 2 * spec.leg, -spec.leg, spec.leg)
-    assert all(not bed._same(a, b) for a, b in zip(pts, pts[1:] + pts[:1], strict=True))
+    for a, b in zip(pts, pts[1:] + pts[:1], strict=True):
+        assert a != pytest.approx(b, abs=1e-9, rel=0)
     for fn in (lambda x, y: (-x, y), lambda x, y: (x, -y)):
         assert mirrored(pts, fn) == mirrored(pts, lambda x, y: (x, y))
 

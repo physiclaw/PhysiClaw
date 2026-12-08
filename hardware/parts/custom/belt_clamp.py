@@ -123,6 +123,8 @@ slot_cut_fillet_radius = 1.5 * MM  # 4 slot2 +Y break-out vertical edges (incl. 
 
 
 class BeltClamp(BaseCustomPart):
+    """Carriage clamp with mirrored belt-return channels and a socket for the PTFE tube."""
+
     def _build(self):
         with BuildPart() as my_part:
             Box(length, width, thickness)
@@ -275,10 +277,9 @@ class BeltClamp(BaseCustomPart):
             cube_corners = my_part.edges().filter_by(Axis.Z).group_by(Edge.length)[-1]
             fillet(cube_corners, radius=cube_corner_fillet_radius)
 
-            # Fillet: slot-tail break-out vertical edges (length = slot_depth).
-            # Slot1's -Y-face break-outs are now consumed/extended by the center
-            # through-cut, so they no longer match the length filter — only
-            # slot2's +Y-face break-outs (and mirror copies) remain.
+            # Round the vertical edges where slot 2 opens onto the +Y face.
+            # The center through-cut changes the edges at slot 1, so only
+            # slot 2 and its mirror have edges the length of slot_depth.
             slot_cut_edges = [
                 e
                 for e in my_part.edges().filter_by(Axis.Z)

@@ -1,49 +1,27 @@
 # PhysiClaw hardware
 
-Everything you need to build the PhysiClaw rig: parts, assembly instructions,
-3D-print packages and frame drawings. The models and documents are generated
-from Python source.
+Use the sourcing guide to order parts and the assembly manual to put the rig
+together. You can read both online or download the finished files without
+installing CAD tools.
 
-## Build your own
-
-Start with the guides and downloads below. Generating files locally is optional.
-
-- **Assembly manual** — step-by-step instructions: [English](https://docs.physiclaw.ai/en/hardware/manual/) · [中文](https://docs.physiclaw.ai/zh/hardware/manual/)
-- **Sourcing guide** — parts, suppliers and estimated costs: [English](https://docs.physiclaw.ai/en/hardware/sourcing-guide/) · [中文](https://docs.physiclaw.ai/zh/hardware/sourcing-guide/)
-- **[Downloads](https://github.com/physiclaw/PhysiClaw/releases/latest)** — manuals, CAD models, custom parts and frame drawings.
+| Resource | What it contains |
+| --- | --- |
+| Assembly manual · [English](https://docs.physiclaw.ai/en/hardware/manual/) · [中文](https://docs.physiclaw.ai/zh/hardware/manual/) | Illustrated assembly steps |
+| Sourcing guide · [English](https://docs.physiclaw.ai/en/hardware/sourcing-guide/) · [中文](https://docs.physiclaw.ai/zh/hardware/sourcing-guide/) | Purchasing list, suppliers and ordering notes |
+| [GitHub releases](https://github.com/physiclaw/PhysiClaw/releases) | Hardware release tags start with `physiclaw-hardware-v`. Each bundle includes offline guides, the assembled frame STEP model, custom parts and frame drawings. |
 
 ## Generate files locally
 
-Works on macOS, Windows and Linux. Install [uv](https://docs.astral.sh/uv/) and
-GNU Make. PDF builds and release preparation also require Chrome or Chromium.
-Run all commands from the repository root; Python alternatives are shown below.
+Install [uv](https://docs.astral.sh/uv/) on macOS, Windows or Linux. The
+`make` commands also require GNU Make. PDF generation uses Chrome or
+Chromium by default. Run the commands from the repository root.
 
-Build CAD models, then the assembly manual (HTML/PDF) and sourcing guide (HTML):
-
-```sh
-make manual
-```
-
-`uv` installs Python and the locked dependencies automatically. The first run
-builds all assemblies; subsequent runs reuse the CAD cache. Documents include
-English and Chinese editions. Outputs default to `hardware/output/`, with the
-manual in `manual/` and sourcing guide in `sourcing/`.
-
-Individual targets (manual builds require illustrations from `make hw-build`):
-
-| Task | Command |
-| --- | --- |
-| Build assembly models and drawings | `make hw-build` |
-| Build the assembly manual (HTML + PDF) | `make hw-manual-pdf` |
-| Build the sourcing guide (HTML) | `make hw-sourcing` |
-| Build frame cut-and-drill sheets (HTML + PDF) | `make hw-drawing` |
-| Package custom parts for 3D printing | `make hw-print` |
-| Build one assembly step | `make hw-step ARGS=belt_20_clamp` |
-| Include per-step parts lists | `make hw-build ARGS=--bom` |
-| Use less memory | `make hw-build ARGS="--jobs 1"` |
-| See all commands | `make hw-help` |
-
-Without Make, run these commands in order, stopping if a command fails:
+To generate the assembly manuals and sourcing guides, run `make manual`.
+It builds the assembly models and illustrations first, then the manuals
+(HTML and PDF), then the sourcing guides (HTML), in English and Chinese.
+Run `make hw-drawing` separately for the frame cut-and-drill drawings.
+Subsequent builds reuse valid cached CAD outputs. Without Make, run the
+three stages of `make manual` in order and stop if one fails.
 
 ```sh
 uv run --locked --group cad python -m hardware build
@@ -51,84 +29,78 @@ uv run --locked python -m hardware manual --pdf
 uv run --locked python -m hardware sourcing
 ```
 
-For Python CLI options, run `uv run --locked python -m hardware --help`.
+The default output directory is `hardware/output/`. Use these targets for
+individual builds.
 
-## Directory layout
+| Task | Command |
+| --- | --- |
+| Build assembly STEP models and SVG illustrations | `make hw-build` |
+| Build the assembly manuals from existing illustrations | `make hw-manual-pdf` |
+| Build the sourcing guides | `make hw-sourcing` |
+| Build the frame cut-and-drill drawings (HTML and PDF) | `make hw-drawing` |
+| Package custom parts for 3D printing | `make hw-print` |
+| Build one assembly step and its cumulative parts list | `make hw-step ARGS=belt_20_clamp` |
+| Include a cumulative parts list for each step | `make hw-build ARGS=--bom` |
+| Limit the CAD build to one worker to reduce memory use | `make hw-build ARGS="--jobs 1"` |
 
-```text
-hardware/
-├── parts/                 Part models
-│   ├── standard/          Off-the-shelf parts
-│   └── custom/            Custom parts
-├── assembly/
-│   ├── procedures/        Assembly steps
-│   └── annotation/        Generated manual highlights and callouts
-├── documents/
-│   ├── bom/bom.json       Shared purchasing list
-│   ├── manual/            Assembly instructions and manual builder
-│   ├── sourcing/          Suppliers and sourcing guide builder
-│   ├── drawing/           Frame cut-and-drill drawings
-│   └── assets/            Styles, scripts, icons and illustrations
-├── port/                  Platform-specific helpers
-├── __main__.py            Python command-line entry point
-├── check.py               Source consistency checks
-├── release.py             Release preparation and publishing
-└── output/                Generated files (git-ignored)
-```
+Run `make hw-help` for all hardware targets or
+`uv run --locked python -m hardware --help` for the Python CLI.
 
-## Make changes
+## Where to make changes
 
-Edit source files, then regenerate the outputs in `hardware/output/`. See the
-[document source guide](documents/README.md) for specific files and commands.
-After hardware pipeline changes, run:
+| What to change | Start here |
+| --- | --- |
+| A part's shape | [Standard parts](parts/standard/) or [custom parts](parts/custom/) |
+| A dimension used by both CAD and documents | The specification beside the model. For example, [the MGN9H rail specification](parts/standard/mgn9h_spec.py) supplies mounting-hole positions for CAD and fastener counts for the guides. |
+| An assembly step or one of its illustrations | [Procedures](assembly/procedures/) define the assembly. [Annotations](assembly/annotation/) add figure highlights and callouts. The procedure filename identifies the step in exports, cache entries and figure references. |
+| The purchasing list, manual, sourcing guide or frame drawings | The [document source guide](documents/README.md) lists the files for each. |
+| Batch STEP exports | [Part exporter](parts/export.py) |
+| Release packaging or verification | [Archive contents and validation](release_bundle.py) and [the release workflow](release.py) |
+
+After changing the build pipeline, run the source checks and tests from the
+repository root.
 
 ```sh
 make hw-check
 uv run --locked --group cad pytest tests/hardware tests/test_architecture.py
 ```
 
-## Prepare a release
+## Prepare and publish a hardware release
 
-For a release intended for publication, commit and push `main` before preparing.
-Replace `X.Y` with the hardware version:
-
-```sh
-make hw-prepare HW_VERSION=X.Y   # Build and verify locally
-make hw-verify HW_VERSION=X.Y    # Recheck the bundle
-```
-
-Both commands are local and upload nothing. Review the files in
-`hardware/output/release/physiclaw-hardware-vX.Y/`. If sources change, inspect
-and move the old bundle aside, then prepare again.
-
-Publishing requires a clean `main` checkout matching live `origin/main` and an
-authenticated GitHub CLI (`gh`):
+Follow the [hardware release instructions](AGENTS.md). For a release you
+intend to publish, commit and push the intended changes on `main` before
+preparing the bundle. Install Chrome or Chromium for the release PDFs.
+Replace `X.Y` with the hardware version.
 
 ```sh
-make hw-publish HW_VERSION=X.Y
+make hw-prepare HW_VERSION=X.Y
+make hw-verify HW_VERSION=X.Y
 ```
 
-Publishing deploys docs and waits for the new build and `docs.physiclaw.ai` to
-serve the expected release marker, polling every 15 seconds for up to 15 minutes.
-It then audits assets on `docs.physiclaw.ai` and `physiclaw.ai`. All asset checks
-must pass; an existing production build serving the same release assets is
-acceptable.
+Both commands run locally. Inspect the bundle in
+`hardware/output/release/physiclaw-hardware-vX.Y/`. If the sources change,
+inspect the old bundle and move it aside before preparing a new one.
 
-Keep the terminal open until verification finishes. Release rules are in
-[AGENTS.md](AGENTS.md).
+Publish the verified bundle with `make hw-publish HW_VERSION=X.Y`. This
+requires an authenticated GitHub CLI (`gh`) and a clean `main` checkout
+matching `origin/main`. After publishing, the command triggers the docs
+deployment, waits for the release marker on the new build and the production
+docs site, then checks the release assets on `docs.physiclaw.ai` and
+`physiclaw.ai`. By default, it checks for the marker every 15 seconds for up
+to 15 minutes. Keep the terminal open until verification finishes.
 
-Logs and audit reports are saved under `hardware/output/site-asset-report/`.
-If verification fails, the release remains published. Inspect Cloudflare after
-a readiness timeout, then retry as needed:
+### If the site check fails after publication
 
-```sh
-make docs-deploy HW_VERSION=X.Y        # Redeploy docs, wait, and audit both sites
-make check-site-assets HW_VERSION=X.Y  # Audit only
-```
+The GitHub release remains published. See the logs and audit reports in
+`hardware/output/site-asset-report/`. If the release marker timed out, check
+the build status in Cloudflare. If the expected build is live, retry the
+asset check. If the deployment failed, redeploy the docs for the same version.
 
-Omit `HW_VERSION` to check the newest published hardware release. For direct
-Python use, check-only mode, and timeout options, see:
+| Task | Command |
+| --- | --- |
+| Redeploy docs and check both sites | `make docs-deploy HW_VERSION=X.Y` |
+| Check the published assets without redeploying | `make check-site-assets HW_VERSION=X.Y` |
 
-```sh
-uv run --locked python scripts/docs_deploy.py --help
-```
+Omit `HW_VERSION` from either command to use the newest published hardware
+release. For timeout and polling options, run
+`uv run --locked python scripts/docs_deploy.py --help`.

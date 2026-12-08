@@ -119,6 +119,8 @@ def _honeycomb_centers():
 
 
 class PhoneBed(BaseCustomPart):
+    """Phone bed with two locating walls and four mounting ears for the crossbeams."""
+
     def _build(self):
         with BuildPart() as my_part:
             with BuildSketch(Plane.XY):

@@ -1,27 +1,8 @@
-"""Phone bed mounted to the frame — sets the phone_30 bed-on-beams sub-assembly
-under the tapz_20_solenoid_mount frame so the 1020 cross-beams' TOP faces meet
-the long extrusions' BOTTOM (+Y) face.
+"""Attach the phone bed and crossbeams to the underside of the frame.
 
-In tapz_20 world the two long Extrusion2040 members run along Z (0 → LONG_LENGTH)
-at X = ±half_w. The gantry mechanism (solenoid mount / tip) is on the -Y side, so the
-frame underside is the +Y face at Y = +EXT_THICKNESS (= +20), with a slot
-centered at X = ±half_w. phone_30's cross-beams carry frame-nuts at those centers,
-so they line up with those slots.
-
-phone_30 is rotated +90° about X: its beam-top side (phone_30 +Z) swings to -Y
-so the beam tops seat up against the long's +Y bottom face (the beams sit just
-below it at +Y); the beams stay along X (spanning both longs) and the bed hangs
-on the +Y side with the phone facing back (-Y) toward the solenoid mechanism.
-Then translated so the beam tops sit at the long bottom face (Y = +20) and the
-pair of beams sits 20 mm toward Z=0 from the longs' mid-length.
-
-Two variants:
-  * exploded — the bed sub-assembly dropped along +Y off the long bottom face.
-  * assembled — beam tops seated on the long bottom face.
-
-Run from the repo root:
-
-    uv run --group cad python -m hardware step phone_40_bed_frame
+The beam ends meet the +Y faces of the long extrusions, with the phone
+facing the stylus on the -Y side. The beams straddle BED_Z, which sets
+the bed position along the frame.
 """
 
 from build123d import Axis, Compound, Location

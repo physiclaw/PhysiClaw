@@ -1,10 +1,9 @@
-"""Sourcing document sources and rendering."""
+"""Vendor data and bilingual sourcing guides."""
 
-from pathlib import Path
+from hardware.documents.sourcing.loader import (
+    VENDOR_FILES,
+    index_vendor_entries,
+    load_sourcing_data,
+)
 
-# Markets are distinct from presentation languages; preserve the current mapping.
-_SOURCE_DIR = Path(__file__).resolve().parent
-VENDOR_FILES = {
-    "zh": _SOURCE_DIR / "vendors" / "cn.json",
-    "en": _SOURCE_DIR / "vendors" / "global.json",
-}
+__all__ = ["VENDOR_FILES", "index_vendor_entries", "load_sourcing_data"]

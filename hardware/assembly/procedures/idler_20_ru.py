@@ -1,26 +1,9 @@
-"""Idler mount (right-up) — same IdlerMountMotor block, shoulder
-screws, center BHCS, and captive nuts as idler_10_lu; only the two
-idler-stack recipes and the shoulder lengths differ. The build logic
-lives in idler_10_lu (ID10Lu) and is reused here via inheritance:
-this class overrides the ``_columns()`` hook with its own stacks and
-retargets the Compound label so the STEP / SVG outputs land at
-``idler_20_ru_*`` instead of ``idler_10_lu_*``.
+"""Build the two idler stacks on the right motor-side mount (RU).
 
-Stacks, in the user's top → bottom order:
-  * LEFT (x = -outer_hole_offset), SHOULDER M4 × 20 mm
-    idler (smooth) / ring M5×8×0.5 / ring M5×10×9
-    Stack = 8.5 + 0.5 + 9 = 18 mm; shoulder 20 mm → 2 mm axial play.
-  * RIGHT (x = +outer_hole_offset), SHOULDER M4 × 20 mm
-    idler (smooth) / ring M5×8×0.5 / idler (smooth) / ring M5×8×0.5
-    Stack = 2 × 8.5 + 2 × 0.5 = 18 mm; shoulder 20 mm → 2 mm play.
-
-Equal shoulder lengths mean the two exploded screw heads share a Z on
-the common shank-tip line. See idler_10_lu for the variant
-descriptions, nut placement, and the rest of the placement math.
-
-Run from the repo root:
-
-    uv run --group cad python -m hardware step idler_20_ru
+From the block upward, the left column carries a spacer, washer, and
+smooth idler. The right carries a washer and smooth idler twice. Both
+use 20 mm shoulders. The left motor-side procedure supplies the shared
+block, screw seating, and exploded layout.
 """
 
 from hardware.assembly.base import ASSEMBLED_CAM0, EXPLODED_CAM0
