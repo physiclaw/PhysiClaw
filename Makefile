@@ -44,7 +44,7 @@ help:
 	@echo "  lint                  - ruff check + format check (repository Python files)"
 	@echo "  fmt                   - ruff format (repository Python files)"
 	@echo "  typecheck             - mypy on application and hardware port (scope in [tool.mypy])"
-	@echo "  loc                   - Total = Code + Test + Text (NO_COLOR=1 for plain output)"
+	@echo "  loc                   - Total = Code + Test + PCB + Text (NO_COLOR=1 for plain output)"
 	@echo "  pcb-check             - run the PCB Python tests without KiCad"
 	@echo "  pcb-build             - check PCB and generate JLC files and 3D views (ARGS=--no-3d to skip rendering)"
 	@echo "  firmware [ARGS=...]    - rebuild fluidnc.zip, preserve output/.cache; ARGS=--help for options"

@@ -40,6 +40,10 @@ def write(root, name, content):
     return path
 
 
+def expected_counts(*, code=0, test=0, pcb=0, text=0):
+    return {"Code": code, "Test": test, "PCB": pcb, "Text": text}
+
+
 @pytest.mark.parametrize(
     ("name", "expected"),
     [
@@ -50,8 +54,19 @@ def write(root, name, content):
         ("Makefile", "Code"),
         ("Dockerfile", "Code"),
         ("CMakeLists.txt", "Code"),
+        ("CMakeLists.TXT", "Code"),
         ("src/physiclaw/static/assistive-touch/test-assistive-touch.html", "Code"),
         ("src/physiclaw/cli/testdrive.py", "Code"),
+        ("pcb/tools/kicad_board.py", "Code"),
+        ("pcb/jlc-parts.csv", "Text"),
+        ("tests/fixtures/board.KICAD_PCB", "PCB"),
+        ("pcb/kicad/schematics/power.kicad_sch", "PCB"),
+        ("pcb/kicad/parts.pretty/diode.kicad_mod", "PCB"),
+        ("pcb/kicad/parts.kicad_sym", "PCB"),
+        ("pcb/kicad/board.kicad_dru", "PCB"),
+        ("pcb/kicad/board.kicad_pro", "PCB"),
+        ("pcb/kicad/fp-lib-table", "PCB"),
+        ("pcb/kicad/sym-lib-table", "PCB"),
         ("tests/conftest.py", "Test"),
         ("tests/ui_fixture.cjs", "Test"),
         ("src/__tests__/view.tsx", "Test"),
@@ -93,7 +108,7 @@ def test_physical_lines_include_comments_blanks_and_unterminated_lines(
     repo, content, expected
 ):
     write(repo, "main.py", content)
-    assert loc.collect(repo) == {"Code": expected, "Test": 0, "Text": 0}
+    assert loc.collect(repo) == expected_counts(code=expected)
 
 
 @pytest.mark.parametrize(
@@ -106,14 +121,22 @@ def test_physical_lines_include_comments_blanks_and_unterminated_lines(
         (codecs.BOM_UTF32_BE, "utf-32-be"),
     ],
 )
-def test_unicode_boms_are_not_mistaken_for_binary_files(repo, bom, encoding):
-    write(repo, "config.json", bom + '{\r\n"label": "中文"\r\n}'.encode(encoding))
-    assert loc.collect(repo) == {"Code": 0, "Test": 0, "Text": 3}
+def test_unicode_boms_are_not_mistaken_for_binary_files(tmp_path, bom, encoding):
+    content = '{\r\n"label": "中文"\r\n}'
+    path = write(tmp_path, "config.json", bom + content.encode(encoding))
+    assert loc.read_content(path) == content
 
 
-def test_python_encoding_cookie(repo):
-    write(repo, "main.py", b'# coding: latin-1\nlabel = "caf\xe9"\n')
-    assert loc.collect(repo) == {"Code": 2, "Test": 0, "Text": 0}
+def test_python_encoding_cookie(tmp_path):
+    content = '# coding: latin-1\nlabel = "café"\n'
+    path = write(tmp_path, "main.py", content.encode("latin-1"))
+    assert loc.read_content(path) == content
+
+
+@pytest.mark.parametrize("encoding", ["utf-8-sig", "utf-16", "utf-32"])
+def test_nul_characters_are_binary_even_with_a_unicode_bom(tmp_path, encoding):
+    path = write(tmp_path, "board.kicad_pcb", "(board\0)\n".encode(encoding))
+    assert loc.read_content(path) is None
 
 
 def test_working_tree_scope_and_category_totals(repo):
@@ -128,11 +151,13 @@ def test_working_tree_scope_and_category_totals(repo):
     write(repo, "ignored/generated.py", "x\n" * 100)
     write(repo, "src/space name.js", "const value = 1;")
     write(repo, "tests/helper.py", "assert True\n")
-    write(repo, "tests/fixture.json", "{}\n\n")
+    write(repo, "pcb/board.kicad_pcb", "(kicad_pcb\n)\n")
+    write(repo, "tests/fixture.json", "{}\n\n".encode("utf-16"))
     write(repo, "README.md", "docs\n\n")
     for name in (
         "uv.lock",
         "package-lock.json",
+        "deps/PACKAGE-LOCK.JSON",
         "npm-shrinkwrap.json",
         "pnpm-lock.yaml",
         "packages.lock.json",
@@ -146,13 +171,22 @@ def test_working_tree_scope_and_category_totals(repo):
 
     counts = loc.collect(repo)
 
-    assert counts == {"Code": 6, "Test": 1, "Text": 5}
+    assert counts == {"Code": 6, "Test": 1, "PCB": 2, "Text": 5}
+
+
+def test_directory_argument_is_rejected(capsys):
+    with pytest.raises(SystemExit) as error:
+        loc.main(["pcb"])
+    assert error.value.code == 2
+    output = capsys.readouterr()
+    assert "pcb" in output.err
+    assert output.out == ""
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows forbids newline filenames")
 def test_newlines_in_filenames(repo):
     write(repo, "space and\nnewline.py", "x = 1\n")
-    assert loc.collect(repo) == {"Code": 1, "Test": 0, "Text": 0}
+    assert loc.collect(repo) == expected_counts(code=1)
 
 
 def test_symlinked_files_and_cached_parent_directories_are_excluded(repo, tmp_path):
@@ -164,7 +198,7 @@ def test_symlinked_files_and_cached_parent_directories_are_excluded(repo, tmp_pa
     write(external, "main.py", "external\n" * 100)
     symlink_to(repo / "src", external, target_is_directory=True)
     symlink_to(repo / "alias.py", external / "main.py")
-    assert loc.collect(repo) == {"Code": 0, "Test": 0, "Text": 0}
+    assert loc.collect(repo) == expected_counts()
 
 
 def test_merge_conflict_index_entries_count_the_working_file_once(repo):
@@ -177,7 +211,7 @@ def test_merge_conflict_index_entries_count_the_working_file_once(repo):
     git(repo, "update-index", "--index-info", input_data=entries.encode("ascii"))
     assert git(repo, "ls-files", "-z").stdout.count(b"conflicted.py\0") == 3
 
-    assert loc.collect(repo) == {"Code": 2, "Test": 0, "Text": 0}
+    assert loc.collect(repo) == expected_counts(code=2)
 
 
 @pytest.mark.parametrize("columns", [20, 80, 120])
@@ -190,7 +224,7 @@ def test_invalid_text_fails_without_printing_a_partial_total(
     monkeypatch.setenv("NO_COLOR", "1")
     monkeypatch.setenv("COLUMNS", str(columns))
 
-    assert loc.main() == 1
+    assert loc.main([]) == 1
 
     output = capsys.readouterr()
     assert output.out == ""
@@ -204,7 +238,7 @@ def test_unicode_and_space_filenames_in_git(repo):
     git(repo, "add", ".")
     write(repo, "tests/测试 helper.py", "assert True\n")
     write(repo, "设置.json", "{}\n")
-    assert loc.collect(repo) == {"Code": 1, "Test": 1, "Text": 1}
+    assert loc.collect(repo) == expected_counts(code=1, test=1, text=1)
 
 
 @pytest.mark.parametrize("encoding", ["ascii", "cp1252", "cp932", "gbk", "utf-8"])
@@ -213,7 +247,9 @@ def test_report_supports_legacy_and_unicode_streams(encoding):
     stream = io.TextIOWrapper(buffer, encoding=encoding, write_through=True)
     console = Console(file=stream, force_terminal=False, width=120)
 
-    loc.show_report(console, {"Code": 1, "Test": 2, "Text": 3}, "PhysiClaw 项目")
+    loc.show_report(
+        console, expected_counts(code=1, test=2, pcb=4, text=3), "PhysiClaw 项目"
+    )
 
     output = buffer.getvalue().decode(encoding)
     assert "PhysiClaw" in output
@@ -222,7 +258,7 @@ def test_report_supports_legacy_and_unicode_streams(encoding):
         line.split()[0]: line.split()[1]
         for line in output.splitlines()[3:]
         if line.strip()
-    } == {"Total": "6", "Code": "1", "Test": "2", "Text": "3"}
+    } == {"Total": "10", "Code": "1", "Test": "2", "PCB": "4", "Text": "3"}
     assert "\x1b" not in output
     if encoding == "utf-8":
         assert "项目  ·  Line count" in output
@@ -240,7 +276,7 @@ def test_errors_are_readable_on_ascii_stderr(repo, monkeypatch, columns):
     monkeypatch.setenv("NO_COLOR", "1")
     monkeypatch.setenv("COLUMNS", str(columns))
 
-    assert loc.main() == 1
+    assert loc.main([]) == 1
 
     output = buffer.getvalue().decode("ascii")
     assert "Cannot count lines" in output
