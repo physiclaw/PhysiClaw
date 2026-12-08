@@ -24,12 +24,6 @@ keyboards you do.
 PhysiClaw has a dedicated phone and its own WhatsApp account. Add it as a
 contact and send it a message in your own words.
 
-```text
-Order a latte on DoorDash.
-What's the weather tomorrow?
-Buy milk and eggs on Instacart.
-```
-
 The runtime wakes the agent when a scheduled task is due or a new message
 lights up the screen. When you send a request, the agent unlocks the phone,
 reads your message, and gets to work. It asks for confirmation before taking
