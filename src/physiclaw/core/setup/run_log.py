@@ -672,10 +672,12 @@ class SetupRecorder:
                 )
                 raise
             finally:
-                self._finish_attempt(
-                    attempt, step, number, parameters, status, failure, started
-                )
-                reset_log_context(token)
+                try:
+                    self._finish_attempt(
+                        attempt, step, number, parameters, status, failure, started
+                    )
+                finally:
+                    reset_log_context(token)
 
     def _finish_attempt(
         self,

@@ -413,6 +413,23 @@ def test_resume_rejects_offscreen_shortcut_before_connecting(mocker, verify):
     app.rig.restore_park_origin.assert_not_called()
 
 
+@pytest.mark.parametrize("verify", [True, False], ids=["warm", "hot"])
+def test_resume_stops_when_arm_origin_cannot_be_restored(mocker, verify):
+    saved = _ready_bundle()
+    app = _ready_app(saved)
+    app.rig.restore_park_origin.return_value = False
+    sanity = _patch_resume_env(mocker, saved)
+
+    assert not _resume(app, verify=verify)
+
+    sanity.assert_not_called()
+    saved.save_validated.assert_not_called()
+    assert not saved.validated
+    app.return_home_for_setup.assert_not_called()
+    app.become_ready.assert_not_called()
+    app.rig.release.assert_called_once_with()
+
+
 @pytest.fixture
 def saved_bundle(tmp_path, monkeypatch):
     """Exercise the real persisted verdict in an isolated bundle."""
@@ -425,6 +442,23 @@ def saved_bundle(tmp_path, monkeypatch):
     monkeypatch.setattr(state.Calibration, "save", lambda self: save(self, path))
     _verified_calibration().save()
     return path
+
+
+def test_bridge_timeout_and_failed_park_invalidate_saved_calibration(
+    mocker, saved_bundle
+):
+    app = _ready_app(None)
+    app.rig.cam.peek.return_value = np.zeros((200, 100, 3), dtype=np.uint8)
+    mocker.patch.object(warm_start.sys.stdin, "isatty", return_value=True)
+    app.rig.bridge.wait_for_connection.return_value = False
+    app.rig.park.side_effect = OSError("position unknown")
+
+    assert not _resume(app)
+
+    assert not state.Calibration.load(saved_bundle).validated
+    assert not _resume(app, verify=False)
+    app.rig.connect_arm.assert_called_once_with()
+    app.become_ready.assert_not_called()
 
 
 def test_bridge_timeout_with_successful_park_preserves_saved_calibration(
@@ -441,6 +475,19 @@ def test_bridge_timeout_with_successful_park_preserves_saved_calibration(
     app.rig.park.assert_called_once_with()
     assert saved_bundle.read_bytes() == original
     assert _resume(app, verify=False)
+
+
+def test_interrupted_hot_start_park_invalidates_saved_calibration(saved_bundle):
+    app = _ready_app(None)
+    app.rig.cam.peek.return_value = np.zeros((200, 100, 3), dtype=np.uint8)
+    app.rig.park.side_effect = KeyboardInterrupt("interrupted while parking")
+
+    with pytest.raises(KeyboardInterrupt, match="interrupted while parking"):
+        _resume(app, verify=False)
+
+    assert not state.Calibration.load(saved_bundle).validated
+    app.become_ready.assert_not_called()
+    app.rig.release.assert_called_once_with()
 
 
 def test_resume_park_failure_keeps_restored_calibration_unpublished(mocker):

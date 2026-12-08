@@ -239,7 +239,9 @@ def _reconnect(
         return False
 
     # Reconnecting reset the controller origin. Treat the current position as park.
-    rig.restore_park_origin()
+    if not rig.restore_park_origin():
+        log.error("%s: could not restore the arm origin — run hardware setup", flag)
+        return False
     return True
 
 
@@ -276,13 +278,22 @@ def _verify_phone(
 
 
 def _park_after_resume(rig: "HardwareRig", flag: str) -> bool:
-    """Return whether the park call finished normally. Interruptions propagate."""
+    """Attempt to park the arm and retire matching saved validation if parking raises.
+
+    A true result means the park call returned normally. The rig skips motion
+    when the arm is absent or its coordinate frame is unknown. An interrupt
+    propagates after the validation cleanup.
+    """
+    parked = False
     try:
         rig.park()
+        parked = True
     except Exception:
         log.exception(f"{flag}: auto-park after resume failed")
-        return False
-    return True
+    finally:
+        if not parked:
+            rig.calibration.begin_validation()
+    return parked
 
 
 def try_resume(
@@ -297,7 +308,7 @@ def try_resume(
 
     Warm start verifies the camera and arm against on-screen targets, then
     sends the phone home. Hot start skips the taps and home gesture. Both
-    modes ask the rig to restore the arm origin before attempting to park.
+    modes require the arm origin to be restored before proceeding.
     """
     flag = resume_flag(verify)
     rig = physiclaw.rig
@@ -335,8 +346,6 @@ def try_resume(
             # park() skips motion if reconnect never restored the origin.
             parked = _park_after_resume(rig, flag)
         if not parked:
-            if not verify:
-                saved.begin_validation()
             return False
         if not _phone_dimensions_match(saved.screen_dimension, calib.screen_dimension):
             return False

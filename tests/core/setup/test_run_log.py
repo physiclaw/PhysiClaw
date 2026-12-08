@@ -15,6 +15,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from physiclaw.common.logger.context import record_fields
 from physiclaw.common.logger.evidence import (
     current_evidence,
     record_event,
@@ -49,6 +50,28 @@ def recorder():
     )
     yield run
     run.close()
+
+
+def test_finalization_error_restores_parent_log_context(recorder, monkeypatch):
+    record = logging.makeLogRecord({})
+    parent = record_fields(record)
+
+    def fail_summary(status):
+        raise OSError("summary unavailable")
+
+    def run_step(patch):
+        with recorder.operation("camera.mapping"):
+            assert record_fields(record)["step"] == "camera.mapping"
+            patch.setattr(recorder, "_write_summary", fail_summary)
+
+    with (
+        monkeypatch.context() as patch,
+        pytest.raises(OSError, match="summary unavailable"),
+    ):
+        run_step(patch)
+
+    assert record_fields(record) == parent
+    assert current_evidence() is None
 
 
 def test_operation_exception_keeps_traceback_and_state_before_and_after(recorder):
