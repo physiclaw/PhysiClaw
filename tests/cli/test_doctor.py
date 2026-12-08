@@ -285,14 +285,27 @@ def test_probe_calibration_deep_partial_no_missing(mocker) -> None:
 # ---------- _probe_bridge_deep ----------
 
 
-def test_probe_bridge_observes_real_phone_activity_without_registering_it(mocker):
+def test_probe_bridge_observes_real_phone_activity_without_registering_it(
+    mocker,
+) -> None:
     from starlette.testclient import TestClient
 
     from physiclaw.core.bridge import BridgeState, CalibrationState, PageState
+    from physiclaw.core.bridge import state as bridge_state
+    from physiclaw.core.orchestration import HardwareRig
     from physiclaw.core.server.bridge import register_phone
     from physiclaw.core.server.planes import PhoneApp
 
+    # Leave the HTTP event loop on real time. Only the bridge sees these clocks.
+    elapsed, wall_time = 0.0, 1_000.0
+    mocker.patch.object(
+        bridge_state,
+        "time",
+        SimpleNamespace(monotonic=lambda: elapsed, time=lambda: wall_time),
+    )
     bridge, cal = BridgeState(), CalibrationState()
+    rig = HardwareRig()
+    rig.attach_bridge(bridge)
     phone_app = PhoneApp()
     register_phone(phone_app, bridge, cal, PageState(bridge, cal))
     with TestClient(phone_app.build()) as client:
@@ -304,14 +317,37 @@ def test_probe_bridge_observes_real_phone_activity_without_registering_it(mocker
             response.raise_for_status()
             return io.BytesIO(response.content)
 
-        mocker.patch.object(doctor_mod._http._OPENER, "open", side_effect=local_open)
-        for expected in ["Phone bridge page is not polling", "Phone connected"]:
-            last_seen = bridge.last_seen
-            check = doctor_mod._probe_bridge_deep(8048, {"bridge": bridge.connected})
-            assert check.message == expected
+        send = mocker.patch.object(
+            doctor_mod._http._OPENER, "open", side_effect=local_open
+        )
+
+        def assert_probe(*, connected: bool, last_seen: float) -> None:
+            send.reset_mock()
+            status = rig.status()
+            assert status["bridge"] is connected
+            check = doctor_mod._probe_bridge_deep(8048, status)
+            send.assert_called_once()
+            assert (check.status, check.message) == (
+                ("OK", "Phone connected")
+                if connected
+                else ("INFO", "Phone bridge page is not polling")
+            )
+            assert bridge.connected is connected
             assert bridge.last_seen == last_seen
-            if not last_seen:
-                assert client.get("/api/bridge/state").is_success
+
+        assert_probe(connected=False, last_seen=0)
+        assert client.get("/api/bridge/state").status_code == 200
+        first_poll_at = wall_time
+
+        # Moving the wall clock back must not extend the 500 ms heartbeat.
+        wall_time -= 60
+        elapsed = 0.25
+        assert_probe(connected=True, last_seen=first_poll_at)
+        elapsed = 0.5
+        assert_probe(connected=False, last_seen=first_poll_at)
+
+        assert client.get("/api/bridge/state").status_code == 200
+        assert_probe(connected=True, last_seen=wall_time)
 
 
 def test_probe_bridge_deep_http_error(mocker) -> None:
