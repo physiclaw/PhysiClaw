@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 
 def stream_request(data: bytes, **fields) -> SimpleNamespace:
@@ -15,7 +16,7 @@ def stream_request(data: bytes, **fields) -> SimpleNamespace:
     return SimpleNamespace(stream=stream, **fields)
 
 
-def wire_locked(rig):
+def wire_locked(rig: MagicMock) -> MagicMock:
     """Wire a mock rig's ``locked()`` to delegate to its ``acquire()`` /
     ``release()``, mirroring ``HardwareRig.locked``.
 
@@ -35,4 +36,10 @@ def wire_locked(rig):
             rig.release()
 
     rig.locked.side_effect = _locked
+    return rig
+
+
+def rig_mock() -> MagicMock:
+    rig = wire_locked(MagicMock(name="rig"))
+    rig.setup_recording = None
     return rig

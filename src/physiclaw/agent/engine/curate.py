@@ -12,17 +12,22 @@ parse errors leave the list untouched; curation never changes the task outcome.
 import logging
 import time
 from contextlib import suppress
+from typing import TYPE_CHECKING
 
 from physiclaw.agent.engine import pitfalls
 from physiclaw.common.config import CONFIG
 from physiclaw.common.text import json_span
-from physiclaw.contract.chat import SessionChatProvider
+from physiclaw.contract.chat import ChatCompletionProvider
 from physiclaw.contract.dto import (
     USAGE_CALL_CURATE,
     Message,
     SystemMessage,
     UserMessage,
 )
+
+if TYPE_CHECKING:
+    from physiclaw.agent.trace.rawlog import RawLog
+    from physiclaw.agent.trace.trace import Trace
 
 log = logging.getLogger(__name__)
 
@@ -60,7 +65,12 @@ def _parse(text: str) -> list[str] | None:
     return [x for x in arr if isinstance(x, str) and x.strip()]
 
 
-async def curate(provider: SessionChatProvider, *, tr=None, rlog=None) -> bool:
+async def curate(
+    provider: ChatCompletionProvider,
+    *,
+    tr: "Trace | None" = None,
+    rlog: "RawLog | None" = None,
+) -> bool:
     """Consolidate the pitfalls list in place. Returns True if it was rewritten.
     Fail-open: any error / unparseable / empty reply leaves the list as-is."""
     try:
@@ -73,7 +83,7 @@ async def curate(provider: SessionChatProvider, *, tr=None, rlog=None) -> bool:
         ]
         turn = (tr.turn if tr is not None else None) or 0
 
-        def record_request(body: dict) -> None:
+        def record_request(body: dict[str, object]) -> None:
             # Observe the adapter's actual body before sending. Optional
             # diagnostics must never prevent consolidation or lose its result.
             if rlog is not None:

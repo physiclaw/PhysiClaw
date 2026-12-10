@@ -17,6 +17,7 @@ import asyncio
 
 import httpx
 import pytest
+from httpx import AsyncClient
 
 from physiclaw.common.provider_errors import (
     ProviderConfigurationError,
@@ -44,7 +45,10 @@ from physiclaw.provider.chat.history import (
     EPHEMERAL_CACHE_CONTROL,
     NO_CACHE_MARKERS,
     CacheMarkers,
+    EncodedMessage,
+    serialize_history,
 )
+from tests.support.provider_responses import decode_object
 from tests.timing_helpers import wait_for
 
 # ---------- a minimal concrete stub for inherited-behavior tests ----------
@@ -54,7 +58,7 @@ class _TestProvider(BaseChatProvider):
     PROVIDER_ID = "stub"
     BASE_URL = "https://stub.example/v1"
 
-    def _encode_message(self, msg: Message) -> dict | list[dict] | None:
+    def _encode_message(self, msg: Message) -> EncodedMessage:
         if isinstance(msg, SystemMessage):
             return {"role": "system", "content": msg.content}
         if isinstance(msg, UserMessage):
@@ -82,19 +86,19 @@ class _RecordingMarkers(CacheMarkers):
     markers without a concrete wire shape."""
 
     def __init__(self) -> None:
-        self.system_entries: list[dict] = []
-        self.stub_entries: list[dict] = []
-        self.tail_entries: list[dict] = []
+        self.system_entries: list[dict[str, object]] = []
+        self.stub_entries: list[dict[str, object]] = []
+        self.tail_entries: list[dict[str, object]] = []
 
-    def mark_system(self, entry: dict) -> dict:
+    def mark_system(self, entry: dict[str, object]) -> dict[str, object]:
         self.system_entries.append(entry)
         return {**entry, "marked": "system"}
 
-    def mark_stub(self, entry: dict) -> dict:
+    def mark_stub(self, entry: dict[str, object]) -> dict[str, object]:
         self.stub_entries.append(entry)
         return {**entry, "marked": "stub"}
 
-    def mark_tail(self, entry: dict) -> dict:
+    def mark_tail(self, entry: dict[str, object]) -> dict[str, object]:
         self.tail_entries.append(entry)
         return {**entry, "marked": "tail"}
 
@@ -232,18 +236,21 @@ def test_init_model_falls_back_to_empty_string_when_arg_and_env_unset(
 def test_build_client_uses_resolved_base_url_when_arg_omitted() -> None:
     p = _TestProvider()
 
+    assert isinstance(p._client, AsyncClient)
     assert str(p._client.base_url).rstrip("/") == "https://stub.example/v1"
 
 
 def test_build_client_uses_explicit_base_url_arg() -> None:
     p = _TestProvider(base_url="https://override.example/v2")
 
+    assert isinstance(p._client, AsyncClient)
     assert str(p._client.base_url).rstrip("/") == "https://override.example/v2"
 
 
 def test_build_client_includes_authorization_header() -> None:
     p = _TestProvider()
 
+    assert isinstance(p._client, AsyncClient)
     assert p._client.headers["Authorization"] == "Bearer test-key"
     assert p._client.headers["Content-Type"] == "application/json"
 
@@ -260,6 +267,7 @@ def test_build_client_honours_system_proxy() -> None:
     # Guards against a future "unify proxy handling" change breaking LLM access.
     p = _TestProvider()
 
+    assert isinstance(p._client, AsyncClient)
     assert p._client.trust_env is True
 
 
@@ -352,6 +360,18 @@ def test_serialize_history_marks_system_at_index_zero(
     assert out[0]["marked"] == "system"
 
 
+def test_system_marker_preserves_encoder_entries() -> None:
+    entries: list[dict[str, object]] = [{"role": "system"}, {"role": "user"}]
+    out = serialize_history(
+        [SystemMessage(content="sys")],
+        encode_message=lambda _: entries,
+        markers=_RecordingMarkers(),
+    )
+
+    assert out == [{"role": "system", "marked": "system"}, {"role": "user"}]
+    assert entries == [{"role": "system"}, {"role": "user"}]
+
+
 def test_serialize_history_does_not_mark_system_at_non_zero_index(
     stub: _TestProvider,
 ) -> None:
@@ -379,6 +399,19 @@ def test_serialize_history_marks_last_superseded_tool_result_stub(
 
     assert [e["id"] for e in markers.stub_entries] == ["t2"]
     assert out[2]["marked"] == "stub"
+
+
+def test_zero_stub_count_keeps_only_the_tail_marker(stub: _TestProvider) -> None:
+    markers = _RecordingMarkers()
+    markers.stub_count = 0
+    stub.CACHE_MARKERS = markers
+
+    out = stub.serialize_history(
+        [ToolResultMessage(tool_call_id="t1", content="old", is_superseded=True)]
+    )
+
+    assert markers.stub_entries == []
+    assert out[0]["marked"] == "tail"
 
 
 def test_serialize_history_marks_last_tool_result_as_tail(
@@ -486,7 +519,7 @@ def test_serialize_history_skips_tail_when_it_is_the_marked_stub(
 
 def test_serialize_history_skips_messages_when_encode_returns_none() -> None:
     class _NoneEncoder(_TestProvider):
-        def _encode_message(self, msg: Message) -> dict | list[dict] | None:
+        def _encode_message(self, msg: Message) -> EncodedMessage:
             return None
 
     out = _NoneEncoder().serialize_history(
@@ -500,7 +533,7 @@ def test_serialize_history_continues_past_none_encoded_message() -> None:
     # `continue` on `entries is None` must NOT be `break` — a mid-list
     # None must skip just that message, not abort the loop.
     class _MixedEncoder(_TestProvider):
-        def _encode_message(self, msg: Message) -> dict | list[dict] | None:
+        def _encode_message(self, msg: Message) -> EncodedMessage:
             if isinstance(msg, SystemMessage):
                 return None  # skip systems
             return {"role": "user", "content": getattr(msg, "content", "")}
@@ -515,7 +548,7 @@ def test_serialize_history_continues_past_none_encoded_message() -> None:
 def test_serialize_history_continues_past_empty_list_encoded_message() -> None:
     # `continue` on the post-list-coerce empty check must NOT be `break`.
     class _EmptyMidEncoder(_TestProvider):
-        def _encode_message(self, msg: Message) -> dict | list[dict] | None:
+        def _encode_message(self, msg: Message) -> EncodedMessage:
             if isinstance(msg, SystemMessage):
                 return []  # empty list → also skip
             return {"role": "user", "content": getattr(msg, "content", "")}
@@ -529,7 +562,7 @@ def test_serialize_history_continues_past_empty_list_encoded_message() -> None:
 
 def test_serialize_history_handles_list_form_from_encode() -> None:
     class _ListEncoder(_TestProvider):
-        def _encode_message(self, msg: Message) -> dict | list[dict] | None:
+        def _encode_message(self, msg: Message) -> EncodedMessage:
             return [{"role": "tool", "part": 1}, {"role": "user", "part": 2}]
 
     out = _ListEncoder().serialize_history([UserMessage(content="x")])
@@ -566,6 +599,7 @@ def test_split_images_follow_all_parallel_tool_receipts(with_tail, monkeypatch):
         "user",
     ]
     assert [message["tool_call_id"] for message in wire[1:3]] == ["one", "two"]
+    assert isinstance(wire[3]["content"], list)
     assert wire[3]["content"][0]["type"] == "image_url"
     assert len(wire) == 4 + with_tail
     if with_tail:
@@ -574,7 +608,7 @@ def test_split_images_follow_all_parallel_tool_receipts(with_tail, monkeypatch):
 
 def test_serialize_history_skips_empty_list_from_encode() -> None:
     class _EmptyEncoder(_TestProvider):
-        def _encode_message(self, msg: Message) -> dict | list[dict] | None:
+        def _encode_message(self, msg: Message) -> EncodedMessage:
             return []
 
     out = _EmptyEncoder().serialize_history([UserMessage(content="x")])
@@ -634,19 +668,19 @@ def test_base_provider_cache_markers_defaults_to_null_object() -> None:
 
 
 def test_no_cache_markers_mark_system_is_identity() -> None:
-    entry = {"role": "system", "content": "x"}
+    entry: dict[str, object] = {"role": "system", "content": "x"}
 
     assert NO_CACHE_MARKERS.mark_system(entry) is entry
 
 
 def test_no_cache_markers_mark_tail_is_identity() -> None:
-    entry = {"role": "tool", "content": "x"}
+    entry: dict[str, object] = {"role": "tool", "content": "x"}
 
     assert NO_CACHE_MARKERS.mark_tail(entry) is entry
 
 
 def test_no_cache_markers_mark_stub_is_identity() -> None:
-    entry = {"role": "tool", "content": "x"}
+    entry: dict[str, object] = {"role": "tool", "content": "x"}
 
     assert NO_CACHE_MARKERS.mark_stub(entry) is entry
 
@@ -686,9 +720,9 @@ async def test_aclose_closes_underlying_client(stub: _TestProvider, mocker) -> N
 
 class _Sink:
     def __init__(self) -> None:
-        self.events: list[dict] = []
+        self.events: list[dict[str, object]] = []
 
-    def write(self, event: dict) -> bool:
+    def write(self, event: dict[str, object]) -> bool:
         self.events.append(event)
         return True
 
@@ -696,7 +730,7 @@ class _Sink:
 class _UsageProvider(_TestProvider):
     """A wire-shape stand-in: `_chat` answers with a fixed usage block."""
 
-    def __init__(self, usage: Usage) -> None:
+    def __init__(self, usage: Usage | Exception) -> None:
         super().__init__(model="m1")
         self._usage = usage
 
@@ -714,7 +748,7 @@ class _UsageProvider(_TestProvider):
 
 
 class _BrokenSink:
-    def write(self, event: dict) -> bool:
+    def write(self, event: dict[str, object]) -> bool:
         raise OSError("trace disk full")
 
 
@@ -829,7 +863,7 @@ async def test_cancelled_request_is_accounted_without_suppressing_cancellation(
     sink = _Sink()
     stub.usage_sink = sink
     task = asyncio.create_task(
-        stub.generate_structured([], OutputSpec("sample", {}, dict))
+        stub.generate_structured([], OutputSpec("sample", {}, decode_object))
         if structured
         else stub.chat([], [])
     )

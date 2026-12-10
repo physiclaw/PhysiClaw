@@ -10,10 +10,12 @@ result with its screen view or explain how to recover a missing view.
 
 import asyncio
 import functools
+from collections.abc import Awaitable, Callable
 from typing import Literal
 
 from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import ImageContent
 
 from physiclaw.common.dumps import save_tool_call
 from physiclaw.common.logger import logged
@@ -56,7 +58,9 @@ HINT_VIEW_AFTER_SEQUENCE = "— the attached view shows the state after the fina
 NO_VIEW_FALLBACK = "(auto-view unavailable — retry `peek` for a fresh image)"
 
 
-def _view_reply(name: str, view: ViewResult | GestureResult) -> list:
+def _view_reply(
+    name: str, view: ViewResult | GestureResult
+) -> list[str | ImageContent]:
     """Return the image followed by its bound element listing."""
     if view.jpeg is None or view.listing is None:
         return []
@@ -79,7 +83,9 @@ def _view_reply(name: str, view: ViewResult | GestureResult) -> list:
     return [image, view.listing]
 
 
-def _gesture_reply(name: str, res: GestureResult, hint: str) -> str | list:
+def _gesture_reply(
+    name: str, res: GestureResult, hint: str
+) -> str | list[str | ImageContent]:
     """Return the action result and view, or a recovery hint if capture failed."""
     blocks = _view_reply(name, res)
     if not blocks:
@@ -91,7 +97,7 @@ def _gesture_reply(name: str, res: GestureResult, hint: str) -> str | list:
 _SURFACED = (RuntimeError, ValueError, OSError)
 
 
-def _boundary(fn):
+def _boundary[**P, R](fn: Callable[P, Awaitable[R]]) -> Callable[P, Awaitable[R]]:
     """Log the call and expose expected rig errors to the MCP client as ToolError.
 
     Unexpected exceptions propagate to the SDK's error handler.
@@ -99,7 +105,7 @@ def _boundary(fn):
     logged_fn = logged(fn)
 
     @functools.wraps(fn)
-    async def wrapper(*args, **kwargs):
+    async def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
         try:
             return await logged_fn(*args, **kwargs)
         except _SURFACED as e:
@@ -115,7 +121,7 @@ def register(mcp: MCPServer, physiclaw: PhysiClaw) -> None:
 
     @mcp.tool(structured_output=False)
     @_boundary
-    async def peek() -> list:
+    async def peek() -> list[str | ImageContent]:
         """Read the phone screen with the overhead camera when you need a fresh view.
 
         Leaves the phone UI untouched. Use after waiting, after a screenshot,
@@ -139,7 +145,7 @@ def register(mcp: MCPServer, physiclaw: PhysiClaw) -> None:
 
     @mcp.tool(structured_output=False)
     @_boundary
-    async def screenshot() -> list:
+    async def screenshot() -> list[str | ImageContent]:
         """Capture an iOS screenshot for fine detail or targets the camera misses.
 
         Returns a JPEG and element listing in the same format as `peek`.
@@ -158,7 +164,7 @@ def register(mcp: MCPServer, physiclaw: PhysiClaw) -> None:
 
     @mcp.tool(structured_output=False)
     @_boundary
-    async def tap(bbox: Bbox) -> list | str:
+    async def tap(bbox: Bbox) -> list[str | ImageContent] | str:
         """Tap the center of a target box to activate a control or select an item.
 
         Check the target in the attached view. The camera can report
@@ -171,14 +177,14 @@ def register(mcp: MCPServer, physiclaw: PhysiClaw) -> None:
 
     @mcp.tool(structured_output=False)
     @_boundary
-    async def double_tap(bbox: Bbox) -> list | str:
+    async def double_tap(bbox: Bbox) -> list[str | ImageContent] | str:
         """Tap the center of a box twice to zoom or select a word."""
         res = await asyncio.to_thread(physiclaw.double_tap, bbox)
         return _gesture_reply("double_tap", res, HINT_VIEW_AFTER_DOUBLE_TAP)
 
     @mcp.tool(structured_output=False)
     @_boundary
-    async def long_press(bbox: Bbox) -> list | str:
+    async def long_press(bbox: Bbox) -> list[str | ImageContent] | str:
         """Hold the center of a box to open a context menu or enter edit mode.
 
         To paste clipboard text, long-press the destination field. If Paste
@@ -196,7 +202,7 @@ def register(mcp: MCPServer, physiclaw: PhysiClaw) -> None:
         direction: Literal["up", "down", "left", "right"],
         size: Literal["s", "m", "l", "xl", "xxl"] = "m",
         speed: Literal["slow", "medium", "fast"] = "medium",
-    ) -> list | str:
+    ) -> list[str | ImageContent] | str:
         """Swipe from the center of a box to scroll, change pages, or dismiss a card.
 
         Direction follows the stylus on the phone screen. Swipe up to reveal
@@ -212,7 +218,7 @@ def register(mcp: MCPServer, physiclaw: PhysiClaw) -> None:
 
     @mcp.tool(structured_output=False)
     @_boundary
-    async def home_screen() -> list | str:
+    async def home_screen() -> list[str | ImageContent] | str:
         """Swipe up from the bottom edge to leave an app for the Home Screen.
 
         Stop when the Home Screen is visible. If the gesture opens the App
@@ -223,7 +229,7 @@ def register(mcp: MCPServer, physiclaw: PhysiClaw) -> None:
 
     @mcp.tool(structured_output=False)
     @_boundary
-    async def go_back() -> list | str:
+    async def go_back() -> list[str | ImageContent] | str:
         """Try to go back one screen by swiping right from the left edge.
 
         Check the attached view. If the page stays open, look for a Back
@@ -235,7 +241,7 @@ def register(mcp: MCPServer, physiclaw: PhysiClaw) -> None:
 
     @mcp.tool(structured_output=False)
     @_boundary
-    async def force_quit() -> list | str:
+    async def force_quit() -> list[str | ImageContent] | str:
         """Close the current app from the App Switcher when normal navigation is stuck.
 
         Swipes away the current app's card and dismisses the switcher.
@@ -246,7 +252,7 @@ def register(mcp: MCPServer, physiclaw: PhysiClaw) -> None:
 
     @mcp.tool(structured_output=False)
     @_boundary
-    async def unlock_phone() -> list | str:
+    async def unlock_phone() -> list[str | ImageContent] | str:
         """Unlock the test phone when it is locked and uses the passcode `111111`.
 
         Requires OCR. Wakes the phone, opens the keypad, and enters the code.
@@ -274,7 +280,7 @@ def register(mcp: MCPServer, physiclaw: PhysiClaw) -> None:
 
     @mcp.tool(structured_output=False)
     @_boundary
-    async def sequence(actions: SequenceActions) -> list | str:
+    async def sequence(actions: SequenceActions) -> list[str | ImageContent] | str:
         """Run 2–5 actions together when all targets are known and no step needs a fresh view.
 
         Ground each target in the current view or use a still-valid saved

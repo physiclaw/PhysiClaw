@@ -10,9 +10,12 @@ import pytest
 import typer
 from typer.testing import CliRunner
 
+from physiclaw import port as platform
 from physiclaw.cli import _assistive_touch_http as http
 from physiclaw.cli import _service_handoff as handoff
-from physiclaw.common import terminal
+from physiclaw.common import runtime_state, terminal
+from physiclaw.common.runtime_state import LiveState
+from physiclaw.port.locks import FileLockBusy
 from tests.terminal_fakes import Console
 from tests.timing_helpers import WAIT_TIMEOUT
 
@@ -65,21 +68,27 @@ def test_standalone_starts_both_listeners_and_opens_page(service):
 
 def test_stops_running_server_before_reusing_its_ports(service, mocker):
     events = []
+
+    def record(name, result):
+        def callback(*args, **kwargs):
+            events.append(name)
+            return result()
+
+        return callback
+
     live = {"pid": 42, "port": 9123}
     mocker.patch.object(command.runtime_state, "read_live", return_value=live)
     stop = mocker.patch.object(
-        handoff.runtime_state,
+        runtime_state,
         "request_shutdown",
-        side_effect=lambda _: events.append("stop") or True,
+        side_effect=record("stop", lambda: True),
     )
     mocker.patch.object(
         handoff,
         "exclusive_file_lock",
-        side_effect=lambda *a, **kw: events.append("wait") or nullcontext(),
+        side_effect=record("wait", nullcontext),
     )
-    service["listener"].side_effect = lambda *a, **kw: (
-        events.append("bind") or mocker.MagicMock()
-    )
+    service["listener"].side_effect = record("bind", mocker.MagicMock)
     result = runner.invoke(app, ["--no-open"])
     assert result.exit_code == 0, result.output
     stop.assert_called_once_with(live)
@@ -94,16 +103,14 @@ def test_does_not_bind_or_open_page_if_shutdown_fails(service, mocker, failure):
         command.runtime_state, "read_live", return_value={"pid": 42, "port": 9123}
     )
     mocker.patch.object(
-        handoff.runtime_state,
+        runtime_state,
         "request_shutdown",
         return_value=failure != "unsupported",
     )
     mocker.patch.object(
         handoff,
         "exclusive_file_lock",
-        side_effect=PermissionError()
-        if failure == "permission"
-        else handoff.FileLockBusy(),
+        side_effect=PermissionError() if failure == "permission" else FileLockBusy(),
     )
     mocker.patch.object(handoff, "STOP_TIMEOUT_SECONDS", 0)
     result = runner.invoke(app, [])
@@ -139,13 +146,17 @@ def test_handoff_tolerates_service_exiting_before_request(service, mocker):
 def test_handoff_notice_supports_ascii_terminals(monkeypatch, mocker):
     stream = Console("ascii", tty=False)
     monkeypatch.setattr(sys, "stdout", stream)
-    shutdown = mocker.patch.object(
-        handoff.runtime_state, "request_shutdown", return_value=True
-    )
+    shutdown = mocker.patch.object(runtime_state, "request_shutdown", return_value=True)
 
-    handoff.stop_service({"pid": 42})
+    live: LiveState = {
+        "pid": 42,
+        "host": "127.0.0.1",
+        "port": 9123,
+        "instance_id": "test",
+    }
+    handoff.stop_service(live)
 
-    shutdown.assert_called_once_with({"pid": 42})
+    shutdown.assert_called_once_with(live)
     assert "Stopping PhysiClaw server (pid 42)" in stream.getvalue()
 
 
@@ -317,7 +328,7 @@ def test_connection_output_supports_native_console_modes(monkeypatch, encoding, 
     if mode == "no_color":
         monkeypatch.setenv("NO_COLOR", "")
     monkeypatch.setattr(
-        terminal.platform, "enable_terminal_color", lambda stream: mode != "no_vt"
+        platform, "enable_terminal_color", lambda stream: mode != "no_vt"
     )
 
     command._open_page(

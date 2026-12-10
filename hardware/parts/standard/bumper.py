@@ -5,10 +5,11 @@ from build123d import (
     Cylinder,
     Locations,
     Mode,
+    Part,
     fillet,
 )
 
-from hardware.parts.base import BaseStandardPart
+from hardware.parts.base import BaseStandardPart, BomKey, built_part
 
 # ── Parameters ────────────────────────────────────────────────────────────────
 body_diameter = 20 * MM
@@ -26,13 +27,13 @@ bottom_fillet = 0.5 * MM
 
 
 class Bumper(BaseStandardPart):
-    def bom_key(self):
+    def bom_key(self) -> BomKey:
         return ("Bumper", body_diameter, body_diameter, body_height)
 
-    def bom_display(self):
+    def bom_display(self) -> str | None:
         return f"Bumper {body_diameter:g}x{body_diameter:g}x{body_height:g}"
 
-    def _build(self):
+    def _build(self) -> Part:
         with BuildPart() as p:
             Cylinder(radius=body_diameter / 2, height=body_height)
             bot_z = -body_height / 2
@@ -52,7 +53,7 @@ class Bumper(BaseStandardPart):
             # Fillet the bottom face edges (outer body edge + cbore opening).
             bottom_face = p.faces().sort_by(Axis.Z)[0]
             fillet(bottom_face.edges(), radius=bottom_fillet)
-        return p.part
+        return built_part(p)
 
 
 if __name__ == "__main__":

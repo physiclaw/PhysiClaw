@@ -7,6 +7,7 @@ agent reads reference files on demand.
 
 import logging
 import re
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from importlib.resources import files as _pkg_files
 from pathlib import Path
@@ -166,7 +167,7 @@ def _read_skill(
     )
 
 
-def dispatch(skills: dict[str, Skill], args: dict) -> str:
+def dispatch(skills: Mapping[str, Skill], args: Mapping[str, str]) -> str:
     """Return the selected skill's body or read the named reference file.
 
     Unknown names and paths outside the references directory raise ValueError. An
@@ -235,7 +236,7 @@ def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
     return fm, body
 
 
-def _skill_bullets(skills: list[Skill]) -> list[str]:
+def _skill_bullets(skills: Iterable[Skill]) -> list[str]:
     """One `- **name** — description` index line per skill."""
     return [f"- **{s.name}** — {s.description or '(no description)'}" for s in skills]
 
@@ -249,7 +250,7 @@ _SECTION_LABELS = {
 }
 
 
-def render_section(skills: dict[str, Skill]) -> str:
+def render_section(skills: Mapping[str, Skill]) -> str:
     """`## Available skills`, split into `### official skills` / `### user skills`
     subsections — one `- **name** — description` line per skill. Empty string if none.
     A pure index; the body loads on demand via the Skill tool. Built-in skills in
@@ -271,7 +272,7 @@ def render_section(skills: dict[str, Skill]) -> str:
     return "## Available skills\n\n" + "\n\n".join(blocks)
 
 
-def render_builtin(builtin: dict[str, Skill]) -> str:
+def render_builtin(builtin: Mapping[str, Skill]) -> str:
     """The built-in skills' FULL bodies, inlined under `## Built-in Skills`. Always
     present in the SYSTEM prompt, so the model never needs Skill() for these
     — the steps and bboxes are already in front of it (`dispatch` redirects

@@ -12,14 +12,14 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from functools import cache
 from pathlib import Path
-from typing import Any, BinaryIO, TextIO
+from typing import BinaryIO, TextIO, TypedDict
 
 CANCELLATION_MARKER_REQUIRED = False
 _LOCK_FD_ENV = "PHYSICLAW_HW_LOCK_FD"
 
 
 @cache
-def load_system_fontconfig() -> object | None:
+def load_system_fontconfig() -> ctypes.CDLL | None:
     """Load Linux's parser before OCCT and retain its handle for the process."""
     if not sys.platform.startswith("linux"):
         return None
@@ -35,7 +35,11 @@ def load_system_fontconfig() -> object | None:
         return None
 
 
-def process_group_options() -> dict[str, Any]:
+class _ProcessGroupOptions(TypedDict):
+    start_new_session: bool
+
+
+def process_group_options() -> _ProcessGroupOptions:
     return {"start_new_session": True}
 
 
@@ -44,7 +48,9 @@ def interrupt_signals() -> tuple[int, ...]:
 
 
 class ProcessTree:
-    def __init__(self, process: subprocess.Popen):
+    def __init__(
+        self, process: subprocess.Popen[str] | subprocess.Popen[bytes]
+    ) -> None:
         self.process = process
 
     def stop(self, timeout: float, *, cooperative_cancel: bool = False) -> None:
@@ -115,8 +121,12 @@ def output_lock(path: Path) -> Iterator[None]:
                 os.environ[_LOCK_FD_ENV] = previous
 
 
+class ChildInheritance(TypedDict):
+    pass_fds: tuple[int, ...]
+
+
 @contextmanager
-def child_inheritance() -> Iterator[dict[str, Any]]:
+def child_inheritance() -> Iterator[ChildInheritance]:
     fd = _inherited_fd()
     yield {"pass_fds": (fd,) if fd is not None else ()}
 
@@ -173,5 +183,7 @@ def read_key(stream: TextIO) -> str:
     return "special"
 
 
-def own_process(process: subprocess.Popen) -> ProcessTree:
+def own_process(
+    process: subprocess.Popen[str] | subprocess.Popen[bytes],
+) -> ProcessTree:
     return ProcessTree(process)

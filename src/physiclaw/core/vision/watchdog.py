@@ -10,12 +10,16 @@ import logging
 import math
 import threading
 import time
+from typing import TYPE_CHECKING, NotRequired, TypedDict
 
 import numpy as np
 
 from physiclaw.common.config import CONFIG
 from physiclaw.core.vision.colors import hsv_mask
 from physiclaw.core.vision.preprocess import grayscale, rectify_phone_screen, to_hsv
+
+if TYPE_CHECKING:
+    from physiclaw.core.calibration.transforms import ScreenTransforms
 
 log = logging.getLogger(__name__)
 
@@ -55,7 +59,19 @@ WORK_HOURS = [(9, 12), (14, 17)]
 ZONES = [(0.0, 0.1), (0.5, 1.0), (0.80, 1.0)]
 
 
-def _check_content(slow: np.ndarray, fast: np.ndarray) -> dict:
+class _ContentChange(TypedDict):
+    std_delta: float
+    mean_delta: float
+    mean_thr: float
+    wake: bool
+
+
+class _BadgeChange(TypedDict):
+    warm_delta: int
+    wake: bool
+
+
+def _check_content(slow: np.ndarray, fast: np.ndarray) -> _ContentChange:
     """Compare brightness and contrast between the slow and fast averages.
 
     Use a lower brightness threshold in dim light. Ignore a contrast increase
@@ -75,13 +91,13 @@ def _check_content(slow: np.ndarray, fast: np.ndarray) -> dict:
     }
 
 
-def _check_badge(slow: np.ndarray, fast: np.ndarray) -> dict:
+def _check_badge(slow: np.ndarray, fast: np.ndarray) -> _BadgeChange:
     """Count newly visible warm-colored pixels in the dock relative to its baseline."""
     ranges = [
         ([lo, BADGE_S_MIN, BADGE_V_MIN], [hi, 255, 255]) for lo, hi in BADGE_HUE_RANGES
     ]
 
-    def warm(f):
+    def warm(f: np.ndarray) -> int:
         return int(np.count_nonzero(hsv_mask(to_hsv(f), ranges)))
 
     delta = warm(fast) - warm(slow)
@@ -98,7 +114,11 @@ def _ema_update(ema: np.ndarray, frame: np.ndarray, alpha: float) -> np.ndarray:
 _ZONE_WORK_WIDTH = 900
 
 
-def _crop_zones(frame, transforms, screen_size=None) -> list[np.ndarray] | None:
+def _crop_zones(
+    frame: np.ndarray,
+    transforms: "ScreenTransforms | None",
+    screen_size: tuple[int, int] | None = None,
+) -> list[np.ndarray] | None:
     """Slice the upright screen so tilt and mode changes preserve each zone."""
     if transforms is None:
         return None
@@ -119,27 +139,39 @@ def _crop_zones(frame, transforms, screen_size=None) -> list[np.ndarray] | None:
     ]
 
 
+class WakeDecision(TypedDict):
+    wake: bool
+    reason: str
+    banner: NotRequired[_ContentChange]
+    bottom: NotRequired[_ContentChange]
+    dock: NotRequired[_BadgeChange]
+
+
 class Watchdog:
     """Track changes between camera frames sampled about once per second."""
 
-    def __init__(self):
-        self._ema = None  # fast and slow averages for banner and bottom
+    def __init__(self) -> None:
+        # Fast and slow averages for the banner and bottom zones.
+        self._ema: tuple[tuple[np.ndarray, np.ndarray], ...] | None = None
         self._zone_shapes: tuple[tuple[int, ...], ...] = ()
         self._poll_time = 0.0
         self._last_wake = time.monotonic()
         self._lock = threading.Lock()
 
-    def poll(self, frame: np.ndarray, transforms, screen_size=None) -> dict:
+    def poll(
+        self,
+        frame: np.ndarray,
+        transforms: "ScreenTransforms | None",
+        screen_size: tuple[int, int] | None = None,
+    ) -> WakeDecision:
         """Return a wake decision and its reason for the current frame.
 
         Zone measurements are available once a baseline exists. Missing calibration,
         changed crop dimensions or a long gap between polls can leave them absent.
         """
-        NO = {"wake": False, "reason": ""}
-
         crops = _crop_zones(frame, transforms, screen_size)
         if crops is None:
-            return NO
+            return {"wake": False, "reason": ""}
         banner, bottom, dock = crops
         content = (banner, bottom)
         zone_shapes = tuple(crop.shape for crop in crops)
@@ -157,7 +189,7 @@ class Watchdog:
                 self._zone_shapes = zone_shapes
                 self._poll_time = now
                 self._last_wake = now
-                return {**NO, "reason": "ema initialized"}
+                return {"wake": False, "reason": "ema initialized"}
 
             self._ema = tuple(
                 (_ema_update(f, c, EMA_FAST), _ema_update(s, c, EMA_SLOW))
@@ -176,41 +208,37 @@ class Watchdog:
         # to those baseline rows so a badge is visible on the first poll.
         dock_d = _check_badge(bottom_baseline[-dock.shape[0] :], dock)
 
-        result = {
-            "wake": False,
-            "reason": "",
-            "banner": banner_d,
-            "bottom": bottom_d,
-            "dock": dock_d,
-        }
-
+        reason = ""
         if banner_d["wake"]:
-            result.update(
-                wake=True, reason="notification banner appeared at top of screen"
-            )
+            reason = "notification banner appeared at top of screen"
         elif bottom_d["wake"]:
-            result.update(wake=True, reason="screen content changed in lower half")
+            reason = "screen content changed in lower half"
         elif dock_d["wake"]:
-            result.update(wake=True, reason="new red badge appeared on dock app")
+            reason = "new red badge appeared on dock app"
 
         with self._lock:
-            if result["wake"]:
-                self._last_wake = now
-            elif self._is_idle(now):
-                result.update(wake=True, reason="idle check-in (no wake for 30+ min)")
+            if not reason and self._is_idle(now):
+                reason = "idle check-in (no wake for 30+ min)"
+            if reason:
                 self._last_wake = now
 
-        if result["wake"]:
+        if reason:
             # Keep the zone measurements so wake thresholds can be checked against real views.
             log.info(
                 "watchdog WAKE — %s | banner=%s bottom=%s dock=%s",
-                result["reason"],
+                reason,
                 banner_d,
                 bottom_d,
                 dock_d,
             )
 
-        return result
+        return {
+            "wake": bool(reason),
+            "reason": reason,
+            "banner": banner_d,
+            "bottom": bottom_d,
+            "dock": dock_d,
+        }
 
     def _is_idle(self, now: float) -> bool:
         """Idle fallback. Caller must hold lock."""

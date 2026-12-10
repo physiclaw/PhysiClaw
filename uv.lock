@@ -223,6 +223,18 @@ wheels = [
 ]
 
 [[package]]
+name = "cadquery-ocp-stubs"
+version = "8.0.1.1.0"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/49/ae/114c3f48e1456c294dfe93385c2ddfd60115a77422946fec7a5fe55e5c71/cadquery_ocp_stubs-8.0.1.1.0-py3-none-macosx_11_0_arm64.whl", hash = "sha256:fcb92e6e5118f1dfc7c85d4a0a1547c93d238546474e3bc0c7169e5d86e198d9", size = 2667836, upload-time = "2026-10-05T16:22:37.198Z" },
+    { url = "https://files.pythonhosted.org/packages/f8/e5/bcf3d4dcf8ca25634d309b40524c4c4372aaf9bc49b7949a5f9b9913ef4f/cadquery_ocp_stubs-8.0.1.1.0-py3-none-macosx_11_0_x86_64.whl", hash = "sha256:0366906c1303b1c19814b871a6aa3494a2df2aaf52af2742337cdd45e6a9ee66", size = 2667837, upload-time = "2026-10-05T16:22:38.747Z" },
+    { url = "https://files.pythonhosted.org/packages/f0/5c/eabe2cf433d70459c6fc3a37497482b35a1715d9f1747a65ec3c7d664c6c/cadquery_ocp_stubs-8.0.1.1.0-py3-none-manylinux_2_28_aarch64.whl", hash = "sha256:d1b83dd23193646f4c23ad08e8f86b4fa731d4354c7dab5a80d8b0fea75c205b", size = 2668105, upload-time = "2026-10-05T16:22:40.354Z" },
+    { url = "https://files.pythonhosted.org/packages/46/7f/b91cd251ad52e3540b24f5f4536681c51647376a1700fd82cbbcd6f32d02/cadquery_ocp_stubs-8.0.1.1.0-py3-none-manylinux_2_28_x86_64.whl", hash = "sha256:e04f54e6f286b38422c5ab9240e3de9e5a484fc76b400a399c19df5b670581ed", size = 2668105, upload-time = "2026-10-05T16:22:41.992Z" },
+    { url = "https://files.pythonhosted.org/packages/9f/31/1b34d57ad642477ea92ad750fe59d4b8444b02dce3296dc7a7e33f53f85a/cadquery_ocp_stubs-8.0.1.1.0-py3-none-win_amd64.whl", hash = "sha256:0b23659d9243b6b86313837e36f4d9623d341cdc9eec87ea94bf2028abf2040e", size = 2692972, upload-time = "2026-10-05T16:22:43.306Z" },
+]
+
+[[package]]
 name = "certifi"
 version = "2026.10.23"
 source = { registry = "https://pypi.org/simple" }
@@ -1538,11 +1550,37 @@ dev = [
     { name = "ruff" },
     { name = "sexpdata" },
     { name = "types-croniter" },
+    { name = "types-pygments" },
     { name = "types-pyserial" },
+    { name = "types-shapely" },
+]
+typecheck = [
+    { name = "build123d", marker = "python_full_version < '3.15'" },
+    { name = "cadquery-ocp-stubs" },
+    { name = "coverage" },
+    { name = "freezegun" },
+    { name = "hatchling" },
+    { name = "hypothesis" },
+    { name = "mutmut" },
+    { name = "mypy" },
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+    { name = "pytest-cov" },
+    { name = "pytest-mock" },
+    { name = "pywinpty", marker = "sys_platform == 'win32'" },
+    { name = "respx" },
+    { name = "ruff" },
+    { name = "sexpdata" },
+    { name = "shapely", marker = "python_full_version < '3.15'" },
+    { name = "types-croniter" },
+    { name = "types-pygments" },
+    { name = "types-pyserial" },
+    { name = "types-shapely" },
 ]
 
 [package.group-requires-python]
 cad = ">=3.12,<3.15"
+typecheck = ">=3.12,<3.15"
 
 [package.metadata]
 requires-dist = [
@@ -1593,7 +1631,32 @@ dev = [
     { name = "ruff", specifier = ">=0.15.9" },
     { name = "sexpdata", specifier = "==1.0.2" },
     { name = "types-croniter", specifier = ">=6.2.4.20260711" },
+    { name = "types-pygments", specifier = ">=2.18,<3" },
     { name = "types-pyserial", specifier = ">=3.5.0.20260712" },
+    { name = "types-shapely", specifier = ">=2.1,<2.2" },
+]
+typecheck = [
+    { name = "build123d", marker = "python_full_version >= '3.12' and python_full_version < '3.15'", specifier = "==0.13.0" },
+    { name = "cadquery-ocp-stubs", specifier = "==8.0.1.1.0" },
+    { name = "coverage", specifier = ">=7.13.5,<8" },
+    { name = "freezegun", specifier = ">=1.5" },
+    { name = "hatchling", specifier = ">=1.32.4,<2" },
+    { name = "hypothesis", specifier = ">=6.100" },
+    { name = "mutmut", specifier = ">=2.5,<3" },
+    { name = "mypy", specifier = ">=2.3.0" },
+    { name = "pytest", specifier = ">=9" },
+    { name = "pytest-asyncio", specifier = ">=0.23" },
+    { name = "pytest-cov", specifier = ">=7.1,<8" },
+    { name = "pytest-mock", specifier = ">=3.14" },
+    { name = "pywinpty", marker = "sys_platform == 'win32'", specifier = ">=3.1.2,<4" },
+    { name = "respx", specifier = ">=0.21" },
+    { name = "ruff", specifier = ">=0.15.9" },
+    { name = "sexpdata", specifier = "==1.0.2" },
+    { name = "shapely", marker = "python_full_version >= '3.12' and python_full_version < '3.15'", specifier = ">=2.1.2,<3" },
+    { name = "types-croniter", specifier = ">=6.2.4.20260711" },
+    { name = "types-pygments", specifier = ">=2.18,<3" },
+    { name = "types-pyserial", specifier = ">=3.5.0.20260712" },
+    { name = "types-shapely", specifier = ">=2.1,<2.2" },
 ]
 
 [[package]]
@@ -2728,12 +2791,33 @@ wheels = [
 ]
 
 [[package]]
+name = "types-pygments"
+version = "2.21.0.20261122"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/7e/fb/9133f6bef7a3123462e5604207f6b7f8c3b7dd2c032ef00e983536468b35/types_pygments-2.21.0.20261122.tar.gz", hash = "sha256:05cf2c546f607c89a6ea93b939939a40fe8af277da9084b2d0774e4926002f84", size = 21803, upload-time = "2026-11-22T08:59:56.306Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f4/6f/a160652e16cdff022009e878dcb8c260be3a29b03b16d53bb7050f39c645/types_pygments-2.21.0.20261122-py3-none-any.whl", hash = "sha256:2f1a2ee6db3c464d344bd5bb591a2faf7e433f1aa8adc7cd3ae8e529f3f2a5f2", size = 29254, upload-time = "2026-11-22T08:59:55.508Z" },
+]
+
+[[package]]
 name = "types-pyserial"
 version = "3.5.0.20260712"
 source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/ec/e7/6ce4a4ea526397fd0a1ac122085673f3f81fd3e43f4c77bd2dbe7743d644/types_pyserial-3.5.0.20260712.tar.gz", hash = "sha256:19c0a184e9f39e1282783ed7d35d89d73503bd482b39e072299983704e805d00", size = 20875, upload-time = "2026-07-12T05:13:50.657Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/ab/66/00bb637724c659494a41687bf06ac613a860720f7183109fca62986d4f69/types_pyserial-3.5.0.20260712-py3-none-any.whl", hash = "sha256:ee4f34b7432a0608bb016c88cb5b1ad3b960df4784289de56dda471503ceb53d", size = 25323, upload-time = "2026-07-12T05:13:49.523Z" },
+]
+
+[[package]]
+name = "types-shapely"
+version = "2.1.0.20261030"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/d1/fb/c94c0e74109e5778cd619c36ea1f9ad21bb5f3b60c6a4287022c55433e86/types_shapely-2.1.0.20261030.tar.gz", hash = "sha256:2299ee7c5e671ea1f76c190236e1d7895dfd1a32672ff1f4c163da830cd96230", size = 27888, upload-time = "2026-10-30T07:50:33.391Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/2b/2e/5d2b8b9a9e6f79749b1817a2a31f36982b2d8ea5873a80eba9daab8fcdee/types_shapely-2.1.0.20261030-py3-none-any.whl", hash = "sha256:73b477a4a4e0e400ddc5324c7f556b9e4aea74bf0e4bcaafe49f66975a27b05f", size = 38616, upload-time = "2026-10-30T07:50:32.313Z" },
 ]
 
 [[package]]

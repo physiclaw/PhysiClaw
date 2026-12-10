@@ -10,6 +10,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 from decimal import Decimal
+from typing import TypeGuard
 
 from physiclaw.common.bbox import Bbox, center_of, same_line
 from physiclaw.common.listing import Screen, label_hit
@@ -47,7 +48,7 @@ class Price:
     amount: float
 
 
-def valid_amount(value: object) -> bool:
+def valid_amount(value: object) -> TypeGuard[int | float]:
     """A saved amount must round-trip as a finite, nonnegative price."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return False

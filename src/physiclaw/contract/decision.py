@@ -12,9 +12,11 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from hashlib import sha256
 from types import MappingProxyType
-from typing import Literal, Protocol
+from typing import Literal, Protocol, overload
 
 from physiclaw.common.bbox import Bbox, parse_box
+
+type ImageMediaType = Literal["image/jpeg", "image/png"]
 
 type DecisionValue = (
     str
@@ -43,7 +45,7 @@ def _finite(value: float) -> None:
         raise ValueError("decision numbers must be finite")
 
 
-def _freeze(value: DecisionValue, *, depth: int = 0) -> DecisionValue:
+def _freeze(value: object, *, depth: int = 0) -> DecisionValue:
     if depth > 32:
         raise ValueError("decision facts exceed maximum nesting depth")
     if value is None or isinstance(value, (str, bool, int)):
@@ -62,13 +64,23 @@ def _freeze(value: DecisionValue, *, depth: int = 0) -> DecisionValue:
     raise ValueError("decision facts must be JSON values")
 
 
-def freeze_mapping(value: Mapping[str, DecisionValue]) -> Mapping[str, DecisionValue]:
+def freeze_mapping(value: Mapping[str, object]) -> Mapping[str, DecisionValue]:
     """Copy and deeply freeze JSON facts or arguments at a contract boundary."""
     if not isinstance(value, Mapping):
         raise ValueError("decision facts and arguments must be objects")
     frozen = _freeze(value)
     assert isinstance(frozen, Mapping)
     return frozen
+
+
+@overload
+def decision_json(value: Mapping[str, DecisionValue]) -> dict[str, object]: ...
+@overload
+def decision_json(
+    value: tuple[Mapping[str, DecisionValue], ...],
+) -> list[dict[str, object]]: ...
+@overload
+def decision_json(value: DecisionValue) -> object: ...
 
 
 def decision_json(value: DecisionValue) -> object:
@@ -86,7 +98,7 @@ class DecisionFrame:
 
     id: str
     data: bytes = field(repr=False)
-    media_type: Literal["image/jpeg", "image/png"]
+    media_type: ImageMediaType
     width: int
     height: int
 

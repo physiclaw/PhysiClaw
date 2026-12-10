@@ -17,6 +17,8 @@ from __future__ import annotations
 import argparse
 import html
 import math
+from collections.abc import Callable, Iterable, Sequence
+from itertools import accumulate
 from pathlib import Path
 
 from hardware import buildlog
@@ -122,7 +124,7 @@ MACHINING = {
         "zh": "2×Ø{d} 通孔，垂直槽面钻穿，位于截面中心，距两端 {off} mm",
     },
 }
-CALLOUT = {
+CALLOUT: dict[str, dict[str, tuple[str, ...]]] = {
     CB: {
         "en": (
             "4×{screw} counterbore",
@@ -211,7 +213,7 @@ def text(
 
 
 def multiline(
-    x: float, y: float, lines: tuple[str, ...], cls: str, anchor: str, lead: float
+    x: float, y: float, lines: Iterable[str], cls: str, anchor: str, lead: float
 ) -> str:
     return "".join(text(x, y + i * lead, s, cls, anchor) for i, s in enumerate(lines))
 
@@ -231,11 +233,11 @@ def circle(cx: float, cy: float, r: float, cls: str = "outline") -> str:
     return f'<circle class="{cls}" cx="{n(cx)}" cy="{n(cy)}" r="{n(r)}"/>'
 
 
-def polygon(pts: list[Point], cls: str = "outline") -> str:
+def polygon(pts: Iterable[Point], cls: str = "outline") -> str:
     return f'<polygon class="{cls}" points="{" ".join(f"{n(x)},{n(y)}" for x, y in pts)}"/>'
 
 
-def placed(pts: list[Point], ox: float, oy: float, scale: float) -> list[Point]:
+def placed(pts: Iterable[Point], ox: float, oy: float, scale: float) -> list[Point]:
     """Model points (Y up, origin at the profile centre) onto the page
     (Y down) at ``scale``, centred on (ox, oy)."""
     return [(ox + x * scale, oy - y * scale) for x, y in pts]
@@ -285,7 +287,7 @@ def dim_v(x: float, y1: float, y2: float, label: str, feat_x: float) -> str:
     return _dim(y1, y2, x, feat_x, label, vertical=True)
 
 
-def leader(fx: float, fy: float, tx: float, ty: float, lines: tuple[str, ...]) -> str:
+def leader(fx: float, fy: float, tx: float, ty: float, lines: Iterable[str]) -> str:
     """A leader from the feature (fx, fy) to a text block starting at (tx, ty)."""
     anchor = "start" if tx >= fx else "end"
     shelf = tx + (3 if anchor == "start" else -3)
@@ -627,7 +629,7 @@ def _joint(s: str, i: int) -> bool:
 
 
 def render_table(
-    items: list[CutItem], x: float, y: float, w: float, lang: str
+    items: Sequence[CutItem], x: float, y: float, w: float, lang: str
 ) -> tuple[str, float]:
     """The cut list; returns the SVG and the y just below it. The machining
     sentence wraps within its column and the row grows to hold it."""
@@ -675,7 +677,9 @@ def render_table(
     return "".join(parts), yy + 5.0
 
 
-def render_sheet(items: list[CutItem], lang: str, *, include_defs: bool = True) -> str:
+def render_sheet(
+    items: Sequence[CutItem], lang: str, *, include_defs: bool = True
+) -> str:
     """The whole A4 page as one SVG; later sheets reuse the first sheet's defs."""
     x0, w = MARGIN, PAGE_W - 2 * MARGIN
     parts = [rect(x0, MARGIN, w, PAGE_H - 2 * MARGIN, "frame")]
@@ -743,7 +747,7 @@ def render_sheet(items: list[CutItem], lang: str, *, include_defs: bool = True) 
     PLATE = 8  # a face view's plate top below ry
     rise = 0.5 + LABEL_FS  # the row label's top above ry
 
-    def row(ry: float, kind: str, label: str, views: list[Ink]) -> str:
+    def row(ry: float, kind: str, label: str, views: Iterable[Ink]) -> str:
         return (
             text(face_x - 2, ry + 3.2, str(number[kind]), "no", "end")
             + text(
@@ -756,7 +760,7 @@ def render_sheet(items: list[CutItem], lang: str, *, include_defs: bool = True) 
             + "".join(svg for svg, _ in views)
         )
 
-    rows = [
+    rows: list[tuple[str, str, Callable[[float], list[Ink]]]] = [
         (
             CB,
             "face_40",
@@ -824,19 +828,22 @@ def render_sheet(items: list[CutItem], lang: str, *, include_defs: bool = True) 
     gap = (fy - FOOT_FS - pad - y - sum(heights)) / 5
     if gap < 1:
         raise BuildError(f"drawing rows overflow the sheet (gap {gap:.1f} mm)")
-    ry = y + gap + rise
-    for i, ((kind, label, make), height) in enumerate(zip(rows, heights, strict=True)):
+    row_positions = list(
+        accumulate((height + gap for height in heights[:-1]), initial=y + gap + rise)
+    )
+    for i, ((kind, label, make), ry) in enumerate(
+        zip(rows, row_positions, strict=True)
+    ):
         if i == 0:
             group(ry - 0.5, "2040", section_2040(x0 + 30, ry + 19.5))
         elif i == 2:
             rule = ry - rise - gap / 2
             parts.append(line(x0, rule, x0 + w, rule, "rule"))
             group(ry - 0.5, "1020", section_1020(x0 + 30, ry + 15.5))
-            notes_y = ry + 34.5  # under the 1020 section, in the left column
         parts.append(row(ry, kind, label, make(ry)))
-        ry += height + gap
 
-    # Technical notes.
+    # Technical notes sit below the 1020 section in the left column.
+    notes_y = row_positions[2] + 34.5
     parts.append(text(x0 + 4, notes_y, ui("notes", lang), "notes-title", "start"))
     for key in ("note_tol", "note_deburr"):
         for line_ in wrap(ui(key, lang), 52, NOTES_FS):
@@ -850,7 +857,7 @@ def render_sheet(items: list[CutItem], lang: str, *, include_defs: bool = True) 
     )
 
 
-def render_document(items: list[CutItem], lang: str) -> str:
+def render_document(items: Sequence[CutItem], lang: str) -> str:
     sheets = render_sheet(items, lang)
     css = CSS
     if lang == "en":
@@ -868,7 +875,7 @@ def render_document(items: list[CutItem], lang: str) -> str:
 # --------------------------------------------------------------------------- #
 # Build
 # --------------------------------------------------------------------------- #
-def build(langs: list[str], out_dir: Path, pdf: bool = False) -> list[Path]:
+def build(langs: Iterable[str], out_dir: Path, pdf: bool = False) -> list[Path]:
     """Write selected editions as HTML; optionally print PDFs if Chrome is available."""
     with buildlog.step("Load cut list"):
         items = cut_list()

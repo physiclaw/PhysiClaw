@@ -9,10 +9,17 @@ the annotation-generation branch's stale-output clearing.
 
 from __future__ import annotations
 
+import os
 from threading import Barrier, Lock
 from types import SimpleNamespace
 
 import pytest
+
+from hardware import buildlog
+from hardware.assembly import cache as stepcache
+from hardware.port.processes import cancel_on_interrupt
+from tests.support.assertions import expect_type
+from tests.support.buildlog import read_events
 
 # The module under test imports the CAD stack at module level. Make test
 # targets and CI install the cad dependency group; direct pytest runs may not.
@@ -52,26 +59,23 @@ def test_bom_write_failure_is_recorded_so_the_build_returns_nonzero(
 
 
 def test_bom_write_success_keeps_the_build_green(worker, monkeypatch, tmp_path, capsys):
-    import json
 
     monkeypatch.setattr(
         bp, "write_bom", lambda stem, *, cumulative=False, want_delta=False: None
     )
 
-    with bp.buildlog.session(tmp_path) as log:
+    with buildlog.session(tmp_path) as log:
         assert bp._build_stems([STEM], bom=True) == 0
     output = capsys.readouterr().out
     assert "Building assembly" not in output
     assert "Done in" not in output
     assert len(output.splitlines()) == 1
-    records = [
-        json.loads(line) for line in log.path.read_text(encoding="utf-8").splitlines()
-    ]
+    records = read_events(log.path)
     assert next(r for r in records if r["event"] == "step_started")["level"] == "debug"
-    assert (
-        next(r for r in records if r["event"] == "step_finished")["status"] == "success"
-    )
     finished = next(r for r in records if r["event"] == "step_finished")
+    assert finished["status"] == "success"
+    assert isinstance(finished["message"], str)
+    assert isinstance(finished["duration_s"], (int, float))
     assert abs(float(finished["message"][:-1]) - finished["duration_s"]) < 0.051
 
 
@@ -112,15 +116,12 @@ def test_worker_timeout_returns_failure(tmp_path, monkeypatch):
             **kwargs,
         )
 
-    monkeypatch.setattr(bp.subprocess, "Popen", slow_worker)
+    monkeypatch.setattr(subprocess, "Popen", slow_worker)
     monkeypatch.setattr(bp, "WORKER_TIMEOUT", 0.05)
-    with bp.buildlog.session(tmp_path, log_format="json") as log:
+    with buildlog.session(tmp_path, log_format="json") as log:
         assert bp._run_subprocess([STEM]) == 124
-    import json
 
-    records = [
-        json.loads(line) for line in log.path.read_text(encoding="utf-8").splitlines()
-    ]
+    records = read_events(log.path)
     timeout = next(r for r in records if r["event"] == "worker_timeout")
     assert timeout["timeout_s"] == 0.05
     assert records[-1]["event"] == "worker_exited"
@@ -169,10 +170,8 @@ def test_crashed_batch_with_complete_files_still_requires_successful_verificatio
         calls.append((stems, only_missing))
         return verification_exit if only_missing else -11
 
-    monkeypatch.setattr(bp.stepcache, "source_key", lambda stem: f"source:{stem}")
-    monkeypatch.setattr(
-        bp.stepcache, "annotation_key", lambda stem: f"annotations:{stem}"
-    )
+    monkeypatch.setattr(stepcache, "source_key", lambda stem: f"source:{stem}")
+    monkeypatch.setattr(stepcache, "annotation_key", lambda stem: f"annotations:{stem}")
     monkeypatch.setattr(bp, "CRASH_LOG", tmp_path / "crash.log")
     monkeypatch.setattr(bp, "STEP_DIR", tmp_path / "step")
     monkeypatch.setattr(bp, "SVG_DIR", tmp_path / "svg")
@@ -181,17 +180,13 @@ def test_crashed_batch_with_complete_files_still_requires_successful_verificatio
     monkeypatch.setattr(bp, "_incomplete", lambda stem, flags: [])
     monkeypatch.setattr(bp, "_run_subprocess", run)
     monkeypatch.setattr(
-        bp.stepcache, "store_source", lambda stem, **kwargs: stored.append(stem)
+        stepcache, "store_source", lambda stem, **kwargs: stored.append(stem)
     )
-    monkeypatch.setattr(bp.stepcache, "store_annotations", lambda stem, **kwargs: None)
+    monkeypatch.setattr(stepcache, "store_annotations", lambda stem, **kwargs: None)
 
-    import json
-
-    with bp.buildlog.session(tmp_path, log_format="json") as log:
+    with buildlog.session(tmp_path, log_format="json") as log:
         assert bp._dispatch(2, use_cache=False) == verification_exit
-    records = [
-        json.loads(line) for line in log.path.read_text(encoding="utf-8").splitlines()
-    ]
+    records = read_events(log.path)
     assert records[-1]["event"] == "build_summary"
     assert records[-1]["status"] == ("failed" if verification_exit else "success")
     assert records[-1]["failed_batches"] == verification_exit
@@ -237,11 +232,11 @@ def test_worker_stream_keeps_native_output_out_of_json(tmp_path, monkeypatch, ca
         " buildlog.event('step_finished', 'Done', stem='frame_10_base', status='success')\n"
     )
     monkeypatch.setattr(
-        bp.subprocess,
+        subprocess,
         "Popen",
         lambda *args, **kwargs: popen([sys.executable, "-c", script], **kwargs),
     )
-    with bp.buildlog.session(tmp_path, log_format="json") as log:
+    with buildlog.session(tmp_path, log_format="json") as log:
         assert bp._run_subprocess([STEM]) == 0
     records = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert [r["event"] for r in records] == [
@@ -252,17 +247,16 @@ def test_worker_stream_keeps_native_output_out_of_json(tmp_path, monkeypatch, ca
     ]
     assert records[1]["message"] == "native diagnostic"
     assert all(r["run_id"] == log.run_id for r in records)
-    assert all(r["worker_pid"] != bp.os.getpid() for r in records)
+    assert all(r["worker_pid"] != os.getpid() for r in records)
 
 
 def test_worker_collector_failure_records_exit_before_raising(tmp_path, monkeypatch):
-    import json
     import subprocess
     import sys
 
     popen = subprocess.Popen
     monkeypatch.setattr(
-        bp.subprocess,
+        subprocess,
         "Popen",
         lambda *args, **kwargs: popen(
             [
@@ -278,15 +272,13 @@ def test_worker_collector_failure_records_exit_before_raising(tmp_path, monkeypa
     def fail(*args, **kwargs):
         raise OSError("Cannot collect CAD output")
 
-    monkeypatch.setattr(bp.buildlog, "worker_line", fail)
+    monkeypatch.setattr(buildlog, "worker_line", fail)
     with (
-        bp.buildlog.session(tmp_path) as log,
+        buildlog.session(tmp_path) as log,
         pytest.raises(OSError, match="Cannot collect CAD output"),
     ):
         bp._run_subprocess([STEM])
-    events = [
-        json.loads(line) for line in log.path.read_text(encoding="utf-8").splitlines()
-    ]
+    events = read_events(log.path)
     assert events[-1]["event"] == "worker_exited"
     assert events[-1]["returncode"] == events[-1]["process_returncode"]
     assert events[-1]["process_returncode"] != 0
@@ -295,7 +287,6 @@ def test_worker_collector_failure_records_exit_before_raising(tmp_path, monkeypa
 def test_worker_warnings_and_native_dumps_are_saved_per_run(
     tmp_path, monkeypatch, capsys
 ):
-    import json
     import subprocess
     import sys
 
@@ -309,20 +300,20 @@ def test_worker_warnings_and_native_dumps_are_saved_per_run(
         "raise SystemExit(7)\n"
     )
     monkeypatch.setattr(
-        bp.subprocess,
+        subprocess,
         "Popen",
         lambda *args, **kwargs: popen([sys.executable, "-u", "-c", script], **kwargs),
     )
     paths = []
     for _ in range(2):
-        with bp.buildlog.session(tmp_path) as log:
+        with buildlog.session(tmp_path) as log:
             assert bp._run_subprocess([STEM]) == 7
             assert bp._crash_log() == log.crash_path
-        saved = [
-            json.loads(line)
-            for line in log.path.read_text(encoding="utf-8").splitlines()
-        ]
-        assert any("RuntimeWarning: kernel diagnostic" in r["message"] for r in saved)
+        saved = read_events(log.path)
+        assert any(
+            "RuntimeWarning: kernel diagnostic" in expect_type(r["message"], str)
+            for r in saved
+        )
         exited = saved[-1]
         assert exited["returncode"] == 7
         assert exited["process_returncode"] == 7
@@ -351,10 +342,8 @@ def test_parallel_batches_are_bounded_and_awaited(tmp_path, monkeypatch):
             completed.extend(batch)
         return 0
 
-    monkeypatch.setattr(bp.stepcache, "source_key", lambda stem: f"source:{stem}")
-    monkeypatch.setattr(
-        bp.stepcache, "annotation_key", lambda stem: f"annotations:{stem}"
-    )
+    monkeypatch.setattr(stepcache, "source_key", lambda stem: f"source:{stem}")
+    monkeypatch.setattr(stepcache, "annotation_key", lambda stem: f"annotations:{stem}")
     monkeypatch.setattr(bp, "CRASH_LOG", tmp_path / "crash.log")
     monkeypatch.setattr(bp, "STEP_DIR", tmp_path / "step")
     monkeypatch.setattr(bp, "SVG_DIR", tmp_path / "svg")
@@ -362,8 +351,8 @@ def test_parallel_batches_are_bounded_and_awaited(tmp_path, monkeypatch):
     monkeypatch.setattr(bp, "_batches", lambda size: [[s] for s in stems])
     monkeypatch.setattr(bp, "_incomplete", lambda stem, flags: [])
     monkeypatch.setattr(bp, "_run_subprocess", run)
-    monkeypatch.setattr(bp.stepcache, "store_source", lambda stem, **kwargs: None)
-    monkeypatch.setattr(bp.stepcache, "store_annotations", lambda stem, **kwargs: None)
+    monkeypatch.setattr(stepcache, "store_source", lambda stem, **kwargs: None)
+    monkeypatch.setattr(stepcache, "store_annotations", lambda stem, **kwargs: None)
 
     assert bp._dispatch(1, use_cache=False, jobs=2) == 0
     assert sorted(completed) == stems
@@ -374,7 +363,6 @@ def test_parallel_batches_are_bounded_and_awaited(tmp_path, monkeypatch):
 def test_cancelled_batch_caches_only_verified_successes_and_resumes_them(
     cache_pipeline, outputs, tmp_path, monkeypatch
 ):
-    import json
 
     stems = [
         STEM,
@@ -404,25 +392,21 @@ def test_cancelled_batch_caches_only_verified_successes_and_resumes_them(
             (stems[3], "success"),
             (stems[4], "success"),
         ):
-            bp.buildlog.event("step_finished", "Finished", stem=stem, status=status)
-        bp.buildlog.event("step_started", "Restarting", level="debug", stem=stems[3])
+            buildlog.event("step_finished", "Finished", stem=stem, status=status)
+        buildlog.event("step_started", "Restarting", level="debug", stem=stems[3])
         bp._CANCELLED.set()
         raise KeyboardInterrupt
 
     monkeypatch.setattr(bp, "_run_subprocess", interrupted)
-    with bp.buildlog.session(tmp_path) as first:
-        with pytest.raises(KeyboardInterrupt), bp.cancel_on_interrupt(bp._CANCELLED):
+    with buildlog.session(tmp_path) as first:
+        with pytest.raises(KeyboardInterrupt), cancel_on_interrupt(bp._CANCELLED):
             bp._dispatch(5, use_cache=False)
-    saved = [
-        json.loads(line) for line in first.path.read_text(encoding="utf-8").splitlines()
-    ]
+    saved = read_events(first.path)
     assert [event["stem"] for event in saved if event["event"] == "cache_saved"] == [
         STEM
     ]
-    assert bp.stepcache.source_cached(STEM, want_bom=False)
-    assert all(
-        not bp.stepcache.source_cached(stem, want_bom=False) for stem in stems[1:]
-    )
+    assert stepcache.source_cached(STEM, want_bom=False)
+    assert all(not stepcache.source_cached(stem, want_bom=False) for stem in stems[1:])
 
     rebuilt = []
 
@@ -430,16 +414,13 @@ def test_cancelled_batch_caches_only_verified_successes_and_resumes_them(
         rebuilt.extend(batch)
         for stem in batch:
             write(stem)
-            bp.buildlog.event("step_finished", "Finished", stem=stem, status="success")
+            buildlog.event("step_finished", "Finished", stem=stem, status="success")
         return 0
 
     monkeypatch.setattr(bp, "_run_subprocess", resume)
-    with bp.buildlog.session(tmp_path) as second:
+    with buildlog.session(tmp_path) as second:
         assert bp._dispatch(5) == 0
-    saved = [
-        json.loads(line)
-        for line in second.path.read_text(encoding="utf-8").splitlines()
-    ]
+    saved = read_events(second.path)
     assert (
         next(event for event in saved if event["event"] == "cache_checked")["cached"]
         == 1
@@ -479,43 +460,45 @@ def outputs(tmp_path, monkeypatch):
 @pytest.fixture
 def cache_pipeline(outputs, tmp_path, monkeypatch):
     """Real cache store/restore and completeness checks with small generated files."""
-    stems, source_versions, annotation_versions = [STEM], {}, {}
+    stems = [STEM]
+    source_versions: dict[str, int] = {}
+    annotation_versions: dict[str, int] = {}
     for name, path in (
         ("STEP_DIR", outputs.step),
         ("SVG_DIR", outputs.svg),
         ("BOM_DIR", outputs.bom),
     ):
         monkeypatch.setattr(bp, name, path)
-        monkeypatch.setattr(bp.stepcache, name, path)
+        monkeypatch.setattr(stepcache, name, path)
     for name, path in (
         ("CACHE_DIR", tmp_path / "cache"),
         ("RENDER_WORK_DIR", tmp_path / "render"),
     ):
-        monkeypatch.setattr(bp.stepcache, name, path)
+        monkeypatch.setattr(stepcache, name, path)
     monkeypatch.setattr(bp, "RENDER_WORK_DIR", tmp_path / "render")
     monkeypatch.setattr(bp, "figure_names", lambda stem: set())
-    monkeypatch.setattr(bp.stepcache, "figure_names", lambda stem: set())
+    monkeypatch.setattr(stepcache, "figure_names", lambda stem: set())
     monkeypatch.setattr(bp, "ANNOTATION_DIR", tmp_path / "annotations")
-    monkeypatch.setattr(bp.stepcache, "ANNOTATION_DIR", tmp_path / "annotations")
+    monkeypatch.setattr(stepcache, "ANNOTATION_DIR", tmp_path / "annotations")
     monkeypatch.setattr(
-        bp.stepcache,
+        stepcache,
         "source_key",
         lambda stem: f"{stem}:{source_versions.get(stem, 1)}",
     )
     monkeypatch.setattr(
-        bp.stepcache,
+        stepcache,
         "annotation_key",
         lambda stem: f"{stem}:{annotation_versions.get(stem, 1)}",
     )
     monkeypatch.setattr(
-        bp.stepcache,
+        stepcache,
         "_source_inputs",
-        lambda stem: {"source": bp.stepcache.source_key(stem)},
+        lambda stem: {"source": stepcache.source_key(stem)},
     )
     monkeypatch.setattr(
-        bp.stepcache,
+        stepcache,
         "_annotation_inputs",
-        lambda stem: {"annotations": bp.stepcache.annotation_key(stem)},
+        lambda stem: {"annotations": stepcache.annotation_key(stem)},
     )
     monkeypatch.setattr(bp, "_batches", lambda size: [stems])
 
@@ -532,7 +515,7 @@ def cache_pipeline(outputs, tmp_path, monkeypatch):
                 (outputs.bom / f"{stem}{suffix}.md").write_text(
                     "fresh BOM", encoding="utf-8"
                 )
-        bp.buildlog.event("step_finished", "Finished", stem=stem, status="success")
+        buildlog.event("step_finished", "Finished", stem=stem, status="success")
 
     return SimpleNamespace(
         stems=stems,
@@ -561,20 +544,20 @@ def test_forced_build_does_not_cache_unrequested_stale_boms(
         return 0
 
     monkeypatch.setattr(bp, "_run_subprocess", run)
-    with bp.buildlog.session(tmp_path):
+    with buildlog.session(tmp_path):
         assert bp._dispatch(1, flags, use_cache=False) == 0
     manifest = json.loads(
-        (bp.stepcache.CACHE_DIR / STEM / "source.key").read_text(encoding="utf-8")
+        (stepcache.CACHE_DIR / STEM / "source.key").read_text(encoding="utf-8")
     )["files"]
     assert (f"{STEM}.md" in manifest) == ("--bom" in flags)
     assert (f"{STEM}_delta.md" in manifest) == ("--bom-delta" in flags)
     for name in manifest:
         if name.endswith(".md"):
-            assert (bp.stepcache.CACHE_DIR / STEM / name).read_text(
+            assert (stepcache.CACHE_DIR / STEM / name).read_text(
                 encoding="utf-8"
             ) == "fresh BOM"
     # A later request for both BOM kinds must rebuild if either was omitted.
-    with bp.buildlog.session(tmp_path):
+    with buildlog.session(tmp_path):
         assert bp._dispatch(1, ("--bom", "--bom-delta")) == 0
     assert len(builds) == (1 if len(flags) == 2 else 2)
 
@@ -594,23 +577,23 @@ def test_rebuild_bypasses_existing_cache_and_next_build_restores_fresh_outputs(
         return 0
 
     monkeypatch.setattr(bp, "_run_subprocess", run)
-    with bp.buildlog.session(tmp_path):
+    with buildlog.session(tmp_path):
         assert bp._dispatch(5) == 0
     assert len(builds) == 1
 
     with monkeypatch.context() as forced:
         forced.setattr(
-            bp.stepcache,
+            stepcache,
             "source_cached",
             lambda *args, **kwargs: pytest.fail("rebuild must not read the CAD cache"),
         )
-        with bp.buildlog.session(tmp_path):
+        with buildlog.session(tmp_path):
             assert bp._dispatch(5, use_cache=False) == 0
     assert len(builds) == 2
 
     target = outputs.step / f"{STEM}_assembled.step"
     target.unlink()
-    with bp.buildlog.session(tmp_path):
+    with buildlog.session(tmp_path):
         assert bp._dispatch(5) == 0
     assert len(builds) == 2  # A normal build always reuses the valid entry.
     assert target.read_text(encoding="utf-8") == "build 2"
@@ -619,12 +602,11 @@ def test_rebuild_bypasses_existing_cache_and_next_build_restores_fresh_outputs(
 def test_cache_miss_reasons_are_only_in_saved_events(
     cache_pipeline, tmp_path, monkeypatch, capsys
 ):
-    import json
 
     monkeypatch.setattr(
-        bp.stepcache,
+        stepcache,
         "_source_inputs",
-        lambda stem: {"hardware/parts/helper.py": bp.stepcache.source_key(stem)},
+        lambda stem: {"hardware/parts/helper.py": stepcache.source_key(stem)},
     )
 
     def run(batch, flags):
@@ -633,29 +615,24 @@ def test_cache_miss_reasons_are_only_in_saved_events(
         return 0
 
     monkeypatch.setattr(bp, "_run_subprocess", run)
-    with bp.buildlog.session(tmp_path):
+    with buildlog.session(tmp_path):
         assert bp._dispatch(5) == 0
     capsys.readouterr()
     cache_pipeline.sources[STEM] = 2
-    with bp.buildlog.session(tmp_path) as log:
+    with buildlog.session(tmp_path) as log:
         assert bp._dispatch(5) == 0
     output = capsys.readouterr().out
     assert "Geometry cache miss" not in output
     assert "hardware/parts/helper.py" not in output
-    records = [
-        json.loads(line) for line in log.path.read_text(encoding="utf-8").splitlines()
-    ]
+    records = read_events(log.path)
     miss = next(record for record in records if record["event"] == "cache_miss")
     assert miss["stem"] == STEM
     assert miss["layer"] == "geometry"
     assert miss["reasons"] == ["input changed: hardware/parts/helper.py"]
 
-    with bp.buildlog.session(tmp_path) as warm:
+    with buildlog.session(tmp_path) as warm:
         assert bp._dispatch(5) == 0
-    assert not any(
-        json.loads(line)["event"] == "cache_miss"
-        for line in warm.path.read_text(encoding="utf-8").splitlines()
-    )
+    assert not any(event["event"] == "cache_miss" for event in read_events(warm.path))
 
 
 @pytest.mark.parametrize("edited", ["sources", "annotations"])
@@ -663,7 +640,6 @@ def test_cache_miss_reasons_are_only_in_saved_events(
 def test_inputs_edited_during_build_are_not_cached_as_current(
     cache_pipeline, tmp_path, monkeypatch, edited, cancelled
 ):
-    import json
 
     def run(batch, flags):
         cache_pipeline.write(STEM, flags)
@@ -674,23 +650,20 @@ def test_inputs_edited_during_build_are_not_cached_as_current(
         return 0
 
     monkeypatch.setattr(bp, "_run_subprocess", run)
-    with bp.buildlog.session(tmp_path) as log:
+    with buildlog.session(tmp_path) as log:
         with (
             pytest.raises(KeyboardInterrupt if cancelled else RuntimeError),
-            bp.cancel_on_interrupt(bp._CANCELLED),
+            cancel_on_interrupt(bp._CANCELLED),
         ):
             bp._dispatch(1, use_cache=False)
-    assert not bp.stepcache.annotations_cached(STEM)
-    assert bp.stepcache.source_cached(STEM, want_bom=False) == (edited == "annotations")
+    assert not stepcache.annotations_cached(STEM)
+    assert stepcache.source_cached(STEM, want_bom=False) == (edited == "annotations")
     if cancelled:
-        events = [
-            json.loads(line)
-            for line in log.path.read_text(encoding="utf-8").splitlines()
-        ]
+        events = read_events(log.path)
         assert not any(event["event"] == "cache_saved" for event in events)
         assert any(
             event["event"] == "cache_store_failed"
-            and "inputs changed" in event["message"]
+            and "inputs changed" in expect_type(event["message"], str)
             for event in events
         )
 
@@ -700,8 +673,8 @@ def test_edit_to_restored_step_prevents_success_of_mixed_build(
     cache_pipeline, tmp_path, monkeypatch, edited
 ):
     cache_pipeline.write(STEM)
-    bp.stepcache.store_source(STEM)
-    bp.stepcache.store_annotations(STEM)
+    stepcache.store_source(STEM)
+    stepcache.store_annotations(STEM)
     pending = "frame_20_pending"
     cache_pipeline.stems.append(pending)
 
@@ -713,7 +686,7 @@ def test_edit_to_restored_step_prevents_success_of_mixed_build(
 
     monkeypatch.setattr(bp, "_run_subprocess", run)
     with (
-        bp.buildlog.session(tmp_path),
+        buildlog.session(tmp_path),
         pytest.raises(RuntimeError, match="inputs changed during the run"),
     ):
         bp._dispatch(1)
@@ -835,13 +808,13 @@ def test_selected_build_reuses_cache_and_preserves_other_stems(
         return 0
 
     monkeypatch.setattr(bp, "_run_subprocess", run)
-    with bp.buildlog.session(tmp_path):
+    with buildlog.session(tmp_path):
         assert bp._dispatch(5) == 0
-    other_key = bp.stepcache.CACHE_DIR / other / "source.key"
+    other_key = stepcache.CACHE_DIR / other / "source.key"
     saved = other_key.read_bytes()
     target = outputs.step / f"{STEM}_assembled.step"
     target.unlink()
-    with bp.buildlog.session(tmp_path):
+    with buildlog.session(tmp_path):
         assert bp._dispatch(5, selected_stems=[STEM, STEM], use_cache=not force) == 0
     assert builds == ([[STEM, other], [STEM]] if force else [[STEM, other]])
     assert target.is_file()
@@ -854,7 +827,7 @@ def test_selected_rebuild_removes_obsolete_views_boms_and_checkpoints(
 ):
     obsolete = outputs.svg / f"{STEM}_assembled_cam99.svg"
     old_bom = outputs.bom / f"{STEM}.md"
-    checkpoint = bp.RENDER_WORK_DIR / f"{STEM}_assembled"
+    checkpoint = tmp_path / "render" / f"{STEM}_assembled"
     obsolete.write_text("old view", encoding="utf-8")
     old_bom.write_text("old parts", encoding="utf-8")
     checkpoint.mkdir(parents=True)
@@ -867,10 +840,10 @@ def test_selected_rebuild_removes_obsolete_views_boms_and_checkpoints(
         return 0
 
     monkeypatch.setattr(bp, "_run_subprocess", run)
-    with bp.buildlog.session(tmp_path):
+    with buildlog.session(tmp_path):
         assert bp._dispatch(5, selected_stems=[STEM]) == 0
     assert not obsolete.exists()
-    assert bp.stepcache.source_cached(STEM, want_bom=False)
+    assert stepcache.source_cached(STEM, want_bom=False)
 
 
 def test_unknown_selected_stem_fails_before_removing_outputs(
@@ -879,7 +852,7 @@ def test_unknown_selected_stem_fails_before_removing_outputs(
     cache_pipeline.write(STEM)
     target = outputs.step / f"{STEM}_assembled.step"
     with (
-        bp.buildlog.session(tmp_path),
+        buildlog.session(tmp_path),
         pytest.raises(ValueError, match="Unknown procedure"),
     ):
         bp._dispatch(5, selected_stems=["typo"], use_cache=False)

@@ -10,22 +10,24 @@ seam (`contract.plugin`) relies on exactly that.
 from __future__ import annotations
 
 import pytest
-from conductor_fakes import CHANNEL_OPEN
 
 from physiclaw.conductor.bench import runs
 from physiclaw.conductor.drive.conductor import Conductor
+from physiclaw.conductor.micro.channel import MicroCaller
 from physiclaw.contract.dto import (
+    Message,
     SystemMessage,
     UserMessage,
 )
 from physiclaw.contract.turn import TurnMetadata
+from tests.conductor.conductor_fakes import CHANNEL_OPEN
 
 TURN_METADATA = TurnMetadata("session", 0, None, 300)
 
 
 @pytest.mark.asyncio
 async def test_advance_without_playbook_passes_the_turn() -> None:
-    history = [SystemMessage(content="sys"), UserMessage(content="hi")]
+    history: list[Message] = [SystemMessage(content="sys"), UserMessage(content="hi")]
 
     result = await Conductor().advance(history, metadata=TURN_METADATA)
 
@@ -58,7 +60,7 @@ def _one_node_program():
 @pytest.mark.asyncio
 async def test_advance_prefers_the_program_then_quiet_is_permanent() -> None:
     conductor = Conductor(program=_one_node_program())
-    history = [SystemMessage(content="sys"), UserMessage(content="hi")]
+    history: list[Message] = [SystemMessage(content="sys"), UserMessage(content="hi")]
 
     first = await conductor.advance(history, metadata=TURN_METADATA)
     assert first is not None and first.tool_names() == ["note", "peek"]
@@ -73,7 +75,7 @@ async def test_advance_prefers_the_program_then_quiet_is_permanent() -> None:
     assert await conductor.advance(history, metadata=TURN_METADATA) is None
 
 
-class FakeMicro:
+class FakeMicro(MicroCaller):
     """Duck-typed MicroCaller: records requests, answers via a factory."""
 
     def __init__(self, factory):
@@ -81,7 +83,7 @@ class FakeMicro:
         self.requests = []
         self.metadata = []
 
-    async def run(self, req, *, metadata):
+    async def run(self, req, *, metadata=None):
         from physiclaw.conductor.micro.decision import MicroResult
 
         self.requests.append(req)
@@ -102,7 +104,7 @@ def _agent_program():
     from physiclaw.conductor.steps.table import STEPS
     from physiclaw.conductor.walk.program import Program
 
-    nodes: tuple = (
+    nodes = (
         AgentNode(
             id="parse",
             prompt="the keyword, please",
@@ -127,9 +129,8 @@ def _agent_program():
 
 async def _walk_to_decision(conductor, history) -> None:
     """Drive the opening peek and feed its one-row screen result."""
-    from conductor_fakes import make_screen
-
     from physiclaw.contract.dto import ToolResultMessage
+    from tests.conductor.conductor_fakes import make_screen
 
     peek = await conductor.advance(history, metadata=TURN_METADATA)
     assert peek.tool_names() == ["note", "peek"]
@@ -153,7 +154,7 @@ async def test_advance_brokers_decision_requests_through_the_micro_caller() -> N
         )
     )
     conductor = Conductor(program=prog, micro=micro)
-    history: list = [SystemMessage(content="s"), UserMessage(content="u")]
+    history: list[Message] = [SystemMessage(content="s"), UserMessage(content="u")]
     await _walk_to_decision(conductor, history)
 
     # One advance: the agent step brokers through the micro-caller, its
@@ -173,7 +174,7 @@ async def test_advance_brokers_decision_requests_through_the_micro_caller() -> N
 async def test_unwired_micro_caller_means_agent_steps_hand_over() -> None:
     prog = _agent_program()
     conductor = Conductor(program=prog)  # no micro wired
-    history: list = [SystemMessage(content="s"), UserMessage(content="u")]
+    history: list[Message] = [SystemMessage(content="s"), UserMessage(content="u")]
     await _walk_to_decision(conductor, history)
 
     result = await conductor.advance(history, metadata=TURN_METADATA)
@@ -189,11 +190,15 @@ async def test_advance_activates_a_playbook_off_the_thread_screen() -> None:
     """The boot walks, finds the thread, fires parse_task, and the armed
     program's first turn comes back — the baton, through the one
     arbiter, with no second driver."""
-    from conductor_fakes import FLOW, thread_screen, write_channel, write_pack
-
     from physiclaw.conductor.drive import setup
     from physiclaw.conductor.micro.decision import PARSE_TASK, MicroOutcome
     from physiclaw.contract.dto import ToolResultMessage
+    from tests.conductor.conductor_fakes import (
+        FLOW,
+        thread_screen,
+        write_channel,
+        write_pack,
+    )
 
     write_channel(CHANNEL_OPEN)
     write_pack(playbooks={"flow": FLOW})
@@ -205,7 +210,7 @@ async def test_advance_activates_a_playbook_off_the_thread_screen() -> None:
         )
     )
     conductor = Conductor(program=boot, micro=micro)
-    history: list = [SystemMessage(content="s"), UserMessage(content="u")]
+    history: list[Message] = [SystemMessage(content="s"), UserMessage(content="u")]
 
     peek = await conductor.advance(
         history, metadata=TURN_METADATA
@@ -230,6 +235,7 @@ async def test_advance_activates_a_playbook_off_the_thread_screen() -> None:
     # the boot's stale results.
     assert peek.tool_calls[1].id.startswith("conductor-channel-boot-")
     assert turn.tool_calls[1].id.startswith("conductor-demo-flow-")
+    assert boot.baton is not None
     assert conductor._program is boot.baton and boot.baton.values == {"keyword": "milk"}
 
 
@@ -238,7 +244,9 @@ async def test_abandon_covers_an_untaken_baton() -> None:
     # Built at the boot's resolve, the session died before the next
     # advance: the activated walk still records its abandoned row —
     # and the boot, dry, records nothing.
-    from conductor_fakes import (
+    from physiclaw.conductor.drive import setup
+    from physiclaw.conductor.micro.decision import MicroOutcome
+    from tests.conductor.conductor_fakes import (
         FLOW,
         feed,
         history,
@@ -246,9 +254,6 @@ async def test_abandon_covers_an_untaken_baton() -> None:
         write_channel,
         write_pack,
     )
-
-    from physiclaw.conductor.drive import setup
-    from physiclaw.conductor.micro.decision import MicroOutcome
 
     write_channel(CHANNEL_OPEN)
     write_pack(playbooks={"flow": FLOW})
@@ -283,7 +288,7 @@ async def test_a_program_bug_becomes_a_crash_record_and_silence(mocker) -> None:
     program = _one_node_program()
     mocker.patch.object(program, "_advance", side_effect=RuntimeError("bug"))
     conductor = Conductor(program=program)
-    history = [SystemMessage(content="sys"), UserMessage(content="hi")]
+    history: list[Message] = [SystemMessage(content="sys"), UserMessage(content="hi")]
 
     assert await conductor.advance(history, metadata=TURN_METADATA) is None
     assert program.phase is Phase.DONE and program.outcome is Outcome.CRASHED

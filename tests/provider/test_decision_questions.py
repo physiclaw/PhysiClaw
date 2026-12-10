@@ -16,7 +16,7 @@ from physiclaw.common.provider_errors import (
 from physiclaw.contract.decision import ActionCandidate, DecisionRequest
 from physiclaw.decision.policy import CONSERVATIVE_PROMPT, question_profile
 from physiclaw.provider import make_decision_provider
-from physiclaw.provider.decision import base as decision_base
+from tests.provider.decision_clock import deadline
 
 
 @pytest.fixture(
@@ -52,10 +52,6 @@ def url(provider):
         "openrouter": "https://openrouter.ai/api/alpha/decisions",
         "liquid": "https://api.liquid.ai/decisions/v1/systemone",
     }[provider.PROVIDER_ID]
-
-
-def deadline():
-    return decision_base.asyncio.get_running_loop().time() + 5
 
 
 def reply(provider, request, *, phase="ROUTINE", target="b0"):
@@ -123,7 +119,9 @@ async def test_preview_questions_reach_all_adapters_with_one_image(
         )
         parts = list(multipart.iter_parts())
         assert len(parts) == 2
-        body = json.loads(parts[0].get_payload(decode=True))
+        payload = parts[0].get_payload(decode=True)
+        assert isinstance(payload, bytes)
+        body = json.loads(payload)
         assert parts[1].get_payload(decode=True) == review.context.frame.data
         assert len(body["assets"]) == 1
         questions = body["questions"]

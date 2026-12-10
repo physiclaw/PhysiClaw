@@ -25,7 +25,9 @@ def clean_supplier_url(url: str) -> str:
     params = parse_qs(parts.query)
     if "id" not in params:
         return url
-    kept = {key: params[key] for key in ("id", "skuId") if key in params}
+    kept: dict[str, list[str]] = {
+        key: params[key] for key in ("id", "skuId") if key in params
+    }
     return urlunparse(parts._replace(query=urlencode(kept, doseq=True)))
 
 

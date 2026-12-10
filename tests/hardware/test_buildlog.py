@@ -3,17 +3,18 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
 from hardware import buildlog, log_style
-
-
-def records(path):
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+from hardware.log_style import WORKER_PREFIX
+from tests.support.assertions import expect_type
+from tests.support.buildlog import read_events
 
 
 def test_subprocess_utf8_diagnostics_and_lossless_output(tmp_path):
@@ -26,7 +27,7 @@ def test_subprocess_utf8_diagnostics_and_lossless_output(tmp_path):
 
     assert output == " 硬件\n�\0"
     assert lossless == bytes.fromhex("20e7a1ace4bbb60d0aff00")
-    assert records(next((tmp_path / "logs").glob("*.jsonl")))
+    assert read_events(next((tmp_path / "logs").glob("*.jsonl")))
 
 
 def test_binary_subprocess_failure_preserves_both_streams(tmp_path):
@@ -42,7 +43,7 @@ def test_binary_subprocess_failure_preserves_both_streams(tmp_path):
     assert caught.value.returncode == 3
     assert caught.value.stdout == b" out\r\n\xff\0"
     assert caught.value.stderr == b" err\r\n\xfe\0"
-    saved = records(log.path)
+    saved = read_events(log.path)
     assert {r["stream"] for r in saved if r["event"] == "subprocess_output"} == {
         "stdout",
         "stderr",
@@ -74,12 +75,12 @@ def test_terminal_is_concise_but_file_keeps_diagnostics(tmp_path, capsys):
     completed = next(line for line in lines if "frame_10_base" in line)
     assert len(header) == len(completed)
     assert header.rstrip().endswith("Elapsed")
-    saved = records(log.path)
+    saved = read_events(log.path)
     assert saved[0]["level"] == "info"
     assert saved[1]["render_s"] == 1.25
     assert saved[2]["message"] == "Completed"
     assert saved[-1]["traceback"] == "full\ntrace"
-    assert all(r["timestamp"].endswith("+00:00") for r in saved)
+    assert all(expect_type(r["timestamp"], str).endswith("+00:00") for r in saved)
 
 
 @pytest.mark.parametrize("log_format,verbose", [("json", False), ("text", True)])
@@ -94,7 +95,7 @@ def test_concurrent_workers_produce_ordered_complete_json_lines(tmp_path, capsys
 
         def worker(index):
             for attempt in range(20):
-                line = buildlog.WORKER_PREFIX + json.dumps(
+                line = WORKER_PREFIX + json.dumps(
                     {
                         "event": "step_retry",
                         "message": "Retry",
@@ -107,7 +108,7 @@ def test_concurrent_workers_produce_ordered_complete_json_lines(tmp_path, capsys
 
         with ThreadPoolExecutor(max_workers=4) as pool:
             list(pool.map(worker, range(4)))
-    saved = records(log.path)
+    saved = read_events(log.path)
     assert len(saved) == 80
     assert saved == [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert [r["sequence"] for r in saved] == list(range(1, 81))
@@ -117,10 +118,8 @@ def test_concurrent_workers_produce_ordered_complete_json_lines(tmp_path, capsys
 def test_malformed_worker_events_are_preserved_as_diagnostics(tmp_path):
     with buildlog.session(tmp_path) as log:
         for raw in ("native text", "{", "[]", '{"event":"incomplete"}'):
-            buildlog.worker_line(
-                buildlog.WORKER_PREFIX + raw, stems=["frame_10"], worker_pid=42
-            )
-    assert all(r["event"] == "worker_output" for r in records(log.path))
+            buildlog.worker_line(WORKER_PREFIX + raw, stems=["frame_10"], worker_pid=42)
+    assert all(r["event"] == "worker_output" for r in read_events(log.path))
 
 
 @pytest.mark.parametrize(
@@ -136,8 +135,9 @@ def test_runs_have_distinct_logs_and_completed_steps_are_not_double_counted(
     with buildlog.session(tmp_path) as second:
         buildlog.event("build_started", "New run")
     assert first.path != second.path
-    assert records(first.path)[-1]["completed"] == 1
-    assert records(first.path)[-1]["run_id"] != records(second.path)[-1]["run_id"]
+    summary = read_events(first.path)[-1]
+    assert summary["completed"] == 1
+    assert summary["run_id"] != read_events(second.path)[-1]["run_id"]
 
 
 def test_crash_path_is_inherited_and_restored_without_overwriting_previous_runs(
@@ -147,14 +147,16 @@ def test_crash_path_is_inherited_and_restored_without_overwriting_previous_runs(
     monkeypatch.setenv(buildlog.CRASH_LOG_ENV, previous)
     with buildlog.session(tmp_path) as first:
         assert os.environ[buildlog.CRASH_LOG_ENV] == str(first.crash_path)
+        assert first.crash_path is not None
         first.crash_path.write_text("First run native stack\n", encoding="utf-8")
-        with buildlog.session(None, worker=True) as worker:
+        with buildlog.session(tmp_path, worker=True) as worker:
             assert worker.crash_path == first.crash_path
         assert os.environ[buildlog.CRASH_LOG_ENV] == str(first.crash_path)
     assert os.environ[buildlog.CRASH_LOG_ENV] == previous
 
     def run_operation():
         assert second.crash_path != first.crash_path
+        assert second.crash_path is not None
         second.crash_path.write_text("Second run native stack\n", encoding="utf-8")
         raise ValueError("Build failed")
 
@@ -165,6 +167,7 @@ def test_crash_path_is_inherited_and_restored_without_overwriting_previous_runs(
         run_operation()
     assert os.environ[buildlog.CRASH_LOG_ENV] == previous
     assert first.crash_path.read_text(encoding="utf-8") == "First run native stack\n"
+    assert second.crash_path is not None
     assert second.crash_path.read_text(encoding="utf-8") == "Second run native stack\n"
 
 
@@ -172,7 +175,7 @@ def test_worker_batch_size_does_not_replace_build_total(tmp_path, capsys):
     with buildlog.session(tmp_path) as log:
         buildlog.event("build_plan", "71 assemblies", total=71)
         buildlog.worker_line(
-            buildlog.WORKER_PREFIX
+            WORKER_PREFIX
             + json.dumps(
                 {
                     "event": "build_started",
@@ -185,7 +188,7 @@ def test_worker_batch_size_does_not_replace_build_total(tmp_path, capsys):
             worker_pid=123,
         )
         buildlog.worker_line(
-            buildlog.WORKER_PREFIX
+            WORKER_PREFIX
             + json.dumps(
                 {
                     "event": "step_finished",
@@ -201,13 +204,13 @@ def test_worker_batch_size_does_not_replace_build_total(tmp_path, capsys):
             worker_pid=123,
         )
     assert "[1/71]" in capsys.readouterr().out
-    assert records(log.path)[-1]["total"] == 71
+    assert read_events(log.path)[-1]["total"] == 71
 
 
 @pytest.mark.parametrize("columns", [40, 79, 80, 100, 120])
 def test_terminal_wraps_long_messages_without_losing_identifiers(monkeypatch, columns):
     monkeypatch.setattr(
-        buildlog.shutil,
+        shutil,
         "get_terminal_size",
         lambda **kwargs: os.terminal_size((columns, 24)),
     )
@@ -228,7 +231,7 @@ def test_terminal_wraps_long_messages_without_losing_identifiers(monkeypatch, co
 
 def test_terminal_aligns_messages_across_contexts_and_severities(monkeypatch):
     monkeypatch.setattr(
-        buildlog.shutil,
+        shutil,
         "get_terminal_size",
         lambda **kwargs: os.terminal_size((100, 24)),
     )
@@ -255,7 +258,7 @@ def test_terminal_aligns_messages_across_contexts_and_severities(monkeypatch):
 
 def test_terminal_wraps_long_context_and_file_paths_without_truncation(monkeypatch):
     monkeypatch.setattr(
-        buildlog.shutil,
+        shutil,
         "get_terminal_size",
         lambda **kwargs: os.terminal_size((80, 24)),
     )
@@ -279,7 +282,7 @@ def test_json_keeps_long_message_on_one_physical_line(tmp_path, capsys):
     output = capsys.readouterr().out.splitlines()
     assert len(output) == 1
     assert json.loads(output[0])["message"] == message
-    assert records(log.path)[0]["message"] == message
+    assert read_events(log.path)[0]["message"] == message
 
 
 @pytest.mark.parametrize("verbose", [False, True])
@@ -293,7 +296,7 @@ def test_text_hides_warnings_but_preserves_errors_and_saved_warnings(
     assert "Recoverable warning" not in output
     assert "WARN" not in output
     assert "Actual failure" in output
-    assert records(log.path)[0]["level"] == "warning"
+    assert read_events(log.path)[0]["level"] == "warning"
 
 
 def test_default_view_omits_metadata_and_verification_duplicates(tmp_path, capsys):
@@ -341,14 +344,15 @@ def test_default_view_omits_metadata_and_verification_duplicates(tmp_path, capsy
             "Verbose artifact tally",
         )
     )
-    assert len(records(log.path)) == 9
-    assert records(log.path)[5]["message"] == "3.0s"
+    saved = read_events(log.path)
+    assert len(saved) == 9
+    assert saved[5]["message"] == "3.0s"
 
 
 @pytest.mark.parametrize("columns", [60, 80, 120])
 def test_terminal_ends_with_elapsed_time_and_omits_step_duration(monkeypatch, columns):
     monkeypatch.setattr(
-        buildlog.shutil,
+        shutil,
         "get_terminal_size",
         lambda **kwargs: os.terminal_size((columns, 24)),
     )
@@ -378,11 +382,11 @@ def test_terminal_ends_with_elapsed_time_and_omits_step_duration(monkeypatch, co
 @pytest.mark.parametrize("columns", [24, 40, 60, 79, 80, 120])
 def test_terminal_time_column_matches_header_for_all_rows(monkeypatch, capsys, columns):
     monkeypatch.setattr(
-        buildlog.shutil,
+        shutil,
         "get_terminal_size",
         lambda **kwargs: os.terminal_size((columns, 24)),
     )
-    monkeypatch.setattr(buildlog.time, "monotonic", lambda: 51.4)
+    monkeypatch.setattr(time, "monotonic", lambda: 51.4)
     monkeypatch.setenv("NO_COLOR", "")
     log = buildlog.BuildLog()
     log.started = 0
@@ -427,12 +431,15 @@ def test_python_warnings_are_saved_with_source_and_kept_out_of_terminal(
     with buildlog.session(tmp_path) as log:
         for _ in range(2):
             warnings.warn("Geometry warning", RuntimeWarning, stacklevel=1)
-    saved = records(log.path)
+    saved = read_events(log.path)
     assert len(saved) == 2
     assert all(
         r["event"] == "python_warning" and r["level"] == "warning" for r in saved
     )
-    assert all(r["category"] == "RuntimeWarning" and r["lineno"] > 0 for r in saved)
+    assert all(
+        r["category"] == "RuntimeWarning" and expect_type(r["lineno"], int) > 0
+        for r in saved
+    )
     assert warnings.showwarning is original_handler
     assert capsys.readouterr().out == ""
 
@@ -447,7 +454,7 @@ def test_status_updates_are_saved_without_terminal_output(tmp_path, capsys, verb
         )
         buildlog.event("worker_running", "Still working", worker_pid=12345)
     assert capsys.readouterr().out == ""
-    saved = records(log.path)
+    saved = read_events(log.path)
     assert len(saved) == 2
     assert all(r["event"] == "worker_running" for r in saved)
     assert saved[-1]["message"] == "Still working"
@@ -495,9 +502,9 @@ def test_terminal_style_respects_output_and_environment(
         text not in plain
         for text in ("INFO", "Warning hidden", "Still working", "14.5s")
     )
-    saved = records(log.path)
+    saved = read_events(log.path)
     assert saved[1]["message"] == "14.5s"
-    assert all("\033" not in r["message"] for r in saved)
+    assert all("\033" not in expect_type(r["message"], str) for r in saved)
 
 
 def test_json_mode_stays_plain_even_on_color_terminal(tmp_path, monkeypatch, capsys):
@@ -509,7 +516,7 @@ def test_json_mode_stays_plain_even_on_color_terminal(tmp_path, monkeypatch, cap
         buildlog.event("build_finished", "Result", status="success", exit_code=0)
     output = capsys.readouterr().out
     assert "\033" not in output
-    assert [json.loads(line) for line in output.splitlines()] == records(log.path)
+    assert [json.loads(line) for line in output.splitlines()] == read_events(log.path)
 
 
 def test_failure_footer_has_explicit_status_and_saved_log_path(
@@ -533,4 +540,4 @@ def test_failure_footer_has_explicit_status_and_saved_log_path(
     assert "\033[1;32m" not in output
     assert "FAILED  0/1 complete" in output
     assert "Details:" in output
-    assert records(log.path)[-1]["exit_code"] == 1
+    assert read_events(log.path)[-1]["exit_code"] == 1

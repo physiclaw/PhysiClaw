@@ -14,7 +14,9 @@ from __future__ import annotations
 
 import io
 import json
+import urllib as _http_urllib
 import urllib.error
+from email.message import Message
 
 import pytest
 from hypothesis import given
@@ -25,7 +27,7 @@ from physiclaw.cli import _http
 BASE = "http://localhost:8048"
 
 
-def _resp(payload: dict | bytes) -> io.BytesIO:
+def _resp(payload: dict[str, object] | bytes) -> io.BytesIO:
     """Build a context-manager-compatible urllib response."""
     body = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
     return io.BytesIO(body)
@@ -55,6 +57,7 @@ def test_api_post_with_body(mocker) -> None:
 
     out = _http.api(BASE, "POST", "/api/x", body={"k": "v"})
 
+    assert isinstance(out, dict)
     assert out["status"] == "ok"
     req = spy.call_args.args[0]
     assert req.headers["Content-type"] == "application/json"
@@ -79,10 +82,9 @@ def test_api_returns_parsed_error_body_on_http_error(mocker) -> None:
         url="x",
         code=500,
         msg="boom",
-        hdrs=None,
-        fp=None,
+        hdrs=Message(),
+        fp=io.BytesIO(b'{"status": "error", "message": "x"}'),
     )
-    err.read = lambda: b'{"status": "error", "message": "x"}'
     mocker.patch.object(_http._OPENER, "open", side_effect=err)
 
     out = _http.api(BASE, "GET", "/api/x")
@@ -95,10 +97,9 @@ def test_api_returns_none_on_unparseable_error_body(mocker) -> None:
         url="x",
         code=500,
         msg="boom",
-        hdrs=None,
-        fp=None,
+        hdrs=Message(),
+        fp=io.BytesIO(b"not json"),
     )
-    err.read = lambda: b"not json"
     mocker.patch.object(_http._OPENER, "open", side_effect=err)
 
     assert _http.api(BASE, "GET", "/api/x") is None
@@ -171,7 +172,7 @@ class _StreamResp:
 def test_http_get_sets_user_agent(mocker) -> None:
     # Cloudflare's WAF 403s the default Python-urllib UA — http_get must
     # pin one on every request.
-    spy = mocker.patch.object(_http.urllib.request, "urlopen")
+    spy = mocker.patch.object(_http_urllib.request, "urlopen")
 
     _http.http_get("https://example.com/x")
 
@@ -252,7 +253,7 @@ def test_regression_api_unserializable_body_fails_softly(mocker):
 )
 def test_regression_api_closes_http_error_response(mocker, payload, expected):
     body = io.BytesIO(payload)
-    error = urllib.error.HTTPError(BASE, 500, "failed", None, body)
+    error = urllib.error.HTTPError(BASE, 500, "failed", Message(), body)
     mocker.patch.object(_http._OPENER, "open", side_effect=error)
 
     result = _http.api(BASE, "GET", "/api/x")
@@ -320,7 +321,7 @@ def test_api_does_not_swallow_process_interruptions(mocker, exception):
 @pytest.mark.parametrize("progress", [False, True])
 def test_stream_chunk_boundaries_preserve_bytes(size, progress):
     data = (b"\x00\xff\x01" * size)[:size]
-    chunks = []
+    chunks: list[bytes] = []
 
     _http.stream(_StreamResp(data, str(size)), chunks.append, "test", progress=progress)
 

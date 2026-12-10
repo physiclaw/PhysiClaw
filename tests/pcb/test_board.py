@@ -8,11 +8,13 @@ from collections import Counter, defaultdict
 from dataclasses import replace
 from itertools import combinations, pairwise
 from pathlib import Path
+from typing import Any
 
 import pytest
 from sexpdata import Symbol
 
 from pcb.tools.board_data import (
+    check_paste,
     pad_center,
     pad_drill_hit,
     placement,
@@ -25,7 +27,15 @@ from pcb.tools.inspection_views import (
     lines_intersect,
     nearest_point,
 )
-from pcb.tools.kicad_board import Board, Footprint, Point, children, read_kicad, values
+from pcb.tools.kicad_board import (
+    Board,
+    Footprint,
+    Point,
+    SExpr,
+    children,
+    read_kicad,
+    values,
+)
 from pcb.tools.routing_labels import bounds
 
 PCB = Path(__file__).resolve().parents[2] / "pcb"
@@ -189,7 +199,8 @@ def copper_strip_samples(start, end, width):
 
 def track_samples(segment, *, margin=0):
     width = values(segment, "width")[0] + 2 * margin
-    return copper_strip_samples(*segment_ends(segment), width)
+    start, end = segment_ends(segment)
+    return copper_strip_samples(start, end, width)
 
 
 def samples_outside_antipads(tracks, antipads):
@@ -239,17 +250,34 @@ def test_fill_layer_uses_the_drill_diameter_at_each_flash(tmp_path):
     ]
 
 
+def test_drill_hit_before_tool_selection(tmp_path):
+    drill = tmp_path / "unselected.drl"
+    drill.write_text("METRIC\nT1C0.600\nG90\nX1Y2\nT1\n", encoding="ascii")
+    with pytest.raises(ValueError, match="Drill hit before tool selection"):
+        read_drill(drill)
+
+
+def test_paste_flash_before_aperture_selection(tmp_path, pcb_board):
+    paste = tmp_path / "unselected.gbr"
+    paste.write_text(
+        "%MOMM*%\n%FSLAX46Y46*%\n%ADD10C,0.30*%\nX1Y2D03*\nD10*\n",
+        encoding="ascii",
+    )
+    with pytest.raises(ValueError, match="Paste flash before aperture selection"):
+        check_paste(pcb_board, paste)
+
+
 @pytest.mark.slow  # Parses the full board and checks routed geometry.
 class TestPlacementGeometry:
     board: Board
-    project: dict
+    project: dict[str, Any]
     footprints: dict[str, Footprint]
-    footprint_nodes: dict[str, list]
-    vias: dict[Point, list]
+    footprint_nodes: dict[str, SExpr]
+    vias: dict[Point, SExpr]
     ground_fills: dict[str, list[CopperRegion]]
     power_planes: dict[str, list[CopperRegion]]
     through_vias: dict[str, set[Point]]
-    segments: dict[tuple[str, str], list[list]]
+    segments: dict[tuple[str, str], list[SExpr]]
 
     @pytest.fixture(scope="class", autouse=True)
     def setup_geometry(self, pcb_board):
@@ -486,7 +514,12 @@ class TestPlacementGeometry:
             part = pcb_catalog[code]
             assert part["Package"].partition(",")[0] == "Plugin"
             x, y = footprint.xy
-            native = {"Side": "top", "PosX": x, "PosY": -y, "Rot": footprint.angle}
+            native = {
+                "Side": "top",
+                "PosX": str(x),
+                "PosY": str(-y),
+                "Rot": str(footprint.angle),
+            }
             (_, mid_x, mid_y, _, angle), _ = placement(footprint, part, native)
             pin_x, pin_y = self.pad_xy(ref, "1")
             assert (float(mid_x), -float(mid_y)) == pytest.approx(
@@ -912,7 +945,7 @@ class TestPlacementGeometry:
 
     def test_shunts_have_separate_local_ground_returns(self):
         # TMC2209 §21.2. Preserve the two direct L2 connections per shunt.
-        used = set()
+        used: set[tuple[float, float]] = set()
         for ref in ("R32", "R33", "R37", "R38"):
             pad = self.single_pad(ref, "2")
             assert pad.net == "GND"

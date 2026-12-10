@@ -4,6 +4,7 @@ import logging
 import math
 import time
 from functools import partial
+from typing import TypedDict
 
 import cv2
 import numpy as np
@@ -94,7 +95,18 @@ def _wait_for_markers(
     raise RuntimeError(f"{reason} (timed out after {MARKER_TIMEOUT_SECONDS:g}s)")
 
 
-def calibrate_camera_frame(cam: Camera, cal: CalibrationState) -> dict:
+class FrameCalibration(TypedDict):
+    rotation: int
+    rotation_name: str
+    setup_ok: bool
+    issues: list[str]
+    coverage: float
+    aspect_ratio: float
+    image_size: list[int]
+    phone_region: list[int]
+
+
+def calibrate_camera_frame(cam: Camera, cal: CalibrationState) -> FrameCalibration:
     """Measure phone placement and determine the camera rotation."""
     log.info(
         "═══ Camera frame calibration ═══",

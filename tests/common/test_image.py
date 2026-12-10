@@ -210,6 +210,7 @@ def test_scale_image_bytes_scales_when_over_max_edge(
     assert mime == "image/jpeg"
     decoded = cv2.imdecode(np.frombuffer(out_bytes, np.uint8), cv2.IMREAD_COLOR)
     # Long edge 600 → 100; aspect 2 preserved.
+    assert decoded is not None
     assert max(decoded.shape[:2]) == 100
 
 
@@ -260,6 +261,7 @@ def test_regression_scale_image_keeps_thin_dimension_nonzero(
     out, mime = image.scale_image_bytes(raw)
 
     decoded = cv2.imdecode(np.frombuffer(out, np.uint8), cv2.IMREAD_COLOR)
+    assert decoded is not None
     assert sorted(decoded.shape[:2]) == [1, 100]
     assert mime == "image/jpeg"
 

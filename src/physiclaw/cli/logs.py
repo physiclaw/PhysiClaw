@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import json
 import sys
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated
 
 import typer
 
@@ -30,7 +31,7 @@ def _echo(text: str) -> None:
     typer.echo(stream_text(text, sys.stdout))
 
 
-def _echo_json(value: Any) -> None:
+def _echo_json(value: object) -> None:
     """Machine output must be valid JSON, even when stored data is damaged."""
     try:
         text = json.dumps(value, ensure_ascii=True, indent=2, allow_nan=False)
@@ -264,14 +265,18 @@ def _list_sessions(sessions_dir: Path, *, n: int, as_json: bool) -> None:
         _echo("  " + row)
 
 
-def _row(s: dict[str, Any]) -> str:
+def _row(s: Mapping[str, object]) -> str:
     from physiclaw.agent.trace import brief, fmt_tokens
 
     outcome = s.get("outcome") or {}
+    if not isinstance(outcome, dict):
+        raise TypeError("invalid session outcome")
     sentinel = outcome.get("sentinel") or "?"
     if outcome.get("crashed"):
         sentinel = "CRASH"
     u = s.get("usage") or {}
+    if not isinstance(u, dict):
+        raise TypeError("invalid session usage")
     tokens = (
         f"{fmt_tokens(u['input_tokens'])}/{fmt_tokens(u['output_tokens'])}"
         if u
@@ -384,7 +389,7 @@ def _show_session(d: Path, *, n: int, as_json: bool) -> None:
     _echo(info(f"save a copy: physiclaw logs {d.name[-6:]} --save"))
 
 
-def _events(events_path: Path) -> list[dict[str, Any]] | None:
+def _events(events_path: Path) -> list[dict[str, object]] | None:
     """The session's events.jsonl as dicts, skipping torn lines; None
     when the file is unreadable."""
     try:
@@ -416,7 +421,9 @@ def _echo_narrative(events_path: Path, n: int) -> None:
 # ---------- usage mode ----------
 
 
-def _show_usage(d: Path, *, as_json: bool, rates: dict | None = None) -> None:
+def _show_usage(
+    d: Path, *, as_json: bool, rates: dict[str, object] | None = None
+) -> None:
     """Call accounting with explicit unknowns and optional supplied prices."""
     from physiclaw.agent.trace.accounting import (
         prepare_accounting,
@@ -461,7 +468,7 @@ def _show_usage(d: Path, *, as_json: bool, rates: dict | None = None) -> None:
             continue
         turn = r.get("turn")
         elapsed = r.get("elapsed_ms")
-        time = "?" if elapsed is None else f"{elapsed / 1000:.1f}s"
+        time = f"{elapsed / 1000:.1f}s" if isinstance(elapsed, (int, float)) else "?"
         counts = [token_count(r, bucket) for bucket in USAGE_BUCKETS]
         line = (
             f"{'-' if turn is None else str(turn):>4} {r['api_kind']:<8} "

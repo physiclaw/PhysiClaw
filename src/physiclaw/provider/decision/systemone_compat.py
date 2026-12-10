@@ -10,6 +10,7 @@ import base64
 import json
 import math
 from hashlib import sha256
+from itertools import chain
 
 import httpx
 
@@ -18,6 +19,7 @@ from physiclaw.common.provider_errors import (
     ProviderTransientError,
 )
 from physiclaw.contract.decision import (
+    ActionCandidate,
     DecisionAnswer,
     DecisionCapabilities,
     DecisionFrame,
@@ -85,13 +87,16 @@ class SystemOneDecisionProvider(BaseDecisionProvider):
         def short_refs(text: str) -> str:
             return text.replace(context.observation_id + ":", observation_id + ":")
 
-        state: dict = context_to_json(context)
-        state["observation"]["id"] = observation_id
-        for element in (*state["observation"]["ocr"], *state["observation"]["icons"]):
+        # Keep the original observation IDs in the caller's context.
+        state = context_to_json(context)
+        observation, facts = state["observation"], state["facts"]
+        assert isinstance(observation, dict) and isinstance(facts, dict)
+        observation["id"] = observation_id
+        for element in chain(observation["ocr"], observation["icons"]):
             element["ref"] = short_refs(element["ref"])
         # Receipt provenance is a reference; literal text and action arguments
         # remain evidence and must not be rewritten.
-        recent = state["facts"].get("recent_actions")
+        recent = facts.get("recent_actions")
         if isinstance(recent, list):
             for receipt in recent:
                 if isinstance(receipt, dict) and isinstance(
@@ -99,7 +104,7 @@ class SystemOneDecisionProvider(BaseDecisionProvider):
                 ):
                     receipt["observation_id"] = short_id(receipt["observation_id"])
 
-        def criterion(candidate) -> dict:
+        def criterion(candidate: ActionCandidate) -> dict[str, object]:
             option = candidate_to_json(candidate)
             option["description"] = short_refs(candidate.description)
             if candidate.target_ref is not None:

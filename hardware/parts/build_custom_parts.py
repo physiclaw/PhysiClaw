@@ -16,7 +16,9 @@ from __future__ import annotations
 import argparse
 import tempfile
 import zipfile
+from collections.abc import Sequence
 from pathlib import Path
+from typing import TypedDict
 
 from build123d import export_step
 
@@ -30,7 +32,20 @@ ZIP_PATH = OUT_DIR / "physiclaw_custom_parts.zip"
 
 
 # Per-language manifest strings. Process and material are separate lines.
-_MANIFEST = {
+class _Manifest(TypedDict):
+    title: str
+    process: str
+    material: str
+    color: str
+    units: str
+    intro: str
+    qty_note: str
+    cols: tuple[str, str, str]
+    total: str
+    unit: str
+
+
+_MANIFEST: dict[str, _Manifest] = {
     "en": {
         "title": "PhysiClaw — Custom 3D-printed parts",
         "process": "Process:  Selective Laser Sintering (SLS) or Multi Jet Fusion (MJF)",
@@ -58,7 +73,7 @@ _MANIFEST = {
 }
 
 
-def _manifest(rows: list[tuple[str, int, str, str]], lang: str) -> str:
+def _manifest(rows: Sequence[tuple[str, int, str, str]], lang: str) -> str:
     """Single-language parts manifest (file · qty · name). The name is the last
     column so a CJK name (double-width) never throws off the file/qty columns."""
     m = _MANIFEST[lang]
@@ -130,7 +145,7 @@ def build() -> Path:
 
 
 @locked_main
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     buildlog.add_arguments(parser)
     args = parser.parse_args(argv)

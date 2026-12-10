@@ -1,7 +1,11 @@
 """Rendering helpers — draw overlays on camera/screenshot frames."""
 
+from collections.abc import Sequence
+
 import cv2
 import numpy as np
+
+from physiclaw.common.listing import ElementRecord
 
 
 def watermark_index(frame: np.ndarray, index: int) -> np.ndarray:
@@ -50,7 +54,7 @@ _GREEN, _RED = (0, 255, 0), (0, 0, 255)
 
 def annotate_elements(
     frame: np.ndarray,
-    elements: list[dict],
+    elements: Sequence[ElementRecord],
     w: int,
     h: int,
     *,

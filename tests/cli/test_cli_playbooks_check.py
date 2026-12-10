@@ -19,7 +19,7 @@ def _check():
 
 def test_check_names_prompt_files_no_route_reads(monkeypatch) -> None:
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "conductor"))
-    from conductor_fakes import FLOW, write_pack, write_prompt
+    from tests.conductor.conductor_fakes import FLOW, write_pack, write_prompt
 
     root = write_pack(playbooks={"flow": FLOW})
     write_prompt(root, None, "shared", "unused")
@@ -34,7 +34,7 @@ def test_check_names_prompt_files_no_route_reads(monkeypatch) -> None:
 
 def test_check_fails_on_a_broken_prompt_file_and_a_stray_route(monkeypatch) -> None:
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "conductor"))
-    from conductor_fakes import FLOW, write_pack, write_prompt
+    from tests.conductor.conductor_fakes import FLOW, write_pack, write_prompt
 
     root = write_pack(playbooks={"flow": FLOW})
     write_prompt(root, "flow", "pick", "")

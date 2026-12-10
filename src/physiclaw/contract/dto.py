@@ -4,7 +4,7 @@ wire format.
 
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any, Final, Literal, get_args
+from typing import Any, Final, Literal, NotRequired, TypedDict, get_args
 
 
 class FinishReason(StrEnum):
@@ -46,13 +46,25 @@ ContentBlock = TextBlock | ImageBlock
 # ---------- tool call / result primitives ----------
 
 
+# The dispatcher validates these arguments against the selected tool's schema.
+type ToolArguments = dict[str, Any]
+
+
+class ToolSchema(TypedDict):
+    """Tool definition advertised to the model."""
+
+    name: str
+    description: NotRequired[str]
+    input_schema: dict[str, Any]
+
+
 @dataclass(frozen=True)
 class ToolCall:
     """A requested tool invocation with an ID and decoded arguments."""
 
     id: str
     name: str
-    arguments: dict[str, Any]
+    arguments: ToolArguments
 
 
 # ---------- token usage ----------
@@ -145,7 +157,7 @@ def usage_event(
     response_id: str = "",
     response_model: str = "",
     error: str | None = None,
-) -> dict:
+) -> dict[str, object]:
     """The one `usage` event shape (events.jsonl): every model call's
     account, in the fields the OpenTelemetry GenAI conventions name —
     who asked (`call`), the model requested (`model`, `provider/model`)
@@ -218,8 +230,8 @@ class AssistantMessage:
     # snapshot, say). Normalized by each wire-shape parser like `usage`.
     response_id: str = ""
     response_model: str = ""
-    raw: dict[str, Any] = field(default_factory=dict)
-    vendor_extra: dict[str, Any] = field(default_factory=dict)
+    raw: dict[str, object] = field(default_factory=dict)
+    vendor_extra: dict[str, dict[str, object]] = field(default_factory=dict)
 
     # Host-only compaction projection. Never serialized by provider adapters.
     context_calls: list[ToolCall] = field(default_factory=list)
@@ -313,13 +325,13 @@ class MicroRecord:
     allowed: tuple[str, ...]  # the answers the caller accepted
     answer: str | None  # what it read; None = an invalid reply
     confidence: float | None
-    request: list[dict[str, Any]]
-    raw: dict[str, Any]
+    request: list[dict[str, object]]
+    raw: dict[str, object]
     reason: str | None = None  # the reply's own one-line reason, as read
     # A tool call's arguments as read (a tap's label and at, a scroll's
     # direction, a run's name, done's return fields); None for a
     # question's answer.
-    args: dict[str, Any] | None = None
+    args: dict[str, object] | None = None
 
 
 __all__ = [
@@ -328,6 +340,8 @@ __all__ = [
     "ImageBlock",
     "ContentBlock",
     "ToolCall",
+    "ToolArguments",
+    "ToolSchema",
     "Usage",
     "SystemMessage",
     "UserMessage",

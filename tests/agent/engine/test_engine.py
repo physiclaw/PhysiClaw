@@ -12,16 +12,6 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from engine_fakes import (
-    FakeMcpClient,
-    FakeProvider,
-    _asst,
-    _registry,
-    _reply,
-    _schemas,
-    _tc,
-    patch_loop_tails,
-)
 
 from physiclaw.agent.engine import (
     builtin_tool as builtin_tool_mod,
@@ -29,26 +19,42 @@ from physiclaw.agent.engine import (
 from physiclaw.agent.engine import (
     compact as compact_mod,
 )
+from physiclaw.agent.engine import curate as engine_curate
 from physiclaw.agent.engine import engine as engine_mod
 from physiclaw.agent.engine import (
     jobs as jobs_mod,
 )
+from physiclaw.agent.engine import loop
 from physiclaw.agent.engine import (
     memory as memory_mod,
 )
-from physiclaw.agent.engine import pitfalls
+from physiclaw.agent.engine import plugins as plugin_loader
 from physiclaw.agent.engine import (
     prompt as prompt_mod,
 )
 from physiclaw.agent.engine import (
     skill as skill_mod,
 )
+from physiclaw.agent.engine.builtin_tool import schemas as _schemas
+from physiclaw.agent.engine.job_store import load_jobs
 from physiclaw.agent.engine.provenance import PluginBinding
 from physiclaw.agent.engine.session import Session
 from physiclaw.agent.runtime.hook import Trigger
 from physiclaw.agent.runtime.sentinel import DONE, IDLE, STUCK, WAIT
+from physiclaw.common import paths
+from physiclaw.common.config import CONFIG
 from physiclaw.contract.dto import UserMessage
 from physiclaw.contract.plugin import ProposedTurn
+from tests.agent.engine.engine_fakes import (
+    FakeMcpClient,
+    FakeProvider,
+    _asst,
+    _registry,
+    _reply,
+    _tc,
+    patch_loop_tails,
+)
+from tests.support.assertions import present
 from tests.timing_helpers import wait_for
 
 # ---------- _run_session ----------
@@ -243,7 +249,7 @@ def completed_run(mocker):
         aclose=mocker.AsyncMock(),
     )
     mocker.patch.object(
-        engine_mod.plugin_loader,
+        plugin_loader,
         "load_plugins",
         return_value=(PluginBinding("fixture", plugin, name="test"),),
     )
@@ -310,13 +316,13 @@ async def test_late_provider_configuration_failure_propagates_without_retry(
 
 
 async def test_disabled_pitfalls_skip_curation(completed_run, mocker):
-    curate = mocker.patch.object(engine_mod.curate, "curate", new=mocker.AsyncMock())
+    curate = mocker.patch.object(engine_curate, "curate", new=mocker.AsyncMock())
 
     async def finish(_run, session):
         session.sentinel_status = DONE
         session.added_pitfalls = True
 
-    mocker.patch.object(engine_mod.loop, "drive", side_effect=finish)
+    mocker.patch.object(loop, "drive", side_effect=finish)
     outcome = await engine_mod.run([Trigger(description="t")], model_ref="fake/model")
 
     assert outcome.status == DONE
@@ -330,8 +336,8 @@ async def test_shutdown_after_last_action_skips_curation_and_preserves_done(
 
     event = asyncio.Event()
     token = stop_event.set(event)
-    mocker.patch.object(engine_mod.CONFIG.pitfalls, "enabled", True)
-    curate = mocker.patch.object(engine_mod.curate, "curate", new=mocker.AsyncMock())
+    mocker.patch.object(CONFIG.pitfalls, "enabled", True)
+    curate = mocker.patch.object(engine_curate, "curate", new=mocker.AsyncMock())
 
     async def finish(_run, session):
         session.sentinel_status = DONE
@@ -339,7 +345,7 @@ async def test_shutdown_after_last_action_skips_curation_and_preserves_done(
         session.added_pitfalls = True
         event.set()
 
-    mocker.patch.object(engine_mod.loop, "drive", side_effect=finish)
+    mocker.patch.object(loop, "drive", side_effect=finish)
     try:
         with pytest.raises(asyncio.CancelledError):
             await engine_mod.run([Trigger(description="t")], model_ref="fake/model")
@@ -399,8 +405,8 @@ async def test_run_plugin_without_setup_contribution_still_advances(completed_ru
 async def test_engine_supplies_lazy_decision_factory_without_selecting_a_model(
     completed_run, mocker, monkeypatch
 ):
-    monkeypatch.setattr(engine_mod.CONFIG.decision, "model", "fake/shadow")
-    monkeypatch.setattr(engine_mod.CONFIG.decision, "mode", "shadow")
+    monkeypatch.setattr(CONFIG.decision, "model", "fake/shadow")
+    monkeypatch.setattr(CONFIG.decision, "mode", "shadow")
     factory = mocker.patch.object(engine_mod, "make_decision_provider")
 
     outcome = await engine_mod.run([Trigger(description="t")], model_ref="fake/model")
@@ -421,8 +427,8 @@ async def test_session_closes_pending_shadow_before_trace_and_chat_provider(
     from physiclaw.contract.observation import OBSERVATION_META
     from physiclaw.decision.plugin import DecisionPlugin
 
-    monkeypatch.setattr(engine_mod.CONFIG.decision, "model", "fake/shadow")
-    monkeypatch.setattr(engine_mod.CONFIG.decision, "mode", "shadow")
+    monkeypatch.setattr(CONFIG.decision, "model", "fake/shadow")
+    monkeypatch.setattr(CONFIG.decision, "mode", "shadow")
     completed_run.tr.write.return_value = True
     started, cancelled = asyncio.Event(), asyncio.Event()
 
@@ -451,7 +457,7 @@ async def test_session_closes_pending_shadow_before_trace_and_chat_provider(
     plugin = DecisionPlugin()
     close = mocker.spy(plugin, "aclose")
     mocker.patch.object(
-        engine_mod.plugin_loader,
+        plugin_loader,
         "load_plugins",
         return_value=(PluginBinding("physiclaw.decision", plugin, name="Decision"),),
     )
@@ -511,7 +517,7 @@ async def test_regression_cancelled_close_finishes_remaining_cleanup(
     completed_run, mocker, resource
 ):
     async def cancel_close():
-        asyncio.current_task().cancel("stop")
+        present(asyncio.current_task()).cancel("stop")
         await asyncio.sleep(0)
 
     close = mocker.patch.object(
@@ -555,7 +561,7 @@ async def test_run_log_construction_failure_closes_only_opened_resources(
     completed_run, mocker, sink, trace_closes
 ):
     mocker.patch.object(engine_mod, sink, side_effect=OSError("cannot open log"))
-    mocker.patch.object(engine_mod.CONFIG.engine, "max_attempts", 1)
+    mocker.patch.object(CONFIG.engine, "max_attempts", 1)
 
     outcome = await engine_mod.run([Trigger(description="t")], model_ref="fake/model")
 
@@ -570,7 +576,7 @@ async def test_regression_curate_read_error_does_not_retry_completed_task(
     completed_run, mocker
 ):
     registry = _registry()
-    path = pitfalls.paths.pitfalls_dir() / "pitfalls.md"
+    path = paths.pitfalls_dir() / "pitfalls.md"
 
     async def note(session, args):
         session.added_pitfalls = True
@@ -580,7 +586,7 @@ async def test_regression_curate_read_error_does_not_retry_completed_task(
 
     registry["note"] = replace(registry["note"], handler=note)
     mocker.patch.object(builtin_tool_mod, "build_registry", return_value=registry)
-    mocker.patch.object(engine_mod.CONFIG.pitfalls, "enabled", True)
+    mocker.patch.object(CONFIG.pitfalls, "enabled", True)
 
     outcome = await engine_mod.run([Trigger(description="t")], model_ref="fake/model")
 
@@ -705,7 +711,7 @@ async def test_wait_resumes_only_from_pending_jobs(
 
     await engine_mod.run([Trigger(description="t")], model_ref="x/y")
 
-    assert {j.id for j in jobs_mod.load_jobs() if j.status == "pend"} == expected
+    assert {j.id for j in load_jobs() if j.status == "pend"} == expected
 
 
 async def test_wait_still_schedules_when_checking_created_jobs_fails(
@@ -726,7 +732,7 @@ async def test_wait_still_schedules_when_checking_created_jobs_fails(
 
 @pytest.mark.asyncio
 async def test_run_retries_on_stuck(mocker) -> None:
-    mocker.patch.object(engine_mod.CONFIG.engine, "max_attempts", 3)
+    mocker.patch.object(CONFIG.engine, "max_attempts", 3)
     statuses = iter([STUCK, STUCK, DONE])
 
     async def fake_session(triggers, *, model_ref, session: Session, settings=None):
@@ -746,7 +752,7 @@ async def test_run_retries_on_stuck(mocker) -> None:
 
 @pytest.mark.asyncio
 async def test_run_stops_after_done(mocker) -> None:
-    mocker.patch.object(engine_mod.CONFIG.engine, "max_attempts", 5)
+    mocker.patch.object(CONFIG.engine, "max_attempts", 5)
 
     async def fake_session(triggers, *, model_ref, session: Session, settings=None):
         session.sentinel_status = DONE
@@ -764,7 +770,7 @@ async def test_run_stops_after_done(mocker) -> None:
 
 @pytest.mark.asyncio
 async def test_run_gives_up_after_max_stucks(mocker) -> None:
-    mocker.patch.object(engine_mod.CONFIG.engine, "max_attempts", 2)
+    mocker.patch.object(CONFIG.engine, "max_attempts", 2)
 
     async def fake_session(triggers, *, model_ref, session: Session, settings=None):
         session.sentinel_status = STUCK
@@ -845,7 +851,7 @@ async def test_run_restarts_when_real_trigger_accompanies_first_run(mocker) -> N
 @pytest.mark.asyncio
 async def test_run_setup_restart_does_not_consume_stuck_attempt(mocker) -> None:
     # Even with max_attempts=1, the setup restart still allows the task session.
-    mocker.patch.object(engine_mod.CONFIG.engine, "max_attempts", 1)
+    mocker.patch.object(CONFIG.engine, "max_attempts", 1)
     outcomes = iter([("setup", True), (DONE, False)])
 
     async def fake_session(triggers, *, model_ref, session: Session, settings=None):
@@ -863,7 +869,7 @@ async def test_run_setup_restart_does_not_consume_stuck_attempt(mocker) -> None:
 @pytest.mark.asyncio
 async def test_run_setup_restart_fires_at_most_once(mocker) -> None:
     # A pathological session that keeps flagging restart must not loop forever.
-    mocker.patch.object(engine_mod.CONFIG.engine, "max_attempts", 3)
+    mocker.patch.object(CONFIG.engine, "max_attempts", 3)
 
     async def fake_session(triggers, *, model_ref, session: Session, settings=None):
         session.sentinel_status = DONE
@@ -882,7 +888,7 @@ async def test_run_setup_restart_fires_at_most_once(mocker) -> None:
 async def test_run_budget_exhausted_stuck_not_retried(mocker) -> None:
     # Budget exhaustion is STUCK but retryable=False — a slow environment
     # would burn every retry the same way, so one attempt only.
-    mocker.patch.object(engine_mod.CONFIG.engine, "max_attempts", 3)
+    mocker.patch.object(CONFIG.engine, "max_attempts", 3)
 
     async def fake_session(triggers, *, model_ref, session: Session, settings=None):
         session.sentinel_status = STUCK
@@ -902,7 +908,7 @@ async def test_permanent_provider_failure_does_not_restart_session(
 ):
     from physiclaw.common.provider_errors import ProviderPermanentError
 
-    mocker.patch.object(engine_mod.CONFIG.engine, "max_attempts", 3)
+    mocker.patch.object(CONFIG.engine, "max_attempts", 3)
     generate = mocker.patch.object(
         completed_run.provider,
         "generate_structured",
@@ -926,9 +932,9 @@ async def test_done_is_recorded_before_the_curation_pass(mocker) -> None:
     mocker.patch.object(
         engine_mod, "make_chat_provider", return_value=FakeProvider([asst])
     )
-    mocker.patch.object(engine_mod.CONFIG.pitfalls, "enabled", True)
+    mocker.patch.object(CONFIG.pitfalls, "enabled", True)
     curate = mocker.patch.object(
-        engine_mod.curate, "curate", side_effect=asyncio.CancelledError()
+        engine_curate, "curate", side_effect=asyncio.CancelledError()
     )
     session = Session()
     session.added_pitfalls = True

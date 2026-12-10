@@ -15,14 +15,15 @@ import numpy as np
 from physiclaw.common.image import checked_image_size
 from physiclaw.common.logger.evidence import record_event, record_upload
 from physiclaw.core.bridge import BridgeState, CalibrationState, PageState
-from physiclaw.core.bridge.nonce import NONCE_COUNT, generate_nonce, verify_nonce
+from physiclaw.core.bridge.nonce import generate_nonce, verify_nonce
+from physiclaw.core.geometry import NONCE_COUNT
 from physiclaw.core.hardware.arm import StylusArm
 from physiclaw.core.hardware.iphone import SCREENSHOT_TIMEOUT_SECONDS, AssistiveTouch
 
 log = logging.getLogger(__name__)
 
 
-def _failed(reason: str) -> dict:
+def _failed(reason: str) -> dict[str, object]:
     """Report a missing or undecodable screenshot before the clipboard check runs."""
     return {
         "passed": False,
@@ -39,7 +40,7 @@ def verify_assistive_touch(
     cal: CalibrationState,
     pct_to_grbl: np.ndarray,
     phone: PageState,
-) -> dict:
+) -> dict[str, object]:
     """Test the shortcuts with the button positioned at its calibrated target.
 
     The phone must have a measured viewport shift. The screenshot check uses

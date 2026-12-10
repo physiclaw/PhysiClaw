@@ -144,12 +144,9 @@ jobs:
         if: ${{ !cancelled() && steps.bootstrap.outcome == 'success' && matrix.python == '3.12' }}
         run: make lint
 
-      # Mirrors `make typecheck`: scope + settings from [tool.mypy] in
-      # pyproject (application and hardware/port; CAD workflows are not gated yet).
-      # Mypy defaults to the runner's native sys.platform, including win32.
-      - name: Type check
+      - name: Type check Python sources and tests
         if: *test_ready
-        run: uv run --locked mypy
+        run: make typecheck
 
       # Static cross-artifact consistency for the CAD pipeline (procedure
       # stems / annotations / manual figures / sourcing ids) — stdlib-only, no

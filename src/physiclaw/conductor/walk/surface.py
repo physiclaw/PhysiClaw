@@ -7,16 +7,16 @@ interface.
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Final, Protocol
 
 from physiclaw.conductor.micro.decision import MicroOutcome, MicroRequest
-from physiclaw.contract.dto import AssistantMessage, ImageBlock, Thinking
+from physiclaw.contract.dto import AssistantMessage, ImageBlock, Thinking, ToolArguments
 
 if TYPE_CHECKING:
     from physiclaw.common.listing import Screen
     from physiclaw.conductor.spec.channel import Channel
     from physiclaw.conductor.spec.match import Verdict
-    from physiclaw.conductor.spec.model import Checked, Playbook
+    from physiclaw.conductor.spec.model import Checked, Node, Playbook
     from physiclaw.conductor.spec.pages import Landmark
     from physiclaw.conductor.walk.course import Course
     from physiclaw.conductor.walk.gate import Gate
@@ -90,7 +90,13 @@ class Walk(Protocol):
 
     # ---- the moves: one synthesized turn, and the note it carries ----
     def synth(
-        self, kind: str, summary: str, tool: str, args: dict, *, channel: bool = False
+        self,
+        kind: str,
+        summary: str,
+        tool: str,
+        args: ToolArguments,
+        *,
+        channel: bool = False,
     ) -> AssistantMessage: ...
 
     def journal(self, text: str) -> None: ...
@@ -129,7 +135,7 @@ class Step[N]:
 
     def __init__(self, walk: Walk, node: N) -> None:
         self.walk = walk
-        self.node = node
+        self.node: Final = node
 
     def open(self) -> Turn:
         raise NotImplementedError
@@ -148,5 +154,5 @@ class Steps:
     the node's type, and the close step a completed walk ends with.
     Built once in `steps/table.py`, handed in by `drive/build.py`."""
 
-    for_node: Mapping[type, "type[Step]"]
-    close: "Callable[[Walk], Step]"
+    for_node: "Mapping[type[Node], type[Step[Node]]]"
+    close: "Callable[[Walk], Step[None]]"

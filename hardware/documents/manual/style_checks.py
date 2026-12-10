@@ -7,7 +7,7 @@ syntax. Function contents and escaped identifiers are left to the browser.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator, Mapping
 
 _LENGTH_PROPERTIES = {
     "top",
@@ -104,7 +104,7 @@ def _inline_styles(node: object, path: str) -> Iterator[tuple[str, str]]:
                 yield from _inline_styles(value, child_path)
 
 
-def inline_style_unit_errors(pages: list[dict]) -> Iterator[str]:
+def inline_style_unit_errors(pages: Iterable[Mapping[str, object]]) -> Iterator[str]:
     """Locate missing units once per declaration, with the page and JSON field."""
     for page in pages:
         context = f"page {page['page']!r}"

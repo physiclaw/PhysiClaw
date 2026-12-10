@@ -17,7 +17,9 @@ from tests.support.provider_responses import response
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "eval_context.py"
 spec = importlib.util.spec_from_file_location("eval_context", SCRIPT)
+assert spec is not None
 replay = importlib.util.module_from_spec(spec)
+assert spec.loader is not None
 spec.loader.exec_module(replay)
 
 
@@ -179,7 +181,7 @@ class BoundaryProvider(OpenAICompatibleProvider):
         self.close_error = close_error
         self.close_calls = 0
 
-    async def generate_structured(self, history, output_spec):
+    async def generate_structured(self, history, output_spec, **kwargs):
         if self.chat_error is not None:
             raise self.chat_error
         return completion_fixture()

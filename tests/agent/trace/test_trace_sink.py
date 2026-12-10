@@ -14,6 +14,7 @@ import logging
 from collections import Counter, defaultdict
 from hashlib import sha256
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from freezegun import freeze_time
@@ -100,6 +101,7 @@ def test_event_image_preserves_exact_observation_bytes(observation_blocks):
     assert (directory / image["path"]).read_bytes() == observation.frame.data
     assert set(image) == {"path", "sha256"}
     assert "data_b64" not in text
+    assert isinstance(event["image"], dict)
     assert event["image"]["data_b64"] == blocks[0]["data"]
 
 
@@ -176,10 +178,12 @@ def test_trace_saves_its_artifact_close_failures_before_detaching(mocker, caplog
     trace = Trace("close-debug", Images("close-debug"))
     notes = trace._notes
     trace._notes = mocker.MagicMock(wraps=notes, closed=False)
+    assert isinstance(trace._notes.close, Mock)
     trace._notes.close.side_effect = OSError("notes close failure detail")
     try:
         trace.close()
     finally:
+        assert notes is not None
         notes.close()
 
     text = (paths.sessions_dir() / "close-debug" / "runtime.log").read_text(
@@ -254,7 +258,7 @@ def test_regression_burned_macro_block_is_visible_as_viewer_warning():
 
 
 def _fold(events):
-    totals = defaultdict(Counter)
+    totals: defaultdict[str, Counter[str]] = defaultdict(Counter)
     for event in events:
         fold_usage(totals, event)
     return totals
@@ -500,7 +504,7 @@ def test_trace_file_failure_preserves_session_and_closes_other_files(
 
 def test_unserializable_event_reports_failure_and_preserves_following_events():
     trace = Trace("invalid-event", Images("invalid-event"))
-    circular = []
+    circular: list[object] = []
     circular.append(circular)
     try:
         assert trace.write({"event": "evidence", "value": circular}) is False

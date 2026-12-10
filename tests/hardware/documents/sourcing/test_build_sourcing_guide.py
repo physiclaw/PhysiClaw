@@ -11,13 +11,27 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from hardware.documents import BuildError
+from hardware.documents.bom import PurchasingRow
+from hardware.documents.common import loc
+from hardware.documents.filenames import SOURCING as LANG_FILENAME
+from hardware.documents.sourcing import VENDOR_FILES
 from hardware.documents.sourcing import build as bsg
+from hardware.documents.sourcing.links import clean_supplier_url
+from hardware.documents.sourcing.rows import ditto_walk, supplier_columns, sync_entries
+from hardware.documents.sourcing.types import (
+    GuideDetails,
+    OptionalTool,
+    Supplier,
+    VendorEntry,
+)
 
 
-def bom_row(pid: str) -> dict:
+def bom_row(pid: str) -> PurchasingRow:
     return {
         "part_id": pid,
         "component": {"en": pid},
+        "qty": "1",
+        "desc": "",
         "spec": {"en": "spec"},
         "cls": {"en": "Frame"},
     }
@@ -26,7 +40,7 @@ def bom_row(pid: str) -> dict:
 def test_sync_entries_adds_bare_entries_for_missing_rows():
     rows = [bom_row("p1"), bom_row("p2")]
 
-    synced, added, stale = bsg.sync_entries(rows, [{"part_id": "p1", "ref": "¥5"}])
+    synced, added, stale = sync_entries(rows, [{"part_id": "p1", "ref": "¥5"}])
 
     assert (synced, added, stale) == (
         [{"part_id": "p1", "ref": "¥5"}, {"part_id": "p2"}],
@@ -37,24 +51,32 @@ def test_sync_entries_adds_bare_entries_for_missing_rows():
 
 def test_sync_entries_reorders_authored_entries_to_bom_order():
     rows = [bom_row("p1"), bom_row("p2")]
-    entries = [{"part_id": "p2", "ref": "b"}, {"part_id": "p1", "ref": "a"}]
+    entries: list[VendorEntry] = [
+        {"part_id": "p2", "ref": "b"},
+        {"part_id": "p1", "ref": "a"},
+    ]
 
-    synced, _, _ = bsg.sync_entries(rows, entries)
+    synced, _, _ = sync_entries(rows, entries)
 
     assert [e["part_id"] for e in synced] == ["p1", "p2"]
 
 
 def test_sync_entries_drops_and_reports_stale_ids():
-    synced, _, stale = bsg.sync_entries([bom_row("p1")], [{"part_id": "gone"}])
+    synced, _, stale = sync_entries([bom_row("p1")], [{"part_id": "gone"}])
 
     assert (synced, stale) == ([{"part_id": "p1"}], ["gone"])
 
 
 def test_sync_entries_with_duplicate_entry_ids_raises():
-    entries = [{"part_id": "p1"}, {"part_id": "p1"}]
+    entries: list[VendorEntry] = [{"part_id": "p1"}, {"part_id": "p1"}]
 
     with pytest.raises(BuildError, match="duplicate part_id"):
-        bsg.sync_entries([bom_row("p1")], entries)
+        sync_entries([bom_row("p1")], entries)
+
+
+def test_sync_entries_requires_a_json_array():
+    with pytest.raises(BuildError, match="must be a JSON array"):
+        sync_entries([bom_row("p1")], ({"part_id": "p1"},))  # type: ignore[arg-type]  # Exercise malformed vendor input.
 
 
 def test_scaffold_preserves_vendor_file_when_an_entry_has_no_id(tmp_path, monkeypatch):
@@ -97,7 +119,7 @@ def test_scaffold_preserves_source_when_a_vendor_dimension_is_unknown(
 
 
 def test_ditto_walk_merges_consecutive_dittos_into_the_anchor_span():
-    spans, resolved = bsg.ditto_walk(
+    spans, resolved = ditto_walk(
         ["¥5", "Ditto", "Ditto", "¥9"], "ref", ["a", "b", "c", "d"]
     )
 
@@ -106,19 +128,36 @@ def test_ditto_walk_merges_consecutive_dittos_into_the_anchor_span():
 
 def test_ditto_walk_on_the_first_row_raises_with_the_entry_id():
     with pytest.raises(BuildError, match="'ref' of entry 'p1'"):
-        bsg.ditto_walk(["Ditto"], "ref", ["p1"])
+        ditto_walk(["Ditto"], "ref", ["p1"])
 
 
 def test_supplier_columns_expands_a_whole_row_ditto_to_every_slot():
-    columns = bsg.supplier_columns([{"suppliers": "Ditto"}])
+    columns = supplier_columns([{"part_id": "p1", "suppliers": "Ditto"}])
 
     assert [col[0] for col in columns] == ["Ditto", "Ditto", "Ditto"]
 
 
 def test_supplier_columns_pads_short_slots_with_none():
-    columns = bsg.supplier_columns([{"suppliers": [{"name": "shop"}]}])
+    columns = supplier_columns([{"part_id": "p1", "suppliers": [{"name": "shop"}]}])
 
     assert [col[0] for col in columns] == [{"name": "shop"}, None, None]
+
+
+def test_empty_supplier_slot_renders_as_pending():
+    rows = [bom_row("p1")]
+    entries: list[VendorEntry] = [{"part_id": "p1", "suppliers": [""]}]  # type: ignore[list-item]  # Exercise malformed vendor input.
+
+    assert bsg.render_table(rows, entries, "en") == bsg.render_table(
+        rows, [{"part_id": "p1"}], "en"
+    )
+
+
+def test_unrecognized_supplier_string_reaches_the_cell_renderer():
+    rows = [bom_row("p1")]
+    entries: list[VendorEntry] = [{"part_id": "p1", "suppliers": ["Shop"]}]  # type: ignore[list-item]  # Exercise malformed vendor input.
+
+    with pytest.raises(AttributeError, match="get"):
+        bsg.render_table(rows, entries, "en")
 
 
 # ── clean_supplier_url ──────────────────────────────────────────────────────────
@@ -145,7 +184,7 @@ def test_supplier_columns_pads_short_slots_with_none():
     ids=["strips-tracking", "keeps-id-only", "shop-homepage", "non-taobao"],
 )
 def test_clean_supplier_url_keeps_only_identifying_params(url, expected):
-    assert bsg.clean_supplier_url(url) == expected
+    assert clean_supplier_url(url) == expected
 
 
 @pytest.mark.parametrize(
@@ -155,12 +194,10 @@ def test_clean_supplier_url_keeps_only_identifying_params(url, expected):
 def test_clean_aliexpress_item_url_removes_query_and_fragment(domain):
     base = f"https://{domain}/item/3256809048539619.html"
     assert (
-        bsg.clean_supplier_url(
-            base + "?spm=tracking&sku_id=123&channel=twinner#details"
-        )
+        clean_supplier_url(base + "?spm=tracking&sku_id=123&channel=twinner#details")
         == base
     )
-    assert bsg.clean_supplier_url(base) == base
+    assert clean_supplier_url(base) == base
 
 
 @pytest.mark.parametrize(
@@ -172,7 +209,7 @@ def test_clean_aliexpress_item_url_removes_query_and_fragment(domain):
     ],
 )
 def test_clean_supplier_url_leaves_other_links_unchanged(url):
-    assert bsg.clean_supplier_url(url) == url
+    assert clean_supplier_url(url) == url
 
 
 def report_links(markup):
@@ -182,7 +219,7 @@ def report_links(markup):
             if tag == "a" and "report-link" in attrs.get("class", "").split():
                 links.append(attrs)
 
-    links = []
+    links: list[dict[str, str]] = []
     Links().feed(markup)
     return links
 
@@ -205,7 +242,7 @@ def test_report_opens_encoded_issue_draft_with_listing_context(
     monkeypatch, lang, market, url, expected
 ):
     monkeypatch.setattr(bsg, "manual_version", lambda: "2026-10-16")
-    supplier = {"name": 'Shop <"&> 商家', "url": url, "product": 'M3 & 5/16"'}
+    supplier: Supplier = {"name": 'Shop <"&> 商家', "url": url, "product": 'M3 & 5/16"'}
     markup = bsg.render_supplier_cell(supplier, lang, 1, item="Stylus tip (tip)")
     (link,) = report_links(markup)
     target = urlsplit(link["href"])
@@ -248,8 +285,8 @@ def test_missing_or_unlinked_supplier_has_no_report_action(supplier):
 
 
 def test_report_market_follows_vendor_file_instead_of_language(tmp_path, monkeypatch):
-    monkeypatch.setitem(bsg.VENDOR_FILES, "en", tmp_path / "cn.json")
-    supplier = {"name": "Shop", "url": "https://example.com"}
+    monkeypatch.setitem(VENDOR_FILES, "en", tmp_path / "cn.json")
+    supplier: Supplier = {"name": "Shop", "url": "https://example.com"}
     (link,) = report_links(bsg.render_supplier_cell(supplier, "en", 1))
     body = parse_qs(urlsplit(link["href"]).query)["body"][0]
     assert "Market: cn" in body
@@ -257,8 +294,8 @@ def test_report_market_follows_vendor_file_instead_of_language(tmp_path, monkeyp
 
 
 def test_shared_supplier_report_identifies_every_covered_part():
-    rows = [dict(bom_row(pid), qty="1", desc="") for pid in ("p1", "p2", "p3")]
-    entries = [
+    rows = [bom_row(pid) for pid in ("p1", "p2", "p3")]
+    entries: list[VendorEntry] = [
         {
             "part_id": "p1",
             "suppliers": [{"name": "Shop", "url": "https://example.com"}],
@@ -274,8 +311,8 @@ def test_shared_supplier_report_identifies_every_covered_part():
 
 
 def test_accessory_report_carries_its_own_vendor_and_selection():
-    rows = [dict(bom_row("tip"), qty="1", desc="")]
-    entry = {
+    rows = [bom_row("tip")]
+    entry: VendorEntry = {
         "part_id": "tip",
         "accessories": [
             {
@@ -296,7 +333,7 @@ def test_accessory_report_carries_its_own_vendor_and_selection():
 
 @pytest.mark.parametrize("lang", ["en", "zh"])
 def test_optional_tool_reports_point_to_tool_data_in_the_selected_market(lang):
-    tool = {
+    tool: OptionalTool = {
         "name": {"en": "Hex key", "zh": "内六角扳手"},
         "spec": '3/16"',
         "purpose": "Camera mount",
@@ -304,13 +341,13 @@ def test_optional_tool_reports_point_to_tool_data_in_the_selected_market(lang):
     }
     (link,) = report_links(bsg.render_optional_tools([tool], lang))
     body = parse_qs(urlsplit(link["href"]).query)["body"][0]
-    assert f'{bsg.loc(tool["name"], lang)} (3/16")' in body
+    assert f'{loc(tool["name"], lang)} (3/16")' in body
     assert "Source: hardware/documents/sourcing/optional_tools.json" in body
     assert "URL: https://example.com/key" in body
 
 
 def test_optional_supplier_without_url_has_no_report_action_or_reserved_corner():
-    tool = {
+    tool: OptionalTool = {
         "name": "Hex key",
         "purpose": "Camera mount",
         "sources": {"en": [{"name": "Local hardware store"}]},
@@ -326,12 +363,12 @@ def test_optional_supplier_without_url_has_no_report_action_or_reserved_corner()
 
 @pytest.mark.parametrize("lang", ["en", "zh"])
 def test_accessories_stay_in_notes_without_changing_bom_or_checklist(lang):
-    rows = [dict(bom_row("tip"), qty="1", desc="")]
-    accessory = {
+    rows = [bom_row("tip")]
+    accessory: Supplier = {
         "name": "Adapter <M3 & M5>",
         "url": "https://www.aliexpress.us/item/123.html?spm=tracking#details",
     }
-    entries = [
+    entries: list[VendorEntry] = [
         {
             "part_id": "tip",
             "note": "Required.",
@@ -348,7 +385,7 @@ def test_accessories_stay_in_notes_without_changing_bom_or_checklist(lang):
     assert "Adapter &lt;M3 &amp; M5&gt;" in table
     assert 'href="https://www.aliexpress.us/item/123.html"' in table
     entries.append({"part_id": "other", "note": "Ditto"})
-    rows.append(dict(bom_row("other"), qty="1", desc=""))
+    rows.append(bom_row("other"))
     shared = bsg.render_table(rows, entries, lang)
     assert shared.count('class="note-accessory"') == 1
     assert 'class="note" rowspan="2"' in shared
@@ -356,8 +393,8 @@ def test_accessories_stay_in_notes_without_changing_bom_or_checklist(lang):
 
 @pytest.mark.parametrize("note", [None, ""])
 def test_accessories_render_without_note_text(note):
-    rows = [dict(bom_row("tip"), qty="1", desc="")]
-    entry = {
+    rows = [bom_row("tip")]
+    entry: VendorEntry = {
         "part_id": "tip",
         "accessories": [{"name": "Adapter", "url": "https://example.com/adapter"}],
     }
@@ -369,7 +406,7 @@ def test_accessories_render_without_note_text(note):
 
 
 def test_accessory_vendors_each_show_link_above_localized_spec():
-    accessories = [
+    accessories: list[Supplier] = [
         {"name": "Vendor 1", "url": "https://example.com/1", "spec": "M3-M5 <5pcs>"},
         {"name": "Vendor 2", "url": "https://example.com/2", "spec": "M3-M5 <5pcs>"},
         {
@@ -396,7 +433,7 @@ def test_accessory_vendors_each_show_link_above_localized_spec():
 @pytest.mark.parametrize("lang", ["en", "zh"])
 @pytest.mark.parametrize("count", [0, 1, 2])
 def test_optional_tools_use_flexible_regional_links_outside_checklist(lang, count):
-    sources = [
+    sources: list[Supplier] = [
         {
             "name": f"Shop <{i}>",
             "url": f"https://www.aliexpress.us/item/{i}.html?spm=tracking",
@@ -404,7 +441,7 @@ def test_optional_tools_use_flexible_regional_links_outside_checklist(lang, coun
         }
         for i in range(count)
     ]
-    tool = {
+    tool: OptionalTool = {
         "name": {"en": "Hex key", "zh": "内六角扳手"},
         "spec": '3/16"',
         "purpose": {"en": "Camera <mount>", "zh": "相机<支架>"},
@@ -464,7 +501,7 @@ def test_build_uses_and_scaffolds_only_selected_vendor_files(
     monkeypatch.setattr(bsg, "render_document", render)
     output = tmp_path / "output"
     written = bsg.build(langs, output, scaffold=scaffold)
-    assert {p.name for p in written} == {bsg.LANG_FILENAME[lang] for lang in langs}
+    assert {p.name for p in written} == {LANG_FILENAME[lang] for lang in langs}
     for lang, path in files.items():
         if scaffold and lang in langs:
             assert json.loads(path.read_text(encoding="utf-8"))[-1] == {"part_id": "p2"}
@@ -491,8 +528,8 @@ def ordering_supplier():
 
 @pytest.mark.parametrize("ditto", ["Ditto", ["Ditto"]])
 def test_supplier_details_share_one_dialog_across_ditto_rows(ordering_supplier, ditto):
-    rows = [dict(bom_row(pid), qty="1", desc="") for pid in ("p1", "p2")]
-    entries = [
+    rows = [bom_row(pid) for pid in ("p1", "p2")]
+    entries: list[VendorEntry] = [
         {
             "part_id": "p1",
             "suppliers": [ordering_supplier],
@@ -515,12 +552,17 @@ def test_supplier_without_details_has_no_dialog_action():
     cell = bsg.render_supplier_cell({"name": "Example"}, "en", 1, "guide")
     assert "guide-open" not in cell
     assert (
-        bsg.render_supplier_guides([{"suppliers": [{"name": "Example"}]}], "en") == ""
+        bsg.render_supplier_guides(
+            [{"part_id": "p1", "suppliers": [{"name": "Example"}]}], "en"
+        )
+        == ""
     )
 
 
 def test_supplier_steps_render_settings_without_a_parts_table():
-    details = {
+    details: GuideDetails = {
+        "title": "Order",
+        "label": "Guide",
         "heading": "Order parts",
         "steps": [
             {
@@ -548,9 +590,9 @@ def test_supplier_steps_render_settings_without_a_parts_table():
 def test_rebuild_follows_supplier_changes(
     tmp_path, monkeypatch, ordering_supplier, guide_lang, ditto, change
 ):
-    rows = [dict(bom_row(pid), qty="1", desc="") for pid in ("p1", "p2")]
+    rows = [bom_row(pid) for pid in ("p1", "p2")]
     suppliers = [ordering_supplier, {"name": "Other shop"}]
-    entries = [
+    entries: list[VendorEntry] = [
         {
             "part_id": "p1",
             "suppliers": suppliers,
@@ -569,9 +611,9 @@ def test_rebuild_follows_supplier_changes(
     monkeypatch.setattr(bsg, "load_bom_rows", lambda: rows)
     output = tmp_path / "output"
     bsg.build(["en", "zh"], output, scaffold=False)
-    path = output / bsg.LANG_FILENAME[guide_lang]
+    path = output / LANG_FILENAME[guide_lang]
     before = path.read_text(encoding="utf-8")
-    other_before = (output / bsg.LANG_FILENAME[other_lang]).read_bytes()
+    other_before = (output / LANG_FILENAME[other_lang]).read_bytes()
     assert before.count('<dialog class="supplier-guide"') == 1
     assert 'data-q="PART-123"' in before
     assert b"<dialog" not in other_before
@@ -593,7 +635,7 @@ def test_rebuild_follows_supplier_changes(
     assert after.count("data-pid=") == 2
     assert 'data-q="Quote the parts"' in after
     assert "Other shop" in after
-    assert (output / bsg.LANG_FILENAME[other_lang]).read_bytes() == other_before
+    assert (output / LANG_FILENAME[other_lang]).read_bytes() == other_before
     if change == "replace_supplier":
         assert "Example shop" not in after
         assert "Replacement shop" in after
@@ -615,8 +657,8 @@ def test_rebuild_follows_supplier_changes(
 def test_hidden_supplier_has_no_orphan_dialog(ordering_supplier, lang, name_fields):
     ordering_supplier.pop("name")
     ordering_supplier.update(name_fields)
-    rows = [dict(bom_row("p1"), qty="1", desc="")]
-    entries = [{"part_id": "p1", "suppliers": [ordering_supplier]}]
+    rows = [bom_row("p1")]
+    entries: list[VendorEntry] = [{"part_id": "p1", "suppliers": [ordering_supplier]}]
 
     document = bsg.render_document(rows, entries, "", lang)
 
@@ -627,9 +669,9 @@ def test_hidden_supplier_has_no_orphan_dialog(ordering_supplier, lang, name_fiel
 
 @pytest.mark.parametrize("ditto", ["Ditto", ["Ditto", "Ditto"]])
 def test_supplier_guide_targets_follow_reordered_slots(ordering_supplier, ditto):
-    rows = [dict(bom_row(pid), qty="1", desc="") for pid in ("p1", "p2", "p3")]
+    rows = [bom_row(pid) for pid in ("p1", "p2", "p3")]
     suppliers = [ordering_supplier, {"name": "Other shop"}]
-    entries = [
+    entries: list[VendorEntry] = [
         {"part_id": "p1"},
         {"part_id": "p2", "suppliers": suppliers},
         {"part_id": "p3", "suppliers": ditto},
@@ -643,7 +685,9 @@ def test_supplier_guide_targets_follow_reordered_slots(ordering_supplier, ditto)
 
 
 def test_supplier_guide_reuses_inquiry_copy_controls(ordering_supplier):
-    rendered = bsg.render_supplier_guides([{"suppliers": [ordering_supplier]}], "en")
+    rendered = bsg.render_supplier_guides(
+        [{"part_id": "p1", "suppliers": [ordering_supplier]}], "en"
+    )
     assert bsg._inquiry_button("PART-123", "en", label="Copy") in rendered
     assert "<h2" not in rendered
 
@@ -655,7 +699,9 @@ def test_supplier_guide_reuses_inquiry_copy_controls(ordering_supplier):
 def test_supplier_guide_escapes_part_data_and_preserves_inline_instructions(
     lang, part_heading, qty_heading, copy_label
 ):
-    details = {
+    details: GuideDetails = {
+        "title": "Order",
+        "label": "Guide",
         "heading": "Parts & quantities",
         "instructions": 'Open <a href="https://example.com/">Quote</a>.',
         "parts": [

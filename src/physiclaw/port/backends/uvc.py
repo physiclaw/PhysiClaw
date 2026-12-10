@@ -12,6 +12,10 @@ captured frames.
 import ctypes as C
 import logging
 import threading
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from _ctypes import CFuncPtr
 
 log = logging.getLogger(__name__)
 
@@ -84,7 +88,9 @@ _CTRL = C.CFUNCTYPE(_KR, C.c_void_p, C.c_uint8, C.POINTER(_DevRequest))
 _PAD = C.c_void_p  # vtable slot we never call
 
 
-def _vtbl(*slots):
+def _vtbl(
+    *slots: "tuple[str, type[C.c_void_p | CFuncPtr]]",
+) -> "list[tuple[str, type[C.c_void_p | CFuncPtr]]]":
     """COM object layout: _reserved + IUnknown triple + interface slots."""
     return [
         ("_reserved", _PAD),
@@ -211,21 +217,29 @@ def _load() -> bool:
     return True
 
 
-def _cfuuid(raw: bytes):
+def _cfuuid(raw: bytes) -> int | None:
     if _cf is None:  # unreachable: camera_terminal() gates on _load()
         raise RuntimeError("CoreFoundation not loaded")
-    return _cf.CFUUIDGetConstantUUIDWithBytes(None, *raw)
+    address: int | None = _cf.CFUUIDGetConstantUUIDWithBytes(None, *raw)
+    return address
 
 
 def _uuid_struct(raw: bytes) -> _CFUUIDBytes:
     return _CFUUIDBytes(*raw)
 
 
-def _call(ptr, name, *args):
-    return getattr(ptr.contents.contents, name)(C.cast(ptr, C.c_void_p), *args)
+type _ComInterface[VTable: C.Structure] = C._Pointer[C._Pointer[VTable]]
 
 
-def _com_interface(service: int, uc_uuid: bytes, iid: bytes, vtbl_type):
+def _call[VTable: C.Structure](
+    ptr: "_ComInterface[VTable]", name: str, *args: object
+) -> int:
+    return int(getattr(ptr.contents.contents, name)(C.cast(ptr, C.c_void_p), *args))
+
+
+def _com_interface[VTable: C.Structure](
+    service: int, uc_uuid: bytes, iid: bytes, vtbl_type: type[VTable]
+) -> "_ComInterface[VTable] | None":
     """service -> intermediate plug-in -> QueryInterface -> typed COM ptr."""
     if _iokit is None:  # unreachable: camera_terminal() gates on _load()
         raise RuntimeError("IOKit not loaded")
@@ -248,7 +262,7 @@ def _com_interface(service: int, uc_uuid: bytes, iid: bytes, vtbl_type):
     return C.cast(out.value, C.POINTER(C.POINTER(vtbl_type)))
 
 
-def _video_control_interfaces() -> list:
+def _video_control_interfaces() -> list[_ComInterface[_IntfVtbl]]:
     """One COM interface pointer per USB device that has a VideoControl
     interface. IOUSBHostDevice is the registry class on 10.15+; the
     IOUSBDevice fallback covers older systems (never both — on modern
@@ -296,9 +310,9 @@ class CameraTerminal:
     holding the exposure and focus controls. Obtain via
     `camera_terminal`."""
 
-    def __init__(self, intf) -> None:
+    def __init__(self, intf: "_ComInterface[_IntfVtbl]") -> None:
         self._lock = threading.Lock()
-        self._intf = intf
+        self._intf: _ComInterface[_IntfVtbl] | None = intf
         self._terminal = _CAMERA_TERMINAL_CANDIDATES[0]
         self._range: tuple[int | None, int | None] | None = None
         self._focus_support: bool | None = None  # probed lazily, cached
@@ -349,7 +363,7 @@ class CameraTerminal:
                 0,
             )
             kr = _call(self._intf, "ControlRequest", 0, C.byref(req))
-            return kr == 0 and req.wLenDone == len(data)
+            return kr == 0 and int(req.wLenDone) == len(data)
 
     def _get(self, request: int, selector: int, length: int) -> int | None:
         data = bytearray(length)

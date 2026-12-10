@@ -1,5 +1,7 @@
 """Trace closed 1020 and 2040 section outlines from the CAD profile dimensions."""
 
+from collections.abc import Callable, Iterable, Sequence
+
 from hardware.documents import BuildError
 from hardware.parts.standard import extrusion_spec as spec
 
@@ -22,7 +24,10 @@ SYMMETRIES = (
 )
 
 
-def _trace(chain, groups) -> list[Point]:
+def _trace(
+    chain: Sequence[Point],
+    groups: Iterable[tuple[tuple[Callable[[float, float], Point], bool], Point]],
+) -> list[Point]:
     """Join the images of ``chain`` under ``groups`` — (symmetry, offset)
     pairs, in order — into one closed polygon. Each image continues from
     the last (a shared seam vertex is dropped), as is the closing vertex."""

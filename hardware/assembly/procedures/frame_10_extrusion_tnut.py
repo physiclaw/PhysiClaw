@@ -8,11 +8,14 @@ uses the frame layout with the long members offset by the requested gap.
 The frame-fastening step closes that gap.
 """
 
-from build123d import Compound, Location, Plane
+from collections.abc import Sequence
+
+from build123d import Compound, LinearJoint, Location, Plane, RigidJoint
 
 from hardware.assembly.base import EXPLODED_CAM0, GHOST_LABEL, SOLID_LABEL, BaseAssembly
 from hardware.assembly.projection import BACK_RIGHT_LOW_R90, MAIN_FRAME_VIEW
 from hardware.assembly.travel_ranges import X_EXTRUSION_LENGTH, Y_EXTRUSION_LENGTH
+from hardware.parts.base import ModelShape
 from hardware.parts.standard.extrusion import (
     Extrusion2040,
     cb_end_offset,
@@ -57,12 +60,15 @@ LONG_POSITIONS_LEFT = [LONG_TOP_GAP, LONG_LENGTH - LONG_BOT_GAP]
 LONG_POSITIONS_RIGHT = [LONG_BOT_GAP, LONG_LENGTH - LONG_TOP_GAP]
 
 
-def _seat_nuts(ext, positions: list[float]) -> list:
+def _seat_nuts(ext: ModelShape, positions: Sequence[float]) -> list[ModelShape]:
     """Build and seat one TNut per position into ext's slot_right slot."""
     nuts = [TNut("standard", "M5").build() for _ in positions]
     for nut, pos in zip(nuts, positions, strict=True):
-        ext.joints["slot_right"].connect_to(
-            nut.joints["slot_mount"],
+        slot = ext.joints["slot_right"]
+        mount = nut.joints["slot_mount"]
+        assert isinstance(slot, LinearJoint) and isinstance(mount, RigidJoint)
+        slot.connect_to(
+            mount,
             position=pos,
         )
     return nuts
@@ -70,10 +76,10 @@ def _seat_nuts(ext, positions: list[float]) -> list:
 
 def ext_with_nuts(
     length: float,
-    positions: list[float],
+    positions: Sequence[float],
     cb: bool = False,
     with_prep: bool = True,
-) -> tuple:
+) -> tuple[ModelShape, list[ModelShape], list[ModelShape]]:
     """Return the extrusion, seated nuts, and optional loose nuts for its exploded view.
 
     Positions are bore centers along the extrusion's local Z axis. The seated
@@ -96,7 +102,7 @@ def ext_with_nuts(
 class FR10ExtrusionTnut(BaseAssembly):
     views = [EXPLODED_CAM0]
 
-    def __init__(self, *, separation: float = 30, exploded: bool = False):
+    def __init__(self, *, separation: float = 30, exploded: bool = False) -> None:
         """``separation`` (mm) — horizontal gap between each long and
         the short ends in the assembled view. Default 30 leaves the
         longs visibly apart from the shorts so the preload reads as
@@ -116,7 +122,7 @@ class FR10ExtrusionTnut(BaseAssembly):
         # (e.g. frame_20_SHCS) reach the longs' CB joints for placing
         # screws onto the moved members. Empty in the exploded row
         # variant — joints there are decoupled from the next step.
-        self.frame_parts: dict = {}
+        self.frame_parts: dict[str, tuple[ModelShape, list[ModelShape]]] = {}
 
     def _build(self) -> Compound:
         return (

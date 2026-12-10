@@ -6,11 +6,13 @@ inline CSS remain authored presentation, including trusted HTML and translations
 """
 
 import copy
+from collections.abc import Mapping, Sequence
 
 from hardware.documents import BuildError
 from hardware.documents.assets import NOTE_ICONS
 from hardware.documents.common import HTML_LANG
 from hardware.documents.manual.paginate import paginate_bom_pages
+from hardware.documents.manual.types import Page, contents_rows
 
 # Required top-level fields for each renderer. Optional overlays are shared below.
 LAYOUT_FIELDS = {
@@ -52,7 +54,7 @@ def _require(
     fields: tuple[str, ...],
     where: str,
     optional: tuple[str, ...] = (),
-) -> dict:
+) -> dict[str, object]:
     if not isinstance(value, dict):
         raise BuildError(f"{where}: expected an object")
     for field in fields:
@@ -65,7 +67,11 @@ def _require(
 
 
 def _text_fields(
-    value: dict, fields: tuple[str, ...], where: str, *, localized: bool = False
+    value: Mapping[str, object],
+    fields: tuple[str, ...],
+    where: str,
+    *,
+    localized: bool = False,
 ) -> None:
     for field in fields:
         if field not in value:
@@ -90,36 +96,45 @@ def _text_fields(
 
 
 def _strings(
-    value: dict, fields: tuple[str, ...], where: str, *, nonempty: bool = False
+    value: Mapping[str, object],
+    fields: tuple[str, ...],
+    where: str,
+    *,
+    nonempty: bool = False,
 ) -> None:
     for field in fields:
-        if field in value and (
-            not isinstance(value[field], str) or (nonempty and not value[field].strip())
-        ):
+        if field not in value:
+            continue
+        text = value[field]
+        if not isinstance(text, str) or (nonempty and not text.strip()):
             expected = "nonempty text" if nonempty else "text"
             raise BuildError(f"{where}.{field}: expected {expected}")
 
 
-def _boolean(value: dict, field: str, where: str) -> None:
+def _boolean(value: Mapping[str, object], field: str, where: str) -> None:
     if field in value and not isinstance(value[field], bool):
         raise BuildError(f"{where}.{field}: expected a boolean")
 
 
-def _choice(value: dict, field: str, choices: tuple[str, ...], where: str) -> None:
+def _choice(
+    value: Mapping[str, object], field: str, choices: tuple[str, ...], where: str
+) -> None:
     if field in value and value[field] not in choices:
         raise BuildError(
             f"{where}.{field}: unknown {field} {value[field]!r}; expected one of {choices}"
         )
 
 
-def _items(value: dict, field: str, where: str) -> list[dict]:
+def _items(
+    value: Mapping[str, object], field: str, where: str
+) -> list[dict[str, object]]:
     items = value.get(field, [])
     if not isinstance(items, list) or any(not isinstance(item, dict) for item in items):
         raise BuildError(f"{where}.{field}: expected an array of objects")
     return items
 
 
-def _source(value: dict, where: str) -> None:
+def _source(value: Mapping[str, object], where: str) -> None:
     src = value["src"]
     if not isinstance(src, str) or not src.strip():
         raise BuildError(f"{where}.src: expected a nonempty filename")
@@ -133,7 +148,7 @@ def _figure(value: object, where: str, *, cover: bool = False) -> None:
     _strings(value, ("style", "alt"), where)
 
 
-def _purchasing_rows(page: dict, where: str) -> None:
+def _purchasing_rows(page: Mapping[str, object], where: str) -> None:
     for i, row in enumerate(_items(page, "rows", where)):
         at = f"{where}.rows[{i}]"
         _require(
@@ -149,13 +164,14 @@ def _purchasing_rows(page: dict, where: str) -> None:
         _boolean(row, "break_before", at)
 
 
-def validate_page(page: dict, *, source: str, number: int) -> None:
+def validate_page(page: dict[str, object], *, source: str, number: int) -> None:
     """Check a loaded page, after resolving its shared purchasing rows."""
     where = f"{source}: page {page.get('page', f'#{number}')!r}"
     kind = page.get("type")
     if not isinstance(kind, str) or kind not in LAYOUT_FIELDS:
         raise BuildError(f"{where}.type: unknown layout {kind!r}")
-    if not isinstance(page.get("page"), str) or not page["page"].strip():
+    page_id = page.get("page")
+    if not isinstance(page_id, str) or not page_id.strip():
         raise BuildError(f"{where}.page: expected a nonempty page id")
     _require(
         page, ("type", "page", *LAYOUT_FIELDS[kind]), where, _LAYOUT_OPTIONAL[kind]
@@ -193,7 +209,7 @@ def validate_page(page: dict, *, source: str, number: int) -> None:
 
     if (head := page.get("head")) is not None:
         at = f"{where}.head"
-        _require(head, (), at, ("title", "small"))
+        head = _require(head, (), at, ("title", "small"))
         _text_fields(head, ("title",), at)
         _strings(head, ("small",), at)
         if "small" in head and "title" not in head:
@@ -235,10 +251,10 @@ def validate_page(page: dict, *, source: str, number: int) -> None:
 
     if "bom" in page:
         at = f"{where}.bom"
-        _require(page["bom"], ("label", "rows"), at, ("style",))
-        _text_fields(page["bom"], ("label",), at)
-        _strings(page["bom"], ("style",), at)
-        for i, row in enumerate(_items(page["bom"], "rows", at)):
+        bom = _require(page["bom"], ("label", "rows"), at, ("style",))
+        _text_fields(bom, ("label",), at)
+        _strings(bom, ("style",), at)
+        for i, row in enumerate(_items(bom, "rows", at)):
             row_at = f"{at}.rows[{i}]"
             _require(row, ("component", "spec", "qty"), row_at)
             _text_fields(row, ("component", "spec"), row_at)
@@ -254,7 +270,7 @@ def validate_page(page: dict, *, source: str, number: int) -> None:
             _text_fields(row, ("label",), at)
 
 
-def validate_page_links(chapters: dict[str, list[dict]]) -> None:
+def validate_page_links(chapters: Mapping[str, Sequence[Page]]) -> None:
     """Check document-wide references before rendering, also used by hw-check."""
     ids: dict[str, str] = {}
     bom_source = None
@@ -290,7 +306,7 @@ def validate_page_links(chapters: dict[str, list[dict]]) -> None:
         for page in pages:
             if page["type"] != "toc":
                 continue
-            for i, row in enumerate(page["rows"]):
+            for i, row in enumerate(contents_rows(page)):
                 if row["page"] not in ids:
                     raise BuildError(
                         f"{source}: page {page['page']!r}.rows[{i}].page: unknown page id {row['page']!r}"

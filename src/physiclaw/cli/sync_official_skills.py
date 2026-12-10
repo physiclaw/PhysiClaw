@@ -83,7 +83,7 @@ def _fetch_bytes(url: str) -> bytes:
         raise SyncError(f"GET {url} failed: {e.reason}") from e
 
 
-def _fetch_json(url: str) -> dict:
+def _fetch_json(url: str) -> dict[str, object]:
     try:
         data = json.loads(_fetch_bytes(url).decode("utf-8"))
     except ValueError as e:
@@ -93,7 +93,7 @@ def _fetch_json(url: str) -> dict:
     return data
 
 
-def _read_json_object(path: Path) -> dict:
+def _read_json_object(path: Path) -> dict[str, object]:
     """Read optional local metadata; missing or corrupt data is an empty object."""
     try:
         data = json.loads(read_text(path))
@@ -391,7 +391,8 @@ def _sync(*, force: bool, dry_run: bool, emit: Callable[[str], None]) -> None:
     emit(ok(f"synced {landed} official skill(s) @ {remote_commit[:7]}."))
     for note in hash_notes:
         emit(warn(f"skill hash mismatch — {note}"))
-    declared = len(src["skills"]) if isinstance(src.get("skills"), list) else 0
+    skills = src.get("skills")
+    declared = len(skills) if isinstance(skills, list) else 0
     if declared and declared != landed:
         emit(warn(f"manifest lists {declared} skill(s) but {landed} landed on disk."))
 

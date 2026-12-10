@@ -10,6 +10,8 @@ polling deadlines, request bodies, and resource cleanup remain asserted.
 from __future__ import annotations
 
 import importlib
+import socket
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -51,20 +53,16 @@ def test_ok_returns_false_for_other_status() -> None:
 
 
 def test_lan_ip_returns_resolved(mocker) -> None:
-    from physiclaw.core.bridge import lan
-
     fake_sock = MagicMock()
     fake_sock.__enter__.return_value = fake_sock
     fake_sock.getsockname.return_value = ("192.168.1.5", 0)
-    mocker.patch.object(lan.socket, "socket", return_value=fake_sock)
+    mocker.patch.object(socket, "socket", return_value=fake_sock)
 
     assert hw_mod.lan_ip() == "192.168.1.5"
 
 
 def test_lan_ip_falls_back_on_failure(mocker) -> None:
-    from physiclaw.core.bridge import lan
-
-    mocker.patch.object(lan.socket, "socket", side_effect=OSError("offline"))
+    mocker.patch.object(socket, "socket", side_effect=OSError("offline"))
 
     assert hw_mod.lan_ip() == "127.0.0.1"
 
@@ -84,7 +82,7 @@ def test_ask_auto_returns_true_without_prompt() -> None:
     assert hw_mod.ask("anything", auto=True) is True
 
 
-def test_ask_q_quits_the_wizard(mocker, capsys: pytest.CaptureFixture) -> None:
+def test_ask_q_quits_the_wizard(mocker, capsys: pytest.CaptureFixture[str]) -> None:
     """Every ask() gates a mandatory step — 'q' must abort the wizard,
     not skip the step and fall through to a false OK."""
     mocker.patch("builtins.input", return_value="q")
@@ -204,10 +202,21 @@ def test_calibrate_retry_uses_custom_predicate(mocker) -> None:
         )
 
 
+def test_calibrate_retry_returns_missing_response_accepted_by_predicate(mocker) -> None:
+    calibrate = mocker.patch.object(hw_mod, "calibrate", return_value=None)
+
+    result = hw_mod.calibrate_retry(
+        "arm", "fail", "retry?", auto=True, predicate=lambda response: response is None
+    )
+
+    assert result is None
+    calibrate.assert_called_once()
+
+
 # ---------- _done / _fail / _warn ----------
 
 
-def test_done_prints_green(capsys: pytest.CaptureFixture, mocker) -> None:
+def test_done_prints_green(capsys: pytest.CaptureFixture[str], mocker) -> None:
     mocker.patch("physiclaw.cli._format.color_enabled", return_value=True)
     hw_mod._done("yay")
     out = capsys.readouterr().out
@@ -215,7 +224,7 @@ def test_done_prints_green(capsys: pytest.CaptureFixture, mocker) -> None:
     assert "\033[32m" in out
 
 
-def test_fail_prints_red(capsys: pytest.CaptureFixture, mocker) -> None:
+def test_fail_prints_red(capsys: pytest.CaptureFixture[str], mocker) -> None:
     mocker.patch("physiclaw.cli._format.color_enabled", return_value=True)
     hw_mod._fail("bad")
     out = capsys.readouterr().out
@@ -223,7 +232,7 @@ def test_fail_prints_red(capsys: pytest.CaptureFixture, mocker) -> None:
     assert "\033[31m" in out
 
 
-def test_warn_prints_yellow(capsys: pytest.CaptureFixture, mocker) -> None:
+def test_warn_prints_yellow(capsys: pytest.CaptureFixture[str], mocker) -> None:
     mocker.patch("physiclaw.cli._format.color_enabled", return_value=True)
     hw_mod._warn("careful")
     out = capsys.readouterr().out
@@ -339,7 +348,9 @@ def test_run_exits_when_server_down(mocker) -> None:
     assert "Server not running" in str(exc.value)
 
 
-def test_run_returns_when_already_ready(mocker, capsys: pytest.CaptureFixture) -> None:
+def test_run_returns_when_already_ready(
+    mocker, capsys: pytest.CaptureFixture[str]
+) -> None:
     mocker.patch.object(hw_mod, "api", return_value={"ready": True, "calibrated": True})
 
     hw_mod.run()
@@ -363,7 +374,7 @@ def test_ready_rig_still_runs_explicit_edge_trace(mocker) -> None:
 
 def test_run_finalizes_when_already_calibrated(
     mocker,
-    capsys: pytest.CaptureFixture,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     mocker.patch.object(
         hw_mod,
@@ -679,7 +690,7 @@ def test_run_camera_auto_pick_falls_back_to_manual(mocker, tmp_path) -> None:
 def test_run_uses_cached_viewport_in_auto_mode(
     mocker,
     tmp_path,
-    capsys: pytest.CaptureFixture,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     cache = tmp_path / "viewport.img"
     cache.write_bytes(b"x")
@@ -747,18 +758,22 @@ def test_step_locate_screen_interactive_prompts_then_retries(mocker) -> None:
 # ---------- await_bridge_and_calibrate ----------
 
 
-def _patch_auto_worker(mocker, *, port_ok=True):
-    """Patch await_bridge_and_calibrate's collaborators: the lazy
-    core.server.net.wait_for_port import (faked so the test never loads the
-    real core.server package), the HTTP api(), sleep, run(), and the tagged
-    logger. `BASE` is patched so the worker's reassignment is restored after
-    the test. Returns a dict of the mocks."""
+def _patch_port_wait(mocker, *, port_ok=True):
     fake_net = MagicMock()
     fake_net.wait_for_port.return_value = port_ok
     mocker.patch.dict(
         "sys.modules",
         {"physiclaw.core.server.net": fake_net},
     )
+
+
+def _patch_auto_worker(mocker, *, port_ok=True):
+    """Patch await_bridge_and_calibrate's collaborators: the lazy
+    core.server.net.wait_for_port import (faked so the test never loads the
+    real core.server package), the HTTP api(), sleep, run(), and the tagged
+    logger. `BASE` is patched so the worker's reassignment is restored after
+    the test. Returns a dict of the mocks."""
+    _patch_port_wait(mocker, port_ok=port_ok)
     mocker.patch("physiclaw.common.logger.make_tagged_logger", return_value=MagicMock())
     mocker.patch.object(
         hw_mod, "BASE", hw_mod.BASE
@@ -925,11 +940,7 @@ def wizard_server(mocker):
 def test_regression_auto_setup_dials_configured_host(
     host, expected, wizard_server, mocker
 ):
-    import types
-
-    fake_net = types.ModuleType("physiclaw.core.server.net")
-    fake_net.wait_for_port = lambda *_: True
-    mocker.patch.dict("sys.modules", {fake_net.__name__: fake_net})
+    _patch_port_wait(mocker)
     wizard_server.initial = {"ready": True}
 
     hw_mod.await_bridge_and_calibrate(host, 9000)
@@ -1047,7 +1058,7 @@ def test_regression_camera_preview_uses_owned_temporary_directory(
     mocker.patch.object(hw_mod.tempfile, "gettempdir", return_value=str(tmp_path))
     wizard_server.overrides["/api/connect-camera"] = {"status": "error"}
     wizard_server.overrides["/api/camera-preview/0?watermark=1"] = {"image": "Zg=="}
-    previews = []
+    previews: list[Path] = []
 
     def inspect(paths):
         from pathlib import Path
@@ -1312,11 +1323,7 @@ def test_auto_setup_does_not_fetch_unused_camera_previews(wizard_server):
 def test_auto_worker_reports_unexpected_calibration_exception(
     wizard_server, mocker, caplog
 ):
-    import types
-
-    fake_net = types.ModuleType("physiclaw.core.server.net")
-    fake_net.wait_for_port = lambda *_: True
-    mocker.patch.dict("sys.modules", {fake_net.__name__: fake_net})
+    _patch_port_wait(mocker)
     wizard_server.overrides["/api/connect-arm"] = OSError("transport broke")
 
     hw_mod.await_bridge_and_calibrate("127.0.0.1", 8048)
@@ -1348,11 +1355,7 @@ def test_setup_does_not_treat_text_calibration_flag_as_success(wizard_server):
 
 
 def test_auto_worker_waits_for_boolean_bridge_confirmation(wizard_server, mocker):
-    import types
-
-    fake_net = types.ModuleType("physiclaw.core.server.net")
-    fake_net.wait_for_port = lambda *_: True
-    mocker.patch.dict("sys.modules", {fake_net.__name__: fake_net})
+    _patch_port_wait(mocker)
     statuses = iter(
         [{"calibrated": True, "bridge": "false"}, {"bridge": True}, {"ready": True}]
     )
@@ -1592,7 +1595,9 @@ def test_setup_normalization_preserves_hostname_from_config(url, wizard_server, 
     mocker.patch.object(hw_mod.config, "server_url", return_value=url)
     wizard_server.initial = {"ready": True}
     spec = importlib.util.spec_from_file_location("hardware_fresh", hw_mod.__file__)
+    assert spec is not None
     fresh = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
     spec.loader.exec_module(fresh)
 
     fresh.hardware(auto=True)

@@ -4,6 +4,8 @@ it, the tool call a hand becomes, and the counts a walk keeps."""
 
 from __future__ import annotations
 
+from typing import TypedDict
+
 import pytest
 
 from physiclaw.conductor.spec.limits import MAX_RECOVER_ACTIONS
@@ -100,6 +102,13 @@ def test_barred_with_no_money_in_play_is_false() -> None:
     assert _barred() is False
 
 
+class _RecoveryInputs(TypedDict, total=False):
+    node: DoNode
+    consented: float
+    awaiting: bool
+    paid: float
+
+
 @pytest.mark.parametrize(
     "over",
     [
@@ -110,7 +119,7 @@ def test_barred_with_no_money_in_play_is_false() -> None:
     ],
     ids=["consent", "awaiting", "paid", "irreversible"],
 )
-def test_barred_by_money_is_true(over: dict) -> None:
+def test_barred_by_money_is_true(over: _RecoveryInputs) -> None:
     assert _barred(**over) is True
 
 

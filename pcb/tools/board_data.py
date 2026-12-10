@@ -5,25 +5,35 @@ import math
 import re
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
+from collections.abc import Iterable, Mapping
+from pathlib import Path
 
-from pcb.tools.kicad_board import Pad, Point, rotate
+from pcb.tools.kicad_board import Board, Footprint, Pad, Point, rotate
+
+type CappedDrill = tuple[float, float, float]
+type _DrillHit = tuple[Point, Point, float]
+type _PlacementAudit = tuple[
+    str, str, str, str, float, float, str, str, str, str, str, str
+]
 
 THERMAL_DRILL_MM = 0.32
 
 
-def require(condition, message):
+def require(condition: object, message: str) -> None:
     if not condition:
         raise ValueError(message)
 
 
-def write_csv(path, headers, rows):
+def write_csv(
+    path: Path, headers: Iterable[str], rows: Iterable[Iterable[object]]
+) -> None:
     with path.open("w", newline="", encoding="utf-8") as stream:
         writer = csv.writer(stream)
         writer.writerow(headers)
         writer.writerows(rows)
 
 
-def ref_key(ref):
+def ref_key(ref: str) -> tuple[str, int]:
     match = re.fullmatch(r"([A-Z]+)([0-9]+)", ref)
     if match is None:
         raise ValueError(f"Expected a reference such as R1, got {ref!r}")
@@ -31,14 +41,17 @@ def ref_key(ref):
     return prefix, int(number)
 
 
-def pad_center(footprint, number):
+def pad_center(footprint: Footprint, number: str) -> Point:
     points = [p.xy for p in footprint.pads if p.number == number and p.on_layer("F.Cu")]
     require(points, f"{footprint.ref} has no copper pad {number}")
     # SW1 uses two lands per electrical terminal. Their midpoint identifies the row.
-    return tuple(sum(axis) / len(points) for axis in zip(*points, strict=True))
+    xs, ys = zip(*points, strict=True)
+    return sum(xs) / len(points), sum(ys) / len(points)
 
 
-def placement(footprint, part, row):
+def placement(
+    footprint: Footprint, part: Mapping[str, str], row: Mapping[str, str]
+) -> tuple[tuple[str, str, str, str, str], _PlacementAudit]:
     ref = footprint.ref
     x, y = footprint.xy
     native = footprint.angle
@@ -86,7 +99,7 @@ def placement(footprint, part, row):
     return cpl, audit
 
 
-def read_catalog(package_table):
+def read_catalog(package_table: Path) -> dict[str, dict[str, str]]:
     with package_table.open(encoding="utf-8", newline="") as stream:
         rows = list(csv.DictReader(stream))
     catalog = {row["LCSC"]: row for row in rows}
@@ -95,8 +108,15 @@ def read_catalog(package_table):
 
 
 def assembly(
-    board, netlist, native_positions, package_table, out, *, bom_path, cpl_path
-):
+    board: Board,
+    netlist: Path,
+    native_positions: Path,
+    package_table: Path,
+    out: Path,
+    *,
+    bom_path: Path,
+    cpl_path: Path,
+) -> dict[str, int]:
     parts = {
         f.ref: f
         for f in board.footprints
@@ -244,13 +264,13 @@ def assembly(
     }
 
 
-def drill_hit(start: Point, end: Point, diameter: float):
+def drill_hit(start: Point, end: Point, diameter: float) -> _DrillHit:
     """Identify a drill by its unordered cutter endpoints at Excellon precision."""
     a, b = sorted((round(x, 3), round(y, 3)) for x, y in (start, end))
     return a, b, round(diameter, 3)
 
 
-def pad_drill_hit(pad: Pad):
+def pad_drill_hit(pad: Pad) -> _DrillHit:
     w, h = pad.drill
     diameter = min(w, h)
     dx, dy = rotate((w - diameter) / 2, (h - diameter) / 2, pad.angle)
@@ -258,13 +278,14 @@ def pad_drill_hit(pad: Pad):
     return drill_hit((x - dx, y - dy), (x + dx, y + dy), diameter)
 
 
-def read_drill(path):
+def read_drill(path: Path) -> list[_DrillHit]:
     """Read KiCad's metric round hits and G85 slots in board coordinates."""
     text = path.read_text(encoding="utf-8")
     require("METRIC" in text and "G90" in text, "Unexpected drill format")
     tools = dict(re.findall(r"^T(\d+)C([\d.]+)$", text, re.M))
     result = []
     point = r"X(-?[\d.]+)Y(-?[\d.]+)"
+    diameter: float | None = None
     for line in text.splitlines():
         selection = re.fullmatch(r"T(\d+)", line)
         if selection:
@@ -274,13 +295,15 @@ def read_drill(path):
         match = re.fullmatch(point + "(?:G85" + point + ")?", line)
         if match is None:
             raise ValueError("Unsupported drill record: " + line)
+        if diameter is None:
+            raise ValueError(f"Drill hit before tool selection: {line}")
         start = (float(match[1]), -float(match[2]))
         end = start if match[3] is None else (float(match[3]), -float(match[4]))
         result.append(drill_hit(start, end, diameter))
     return result
 
 
-def read_capped_drills(path):
+def read_capped_drills(path: Path) -> set[CappedDrill]:
     """Return the treated drill centres and diameters in board coordinates (mm)."""
     with path.open(encoding="utf-8", newline="") as stream:
         return {
@@ -293,7 +316,9 @@ def read_capped_drills(path):
         }
 
 
-def write_via_fill_layer(path, holes):
+def write_via_fill_layer(
+    path: Path, holes: Iterable[tuple[str, str, float, float, float]]
+) -> None:
     lines = [
         "G04 IPC-4761 Type VII - epoxy resin fill and copper cap both sides*",
         "G04 Preserve the supplied solder mask layers*",
@@ -320,12 +345,12 @@ def write_via_fill_layer(path, holes):
     path.write_text("\n".join(lines) + "\n", encoding="ascii", newline="\n")
 
 
-def rounded_geometry(rows):
+def rounded_geometry(rows: Iterable[Iterable[float]]) -> Counter[tuple[float, ...]]:
     """Compare measured geometry at 1 µm precision, including duplicate features."""
     return Counter(tuple(round(value, 3) for value in row) for row in rows)
 
 
-def geometry(board, cam, fill_and_cap, out):
+def geometry(board: Board, cam: Path, fill_and_cap: Path, out: Path) -> dict[str, int]:
     expected = {
         "PTH": [drill_hit((x, y), (x, y), drill) for x, y, drill in board.vias],
         "NPTH": [],
@@ -397,10 +422,11 @@ def geometry(board, cam, fill_and_cap, out):
         holes,
     )
     write_via_fill_layer(cam / "sk.gbr", holes)
+    probes.sort(key=lambda row: ref_key(row[0]))
     write_csv(
         out / "probe-points.csv",
         ["Reference", "Net", "Side", "CAD_X_mm", "CAD_Y_down_mm"],
-        sorted(probes, key=lambda row: ref_key(row[0])),
+        probes,
     )
     return {
         "PTH_including_slots": len(expected["PTH"]),
@@ -411,7 +437,7 @@ def geometry(board, cam, fill_and_cap, out):
     }
 
 
-def check_paste(board, path):
+def check_paste(board: Board, path: Path) -> int:
     """Compare KiCad's plotted flashes with native paste land shapes at 1 µm."""
     text = path.read_text(encoding="utf-8")
     require(
@@ -430,6 +456,7 @@ def check_paste(board, path):
             r = min(w, h) / 2 if kind in {"C", "O"} else 0
         apertures[num] = (w, h, r)
     observed, expected = [], []
+    tool: str | None = None
     for line in text.splitlines():
         m = re.fullmatch(r"D(\d+)\*", line)
         if m:
@@ -438,14 +465,16 @@ def check_paste(board, path):
             m = re.fullmatch(r"X(-?\d+)Y(-?\d+)D03\*", line)
             if m is None:
                 raise ValueError("Unsupported paste flash")
+            if tool is None:
+                raise ValueError(f"Paste flash before aperture selection: {line}")
             observed.append((int(m[1]) / 1e6, -int(m[2]) / 1e6, *apertures[tool]))
     for f in board.footprints:
         for pad in f.pads:
             if not pad.on_layer("F.Paste"):
                 continue
-            a = pad.angle % 180
+            angle = pad.angle % 180
             require(
-                min(abs(a - n) for n in (0, 90, 180)) < 0.00001,
+                min(abs(angle - n) for n in (0, 90, 180)) < 0.00001,
                 "Non-orthogonal paste aperture",
             )
             require(
@@ -454,7 +483,7 @@ def check_paste(board, path):
             )
             w, h = pad.size
             r = pad.radius
-            if abs(a - 90) < 0.00001:
+            if abs(angle - 90) < 0.00001:
                 w, h = h, w
             expected.append((*pad.xy, w, h, r))
 

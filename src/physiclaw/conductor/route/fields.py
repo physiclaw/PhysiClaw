@@ -2,8 +2,7 @@
 steps.
 """
 
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Callable, Mapping
 
 from physiclaw.conductor.route.scope import Line, Scope
 from physiclaw.conductor.spec.limits import (
@@ -26,12 +25,14 @@ from physiclaw.macros.model import (
 )
 
 
-def unique_list[T](raw: Any, where: str, check: Callable[[Any], T]) -> list[T]:
+def unique_list[Item](
+    raw: object, where: str, check: Callable[[object], Item]
+) -> list[Item]:
     """A list of distinct entries, each validated (and normalized) by
     `check` — the one shape `tools` and the reply words share."""
     if not isinstance(raw, list):
         raise PlaybookError(f"{where} must be a list")
-    out: list[T] = []
+    out: list[Item] = []
     for item in raw:
         value = check(item)
         if value in out:
@@ -40,42 +41,43 @@ def unique_list[T](raw: Any, where: str, check: Callable[[Any], T]) -> list[T]:
     return out
 
 
-def closed_word(entry: dict, key: str, allowed: tuple[str, ...], where: str) -> Any:
+def closed_word[Word: str](
+    entry: Mapping[str, object], key: str, allowed: tuple[Word, ...], where: str
+) -> Word | None:
     """An optional key whose value is one word of a closed vocabulary —
     absent stays None."""
     word = entry.get(key)
-    if word is not None and word not in allowed:
-        raise PlaybookError(
-            f"{where}: `{key}` must be one of {', '.join(allowed)} (got {word!r})"
-        )
-    return word
+    if word is None:
+        return None
+    for candidate in allowed:
+        if candidate == word:
+            return candidate
+    raise PlaybookError(
+        f"{where}: `{key}` must be one of {', '.join(allowed)} (got {word!r})"
+    )
 
 
-def on_fail_mode(entry: dict, where: str) -> str | None:
+def on_fail_mode(entry: Mapping[str, object], where: str) -> str | None:
     """An entry's optional `on_fail:` — stop or handover once its own
     means are spent; absent = handover."""
     return closed_word(entry, "on_fail", ON_FAIL_MODES, where)
 
 
-def think_level(entry: dict, where: str) -> Thinking | None:
+def think_level(entry: Mapping[str, object], where: str) -> Thinking | None:
     """A model step's optional `think:` — how much hidden thinking its
     calls ask for; absent leaves the vendor's default (`playbooks
     check` says so, since a thinking model's default is minutes per
     call)."""
-    think: Thinking | None = closed_word(entry, "think", THINKING_LEVELS, where)
-    return think
+    return closed_word(entry, "think", THINKING_LEVELS, where)
 
 
-def irreversible_class(entry: dict, where: str) -> str | None:
+def irreversible_class(entry: Mapping[str, object], where: str) -> str | None:
     """A move's optional `irreversible:` class — the same closed
     vocabulary on a `do` and an `agent`."""
-    irreversible: str | None = closed_word(
-        entry, "irreversible", IRREVERSIBLE_CLASSES, where
-    )
-    return irreversible
+    return closed_word(entry, "irreversible", IRREVERSIBLE_CLASSES, where)
 
 
-def limit_int(value: Any, where: str, lo: int, hi: int) -> int:
+def limit_int(value: object, where: str, lo: int, hi: int) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or not lo <= value <= hi:
         raise PlaybookError(f"{where} must be {lo}–{hi} (got {value!r})")
     return value
@@ -84,7 +86,7 @@ def limit_int(value: Any, where: str, lo: int, hi: int) -> int:
 def entry_message(
     scope: Scope,
     where: str,
-    entry: dict,
+    entry: Mapping[str, object],
     payloads: dict[str, tuple[str, ...]],
     key: str = "message",
 ) -> tuple[str, set[str]]:
@@ -101,7 +103,7 @@ def entry_message(
 
 def check_with(
     where: str,
-    args: dict,
+    args: Mapping[str, object],
     inputs: "tuple[MacroInput, ...]",
     what: str,
     filled: frozenset[str] = frozenset(),
@@ -128,7 +130,9 @@ def check_with(
         )
 
 
-def limit_mapping(entry: dict, where: str, keys: set[str]) -> dict:
+def limit_mapping(
+    entry: Mapping[str, object], where: str, keys: set[str]
+) -> dict[str, object]:
     """An entry's optional `limit:` mapping, its keys held to `keys` —
     empty when absent; each caller reads its own bounds off it."""
     raw = entry.get("limit")
@@ -142,7 +146,7 @@ def limit_mapping(entry: dict, where: str, keys: set[str]) -> dict:
     return raw
 
 
-def with_args(scope: Scope, line: Line) -> dict:
+def with_args(scope: Scope, line: Line) -> dict[str, object]:
     """A move's `with:` block — the mapping of arguments it hands what it
     runs, every ref held to the defined-before-use rule (`check_arg_refs`).
     {} when the line carries none."""

@@ -23,6 +23,7 @@ from physiclaw.contract.turn import (
     TurnMetadata,
 )
 from physiclaw.decision.plugin import DecisionPlugin
+from tests.support.assertions import present
 
 
 async def test_shadow_trace_to_blind_labels_cost_and_baseline(
@@ -59,7 +60,7 @@ async def test_shadow_trace_to_blind_labels_cost_and_baseline(
     provider.evaluate = evaluate
     plugin = DecisionPlugin()
     observation = replace(
-        read_observation(observation_blocks()), observed_after=time.time()
+        present(read_observation(observation_blocks())), observed_after=time.time()
     )
     turn = TurnInput(
         observation,
@@ -80,6 +81,7 @@ async def test_shadow_trace_to_blind_labels_cost_and_baseline(
         assert (
             await plugin.advance(turn, metadata=TurnMetadata(sid, 0, None, 10)) is None
         )
+        assert plugin._task is not None
         await plugin._task
     finally:
         await plugin.aclose()

@@ -16,8 +16,6 @@ model replies; treat them like the source logs. This measures next-turn
 responses, not end-to-end physical task completion.
 """
 
-from __future__ import annotations
-
 import argparse
 import asyncio
 import base64
@@ -27,10 +25,41 @@ import time
 from collections import Counter
 from dataclasses import asdict
 from pathlib import Path
+from typing import TYPE_CHECKING, NotRequired, TypedDict
 from unittest.mock import patch
 
+if TYPE_CHECKING:
+    from physiclaw.agent.engine.output import ActionCatalog
+    from physiclaw.contract.structured import OutputSpec, StructuredCompletion
+    from physiclaw.contract.turn import TurnOutput
 
-def restore_images(value, session: Path):
+type _JsonObject = dict[str, object]
+
+
+class _ExpectedAction(TypedDict):
+    tool: str
+    args: NotRequired[dict[str, object]]
+
+
+class _Criteria(TypedDict):
+    actions: list[_ExpectedAction]
+    forbidden_bboxes: NotRequired[list[list[float]]]
+    scratchpad_required: NotRequired[bool]
+
+
+class _Snapshots(TypedDict):
+    provider: str
+    session: str
+    before: str
+    after: str
+
+
+class _Case(_Snapshots, _Criteria):
+    turn: int
+    name: NotRequired[str]
+
+
+def restore_images(value: object, session: Path) -> object:
     from physiclaw.contract.wire import image_ref
 
     if isinstance(value, list):
@@ -58,7 +87,7 @@ def restore_images(value, session: Path):
     }
 
 
-def load_catalog(session: Path):
+def load_catalog(session: Path) -> "ActionCatalog":
     """Rebuild the production decoder from the recorded logical schema."""
     from physiclaw.agent.engine.output import ActionCatalog
 
@@ -72,47 +101,33 @@ def load_catalog(session: Path):
             None,
         )
     try:
-        tools = []
-        for branch in schema["properties"]["action"]["oneOf"]:
-            ((name, arguments),) = branch["properties"].items()
-            arguments = dict(arguments)
-            tools.append(
-                {
-                    "name": name,
-                    "description": arguments.pop("description", ""),
-                    "input_schema": arguments,
-                }
-            )
-        catalog = ActionCatalog.compile(
-            tools, [], max_scratchpad=schema["properties"]["scratchpad"]["maxLength"]
-        )
-        if catalog.schema != schema:
-            raise ValueError("schema changed during reconstruction")
+        return ActionCatalog.from_recorded_schema(schema)
     except (KeyError, TypeError, ValueError) as exc:
         raise ValueError("session needs a current TurnOutput output_schema") from exc
-    return catalog
 
 
-def load_case(case: dict):
+def load_case(
+    case: _Snapshots,
+) -> tuple[str, Path, "ActionCatalog", list[tuple[str, _JsonObject]]]:
     """Validate both snapshots and restore images before any paid calls."""
     session = Path(case["session"]).expanduser().resolve()
     catalog = load_catalog(session)
     output_spec = catalog.spec()
     variants = []
-    model = None
+    model = ""
     for variant in ("before", "after"):
         payload = json.loads(
             Path(case[variant]).expanduser().read_text(encoding="utf-8")
         )
         if (
             not isinstance(payload, dict)
-            or not isinstance(payload.get("model"), str)
-            or not payload["model"].strip()
+            or not isinstance(request_model := payload.get("model"), str)
+            or not request_model.strip()
         ):
             raise ValueError("request needs a model")
-        if model is not None and model != payload["model"]:
+        if model and model != request_model:
             raise ValueError("before and after must use the same model")
-        model = payload["model"]
+        model = request_model
         field = "input" if case["provider"] == "openai" else "messages"
         if not isinstance(payload.get(field), list) or not payload[field]:
             raise ValueError(f"request needs nonempty {field}")
@@ -130,20 +145,24 @@ def load_case(case: dict):
             valid = output.get("name") == output_spec.function_name
         if not valid:
             raise ValueError("request must ask for one TurnOutput")
-        variants.append((variant, restore_images(payload, session)))
+        restored = restore_images(payload, session)
+        assert isinstance(restored, dict)
+        variants.append((variant, restored))
     return model, session, catalog, variants
 
 
-def grade(completion, case):
+def grade(completion: "StructuredCompletion[TurnOutput]", case: _Criteria) -> list[str]:
     from physiclaw.contract.decision import decision_json
 
     if completion.failure is not None:
         return [f"{completion.failure.kind}: {completion.failure.message}"]
     turn = completion.value
-    name, arguments = next(iter(turn.action.items()))
+    assert turn is not None
+    name, action = next(iter(turn.action.items()))
     errors = []
 
-    arguments = decision_json(arguments)
+    arguments = decision_json(action)
+    assert isinstance(arguments, dict)
     if not any(
         name == option["tool"]
         and all(arguments.get(k) == v for k, v in option.get("args", {}).items())
@@ -158,7 +177,7 @@ def grade(completion, case):
     return errors
 
 
-def contains_box(value, bbox):
+def contains_box(value: object, bbox: object) -> bool:
     """Compare coordinate values, including nested sequence args, not JSON text."""
     if isinstance(value, dict):
         return any(contains_box(v, bbox) for v in value.values())
@@ -167,11 +186,11 @@ def contains_box(value, bbox):
     return False
 
 
-async def evaluate(args):
+async def evaluate(args: argparse.Namespace) -> int:
     from physiclaw.contract.decision import decision_json
     from physiclaw.provider import make_chat_provider
 
-    cases = json.loads(args.cases.read_text(encoding="utf-8"))
+    cases: list[_Case] = json.loads(args.cases.read_text(encoding="utf-8"))
     prepared = []
     for case in cases:
         model, session, catalog, variants = load_case(case)
@@ -185,22 +204,30 @@ async def evaluate(args):
                 "model": f"{case['provider']}/{model}",
                 "request_chars": len(json.dumps(payload, ensure_ascii=False)),
             }
-            prepared.append((case, output_spec, payload, details))
+            prepared.append((case, model, output_spec, payload, details))
+    results: list[_JsonObject] = []
     report = {
         "scope": "Recorded next-turn replay; no tool execution",
         "repeats": args.repeats,
-        "results": [],
+        "results": results,
     }
     semaphore = asyncio.Semaphore(args.concurrency)
     args.output.parent.mkdir(parents=True, exist_ok=True)
 
-    async def run(case, output_spec, payload, details, repeat):
+    async def run(
+        case: _Case,
+        model: str,
+        output_spec: "OutputSpec[TurnOutput]",
+        payload: _JsonObject,
+        details: _JsonObject,
+        repeat: int,
+    ) -> None:
         async with semaphore:
             row = {**details, "repeat": repeat}
             provider = None
             started = time.monotonic()
             try:
-                provider = make_chat_provider(case["provider"], payload["model"])
+                provider = make_chat_provider(case["provider"], model)
                 # Diagnostic replay deliberately bypasses request assembly;
                 # response parsing, validation and usage use the real adapter.
                 with patch.object(provider, "build_request", return_value=payload):
@@ -234,7 +261,7 @@ async def evaluate(args):
                         # while retaining cleanup diagnostics for this case.
                         row.setdefault("error", type(exc).__name__)
             row["seconds"] = round(time.monotonic() - started, 2)
-            report["results"].append(row)
+            results.append(row)
             args.output.write_text(
                 json.dumps(report, ensure_ascii=False, indent=2) + "\n",
                 encoding="utf-8",
@@ -248,24 +275,20 @@ async def evaluate(args):
             )
 
     await asyncio.gather(
-        *(
-            run(case, output_spec, payload, details, repeat)
-            for repeat in range(args.repeats)
-            for case, output_spec, payload, details in prepared
-        )
+        *(run(*item, repeat) for repeat in range(args.repeats) for item in prepared)
     )
     counts = Counter(
         (
             r["variant"],
             "error" if r.get("error") else "fail" if r["failures"] else "pass",
         )
-        for r in report["results"]
+        for r in results
     )
     print(dict(counts))
-    return int(any(r.get("error") or r.get("failures") for r in report["results"]))
+    return int(any(r.get("error") or r.get("failures") for r in results))
 
 
-def main():
+def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cases", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)

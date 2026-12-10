@@ -8,6 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
 from typer.testing import CliRunner
 
@@ -143,11 +144,11 @@ async def test_failure_bursts_keep_every_traceback_on_disk_without_console_repea
             raise RuntimeError("offline")
 
         reader = FrameReader(read_frame, lambda: None)
-        reader.publish(object())
+        reader.publish(np.zeros((1, 1, 3), dtype=np.uint8))
         monkeypatch.setattr(reader._stopped, "wait", lambda _: reader._stopped.set())
         for recover in (False, False, True, True, False):
             if recover:
-                reader.publish(object())
+                reader.publish(np.zeros((1, 1, 3), dtype=np.uint8))
             else:
                 reader._stopped.clear()
                 reader._loop()
@@ -269,7 +270,7 @@ async def test_model_failures_save_the_full_exception_chain(
     monkeypatch.setattr("asyncio.sleep", AsyncMock())
     if source == "turn":
         session = Session()
-        run = SimpleNamespace(
+        run = MagicMock(
             plugins=(),
             schema_by_name={},
             deadline=None,
@@ -407,8 +408,8 @@ def test_processes_do_not_install_competing_log_formats():
                 and node.func.attr == "Config"
             ):
                 settings = {arg.arg: arg.value for arg in node.keywords}
-                assert isinstance(settings.get("log_config"), ast.Constant)
+                assert isinstance(settings["log_config"], ast.Constant)
                 assert settings["log_config"].value is None
-                assert isinstance(settings.get("access_log"), ast.Constant)
+                assert isinstance(settings["access_log"], ast.Constant)
                 assert settings["access_log"].value is False
     assert offenders == [], f"Reuse common.log_style: {offenders}"

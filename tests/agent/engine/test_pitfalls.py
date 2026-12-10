@@ -27,7 +27,7 @@ from physiclaw.agent.runtime.sentinel import DONE, FAIL, IDLE, STUCK, WAIT
 from physiclaw.common import config, paths
 
 
-def _history() -> list[dict]:
+def _history() -> list[dict[str, object]]:
     path = paths.pitfalls_dir() / "history.jsonl"
     return [
         json.loads(ln) for ln in path.read_text(encoding="utf-8").splitlines() if ln
@@ -183,7 +183,7 @@ def test_empty_write_without_existing_state_does_not_create_files(
 @settings(deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
 @given(
     items=st.lists(
-        st.text(st.characters(blacklist_categories=("Cs",)), max_size=80), max_size=7
+        st.text(st.characters(exclude_categories=["Cs"]), max_size=80), max_size=7
     ),
     cap=st.integers(1, 6),
     char_cap=st.integers(1, 40),

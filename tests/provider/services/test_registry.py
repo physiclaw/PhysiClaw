@@ -6,6 +6,7 @@ exercise provider construction, validation, and unknown-provider errors.
 
 from __future__ import annotations
 
+import httpx
 import pytest
 
 from physiclaw.provider.services import registry
@@ -161,6 +162,8 @@ def test_make_chat_provider_applies_the_configured_read_timeout(
 
     p = make_chat_provider("openai", "gpt-5")
 
+    assert isinstance(p, OpenAIChatProvider)
+    assert isinstance(p._client, httpx.AsyncClient)
     assert p._client.timeout.read == 42.0
 
 

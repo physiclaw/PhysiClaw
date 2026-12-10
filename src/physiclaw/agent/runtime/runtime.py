@@ -33,7 +33,7 @@ React = Callable[
 BACKOFF_CAP_SECONDS = 600.0
 
 
-async def _maybe_await(value):
+async def _maybe_await[T](value: T | Awaitable[T]) -> T:
     if inspect.isawaitable(value):
         return await value
     return value
@@ -68,7 +68,7 @@ class Runtime:
             naturally throttles the loop.
     """
 
-    def __init__(self, react: React, *, interval: float = 1.0, label: str = ""):
+    def __init__(self, react: React, *, interval: float = 1.0, label: str = "") -> None:
         if not math.isfinite(interval) or interval < 0:
             raise ValueError("interval must be finite and non-negative")
         self.react = react

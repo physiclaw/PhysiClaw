@@ -6,23 +6,9 @@ import asyncio
 import time
 from dataclasses import replace
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, Mock
 
 import pytest
-from engine_fakes import (
-    FakeProvider,
-    _arbitration_run,
-    _asst,
-    _llm,
-    _mk_run,
-    _registry,
-    _reply,
-    _schemas,
-    _settings,
-    _tc,
-    _turn_metadata,
-    patch_loop_tails,
-)
 from freezegun import freeze_time
 
 from physiclaw.agent.engine import compact as compact_mod
@@ -30,6 +16,7 @@ from physiclaw.agent.engine import loop as loop_mod
 from physiclaw.agent.engine import memory as memory_mod
 from physiclaw.agent.engine import scratchpad
 from physiclaw.agent.engine.builtin_tool import LocalTool, build_registry
+from physiclaw.agent.engine.builtin_tool import schemas as _schemas
 from physiclaw.agent.engine.loop import (
     _advance,
     _call_producer,
@@ -50,18 +37,33 @@ from physiclaw.common.provider_errors import ProviderError, ProviderTransientErr
 from physiclaw.contract.dto import (
     AssistantMessage,
     FinishReason,
+    Message,
     OutputResultMessage,
     SystemMessage,
     UserMessage,
 )
 from physiclaw.contract.plugin import ProposedTurn
+from tests.agent.engine.engine_fakes import (
+    FakeProvider,
+    _arbitration_run,
+    _asst,
+    _llm,
+    _mk_run,
+    _registry,
+    _reply,
+    _settings,
+    _tc,
+    _turn_metadata,
+    mcp_calls,
+    patch_loop_tails,
+)
 from tests.timing_helpers import ManualTimeouts, wait_for
 
 # ---------- drive ----------
 
 
 @pytest.fixture
-def patched_loop_deps(mocker) -> dict:
+def patched_loop_deps(mocker) -> dict[str, MagicMock]:
     """Stub out compact / scratchpad / plan tail injection so `drive` runs
     in isolation; returns the mocks keyed by target for spying."""
     return patch_loop_tails(mocker)
@@ -88,7 +90,7 @@ async def test_loop_closes_cleanly_on_end_session(patched_loop_deps) -> None:
     provider = FakeProvider([asst])
 
     session = Session()
-    messages: list = [
+    messages: list[Message] = [
         SystemMessage(content="sys"),
         UserMessage(content="trig"),
     ]
@@ -99,6 +101,7 @@ async def test_loop_closes_cleanly_on_end_session(patched_loop_deps) -> None:
 
     assert session.sentinel_status == DONE
     assert session.sentinel_recap == "all done"
+    assert isinstance(asst, AssistantMessage)
     assert messages[-1] is asst
     assert [event.tool for event in session.facts.events] == ["note", "end_session"]
     assert {event.call_id for event in session.facts.events}.isdisjoint(
@@ -132,7 +135,7 @@ async def test_closing_a_batch_refuses_later_actions_and_preserves_receipts(
     successful = await _dispatch_turn(run, session, _asst(tool_calls=calls), 0)
 
     assert successful == calls[:1]
-    assert run.mcp.tool_calls == []
+    assert mcp_calls(run) == []
     assert session.sentinel_status == (IDLE if restart else DONE)
     assert session.restart_for_setup is restart
     assert session.budget_exhausted is False
@@ -390,14 +393,14 @@ class CheckpointProvider(FakeProvider):
 
     def __init__(self, responses):
         super().__init__(responses)
-        self.requests: list[list] = []
+        self.requests: list[list[Message]] = []
 
     async def respond(self, messages, tools, *, metadata=None):
         self.requests.append(list(messages))
         return await super().respond(messages, tools, metadata=metadata)
 
 
-def _scaffold_messages() -> list:
+def _scaffold_messages() -> list[Message]:
     """[system, trigger] + the three compaction slots, as bootstrap builds."""
     return [
         SystemMessage(content="sys"),
@@ -408,7 +411,7 @@ def _scaffold_messages() -> list:
     ]
 
 
-def _req_texts(request: list) -> str:
+def _req_texts(request: list[Message]) -> str:
     return "\n".join(
         m.content
         for m in request
@@ -757,7 +760,7 @@ async def test_loop_no_tool_calls_injects_corrective(patched_loop_deps) -> None:
     )
     provider = FakeProvider([asst_no_calls, asst_close])
     session = Session()
-    messages: list = [SystemMessage(content="s")]
+    messages: list[Message] = [SystemMessage(content="s")]
 
     run = _loop_run(provider, registry, session=session, messages=messages)
     await drive(run, session)
@@ -792,7 +795,7 @@ async def test_loop_direct_tool_calls_are_rejected_without_execution(
     good = _reply({"summary": "y"}, {"end_session": {"status": DONE, "recap": "ok"}})
     provider = FakeProvider([bad, good])
     session = Session()
-    messages: list = [SystemMessage(content="s")]
+    messages: list[Message] = [SystemMessage(content="s")]
 
     run = _loop_run(provider, registry, session=session, messages=messages)
     await drive(run, session)
@@ -892,14 +895,14 @@ def _pitfall_asst() -> AssistantMessage:
 
 
 async def _run_close_loop(provider, session, registry):
-    messages: list = [SystemMessage(content="s")]
+    messages: list[Message] = [SystemMessage(content="s")]
     run = _loop_run(provider, registry, session=session, messages=messages)
     await drive(run, session)
     messages = _llm(run).messages
     return messages
 
 
-def _pitfall_correctives(messages) -> list:
+def _pitfall_correctives(messages: list[Message]) -> list[UserMessage]:
     return [
         m
         for m in messages
@@ -1057,12 +1060,12 @@ def _registry_with_save() -> dict[str, LocalTool]:
 
 
 def _note(
-    summary: str, other_name: str, other_args: dict | None = None
+    summary: str, other_name: str, other_args: dict[str, object] | None = None
 ) -> AssistantMessage:
     return _reply({"summary": summary}, {other_name: other_args or {}})
 
 
-def _memory_correctives(messages) -> list:
+def _memory_correctives(messages: list[Message]) -> list[UserMessage]:
     return [
         m
         for m in messages
@@ -1174,7 +1177,7 @@ def stalled_run(request, mocker, patched_loop_deps, manual_budget):
 
     call = mocker.AsyncMock(side_effect=stall)
     if request.param == "provider":
-        run.plugins[-1].plugin.provider.respond = call
+        mocker.patch.object(_llm(run).provider, "respond", call)
     elif request.param == "plugin":
         run.plugins = (
             PluginBinding("stalled", SimpleNamespace(advance=call), name="test"),
@@ -1184,7 +1187,7 @@ def stalled_run(request, mocker, patched_loop_deps, manual_budget):
         registry["peek"] = replace(registry["peek"], handler=call)
     else:
         registry.pop("peek")
-        run.mcp.call_tool = call
+        mocker.patch.object(run.mcp, "call_tool", call)
     return run, call, cancelled
 
 
@@ -1258,7 +1261,7 @@ def expired_before_action(request, mocker, patched_loop_deps, budget_clock):
         return reply if request.param == "provider" else "noted"
 
     if request.param == "provider":
-        run.plugins[-1].plugin.provider.respond = slow_call
+        mocker.patch.object(_llm(run).provider, "respond", slow_call)
     else:
         registry["note"] = replace(registry["note"], handler=slow_call)
     return run, end
@@ -1288,8 +1291,10 @@ async def test_budget_does_not_swallow_external_cancellation(
         session=session,
         messages=[],
     )
-    run.plugins[-1].plugin.provider.respond = mocker.AsyncMock(
-        side_effect=asyncio.CancelledError("external stop")
+    mocker.patch.object(
+        _llm(run).provider,
+        "respond",
+        side_effect=asyncio.CancelledError("external stop"),
     )
 
     with pytest.raises(asyncio.CancelledError, match="external stop"):
@@ -1314,6 +1319,7 @@ async def test_budget_does_not_mislabel_an_unrelated_timeout(
         if event["event"] == "response":
             raise TimeoutError("trace timeout")
 
+    assert isinstance(run.tr.write, Mock)
     run.tr.write.side_effect = fail_on_response
 
     with pytest.raises(TimeoutError, match="trace timeout"):
@@ -1373,7 +1379,7 @@ async def test_budget_does_not_overwrite_a_completed_outcome(
 
 
 async def test_budget_trace_records_the_interrupted_turn(
-    patched_loop_deps, manual_budget
+    patched_loop_deps, manual_budget, mocker
 ):
     provider = FakeProvider([_reply(None, {"peek": {}})])
     session = Session()
@@ -1396,11 +1402,12 @@ async def test_budget_trace_records_the_interrupted_turn(
             return await stall()
         return await original_chat(messages, tools, metadata=metadata)
 
-    run.plugins[-1].plugin.provider.respond = chat
+    mocker.patch.object(provider, "respond", chat)
 
     await wait_for(drive(run, session))
 
     assert session.budget_exhausted is True
+    assert isinstance(run.tr.write, Mock)
     run.tr.write.assert_any_call(
         {"event": "budget_exhausted", "turn": 1, "budget_seconds": 0}
     )
@@ -1413,7 +1420,7 @@ async def test_loop_closes_stuck_when_budget_exhausted(budget_clock, offset) -> 
     # provider round-trip (FakeProvider([]) raises if chatted with).
     # The ordinary drive tests use deadline=None for the disabled-budget path.
     session = Session()
-    messages: list = []
+    messages: list[Message] = []
     run = _mk_run(
         FakeProvider([]),
         settings=_settings(max_session_seconds=10),
@@ -1490,6 +1497,7 @@ async def test_advance_returns_immediately_on_success(mocker) -> None:
 
     out = await _advance(_arbitration_run(chat), Session(), _turn_metadata())
 
+    assert out is not None
     assert out.message.tool_names() == ["note", "peek"]
     assert out.message.tool_calls[1].arguments == {}
     assert chat.await_count == 1
@@ -1503,6 +1511,7 @@ async def test_advance_retries_then_succeeds(mocker) -> None:
 
     out = await _advance(_arbitration_run(chat), Session(), _turn_metadata())
 
+    assert out is not None
     assert out.message.tool_names() == ["note", "peek"]
     assert out.message.tool_calls[1].arguments == {}
     assert chat.await_count == 2
@@ -1518,10 +1527,8 @@ async def test_advance_raises_provider_error_after_max_attempts(
     # Typed (ProviderError, not bare RuntimeError) so _call_producer logs
     # expected exhaustion as one line instead of a traceback.
     with pytest.raises(ProviderError, match=r"^gave up after 2 attempts:"):
-        await (
-            _arbitration_run(chat, attempts=2)
-            .plugins[-1]
-            .plugin._chat_with_retry([], _turn_metadata())
+        await _llm(_arbitration_run(chat, attempts=2))._chat_with_retry(
+            [], _turn_metadata()
         )
 
 
@@ -1530,11 +1537,7 @@ async def test_advance_does_not_catch_permanent_errors(mocker) -> None:
     chat = mocker.AsyncMock(side_effect=RuntimeError("permanent"))
 
     with pytest.raises(RuntimeError, match=r"^permanent$"):
-        await (
-            _arbitration_run(chat)
-            .plugins[-1]
-            .plugin._chat_with_retry([], _turn_metadata())
-        )
+        await _llm(_arbitration_run(chat))._chat_with_retry([], _turn_metadata())
 
 
 @pytest.mark.asyncio
@@ -1560,6 +1563,7 @@ async def test_first_plugin_turn_wins_and_provider_is_never_called(mocker) -> No
         _turn_metadata(),
     )
 
+    assert out is not None
     assert out.message is turn
     assert out.binding.id == "first"
     second.advance.assert_not_awaited()
@@ -1591,6 +1595,7 @@ async def test_plugin_pass_and_crash_both_fall_through_to_the_provider(
         _turn_metadata(),
     )
 
+    assert out is not None
     assert out.message.tool_names() == ["note", "peek"]
     assert out.message.tool_calls[1].arguments == {}
     assert passing.advance.await_count == 1
@@ -1619,6 +1624,7 @@ async def test_call_producer_response_event_carries_elapsed_ms(
 
     out = await _call_producer(run, Session(), turn=0)
 
+    assert out is not None
     assert out.message.tool_names() == ["note", "peek"]
     response_event = next(
         c.args[0]
@@ -1674,7 +1680,10 @@ async def test_plugin_turn_skips_model_gates_and_binds_dispatch(
     )
 
     session = Session()
-    messages: list = [SystemMessage(content="sys"), UserMessage(content="trig")]
+    messages: list[Message] = [
+        SystemMessage(content="sys"),
+        UserMessage(content="trig"),
+    ]
     run = _loop_run(
         provider, registry, policies=policies, session=session, messages=messages
     )
@@ -1712,7 +1721,10 @@ async def test_producer_trace_and_model_wire_log_are_separate(
     tr, rlog = MagicMock(), MagicMock()
 
     session = Session()
-    messages: list = [SystemMessage(content="sys"), UserMessage(content="trig")]
+    messages: list[Message] = [
+        SystemMessage(content="sys"),
+        UserMessage(content="trig"),
+    ]
     run = _loop_run(
         provider, registry, tr=tr, rlog=rlog, session=session, messages=messages
     )

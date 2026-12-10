@@ -8,7 +8,8 @@ Hardware doubles come from this directory's conftest.
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock
+import time
+from unittest.mock import MagicMock, Mock
 
 import cv2
 import numpy as np
@@ -16,22 +17,30 @@ import pytest
 
 from physiclaw.common.listing import LISTING_HEADER
 from physiclaw.core.calibration.transforms import ScreenTransforms
+from physiclaw.core.hardware import exposure
 from physiclaw.core.orchestration import (
     gestures,
     observation,
     orchestrator,
     perception,
-    unlock,
 )
 from physiclaw.core.orchestration.clipboard import ClipboardSyncError
 from physiclaw.core.orchestration.orchestrator import PhysiClaw
+from physiclaw.core.vision import quality
 from tests.timing_helpers import WAIT_TIMEOUT
 
 # ---------- Fixtures ----------
 
 
 @pytest.fixture
-def pc(at_double) -> PhysiClaw:
+def quality_monitor() -> MagicMock:
+    monitor = MagicMock()
+    monitor.observe.return_value = None
+    return monitor
+
+
+@pytest.fixture
+def pc(at_double, quality_monitor) -> PhysiClaw:
     """Construct PhysiClaw and pre-mock the rig's assistive_touch.
     The post-gesture settle sleep is zeroed so gesture tests stay fast."""
     p = PhysiClaw()
@@ -43,8 +52,7 @@ def pc(at_double) -> PhysiClaw:
     # Flat frames also read as blurry to the camera-quality monitor —
     # neutralize it so its ⚠ line doesn't join every listing. The
     # camera-quality tests below re-arm it per test.
-    p._observer._quality = MagicMock()
-    p._observer._quality.observe.return_value = None
+    p._observer._quality = quality_monitor
     return p
 
 
@@ -55,9 +63,9 @@ def tilted_arm(pc: PhysiClaw, wire_rig):
         np.array([[0.4, 0.0, 0.3], [0.0, 0.8, 0.1], [0, 0, 1]]),
         (640, 480),
     )
-    wire_rig(pc.rig, transforms=transforms)
-    pc.rig._cam.snapshot.return_value = None
-    return pc.rig._arm
+    arm, camera = wire_rig(pc.rig, transforms=transforms)
+    camera.snapshot.return_value = None
+    return arm
 
 
 # ---------- Composition ----------
@@ -111,7 +119,7 @@ def test_regression_busy_ready_request_does_not_mark_unsettled_camera_ready(
 ):
     wire_rig(pc.rig)
     mocker.patch.object(orchestrator, "TOOL_LOCK_WAIT_SECONDS", 0)
-    tune = mocker.patch.object(perception.exposure, "converge")
+    tune = mocker.patch.object(exposure, "converge")
 
     with pc.rig.locked():
         ready = pc.become_ready()
@@ -129,7 +137,7 @@ def test_regression_reconnect_after_settle_does_not_inherit_ready(
     wire_rig(pc.rig)
     replacement = cam_double()
     mocker.patch.object(rig_module, "Camera", return_value=replacement)
-    mocker.patch.object(perception.exposure, "converge")
+    mocker.patch.object(exposure, "converge")
     release = pc.rig.release
     reconnected = False
 
@@ -152,7 +160,7 @@ def test_regression_reconnect_after_settle_does_not_inherit_ready(
 def test_become_ready_repeated_request_skips_completed_tune(mocker, pc, wire_rig):
     wire_rig(pc.rig)
     pc.rig.mark_ready()
-    tune = mocker.patch.object(perception.exposure, "converge")
+    tune = mocker.patch.object(exposure, "converge")
 
     ready = pc.become_ready()
 
@@ -201,13 +209,13 @@ def test_become_ready_concurrent_requests_share_one_completed_tune(
         assert not pc.rig.ready
         tuning.set()
         assert finish.wait(WAIT_TIMEOUT)
-        return perception.exposure.TuneResult("auto", None, True, "settled")
+        return exposure.TuneResult("auto", None, True, "settled")
 
     def wait_for_lock(wait_seconds=0):
         waiting.set()
         return acquire(wait_seconds=wait_seconds)
 
-    tune = mocker.patch.object(perception.exposure, "converge", side_effect=converge)
+    tune = mocker.patch.object(exposure, "converge", side_effect=converge)
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         first = pool.submit(pc.become_ready)
@@ -294,23 +302,25 @@ def test_tap_blocked_when_target_overlaps_assistive_touch(
 ) -> None:
     # Guard unit tests live in test_gestures.py — this pins the wiring:
     # dispatch consults the validator before moving the arm.
-    wire_rig(pc.rig)
+    arm, _ = wire_rig(pc.rig)
+    assert isinstance(pc.rig._assistive_touch.overlaps_at, Mock)
     pc.rig._assistive_touch.overlaps_at.return_value = True
 
     with pytest.raises(ValueError, match="overlaps AssistiveTouch"):
         pc.tap([0.0, 0.0, 0.1, 0.1])
 
-    pc.rig._arm.tap.assert_not_called()
+    arm.tap.assert_not_called()
 
 
 def test_swipe_blocked_when_crossing_assistive_touch(pc: PhysiClaw, wire_rig) -> None:
-    wire_rig(pc.rig)
+    arm, _ = wire_rig(pc.rig)
+    assert isinstance(pc.rig._assistive_touch.swipe_crosses_at, Mock)
     pc.rig._assistive_touch.swipe_crosses_at.return_value = True
 
     with pytest.raises(ValueError, match="crosses AssistiveTouch"):
         pc.swipe([0.0, 0.0, 0.1, 0.1], "up")
 
-    pc.rig._arm.swipe_to.assert_not_called()
+    arm.swipe_to.assert_not_called()
 
 
 # ---------- peek ----------
@@ -320,9 +330,9 @@ def _wire_peek(mocker, pc, wire_rig, *, listing: str = "ok", sharpness=200.0):
     """Stub peek's whole pipeline: hardware, pass-through crop, sharpness,
     detection (returning `listing`), and JPEG encode. `sharpness` is a
     single score, or a list consumed one grab at a time (blur-retry
-    tests). Returns the patched `time.sleep` spy."""
-    wire_rig(pc.rig)
-    pc.rig._cam.snapshot.return_value = np.zeros((10, 10, 3), dtype=np.uint8)
+    tests). Returns the sleep and snapshot spies."""
+    _, camera = wire_rig(pc.rig)
+    camera.snapshot.return_value = np.zeros((10, 10, 3), dtype=np.uint8)
     mocker.patch.object(
         perception, "rectify_phone_screen", side_effect=lambda frame, *_: frame
     )
@@ -330,49 +340,47 @@ def _wire_peek(mocker, pc, wire_rig, *, listing: str = "ok", sharpness=200.0):
     def _report(score: float):
         # peek's retry decision reads a full QualityReport now; only
         # sharpness matters to these tests (clip 0 = never blown).
-        return observation.quality.QualityReport(
-            sharpness=score, clip_pct=0.0, median_luma=100.0
-        )
+        return quality.QualityReport(sharpness=score, clip_pct=0.0, median_luma=100.0)
 
     if isinstance(sharpness, list):
         blur_values = iter(sharpness)
         mocker.patch.object(
-            observation.quality,
+            quality,
             "assess",
             side_effect=lambda *_: _report(next(blur_values)),
         )
     else:
         mocker.patch.object(
-            observation.quality,
+            quality,
             "assess",
             return_value=_report(sharpness),
         )
-    sleep_spy = mocker.patch.object(observation.time, "sleep")
+    sleep_spy = mocker.patch.object(time, "sleep")
     mocker.patch.object(
         pc.perception, "detect", side_effect=lambda frame, kinds: (listing, frame)
     )
     mocker.patch.object(observation, "encode_view_jpeg", return_value=b"JPG")
-    return sleep_spy
+    return sleep_spy, camera.snapshot
 
 
 def test_peek_retries_on_blurry_frame(mocker, pc: PhysiClaw, wire_rig) -> None:
-    _wire_peek(mocker, pc, wire_rig, sharpness=[10.0, 100.0])
+    _, snapshot = _wire_peek(mocker, pc, wire_rig, sharpness=[10.0, 100.0])
 
     view = pc.peek()
 
     assert view.jpeg == b"JPG"
     assert view.listing == "ok"
     # Snapshot called twice (initial + retry after blur).
-    assert pc.rig._cam.snapshot.call_count == 2
+    assert snapshot.call_count == 2
 
 
 def test_peek_does_not_retry_on_sharp_frame(mocker, pc: PhysiClaw, wire_rig) -> None:
-    sleep_spy = _wire_peek(mocker, pc, wire_rig)
+    sleep_spy, snapshot = _wire_peek(mocker, pc, wire_rig)
 
     pc.peek()
 
     sleep_spy.assert_not_called()
-    assert pc.rig._cam.snapshot.call_count == 1
+    assert snapshot.call_count == 1
 
 
 def test_tilted_camera_raw_pixels_and_listed_box_reach_the_same_tap(
@@ -475,11 +483,11 @@ def test_unlock_without_ocr_fails_before_moving(pc, wire_rig):
 def test_unlock_uses_keypad_and_returns_a_view_with_only_ocr_enabled(
     mocker, pc: PhysiClaw, wire_rig
 ) -> None:
-    wire_rig(pc.rig)
+    arm, _ = wire_rig(pc.rig)
     pc.enabled_detectors = ("text",)
     frame = np.full((200, 100, 3), 128, dtype=np.uint8)
     _wire_verdict_frames(mocker, pc, [frame, frame])
-    mocker.patch.object(unlock.time, "sleep")
+    mocker.patch.object(time, "sleep")
     mocker.patch.object(pc.perception, "ocr_reader")
     find_digit = mocker.patch.object(
         pc.perception, "wait_for_numpad_digit", return_value=[0.1, 0.2, 0.3, 0.4]
@@ -488,7 +496,7 @@ def test_unlock_uses_keypad_and_returns_a_view_with_only_ocr_enabled(
     result = pc.unlock_phone()
 
     find_digit.assert_called_once_with("1")
-    assert pc.rig._arm.tap.call_count == 1 + len(gestures.UNLOCK_PASSCODE)
+    assert arm.tap.call_count == 1 + len(gestures.UNLOCK_PASSCODE)
     assert result.text.startswith("Passcode entered")
     assert result.detect == ("text",)
     assert result.jpeg == b"VIEW_JPG"
@@ -499,11 +507,13 @@ def test_screenshot_raises_on_timeout(pc: PhysiClaw, wire_rig, bridge_double) ->
     bridge = bridge_double()
     bridge.connectivity_hint.return_value = None  # phone still polling
     pc.rig.attach_bridge(bridge)
+    assert isinstance(pc.rig._assistive_touch.take_screenshot, Mock)
     pc.rig._assistive_touch.take_screenshot.return_value = None
 
     with pytest.raises(TimeoutError, match="check the iOS Shortcut"):
         pc.screenshot()
 
+    assert pc.rig.transforms is not None
     pc.rig._assistive_touch.take_screenshot.assert_called_once_with(
         pc.rig._arm, bridge, pc.rig.transforms.pct_to_grbl, timeout=5.0
     )
@@ -518,6 +528,7 @@ def test_screenshot_timeout_carries_connectivity_hint(
         "the phone may be off Wi-Fi or on a different Wi-Fi network than this computer"
     )
     pc.rig.attach_bridge(bridge)
+    assert isinstance(pc.rig._assistive_touch.take_screenshot, Mock)
     pc.rig._assistive_touch.take_screenshot.return_value = None
 
     with pytest.raises(TimeoutError, match="may be off Wi-Fi"):
@@ -552,6 +563,7 @@ def test_screenshot_decodes_and_detects(
     pc.perception._ocr_reader = MagicMock()
     pc.perception._icon_detector = MagicMock()
     pc.rig.attach_bridge(bridge_double())
+    assert isinstance(pc.rig._assistive_touch.take_screenshot, Mock)
     pc.rig._assistive_touch.take_screenshot.return_value = b"PNG"
     mocker.patch.object(orchestrator, "decode_image", return_value=np.zeros((4, 4, 3)))
     mocker.patch.object(
@@ -572,37 +584,37 @@ def test_screenshot_decodes_and_detects(
 
 
 def test_tap_validates_and_dispatches(pc: PhysiClaw, wire_rig) -> None:
-    wire_rig(pc.rig)
+    arm, _ = wire_rig(pc.rig)
 
     out = pc.tap([0.1, 0.1, 0.2, 0.2])
 
     assert "Tapped" in out.text
-    pc.rig._arm.tap.assert_called_once()
+    arm.tap.assert_called_once()
 
 
 def test_double_tap_validates_and_dispatches(pc: PhysiClaw, wire_rig) -> None:
-    wire_rig(pc.rig)
+    arm, _ = wire_rig(pc.rig)
 
     out = pc.double_tap([0.1, 0.1, 0.2, 0.2])
 
     assert "Double tapped" in out.text
-    pc.rig._arm.double_tap.assert_called_once()
+    arm.double_tap.assert_called_once()
 
 
 def test_long_press_validates_and_dispatches(pc: PhysiClaw, wire_rig) -> None:
-    wire_rig(pc.rig)
+    arm, _ = wire_rig(pc.rig)
 
     out = pc.long_press([0.1, 0.1, 0.2, 0.2])
 
     assert "Long pressed" in out.text
-    pc.rig._arm.long_press.assert_called_once()
+    arm.long_press.assert_called_once()
 
 
 def test_swipe_rejects_out_of_range_args(pc: PhysiClaw) -> None:
     # Range-check unit tests live in test_gestures.py — this pins the
     # wiring: the public path validates before touching hardware.
     with pytest.raises(ValueError, match="direction must be"):
-        pc.swipe([0.1, 0.1, 0.2, 0.2], "diagonal")
+        pc.swipe([0.1, 0.1, 0.2, 0.2], "diagonal")  # type: ignore[arg-type]  # Exercise invalid gesture input.
 
 
 def test_swipe_follows_the_tilted_screen_axes(pc: PhysiClaw, tilted_arm) -> None:
@@ -643,6 +655,7 @@ def test_send_to_clipboard_happy_path(pc: PhysiClaw, wire_rig, bridge_double) ->
     assert "Copied 11 chars" in out
     assert "hello world" not in out
     bridge.send_text.assert_called_once_with("hello world")
+    assert isinstance(pc.rig._assistive_touch.long_press, Mock)
     pc.rig._assistive_touch.long_press.assert_called_once()
 
 
@@ -787,8 +800,8 @@ def test_sequence_runs_steps_in_order(pc: PhysiClaw, wire_rig) -> None:
 
 
 def test_sequence_stops_on_first_failure(pc: PhysiClaw, wire_rig) -> None:
-    wire_rig(pc.rig)
-    pc.rig._arm.tap.side_effect = [None, RuntimeError("arm jammed")]
+    arm, _ = wire_rig(pc.rig)
+    arm.tap.side_effect = [None, RuntimeError("arm jammed")]
 
     out = pc.sequence(
         [
@@ -840,7 +853,7 @@ def test_sequence_step_missing_tool_name_fails_that_step_only(
     # surface as a per-step FAIL line (keeping prior steps' ok lines and
     # the fused view), not a bare KeyError that discards the whole
     # batch's report.
-    wire_rig(pc.rig)
+    arm, _ = wire_rig(pc.rig)
 
     out = pc.sequence(
         [
@@ -853,7 +866,7 @@ def test_sequence_step_missing_tool_name_fails_that_step_only(
     assert lines[0].startswith("1 tap ok")
     assert lines[1].startswith("2 ? FAIL")
     assert "tool_name" in lines[1]
-    pc.rig._arm.tap.assert_called_once()  # step 1 ran; the batch stopped
+    arm.tap.assert_called_once()  # step 1 ran; the batch stopped
 
 
 def test_sequence_non_dict_step_fails_that_step_only(pc: PhysiClaw, wire_rig) -> None:
@@ -861,7 +874,7 @@ def test_sequence_non_dict_step_fails_that_step_only(pc: PhysiClaw, wire_rig) ->
     # FAIL line, never an escaping TypeError.
     wire_rig(pc.rig)
 
-    out = pc.sequence([{"tool_name": "tap", "arg": [0.1, 0.1, 0.2, 0.2]}, "junk"])
+    out = pc.sequence([{"tool_name": "tap", "arg": [0.1, 0.1, 0.2, 0.2]}, "junk"])  # type: ignore[list-item]  # Exercise invalid gesture input.
 
     lines = out.text.splitlines()
     assert lines[0].startswith("1 tap ok")
@@ -888,21 +901,28 @@ def test_sequence_aborts_before_paste_on_unconfirmed_clipboard(
     assert lines[0].startswith("1 send_to_clipboard FAIL")
     assert "do NOT paste" in lines[0]
     assert len(lines) == 1  # long_press + tap never ran
+    assert pc.rig._arm is not None
+    assert isinstance(pc.rig._arm.tap, Mock)
     pc.rig._arm.tap.assert_not_called()
+    assert isinstance(pc.rig._arm.long_press, Mock)
     pc.rig._arm.long_press.assert_not_called()
 
 
 # ---------- screen-change verdict ----------
 
 
-def _wire_verdict_frames(mocker, pc: PhysiClaw, frames: list[np.ndarray]) -> None:
+def _wire_verdict_frames(mocker, pc: PhysiClaw, frames: list[np.ndarray]) -> Mock:
     """Route the observer's grabs through controlled frames — first call
     returns frames[0] (before), second frames[1] (after). Detection on
     the after-frame is stubbed so tests don't need the ONNX model."""
+    assert pc.rig._cam is not None
+    assert isinstance(pc.rig._cam.snapshot, Mock)
     pc.rig._cam.snapshot.return_value = np.zeros((4, 4, 3), dtype=np.uint8)
     mocker.patch.object(perception, "rectify_phone_screen", side_effect=frames)
     mocker.patch.object(pc.perception, "detect", return_value=("LISTING", MagicMock()))
-    mocker.patch.object(observation, "encode_view_jpeg", return_value=b"VIEW_JPG")
+    encode = Mock(return_value=b"VIEW_JPG")
+    mocker.patch.object(observation, "encode_view_jpeg", encode)
+    return encode
 
 
 def test_tap_appends_changed_verdict(mocker, pc: PhysiClaw, wire_rig) -> None:
@@ -928,14 +948,14 @@ def test_tap_appends_unchanged_verdict(mocker, pc: PhysiClaw, wire_rig) -> None:
 
 def test_tap_unmarked_when_camera_fails(mocker, pc: PhysiClaw, wire_rig) -> None:
     # Fail open: no frames → no marker, gesture result intact.
-    wire_rig(pc.rig)
-    pc.rig._cam.snapshot.return_value = None
+    arm, camera = wire_rig(pc.rig)
+    camera.snapshot.return_value = None
 
     out = pc.tap([0.1, 0.1, 0.2, 0.2])
 
     assert out.text == "Tapped at bbox [0.1, 0.1, 0.2, 0.2]"
     assert out.jpeg is None and out.listing is None
-    pc.rig._arm.tap.assert_called_once()
+    arm.tap.assert_called_once()
 
 
 def test_sequence_appends_whole_batch_verdict(mocker, pc: PhysiClaw, wire_rig) -> None:
@@ -968,20 +988,22 @@ def test_grab_screen_wiring_retries_through_orchestrator(
     # The observer's blur-retry drives the rig-park + perception-crop
     # wiring — a blurry first crop grabs a second one. (The retry logic
     # itself is unit-tested in test_observation.py.)
-    wire_rig(pc.rig)
+    _, camera = wire_rig(pc.rig)
     pc._observer.GRAB_BLUR_THRESHOLD = 50.0
-    pc.rig._cam.snapshot.return_value = np.zeros((4, 4, 3), dtype=np.uint8)
+    camera.snapshot.return_value = np.zeros((4, 4, 3), dtype=np.uint8)
     rng = np.random.default_rng(7)
     sharp = rng.integers(0, 255, size=(200, 100, 3), dtype=np.uint8)
     blurry = np.full((200, 100, 3), 128, dtype=np.uint8)
-    mocker.patch.object(perception, "rectify_phone_screen", side_effect=[blurry, sharp])
-    mocker.patch.object(observation.time, "sleep")
+    rectify = mocker.patch.object(
+        perception, "rectify_phone_screen", side_effect=[blurry, sharp]
+    )
+    mocker.patch.object(time, "sleep")
 
     g = pc._observer.grab_screen()
 
     assert g.frame is sharp
     assert g.sharp is True
-    assert perception.rectify_phone_screen.call_count == 2
+    assert rectify.call_count == 2
 
 
 def test_blurry_after_frame_withholds_verdict_but_keeps_view(
@@ -995,7 +1017,7 @@ def test_blurry_after_frame_withholds_verdict_but_keeps_view(
     # Every grab reads blurry → each grab_screen consumes two crops.
     _wire_verdict_frames(mocker, pc, [before, before, after, after])
     pc._observer.GRAB_BLUR_THRESHOLD = float("inf")
-    mocker.patch.object(observation.time, "sleep")
+    mocker.patch.object(time, "sleep")
 
     out = pc.tap([0.1, 0.1, 0.2, 0.2])
 
@@ -1024,10 +1046,10 @@ def test_gesture_returns_fused_view(mocker, pc: PhysiClaw, wire_rig) -> None:
 def test_gesture_view_fails_open_when_detection_raises(
     mocker, pc: PhysiClaw, wire_rig
 ) -> None:
-    wire_rig(pc.rig)
+    _, camera = wire_rig(pc.rig)
     before = np.full((200, 100, 3), 128, dtype=np.uint8)
     after = np.full((200, 100, 3), 30, dtype=np.uint8)
-    pc.rig._cam.snapshot.return_value = np.zeros((4, 4, 3), dtype=np.uint8)
+    camera.snapshot.return_value = np.zeros((4, 4, 3), dtype=np.uint8)
     mocker.patch.object(perception, "rectify_phone_screen", side_effect=[before, after])
     mocker.patch.object(
         pc.perception, "detect", side_effect=RuntimeError("model missing")
@@ -1043,8 +1065,8 @@ def test_gesture_view_fails_open_when_detection_raises(
 def test_gesture_view_absent_without_after_frame(
     mocker, pc: PhysiClaw, wire_rig
 ) -> None:
-    wire_rig(pc.rig)
-    pc.rig._cam.snapshot.return_value = None  # camera down
+    _, camera = wire_rig(pc.rig)
+    camera.snapshot.return_value = None  # camera down
 
     out = pc.tap([0.1, 0.1, 0.2, 0.2])
 
@@ -1067,12 +1089,12 @@ def test_home_screen_swipes_up_on_the_tilted_phone(pc: PhysiClaw, tilted_arm) ->
 
 def test_setup_home_skips_detectors_with_a_valid_frame(mocker, pc, tilted_arm) -> None:
     frame = np.full((200, 100, 3), 128, dtype=np.uint8)
-    _wire_verdict_frames(mocker, pc, [frame, frame])
+    encode = _wire_verdict_frames(mocker, pc, [frame, frame])
 
     pc.return_home_for_setup()
 
     tilted_arm.swipe_to.assert_called_once()
-    observation.encode_view_jpeg.assert_called_once_with(frame)
+    encode.assert_called_once_with(frame)
     pc.perception.detect.assert_not_called()
 
 
@@ -1088,33 +1110,33 @@ def test_go_back_dwells_at_the_edge(pc: PhysiClaw, wire_rig) -> None:
     # The interactive-pop recognizer only arms when the touch-down is
     # seen inside the edge zone — the recipe's start_dwell must reach
     # arm.swipe_to.
-    wire_rig(pc.rig)
+    arm, _ = wire_rig(pc.rig)
 
     pc.go_back()
 
-    kwargs = pc.rig._arm.swipe_to.call_args.kwargs
+    kwargs = arm.swipe_to.call_args.kwargs
     assert kwargs["start_dwell"] == gestures.BACK_EDGE_DWELL_SECONDS
 
 
 def test_force_quit_runs_the_four_step_recipe(pc: PhysiClaw, wire_rig) -> None:
-    wire_rig(pc.rig)
+    arm, _ = wire_rig(pc.rig)
 
     out = pc.force_quit()
 
     assert "Force-quit" in out.text
     # open + card drag + fling, then the dismiss tap.
-    assert pc.rig._arm.swipe_to.call_count == 3
-    assert pc.rig._arm.tap.call_count == 1
+    assert arm.swipe_to.call_count == 3
+    assert arm.tap.call_count == 1
 
 
 def test_force_quit_open_swipe_holds_before_lift(pc: PhysiClaw, wire_rig) -> None:
     # The pause before the lift is what iOS reads as "switcher" — the
     # recipe's end_dwell must reach arm.swipe_to on the OPEN swipe only.
-    wire_rig(pc.rig)
+    arm, _ = wire_rig(pc.rig)
 
     pc.force_quit()
 
-    dwells = [c.kwargs["end_dwell"] for c in pc.rig._arm.swipe_to.call_args_list]
+    dwells = [c.kwargs["end_dwell"] for c in arm.swipe_to.call_args_list]
     assert dwells[0] == gestures.SWITCHER_HOLD_SECONDS
     assert dwells[1:] == [0.0, 0.0]
 
@@ -1123,10 +1145,10 @@ def test_force_quit_open_swipe_holds_before_lift(pc: PhysiClaw, wire_rig) -> Non
 
 
 def test_peek_keeps_quality_warning_outside_listing(
-    mocker, pc: PhysiClaw, wire_rig
+    mocker, pc: PhysiClaw, wire_rig, quality_monitor
 ) -> None:
     _wire_peek(mocker, pc, wire_rig, listing="rows")
-    pc._observer._quality.observe.return_value = "⚠ camera: bad"
+    quality_monitor.observe.return_value = "⚠ camera: bad"
 
     view = pc.peek()
 
@@ -1134,12 +1156,14 @@ def test_peek_keeps_quality_warning_outside_listing(
     assert view.warning == "⚠ camera: bad"
 
 
-def test_gesture_view_carries_quality_warning(mocker, pc: PhysiClaw, wire_rig) -> None:
+def test_gesture_view_carries_quality_warning(
+    mocker, pc: PhysiClaw, wire_rig, quality_monitor
+) -> None:
     wire_rig(pc.rig)
     before = np.full((200, 100, 3), 128, dtype=np.uint8)
     after = np.full((200, 100, 3), 30, dtype=np.uint8)
     _wire_verdict_frames(mocker, pc, [before, after])
-    pc._observer._quality.observe.return_value = "⚠ camera: bad"
+    quality_monitor.observe.return_value = "⚠ camera: bad"
 
     out = pc.tap([0.1, 0.1, 0.2, 0.2])
 
@@ -1149,7 +1173,7 @@ def test_gesture_view_carries_quality_warning(mocker, pc: PhysiClaw, wire_rig) -
 
 
 def test_gesture_warning_rides_action_text_when_detect_fails(
-    mocker, pc: PhysiClaw, wire_rig
+    mocker, pc: PhysiClaw, wire_rig, quality_monitor
 ) -> None:
     # Detection crashing must not silence the observation: a blurry/blown
     # frame is a plausible CAUSE of the failed view, so with no listing to
@@ -1159,23 +1183,23 @@ def test_gesture_warning_rides_action_text_when_detect_fails(
     after = np.full((200, 100, 3), 30, dtype=np.uint8)
     _wire_verdict_frames(mocker, pc, [before, after])
     mocker.patch.object(pc.perception, "detect", side_effect=RuntimeError("model gone"))
-    pc._observer._quality.observe.return_value = "⚠ camera: bad"
+    quality_monitor.observe.return_value = "⚠ camera: bad"
 
     out = pc.tap([0.1, 0.1, 0.2, 0.2])
 
     assert out.listing is None
     assert out.text.endswith("\n⚠ camera: bad")
-    pc._observer._quality.observe.assert_called_once()
+    quality_monitor.observe.assert_called_once()
 
 
 def test_quality_check_failure_never_costs_the_view(
-    mocker, pc: PhysiClaw, wire_rig
+    mocker, pc: PhysiClaw, wire_rig, quality_monitor
 ) -> None:
     wire_rig(pc.rig)
     before = np.full((200, 100, 3), 128, dtype=np.uint8)
     after = np.full((200, 100, 3), 30, dtype=np.uint8)
     _wire_verdict_frames(mocker, pc, [before, after])
-    pc._observer._quality.observe.side_effect = RuntimeError("boom")
+    quality_monitor.observe.side_effect = RuntimeError("boom")
 
     out = pc.tap([0.1, 0.1, 0.2, 0.2])
 

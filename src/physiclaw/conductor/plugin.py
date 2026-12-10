@@ -21,7 +21,6 @@ from physiclaw.conductor.drive.conductor import Conductor
 from physiclaw.conductor.micro.channel import MicroCaller
 from physiclaw.conductor.walk.program import Program
 from physiclaw.contract.content import mcp_blocks_to_content_blocks
-from physiclaw.contract.decision import decision_json
 from physiclaw.contract.dto import Message, ToolResultMessage
 from physiclaw.contract.plugin import (
     PluginRegistration,
@@ -88,12 +87,10 @@ class ConductorPlugin:
             for event in turn.events:
                 if event.call_id not in self._pending:
                     continue
-                blocks = decision_json(event.result_blocks)
-                assert isinstance(blocks, list)
                 history.append(
                     ToolResultMessage(
                         tool_call_id=event.call_id,
-                        content=mcp_blocks_to_content_blocks(blocks),
+                        content=mcp_blocks_to_content_blocks(event.result_blocks),
                         is_error=event.is_error,
                     )
                 )

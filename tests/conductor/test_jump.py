@@ -7,14 +7,14 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
-from conductor_fakes import HOME, RESULTS, write_pack
-
 from physiclaw.common import paths
 from physiclaw.common.listing import Screen
 from physiclaw.conductor.load import pack as pb
 from physiclaw.conductor.spec.match import PageCheck
 from physiclaw.macros import store
 from physiclaw.macros.steps import GotoStep, MarkStep
+from tests.conductor.conductor_fakes import HOME, RESULTS, write_pack
+from tests.support.assertions import present
 
 HOP = """\
 kind: macro
@@ -82,6 +82,7 @@ route:
     (entry,) = pb.scan_playbooks("demo")
 
     assert entry.error is None, entry.error
+    assert entry.spec is not None
     inline = entry.spec.inline_macros["flow.hop"]
     assert isinstance(inline.steps[0], GotoStep)
 
@@ -112,11 +113,15 @@ def test_the_shipped_packs_parse_with_their_jumps() -> None:
     # and WeChat resumed on it after the dock tap. send runs open, so
     # the jumps are written once.
     gotos = [s for s in channel.macros["open"].steps if isinstance(s, GotoStep)]
-    assert len(gotos) == 2 and {g.page.display() for g in gotos} == {"page thread"}
+    assert len(gotos) == 2 and {present(g.page).display() for g in gotos} == {
+        "page thread"
+    }
     assert len({g.target for g in gotos}) == 1
     assert channel.macros["send"].callees() == (channel.macros["open"],)
     # launch has two exits onto one mark: resumed on the feed, and the
     # first cold launch on the feed; both name `home` and land together.
     launch = [s for s in taobao.macros["launch"].steps if isinstance(s, GotoStep)]
-    assert len(launch) == 2 and {g.page.display() for g in launch} == {"page home"}
+    assert len(launch) == 2 and {present(g.page).display() for g in launch} == {
+        "page home"
+    }
     assert len({g.target for g in launch}) == 1

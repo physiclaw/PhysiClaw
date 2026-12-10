@@ -158,7 +158,7 @@ def test_logs_reads_and_exports_complete_session_after_service_rotation(
                 "elapsed_ms": 1234,
             }
         )
-        reply = {
+        reply: dict[str, object] = {
             "choices": [
                 {
                     "message": {

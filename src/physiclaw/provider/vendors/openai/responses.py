@@ -1,6 +1,7 @@
 """Responses wire items and parsing, independent of agent output semantics."""
 
 import json
+from collections.abc import Mapping
 from copy import deepcopy
 from typing import assert_never
 
@@ -22,7 +23,7 @@ from physiclaw.provider.chat.usage import token_count
 from physiclaw.provider.chat.wire import encode_content, output_result_to_message
 
 
-def input_content(content: str | list[ContentBlock]) -> list[dict]:
+def input_content(content: str | list[ContentBlock]) -> list[dict[str, object]]:
     parts = encode_content(
         content,
         image_part=lambda block: {
@@ -40,7 +41,9 @@ def input_content(content: str | list[ContentBlock]) -> list[dict]:
     ]
 
 
-def encode_message(message: Message, *, model: str) -> dict | list[dict]:
+def encode_message(
+    message: Message, *, model: str
+) -> dict[str, object] | list[dict[str, object]]:
     if isinstance(message, OutputResultMessage):
         return encode_message(output_result_to_message(message), model=model)
     if isinstance(message, (SystemMessage, UserMessage)):
@@ -55,12 +58,21 @@ def encode_message(message: Message, *, model: str) -> dict | list[dict]:
             "output": input_content(message.content),
         }
     if isinstance(message, AssistantMessage):
-        extra = message.vendor_extra.get("openai", {})
-        if extra.get("model") == model and "output" in extra:
+        extra = message.vendor_extra.get("openai")
+        if (
+            isinstance(extra, dict)
+            and extra.get("model") == model
+            and isinstance(output := extra.get("output"), list)
+            and output
+            and all(
+                isinstance(item, dict) and isinstance(item.get("type"), str)
+                for item in output
+            )
+        ):
             # Keep encrypted reasoning, item IDs and assistant phase together.
             # store:false requires replaying items rather than remote references.
-            return deepcopy(extra["output"])
-        items = []
+            return deepcopy(output)
+        items: list[dict[str, object]] = []
         if message.content:
             items.append({"role": "assistant", "content": message.content})
         items.extend(
@@ -76,7 +88,7 @@ def encode_message(message: Message, *, model: str) -> dict | list[dict]:
     assert_never(message)
 
 
-def parse_usage(raw: dict) -> Usage:
+def parse_usage(raw: Mapping[str, object]) -> Usage:
     usage = raw.get("usage")
     if not isinstance(usage, dict):
         return Usage()

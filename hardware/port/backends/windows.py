@@ -4,11 +4,12 @@ import importlib
 import os
 import signal
 import subprocess
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from threading import Lock
-from typing import Any, BinaryIO, TextIO
+from typing import BinaryIO, TextIO, TypedDict
 
 from hardware.port.backends._win32 import own_process as own_process
 
@@ -23,7 +24,11 @@ def load_system_fontconfig() -> None:
     """Windows font discovery does not use the Linux Fontconfig library."""
 
 
-def process_group_options() -> dict[str, Any]:
+class _ProcessGroupOptions(TypedDict):
+    creationflags: int
+
+
+def process_group_options() -> _ProcessGroupOptions:
     return {
         "creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP") | 0x00000004
     }
@@ -106,8 +111,19 @@ def output_lock(path: Path) -> Iterator[None]:
                 os.environ[_HANDLE_ENV] = previous
 
 
+if sys.platform == "win32":
+    from subprocess import STARTUPINFO as _StartupInfo
+else:
+    _StartupInfo = object
+
+
+class ChildInheritance(TypedDict, total=False):
+    startupinfo: _StartupInfo
+    close_fds: bool
+
+
 @contextmanager
-def child_inheritance() -> Iterator[dict[str, Any]]:
+def child_inheritance() -> Iterator[ChildInheritance]:
     handle = os.environ.get(_HANDLE_ENV)
     if handle is None:
         yield {}
@@ -152,7 +168,7 @@ def key_input(stream: TextIO) -> Iterator[None]:
 
 def read_key(stream: TextIO) -> str:
     msvcrt = importlib.import_module("msvcrt")
-    key = msvcrt.getwch()
+    key: str = msvcrt.getwch()
     if key == "\x03":
         # The CRT reads in raw mode, so Ctrl+C can arrive as a character.
         raise KeyboardInterrupt

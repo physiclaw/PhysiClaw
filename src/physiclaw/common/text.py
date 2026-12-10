@@ -4,15 +4,22 @@ import json
 import math
 import tempfile
 import unicodedata
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import suppress
 from pathlib import Path
-from typing import Any
+from typing import Any, SupportsIndex, SupportsInt, cast
 
 from physiclaw.port import filesystem
 
 
-def load_json(text: str | bytes, **kwargs: Any) -> Any:
+def json_mapping_default(value: object) -> dict[object, object]:
+    """Let json.dumps encode read-only mappings, including nested ones."""
+    if isinstance(value, Mapping):
+        return dict(value)
+    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
+
+
+def load_json(text: str | bytes, **kwargs: Any) -> object:
     """Keep JSON safe for recursive consumers on every supported Python version.
 
     Python 3.14 can decode nesting that earlier versions rejected. Bound
@@ -40,7 +47,7 @@ def _finite_json_number(text: str) -> float:
     return number
 
 
-def json_object(text: str) -> dict[str, Any] | None:
+def json_object(text: str) -> dict[str, object] | None:
     """Read a finite JSON object; None for malformed or non-object data."""
     try:
         value = load_json(
@@ -51,7 +58,7 @@ def json_object(text: str) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
-def json_span(text: str, opener: str, closer: str) -> Any | None:
+def json_span(text: str, opener: str, closer: str) -> object:
     """Parse the outermost JSON span (`opener`..`closer`) out of an LLM
     reply — tolerant of ```json fences and surrounding prose. None on
     anything malformed; payload validation stays with the caller. The one
@@ -66,7 +73,12 @@ def json_span(text: str, opener: str, closer: str) -> Any | None:
         return None
 
 
-def iter_jsonl(path: Path, needle: str | None = None) -> Iterator[dict[str, Any]]:
+def event_count(value: object) -> int:
+    """Read an event counter, treating missing or empty values as zero."""
+    return int(cast(str | bytes | SupportsInt | SupportsIndex, value or 0))
+
+
+def iter_jsonl(path: Path, needle: str | None = None) -> Iterator[dict[str, object]]:
     """The objects of a JSONL file, streamed; a malformed line is skipped, a
     missing file yields nothing. `needle` skips lines that cannot be
     wanted before they are parsed (a substring the wanted records

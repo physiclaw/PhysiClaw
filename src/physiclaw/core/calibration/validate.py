@@ -11,7 +11,9 @@ import logging
 import math
 import random
 import time
+from collections.abc import Collection
 from dataclasses import dataclass
+from typing import NotRequired, TypedDict
 
 import cv2
 import numpy as np
@@ -55,6 +57,15 @@ SETUP_MIN_PASSED = 3
 WARM_START_TARGET_COUNT = 2
 
 
+class ValidationResult(TypedDict):
+    expected: tuple[float, float]
+    actual: NotRequired[tuple[float, float]]
+    camera_pct: NotRequired[tuple[float, float]]
+    error: float
+    camera_observed: bool
+    passed: bool
+
+
 @dataclass(frozen=True)
 class ValidationSummary:
     passed: int
@@ -64,7 +75,7 @@ class ValidationSummary:
 
 
 def summarize_validation(
-    results: list[dict], *, expected: int = len(SETUP_TARGETS)
+    results: Collection[ValidationResult], *, expected: int = len(SETUP_TARGETS)
 ) -> ValidationSummary:
     """Require a complete round. Only the five-target setup allows misses."""
     total = len(results)
@@ -131,7 +142,7 @@ def _run_validation_test(
     rotation: int,
     transforms: ScreenTransforms,
     max_error: float,
-) -> dict:
+) -> ValidationResult:
     """One validation round: dot → detect → back-project → tap → compare.
 
     Returns the result dict appended to ``validate_calibration``'s list —
@@ -278,7 +289,7 @@ def validate_calibration(
     cam_size: tuple[int, int] = (1920, 1080),
     num_tests: int = len(SETUP_TARGETS),
     max_error: float = 0.015,
-) -> list[dict]:
+) -> list[ValidationResult]:
     """Compare the detected dot and the reported touch to the displayed target.
 
     Both distances must be strictly below ``max_error`` in normalized screenshot

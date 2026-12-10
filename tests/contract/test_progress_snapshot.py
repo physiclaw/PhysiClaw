@@ -1,25 +1,22 @@
 """Shared progress is an immutable declaration, separate from private context."""
 
-from dataclasses import FrozenInstanceError
-
 import pytest
 
 from physiclaw.contract.turn import ProgressSnapshot, ProgressStep, TurnInput
+from tests.support.assertions import assert_frozen
 
 
 def test_progress_copies_steps_without_rewriting_text():
     steps = [ProgressStep(" 打开淘宝 ", "in_progress")]
-    progress = ProgressSnapshot("  user quote  ", steps)
+    progress = ProgressSnapshot("  user quote  ", steps)  # type: ignore[arg-type]  # Pass mutable input to verify defensive copying.
     turn = TurnInput(None, "not_observed", progress=progress)
     steps.clear()
 
     assert turn.progress is progress
     assert progress.user_said == "  user quote  "
     assert progress.steps[0].content == " 打开淘宝 "
-    with pytest.raises(FrozenInstanceError):
-        progress.steps[0].content = "changed"
-    with pytest.raises(FrozenInstanceError):
-        progress.user_said = "changed"
+    assert_frozen(progress.steps[0], "content", "changed")
+    assert_frozen(progress, "user_said", "changed")
     assert not hasattr(progress, "understanding")
     assert not hasattr(progress, "scratchpad")
 
@@ -54,9 +51,9 @@ def test_unknown_task_and_no_active_step_are_supported():
 def test_multiple_active_steps_and_mutable_nested_values_are_rejected():
     with pytest.raises(ValueError, match="more than one"):
         ProgressSnapshot(
-            None, [ProgressStep("a", "in_progress"), ProgressStep("b", "in_progress")]
+            None, (ProgressStep("a", "in_progress"), ProgressStep("b", "in_progress"))
         )
     with pytest.raises(ValueError, match="ProgressStep"):
-        ProgressSnapshot(None, [{"content": "mutable", "status": "pending"}])
+        ProgressSnapshot(None, [{"content": "mutable", "status": "pending"}])  # type: ignore[arg-type]  # Exercise malformed runtime input.
     with pytest.raises(ValueError, match="ProgressSnapshot"):
-        TurnInput(None, None, progress={"user_said": "mutable"})
+        TurnInput(None, None, progress={"user_said": "mutable"})  # type: ignore[arg-type]  # Exercise malformed runtime input.

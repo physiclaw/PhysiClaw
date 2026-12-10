@@ -24,6 +24,7 @@ from physiclaw.core.calibration.transforms import (
     ScreenTransforms,
     ViewportShift,
 )
+from tests.support.assertions import assert_frozen
 
 
 def _identity_transforms(cam_size: tuple[int, int] | None = None) -> ScreenTransforms:
@@ -40,8 +41,7 @@ def test_viewport_shift_is_frozen() -> None:
         offset_x=0, offset_y=0, dpr=1.0, screenshot_width=100, screenshot_height=200
     )
 
-    with pytest.raises(dataclasses.FrozenInstanceError):
-        vs.dpr = 2.0  # type: ignore[misc]
+    assert_frozen(vs, "dpr", 2.0)
 
 
 def test_screen_transforms_is_dataclass() -> None:

@@ -9,14 +9,15 @@ import json
 import logging
 import secrets
 import time
+from collections.abc import Mapping, Sequence
 from contextlib import ExitStack
 from pathlib import Path
-from typing import Any
 
 from physiclaw.common import paths
 from physiclaw.common.config import CONFIG
 from physiclaw.common.logger import iso_now, save_image
 from physiclaw.common.logger.retention import protect_session, purge_old_sessions
+from physiclaw.common.mcp_blocks import McpBlock
 from physiclaw.common.text import append_text, clip
 from physiclaw.port.locks import FileLockBusy
 
@@ -43,7 +44,7 @@ class RunLogger:
     creates the run dir and protects it until the run ends. Logging is
     best-effort."""
 
-    def __init__(self, macro: str, caller: str):
+    def __init__(self, macro: str, caller: str) -> None:
         self.macro = macro
         self.caller = caller
         self._t0 = time.monotonic()
@@ -90,16 +91,16 @@ class RunLogger:
         name: str,
         outcome: str,
         *,
-        args: dict[str, Any] | None = None,
+        args: Mapping[str, object] | None = None,
         verdict: bool | None = None,
         guard_polls: int = 0,
         ms: int = 0,
         detail: str = "",
         screen_text: str = "",
-        view: list[dict] | None = None,
+        view: Sequence[McpBlock] | None = None,
         at: str = "",
     ) -> None:
-        fields: dict[str, Any] = {
+        fields: dict[str, object] = {
             "i": i,
             "tool": tool,
             "name": name,
@@ -142,11 +143,11 @@ class RunLogger:
         """Release retention protection even if execution was cancelled."""
         self._writer.close()
 
-    def _save_view(self, i: int, view: list[dict]) -> str | None:
+    def _save_view(self, i: int, view: Sequence[McpBlock]) -> str | None:
         """The step's first image block → images/, named by step number.
         Pixel-level 'what did the camera see at this step' for later
         debugging; fail-open like everything here."""
-        block = next((b for b in view if b.get("type") == "image"), None)
+        block = next((b for b in view if "type" in b and b["type"] == "image"), None)
         if block is None:
             return None
         try:
@@ -160,7 +161,7 @@ class RunLogger:
             log.warning("macros run image write failed", exc_info=True)
             return None
 
-    def _emit(self, event: str, **fields: Any) -> None:
+    def _emit(self, event: str, **fields: object) -> None:
         if not self._enabled:
             return
         line = {

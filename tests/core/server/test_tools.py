@@ -14,7 +14,8 @@ are part of the prompt contract sent to the agent.
 from __future__ import annotations
 
 import base64
-from unittest.mock import MagicMock
+from collections.abc import Awaitable, Callable
+from unittest.mock import MagicMock, Mock
 
 import pytest
 from mcp.server.mcpserver import MCPServer
@@ -23,6 +24,7 @@ from mcp.types import ImageContent, TextContent
 
 from physiclaw.common.gesture_vocab import CAMERA_VIEW_TOOLS
 from physiclaw.common.listing import KINDS, LISTING_HEADER
+from physiclaw.common.mcp_blocks import McpImage
 from physiclaw.contract.observation import OBSERVATION_META, read_observation
 from physiclaw.core.orchestration import GestureResult, ViewResult
 from physiclaw.core.server import tools as tools_mod
@@ -31,11 +33,12 @@ from physiclaw.core.server import tools as tools_mod
 
 
 class FakeMcp:
+    save_tool_call: Mock
     """Records every @mcp.tool()'d coroutine in registration order."""
 
     def __init__(self) -> None:
-        self.tools: dict = {}
-        self.tool_kwargs: dict = {}
+        self.tools: dict[str, Callable[..., Awaitable[object]]] = {}
+        self.tool_kwargs: dict[str, dict[str, object]] = {}
 
     def tool(self, **kwargs):
         def deco(fn):
@@ -59,8 +62,8 @@ def registered(mocker):
     mcp = FakeMcp()
     pl = MagicMock()
     pl.enabled_detectors = KINDS
-    mocker.patch.object(tools_mod, "save_tool_call")
-    tools_mod.register(mcp, pl)
+    mcp.save_tool_call = mocker.patch.object(tools_mod, "save_tool_call")
+    tools_mod.register(MagicMock(tool=mcp.tool), pl)
     return mcp, pl
 
 
@@ -71,7 +74,8 @@ def _gr(text: str, *, with_view: bool = True):
     return GestureResult(text=text)
 
 
-def _image_block(image: ImageContent) -> dict:
+def _image_block(image: ImageContent) -> McpImage:
+    assert image.meta is not None
     return {
         "type": "image",
         "data": image.data,
@@ -164,7 +168,7 @@ async def test_peek_returns_image_and_listing(registered) -> None:
     assert base64.b64decode(out[0].data) == b"PEEK_JPG"
     assert out[0].mime_type == "image/jpeg"
     assert out[1] == "peek-listing"
-    tools_mod.save_tool_call.assert_called_once_with(
+    mcp.save_tool_call.assert_called_once_with(
         "peek",
         "peek-listing",
         b"PEEK_JPG",
@@ -184,7 +188,7 @@ async def test_screenshot_returns_image_and_listing(registered) -> None:
     assert base64.b64decode(out[0].data) == b"SS_JPG"
     assert out[0].mime_type == "image/jpeg"
     assert out[1] == "ss-listing"
-    tools_mod.save_tool_call.assert_called_once_with(
+    mcp.save_tool_call.assert_called_once_with(
         "screenshot",
         "ss-listing",
         b"SS_JPG",
@@ -198,7 +202,7 @@ async def test_boundary_does_not_invent_missing_camera_timing(observation_blocks
     image = ImageContent(
         type="image",
         data=original["data"],
-        mimeType="image/jpeg",
+        mime_type="image/jpeg",
         _meta={OBSERVATION_META: metadata, "other": {"value": 1}},
     )
 
@@ -438,7 +442,7 @@ def real():
     mcp = MCPServer("t")
     pl = MagicMock()
     pl.enabled_detectors = KINDS
-    tools_mod.register(mcp, pl)
+    tools_mod.register(MagicMock(tool=mcp.tool), pl)
     return mcp, pl
 
 
@@ -499,6 +503,7 @@ async def test_mcp_views_bind_listing_and_capture_time(
     image, text = blocks
     assert text.text == listing
     view = read_observation([_image_block(image), {"type": "text", "text": text.text}])
+    assert view is not None
     assert view.detect == detect
     assert len(view.elements) == (2 if detect else 0)
     assert view.frame.data == jpeg

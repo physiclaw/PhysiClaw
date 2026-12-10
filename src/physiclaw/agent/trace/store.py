@@ -9,7 +9,6 @@ import hashlib
 import logging
 import secrets
 from pathlib import Path
-from typing import Any
 
 from physiclaw.common import paths
 from physiclaw.common.config import CONFIG
@@ -31,7 +30,7 @@ class Images:
     the same store, so the trace files a frame at its tool result and
     the wire log references that file."""
 
-    def __init__(self, sid: str):
+    def __init__(self, sid: str) -> None:
         self.dir = _session_dir(sid) / "images"
         self.dir.mkdir(parents=True, exist_ok=True)
         self._seen: dict[str, str] = {}
@@ -304,7 +303,7 @@ sensitive.
 """
 
 
-def load_summary(d: Path) -> dict[str, Any] | None:
+def load_summary(d: Path) -> dict[str, object] | None:
     """A session dir's summary.json, or None when it has none (killed or
     still running) or it is not a finite JSON object."""
 
@@ -317,7 +316,7 @@ def load_summary(d: Path) -> dict[str, Any] | None:
         return None
 
 
-def stub_summary(d: Path) -> dict[str, Any]:
+def stub_summary(d: Path) -> dict[str, object]:
     """The row for a session dir without a summary.json — visible rather
     than silently missing."""
     return {
@@ -334,7 +333,7 @@ def _is_session_dir(d: Path, root: Path) -> bool:
         return False
 
 
-def recent_sessions(root: Path, n: int) -> list[dict[str, Any]]:
+def recent_sessions(root: Path, n: int) -> list[dict[str, object]]:
     """List recent sessions by modification time, breaking ties by name."""
 
     def newest(d: Path) -> tuple[float, str]:

@@ -4,6 +4,7 @@ import logging
 import math
 import threading
 import time
+from typing import TypedDict, Unpack
 
 from physiclaw.common.logger.evidence import record_event
 from physiclaw.core import geometry
@@ -23,9 +24,26 @@ from physiclaw.core.geometry import (
     ViewportShift,
     nonce_css_x,
 )
-from physiclaw.core.geometry.screen import RIGHT_MARKER_PCT, UP_MARKER_PCT
+from physiclaw.core.geometry.screen import (
+    RIGHT_MARKER_PCT,
+    UP_MARKER_PCT,
+    ScreenDimensions,
+)
 
 log = logging.getLogger(__name__)
+
+
+class Touch(TypedDict):
+    """Touch coordinates in normalized screenshot space."""
+
+    x: float
+    y: float
+
+
+class PhaseOptions(TypedDict, total=False):
+    dot_x: float
+    dot_y: float
+    nonce_bits: list[int] | tuple[int, ...] | None
 
 
 class CalibrationState:
@@ -58,7 +76,7 @@ class CalibrationState:
         "assistive_touch",  # AT circle + grey nonce grid
     }
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.lock = threading.Lock()  # protects shared fields across threads
         self.phase: str = "idle"  # current display phase (one of PHASES)
         self._phase_id = 0  # identifies the rendered target, including repeated phases
@@ -70,17 +88,15 @@ class CalibrationState:
         self.dot_position: tuple[float, float] | None = (
             None  # (x, y) as 0-1 for "dot" phase
         )
-        self.touches: list[dict] = []  # accumulated touch events from the phone
+        self.touches: list[Touch] = []
         self._touch_event = threading.Event()  # set when a new touch event arrives
-        self.screen_dimension: dict | None = (
-            None  # {"width", "height", "dpr", "viewport_width", "viewport_height"}
-        )
+        self.screen_dimension: ScreenDimensions | None = None
         self.viewport_shift: ViewportShift | None = (
             None  # viewport→screenshot offset + DPR from pre-cal step
         )
         self._screenshot_nonce: list[int] | None = None  # NONCE_COUNT bits for Step 7
 
-    def set_phase(self, phase: str, **kwargs):
+    def set_phase(self, phase: str, **kwargs: Unpack[PhaseOptions]) -> None:
         """Set the calibration display phase and clear pending touches.
 
         Args:
@@ -109,13 +125,13 @@ class CalibrationState:
                     "dot_x/dot_y must be finite numbers between 0 and 1"
                 ) from exc
         if phase == "assistive_touch":
-            nonce = kwargs.get("nonce_bits")
-            if nonce is not None:
-                if not isinstance(nonce, (list, tuple)) or any(
-                    type(bit) is not int or bit not in (0, 1) for bit in nonce
+            bits = kwargs.get("nonce_bits")
+            if bits is not None:
+                if not isinstance(bits, (list, tuple)) or any(
+                    type(bit) is not int or bit not in (0, 1) for bit in bits
                 ):
                     raise ValueError("nonce_bits must be a sequence of 0 or 1")
-                nonce = list(nonce)
+                nonce = list(bits)
         with self.lock:
             if phase != self.phase:
                 self.phase_since = time.monotonic()
@@ -135,7 +151,7 @@ class CalibrationState:
 
     def report_touch(
         self,
-        touch: dict,
+        touch: Touch,
         *,
         touch_token: int | None = None,
         phase_id: int | None = None,
@@ -152,7 +168,7 @@ class CalibrationState:
         log.debug(f"Calibration touch: ({touch.get('x')}, {touch.get('y')})")
         return True
 
-    def wait_touch(self, timeout: float = 10.0) -> dict | None:
+    def wait_touch(self, timeout: float = 10.0) -> Touch | None:
         """Return the latest signaled touch, waiting up to ``timeout`` seconds, or None.
 
         A pending touch can return immediately. Flush old touches before a new
@@ -165,7 +181,7 @@ class CalibrationState:
                     return self.touches[-1]
         return None
 
-    def flush_touches(self) -> list[dict]:
+    def flush_touches(self) -> list[Touch]:
         """Drain and return all accumulated touch events, clearing the queue."""
         with self.lock:
             touches = list(self.touches)
@@ -212,7 +228,7 @@ class CalibrationState:
             return nonce_css_x(dim["viewport_width"])
         return NONCE_CSS_X
 
-    def get_state(self) -> dict:
+    def get_state(self) -> dict[str, object]:
         """Return the current display command, including its phase ID and target geometry.
 
         Every phase includes the grid and reported screen dimensions. Extra fields

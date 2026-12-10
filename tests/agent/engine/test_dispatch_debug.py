@@ -9,17 +9,18 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-from engine_fakes import FakeMcpClient, _mk_run, _tc
 
 from physiclaw.agent.engine.dispatch import dispatch
 from physiclaw.agent.engine.provenance import PluginBinding
 from physiclaw.agent.engine.session import Session
+from physiclaw.common.mcp_blocks import McpBlock
 from physiclaw.debug.thread_view import TINY_JPEG_B64
+from tests.agent.engine.engine_fakes import FakeMcpClient, _mk_run, _tc, trace_events
 
 PEEK_SCHEMA = {"name": "peek", "input_schema": {"type": "object", "properties": {}}}
 
-FAKED = [
-    {"type": "image", "data": TINY_JPEG_B64, "mimeType": "image/jpeg"},
+FAKED: list[McpBlock] = [
+    {"type": "image", "data": TINY_JPEG_B64, "mime_type": "image/jpeg"},
     {"type": "text", "text": 'id [kind] "label" [left,top,right,bottom] conf'},
 ]
 
@@ -28,11 +29,13 @@ FAKED = [
 async def test_rewritten_call_still_executes_and_marks_the_trace() -> None:
     mcp = FakeMcpClient()
     run = _mk_run(mcp=mcp, schema_by_name={"peek": PEEK_SCHEMA})
-    seen: list[tuple[bool, list[dict]]] = []
-    run.debug_intercept = lambda call, plugin_turn, blocks: (
-        seen.append((plugin_turn, blocks)),
-        FAKED,
-    )[1]
+    seen: list[tuple[str | None, list[McpBlock]]] = []
+
+    def intercept(call, plugin_turn, blocks):
+        seen.append((plugin_turn, blocks))
+        return FAKED
+
+    run.debug_intercept = intercept
     call = _tc("peek", {})
     session = Session(
         active_plugin=PluginBinding("selected", SimpleNamespace(), name="test")
@@ -44,7 +47,7 @@ async def test_rewritten_call_still_executes_and_marks_the_trace() -> None:
     assert mcp.tool_calls == [("peek", {})]  # the real call happened
     # Structural provenance + the REAL blocks reach the transformer.
     assert seen == [("selected", [{"type": "text", "text": "mcp-ok"}])]
-    events = [c.args[0]["event"] for c in run.tr.write.call_args_list]
+    events = [entry["event"] for entry in trace_events(run)]
     assert "debug_faked" in events
 
 

@@ -3,10 +3,9 @@ app-level calibration, and anchor proposal."""
 
 from __future__ import annotations
 
-from conductor_fakes import make_screen
-
 from physiclaw.conductor.bench import capture
 from physiclaw.conductor.spec.pages import AnchorDecl, PageDecl
+from tests.conductor.conductor_fakes import make_screen
 
 DECL = PageDecl(
     name="results",
@@ -21,7 +20,10 @@ def _observations(n: int = 5):
     obs = []
     for i in range(n):
         label = "综台" if i == 3 else "综合"
-        rows = [(label, 0.2, 0.101 + 0.001 * i), ("销量", 0.4, 0.1, 0.8)]
+        rows: list[tuple[str, float, float] | tuple[str, float, float, float]] = [
+            (label, 0.2, 0.101 + 0.001 * i),
+            ("销量", 0.4, 0.1, 0.8),
+        ]
         if i == 0:
             rows.append(("罕见", 0.6, 0.5))
         obs.append(make_screen(*rows))

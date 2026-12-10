@@ -1,12 +1,16 @@
+from typing import TypedDict
+
 from build123d import (
     MM,
     Align,
     BuildPart,
     Cylinder,
     Mode,
+    Part,
 )
 
-from hardware.parts.base import BaseStandardPart
+from hardware.parts.base import BaseStandardPart, BomKey, built_part
+
 
 # ── Dimension tables (mm) ─────────────────────────────────────────────────────
 # Single-arg lookup table for `Ring(spec)`. Keys follow the common washer-
@@ -15,7 +19,14 @@ from hardware.parts.base import BaseStandardPart
 # part. `kind` is for naming / BOM intent only — washer and spacer share
 # the same annular-cylinder geometry. Inner bores follow DIN-125-style
 # clearance for the named screw (M3 → 3.2, M5 → 5.3, M6 → 6.4).
-SPECS = {
+class _RingSpec(TypedDict):
+    kind: str
+    inner_d: float
+    outer_d: float
+    height: float
+
+
+SPECS: dict[str, _RingSpec] = {
     "M3x10x1": {"kind": "washer", "inner_d": 3.2, "outer_d": 10.0, "height": 1.0},
     "M5x8x0.5": {"kind": "washer", "inner_d": 5.3, "outer_d": 8.0, "height": 0.5},
     "M5x10x9": {"kind": "spacer", "inner_d": 5.3, "outer_d": 10.0, "height": 9.0},
@@ -32,7 +43,7 @@ class Ring(BaseStandardPart):
     come from the table. Centered on the Z axis with its bottom face at
     z = 0."""
 
-    def __init__(self, spec: str, qty: int = 1):
+    def __init__(self, spec: str, qty: int = 1) -> None:
         super().__init__(qty=qty)
         if spec not in SPECS:
             raise ValueError(f"Ring has no spec {spec!r}; available: {sorted(SPECS)}")
@@ -46,10 +57,10 @@ class Ring(BaseStandardPart):
     def name_suffix(self) -> str:
         return f"_{self.kind}_{self.spec}_x{self.qty}"
 
-    def bom_key(self):
+    def bom_key(self) -> BomKey:
         return ("Ring", self.kind, self.spec)
 
-    def _build(self):
+    def _build(self) -> Part:
         with BuildPart() as p:
             Cylinder(
                 radius=self.outer_d / 2,
@@ -63,7 +74,7 @@ class Ring(BaseStandardPart):
                 align=(Align.CENTER, Align.CENTER, Align.MIN),
                 mode=Mode.SUBTRACT,
             )
-        return p.part
+        return built_part(p)
 
 
 if __name__ == "__main__":

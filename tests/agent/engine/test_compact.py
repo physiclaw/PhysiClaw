@@ -281,7 +281,7 @@ def _peek_pair(
 
 
 def test_drop_stale_screens_no_op_when_one_or_zero_obs_turns() -> None:
-    msgs = [SystemMessage(content="x"), UserMessage(content="hi")]
+    msgs: list[Message] = [SystemMessage(content="x"), UserMessage(content="hi")]
     snapshot = list(msgs)
 
     drop_stale_screens(msgs)
@@ -846,8 +846,8 @@ def test_stub_body_real_formatter_icon_only_listing_drops_header() -> None:
 _LINE_BREAKS = "\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"
 _non_row_line = st.text(
     alphabet=st.characters(
-        blacklist_categories=("Cs",),
-        blacklist_characters=_LINE_BREAKS,
+        exclude_categories=["Cs"],
+        exclude_characters=_LINE_BREAKS,
     ),
     max_size=80,
 ).filter(lambda s: not ROW_RE.match(s) and not is_header(s))
@@ -875,8 +875,8 @@ def _row(id_: int, kind: str, label: str) -> str:
         # No line-breaks (they'd split a row) and no `"` (label delimiter),
         # so each row round-trips to exactly its label.
         alphabet=st.characters(
-            blacklist_categories=("Cs",),
-            blacklist_characters=_LINE_BREAKS + '"',
+            exclude_categories=["Cs"],
+            exclude_characters=_LINE_BREAKS + '"',
         ),
         min_size=1,
         max_size=20,
@@ -898,7 +898,7 @@ def test_stub_body_keeps_exactly_the_text_rows(kinds, label) -> None:
 
 @given(
     label=st.text(
-        alphabet=st.characters(blacklist_categories=("Cs",), blacklist_characters='"'),
+        alphabet=st.characters(exclude_categories=["Cs"], exclude_characters='"'),
         min_size=1,
         max_size=20,
     ).filter(lambda s: s == s.strip()),
@@ -1061,6 +1061,7 @@ def test_drop_stale_screens_orphan_tool_call_id_falls_back_to_view() -> None:
 
     stub = msgs[1]
     assert isinstance(stub, ToolResultMessage)
+    assert isinstance(stub.content, str)
     assert stub.content.startswith("(superseded view)")
 
 

@@ -7,8 +7,10 @@ require a transform this format does not support.
 
 import base64
 import math
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from hashlib import sha256
+from typing import TypedDict, cast
 from uuid import uuid4
 
 from physiclaw.common.bbox import parse_box
@@ -22,11 +24,27 @@ from physiclaw.common.listing import (
     decode_elements,
     detection_kinds,
 )
-from physiclaw.contract.decision import DecisionFrame
+from physiclaw.common.mcp_blocks import McpBlock
+from physiclaw.contract.decision import DecisionFrame, ImageMediaType
 
 OBSERVATION_META = "physiclaw/observation"
 COORDINATE_SPACE = "phone_screen_normalized"
 IDENTITY_TRANSFORM = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+
+
+class ViewMetadata(TypedDict):
+    id: str
+    image_sha256: str
+    listing_sha256: str
+    detect: list[ElementKind]
+    width: int
+    height: int
+    source: str
+    captured_at: None
+    observed_after: float | None
+    quality_warning: str | None
+    coordinate_space: str
+    image_to_screen: list[float]
 
 
 def view_metadata(
@@ -37,7 +55,7 @@ def view_metadata(
     detect: DetectionKinds = KINDS,
     observed_after: float | None = None,
     quality_warning: str | None = None,
-) -> dict:
+) -> ViewMetadata:
     """Return metadata binding the image bytes and listing text to one observation.
 
     Dimensions are in image pixels. For camera frames, observed_after is a lower
@@ -141,29 +159,33 @@ class Observation:
         return tuple(e for e in self.elements if e.kind == "icon")
 
 
-def read_observation(blocks: list[dict]) -> Observation | None:
+def read_observation(blocks: Sequence[McpBlock]) -> Observation | None:
     """Return the observation bound to the image, or None when no image or binding is
     present.
 
     Multiple images, mismatched hashes or dimensions, and missing listing text are
     errors. A bound observation with no detections can still be valid.
     """
-    images = [i for i, b in enumerate(blocks) if b.get("type") == "image"]
+    images = [
+        (i, b) for i, b in enumerate(blocks) if "type" in b and b["type"] == "image"
+    ]
     if not images:
         return None
     if len(images) != 1:
         raise ValueError("ambiguous observation images")
-    index = images[0]
-    block = blocks[index]
+    index, block = images[0]
     metadata = (block.get("_meta") or {}).get(OBSERVATION_META)
     if metadata is None:
         return None
+    if not isinstance(metadata, Mapping):
+        raise ValueError("invalid observation metadata")
     raw = base64.b64decode(block["data"], validate=True)
     if sha256(raw).hexdigest() != metadata["image_sha256"]:
         raise ValueError("image/listing capture mismatch")
-    if index + 1 >= len(blocks) or blocks[index + 1].get("type") != "text":
+    following = blocks[index + 1] if index + 1 < len(blocks) else None
+    if not following or "type" not in following or following["type"] != "text":
         raise ValueError("observation listing is missing")
-    listing = blocks[index + 1]["text"]
+    listing = following["text"]
     if sha256(listing.encode()).hexdigest() != metadata["listing_sha256"]:
         raise ValueError("image/listing capture mismatch")
     if image_dimensions(raw) != (metadata["width"], metadata["height"]):
@@ -172,7 +194,8 @@ def read_observation(blocks: list[dict]) -> Observation | None:
         frame=DecisionFrame(
             id=metadata["id"],
             data=raw,
-            media_type=block["mime_type"],
+            # DecisionFrame validates the image format during construction.
+            media_type=cast(ImageMediaType, block["mime_type"]),
             width=metadata["width"],
             height=metadata["height"],
         ),

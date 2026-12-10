@@ -1,6 +1,7 @@
 """Parse named placeholders and escaped braces in macro strings."""
 
 import re
+from collections.abc import Mapping
 
 
 class TemplateError(ValueError):
@@ -14,7 +15,7 @@ class TemplateError(ValueError):
 TOKEN_RE = re.compile(r"\{\{|\}\}|\{([a-z][a-z0-9_]*)\}|[{}]")
 
 
-def fill(text: str, values: dict[str, str]) -> str:
+def fill(text: str, values: Mapping[str, str]) -> str:
     """Return text with declared inputs substituted and escaped braces unescaped.
 
     Callers validate the template and resolve all referenced names before
@@ -40,7 +41,7 @@ def placeholders(value: str) -> set[str]:
     return names
 
 
-def _replace_token(m: re.Match[str], values: dict[str, str]) -> str:
+def _replace_token(m: re.Match[str], values: Mapping[str, str]) -> str:
     token = m.group(0)
     if token == "{{":
         return "{"

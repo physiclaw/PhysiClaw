@@ -8,7 +8,7 @@ without going through the network.
 
 from __future__ import annotations
 
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 
 import pytest
 import respx
@@ -20,6 +20,7 @@ from physiclaw.contract.dto import (
     ImageBlock,
     SystemMessage,
     TextBlock,
+    Thinking,
     ToolCall,
     ToolResultMessage,
     Usage,
@@ -220,6 +221,9 @@ def test_encode_assistant_with_tool_calls_uses_captured_thought_signature(
 
     out = provider._encode_message(msg)
 
+    assert out is not None
+    assert isinstance(out, dict)
+    assert isinstance(out["tool_calls"], list)
     assert out["tool_calls"][0]["extra_content"] == {
         "google": {"thought_signature": "sig-from-prev-turn"},
     }
@@ -237,6 +241,9 @@ def test_encode_assistant_with_tool_calls_falls_back_to_bypass_when_sig_missing(
 
     out = provider._encode_message(msg)
 
+    assert out is not None
+    assert isinstance(out, dict)
+    assert isinstance(out["tool_calls"], list)
     assert out["tool_calls"][0]["extra_content"] == {
         "google": {"thought_signature": _SIG_BYPASS},
     }
@@ -254,6 +261,9 @@ def test_encode_assistant_falls_back_to_bypass_when_sig_value_empty(
 
     out = provider._encode_message(msg)
 
+    assert out is not None
+    assert isinstance(out, dict)
+    assert isinstance(out["tool_calls"], list)
     assert (
         out["tool_calls"][0]["extra_content"]["google"]["thought_signature"]
         == _SIG_BYPASS
@@ -405,6 +415,7 @@ def test_encode_tool_result_with_image_splits_into_two_entries() -> None:
     assert out[0]["tool_call_id"] == "t1"
     # Second: synthetic role:user carrying the image parts
     assert out[1]["role"] == "user"
+    assert isinstance(out[1]["content"], list)
     assert out[1]["content"][0]["type"] == "image_url"
 
 
@@ -424,6 +435,13 @@ def test_encode_tool_result_image_only_uses_placeholder_text() -> None:
 
 
 # ---------- _extract_thought_signature ----------
+
+
+def test_extract_signature_from_read_only_history():
+    google = MappingProxyType({"thought_signature": "sig-frozen"})
+    call = MappingProxyType({"extra_content": {"google": google}})
+    raw = {"choices": ({"message": {"tool_calls": (call,)}},)}
+    assert _extract_thought_signature(raw) == "sig-frozen"
 
 
 def test_extract_signature_from_tool_call_extra_content() -> None:
@@ -483,6 +501,41 @@ def test_extract_signature_returns_none_when_absent() -> None:
     raw = {"choices": [{"message": {"content": "x"}}]}
 
     assert _extract_thought_signature(raw) is None
+
+
+@pytest.mark.parametrize(
+    "extra", ["broken", {"google": [1]}, {"google": {"thought_signature": 3}}]
+)
+def test_damaged_tool_metadata_preserves_valid_signature_fallback(provider, extra):
+    call = {
+        "id": "t1",
+        "function": {"name": "peek", "arguments": "{}", "thought_signature": "opaque"},
+        "extra_content": extra,
+    }
+    reply = provider._parse_response(
+        {
+            "choices": [
+                {"finish_reason": "tool_calls", "message": {"tool_calls": [call]}}
+            ]
+        }
+    )
+    assert reply.tool_names() == ["peek"]
+    assert reply.vendor_extra["google"]["thought_signature"] == "opaque"
+
+
+@pytest.mark.parametrize("metadata", [["broken"], {"thought_signature": 3}])
+def test_damaged_saved_signature_uses_missing_signature_fallback(provider, metadata):
+    msg = AssistantMessage(
+        content="",
+        tool_calls=[ToolCall(id="t1", name="peek", arguments={})],
+        finish_reason=FinishReason.TOOL_CALLS,
+        vendor_extra={"google": metadata},
+    )
+    wire = provider.serialize_history([msg])
+    assert (
+        wire[0]["tool_calls"][0]["extra_content"]["google"]["thought_signature"]
+        == _SIG_BYPASS
+    )
 
 
 def test_extract_signature_returns_none_for_empty_choices() -> None:
@@ -629,7 +682,7 @@ def test_a_model_outside_both_generations_gets_no_field() -> None:
 async def test_google_paid_thinking_is_included_in_output_and_usage_event(
     counters, expected, provider, respx_mock
 ):
-    events = []
+    events: list[dict[str, object]] = []
 
     provider.usage_sink = SimpleNamespace(write=events.append)
     respx_mock.route(method="POST").respond(
@@ -664,7 +717,7 @@ async def test_malformed_google_counter_cannot_invent_reasoning_tokens(
         "usage": counters,
     }
     route = respx_mock.route(method="POST").respond(json=raw)
-    events = []
+    events: list[dict[str, object]] = []
 
     provider.usage_sink = SimpleNamespace(write=events.append)
     try:
@@ -693,12 +746,13 @@ async def test_current_gemini_models_use_supported_thinking_floor(model, respx_m
         json={"choices": [{"message": {"content": "OK"}, "finish_reason": "stop"}]}
     )
     try:
-        for thinking, expected in [
+        levels: list[tuple[Thinking, str]] = [
             ("off", "low"),
             ("low", "low"),
             ("medium", "medium"),
             ("high", "high"),
-        ]:
+        ]
+        for thinking, expected in levels:
             await provider.chat([UserMessage("Reply OK")], [], thinking=thinking)
             payload = json.loads(route.calls.last.request.content)
             assert payload["extra_body"]["google"]["thinking_config"] == {

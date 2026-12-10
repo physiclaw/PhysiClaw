@@ -8,24 +8,32 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from hardware.documents.bom import PurchasingRow
 from hardware.documents.manual import paginate
+from hardware.documents.manual.types import ContentsRow, Page
 
 
-def row(cls: str, component: str, **extra) -> dict:
-    return {"cls": {"en": cls}, "component": {"en": component}, **extra}
-
-
-def component_rows(*group_sizes: int) -> list[dict]:
+def component_rows(*group_sizes: int) -> list[PurchasingRow]:
     """Rows forming consecutive components of the given sizes (one class)."""
     return [
-        row("Frame", f"component-{g}")
+        {
+            "part_id": f"part-{g}-{i}",
+            "cls": {"en": "Frame"},
+            "component": {"en": f"component-{g}"},
+            "spec": "",
+            "qty": "1",
+            "desc": "",
+        }
         for g, size in enumerate(group_sizes)
-        for _ in range(size)
+        for i in range(size)
     ]
 
 
 def test_assign_page_numbers_numbers_pages_by_position():
-    pages = [{"type": "cover", "page": "cover"}, {"type": "back", "page": "back"}]
+    pages: list[Page] = [
+        {"type": "cover", "page": "cover"},
+        {"type": "back", "page": "back"},
+    ]
 
     paginate.assign_page_numbers(pages)
 
@@ -33,30 +41,44 @@ def test_assign_page_numbers_numbers_pages_by_position():
 
 
 def test_assign_page_numbers_resolves_toc_rows_to_referenced_positions():
-    pages = [
-        {"type": "toc", "page": "toc", "rows": [{"page": "frame_10"}]},
+    pages: list[Page] = [
+        {
+            "type": "toc",
+            "page": "toc",
+            "rows": [ContentsRow(label="Chapter", page="frame_10")],
+        },
         {"type": "solo", "page": "frame_10"},
     ]
 
     paginate.assign_page_numbers(pages)
 
-    assert pages[0]["rows"][0]["_pgno"] == 2
+    row = pages[0]["rows"][0]
+    assert row.get("_pgno") == 2
 
 
 def test_assign_page_numbers_without_page_id_raises():
     with pytest.raises(ValueError, match="missing a 'page' id"):
-        paginate.assign_page_numbers([{"type": "solo"}])
+        paginate.assign_page_numbers([{"type": "solo"}])  # type: ignore[typeddict-item]  # Exercise a missing page identifier.
 
 
 def test_assign_page_numbers_with_duplicate_page_id_raises():
-    pages = [{"type": "solo", "page": "dup"}, {"type": "solo", "page": "dup"}]
+    pages: list[Page] = [
+        {"type": "solo", "page": "dup"},
+        {"type": "solo", "page": "dup"},
+    ]
 
     with pytest.raises(ValueError, match="duplicate page id 'dup'"):
         paginate.assign_page_numbers(pages)
 
 
 def test_assign_page_numbers_with_unknown_toc_reference_raises():
-    pages = [{"type": "toc", "page": "toc", "rows": [{"page": "ghost"}]}]
+    pages: list[Page] = [
+        {
+            "type": "toc",
+            "page": "toc",
+            "rows": [ContentsRow(label="Chapter", page="ghost")],
+        }
+    ]
 
     with pytest.raises(ValueError, match="unknown page id 'ghost'"):
         paginate.assign_page_numbers(pages)
@@ -117,7 +139,7 @@ def test_paginate_bom_break_before_forces_a_new_page():
 # ── paginate_bom_pages ────────────────────────────────────────────────────────
 
 
-def bom_page(n_rows: int) -> dict:
+def bom_page(n_rows: int) -> Page:
     return {
         "type": "bom",
         "page": "bom",
@@ -127,7 +149,7 @@ def bom_page(n_rows: int) -> dict:
 
 
 def test_paginate_bom_pages_without_a_bom_page_is_a_noop():
-    pages = [{"type": "solo", "page": "x"}]
+    pages: list[Page] = [{"type": "solo", "page": "x"}]
 
     paginate.paginate_bom_pages(pages)
 
@@ -135,7 +157,10 @@ def test_paginate_bom_pages_without_a_bom_page_is_a_noop():
 
 
 def test_paginate_bom_pages_splices_continuation_pages_after_the_template():
-    pages = [bom_page(paginate.BOM_ROWS_PER_PAGE * 2), {"type": "back", "page": "back"}]
+    pages: list[Page] = [
+        bom_page(paginate.BOM_ROWS_PER_PAGE * 2),
+        {"type": "back", "page": "back"},
+    ]
 
     paginate.paginate_bom_pages(pages)
 

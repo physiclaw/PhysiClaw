@@ -2,7 +2,8 @@
 
 import re
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Set as AbstractSet
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -55,11 +56,11 @@ def _validate_bytes(name: str, data: bytes) -> None:
 
 
 class _AssetReferences(HTMLParser):
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
         self.refs: list[str] = []
 
-    def handle_starttag(self, tag, attrs):
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag in {"img", "script", "link"}:
             for name, value in attrs:
                 if name in {"src", "href"} and value:
@@ -84,7 +85,7 @@ def _document_assets(name: str, data: bytes) -> set[str]:
     return assets
 
 
-def _validate_members(members: dict[str, bytes]) -> None:
+def _validate_members(members: Mapping[str, bytes]) -> None:
     for name, data in members.items():
         path = Path(name)
         if path.is_absolute() or ".." in path.parts or "\\" in name:
@@ -112,7 +113,9 @@ def _read_zip(path: Path) -> dict[str, bytes]:
     return members
 
 
-def _required_documents(mapping: dict[str, str], directory: str, pdf: bool) -> set[str]:
+def _required_documents(
+    mapping: Mapping[str, str], directory: str, pdf: bool
+) -> set[str]:
     names = {f"{directory}/{name}" for name in mapping.values()}
     if pdf:
         names |= {Path(name).with_suffix(".pdf").as_posix() for name in names}
@@ -126,7 +129,9 @@ DOCUMENTS = {
 }
 
 
-def _document_names(required: set[str], read: Callable[[str], bytes]) -> set[str]:
+def _document_names(
+    required: AbstractSet[str], read: Callable[[str], bytes]
+) -> set[str]:
     names = set(required)
     for name in sorted(required):
         if Path(name).suffix == ".html":
@@ -134,14 +139,16 @@ def _document_names(required: set[str], read: Callable[[str], bytes]) -> set[str
     return names
 
 
-def document_files(output: Path, required: set[str]) -> list[Path]:
+def document_files(output: Path, required: AbstractSet[str]) -> list[Path]:
     for name in sorted(required):
         require_artifact(output / name)
     names = _document_names(required, lambda name: (output / name).read_bytes())
     return [output / name for name in names]
 
 
-def _print_inventory(members: dict[str, bytes], guides: set[str]) -> set[str]:
+def _print_inventory(
+    members: Mapping[str, bytes], guides: AbstractSet[str]
+) -> set[str]:
     """Both generated guides must declare the same filenames and print quantities."""
     inventories = []
     for name in sorted(guides):
@@ -208,7 +215,7 @@ def validate_assets(bundle: Path) -> None:
             raise ReleaseError(f"Direct and bundled extrusion drawings differ: {pdf}")
 
 
-def write_zip(path: Path, root: Path, files: list[Path]) -> None:
+def write_zip(path: Path, root: Path, files: Iterable[Path]) -> None:
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
         for file in sorted(files):
             require_artifact(file)

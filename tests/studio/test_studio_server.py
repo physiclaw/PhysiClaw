@@ -10,9 +10,16 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from symlink_helpers import symlink_to
+from starlette.requests import Request
+from starlette.routing import Route
 
+from physiclaw.debug import macros as debug_macros
+from physiclaw.debug import stepping
 from physiclaw.studio import server
+from tests.support.assertions import expect_type
+from tests.support.http import fake_request as _request
+from tests.support.http import read_json as _payload
+from tests.symlink_helpers import symlink_to
 from tests.timing_helpers import wait_for
 
 
@@ -22,13 +29,18 @@ class FakeSession:
 
     def __init__(self, result=None, error=None, busy=False):
         self.busy = busy
+        self.closed = False
+        self.mcp_url = "u"
         self._result = result or {"text": "ok", "image": None, "rows": []}
         self._error = error
-        self.acted: list[tuple[str, dict]] = []
+        self.acted: list[tuple[str, dict[str, object]]] = []
         self.client = object()
 
+    async def close(self) -> None:
+        self.closed = True
+
     def state(self):
-        return {"connected": True, "mcp_url": "u", "tools": []}
+        return {"connected": True, "mcp_url": self.mcp_url, "tools": []}
 
     async def act(self, tool, args):
         if self._error is not None:
@@ -42,20 +54,9 @@ class FakeSession:
         return await job(self.client)
 
 
-def _request(body: dict | None = None) -> SimpleNamespace:
-    async def read_body():
-        return json.dumps(body).encode() if body is not None else b"not json"
-
-    return SimpleNamespace(body=read_body)
-
-
-def _payload(resp) -> dict:
-    return json.loads(bytes(resp.body))
-
-
 @pytest.mark.asyncio
 async def test_page_serves_the_studio_app_no_store() -> None:
-    resp = await server.handle_page(SimpleNamespace())
+    resp = await server.handle_page(Request({"type": "http"}))
 
     assert resp.status_code == 200
     assert resp.headers["cache-control"] == "no-store"
@@ -66,7 +67,7 @@ async def test_page_serves_the_studio_app_no_store() -> None:
 
 @pytest.mark.asyncio
 async def test_state_reports_without_dialing() -> None:
-    resp = await server.handle_state(SimpleNamespace(), FakeSession())
+    resp = await server.handle_state(Request({"type": "http"}), FakeSession())
 
     payload = _payload(resp)
     assert payload["status"] == "ok"
@@ -102,7 +103,8 @@ async def test_act_calls_the_tool_with_verbatim_args() -> None:
 )
 @pytest.mark.asyncio
 async def test_act_rejects_malformed_bodies(body, match) -> None:
-    resp = await server.handle_act(_request(body), FakeSession(), server.Job())
+    request = _request(body_bytes=b"not json") if body is None else _request(body)
+    resp = await server.handle_act(request, FakeSession(), server.Job())
 
     assert resp.status_code == 400
     assert match in _payload(resp)["message"]
@@ -110,13 +112,8 @@ async def test_act_rejects_malformed_bodies(body, match) -> None:
 
 @pytest.mark.parametrize("raw", [b"\xff", b"[" * 10_000 + b"0" + b"]" * 10_000])
 async def test_act_refuses_invalid_encoding_and_excessive_json_depth(raw):
-    async def body():
-        return raw
-
     session = FakeSession()
-    response = await server.handle_act(
-        SimpleNamespace(body=body), session, server.Job()
-    )
+    response = await server.handle_act(_request(body_bytes=raw), session, server.Job())
 
     assert response.status_code == 400
     assert _payload(response)["message"] == "body must be JSON"
@@ -237,18 +234,10 @@ async def test_unrecognized_exceptions_are_bugs_not_refusals() -> None:
 
 @pytest.mark.asyncio
 async def test_build_app_routes_and_closes_the_session_on_shutdown() -> None:
-    class Closeable(FakeSession):
-        def __init__(self):
-            super().__init__()
-            self.closed = False
-
-        async def close(self):
-            self.closed = True
-
-    session = Closeable()
+    session = FakeSession()
     app = server.build_app(session)
 
-    assert {r.path for r in app.routes} == {
+    assert {expect_type(r, Route).path for r in app.routes} == {
         "/",
         "/sessions/",
         "/sessions/{sid}/",
@@ -330,14 +319,14 @@ async def test_selected_review_routes_belong_to_one_app_only(tmp_path):
 
 async def test_regression_lifespan_failure_still_closes_session(mocker):
     session = FakeSession()
-    session.close = mocker.AsyncMock()
+    close = mocker.patch.object(session, "close")
     app = server.build_app(session)
 
     with pytest.raises(RuntimeError, match="server stopped"):
         async with app.router.lifespan_context(app):
             raise RuntimeError("server stopped")
 
-    session.close.assert_awaited_once_with()
+    close.assert_awaited_once_with()
 
 
 async def test_regression_shutdown_joins_active_job_before_closing_session(mocker):
@@ -356,9 +345,9 @@ async def test_regression_shutdown_joins_active_job_before_closing_session(mocke
     async def close():
         cleanup_observed_on_close.append(cleaned.is_set())
 
-    mocker.patch.object(server.stepping, "step", side_effect=step)
+    mocker.patch.object(stepping, "step", side_effect=step)
     session = FakeSession()
-    session.close = close
+    mocker.patch.object(session, "close", close)
     app = server.build_app(session)
 
     async with app.router.lifespan_context(app):
@@ -383,7 +372,7 @@ class _Result:
         return {"outcome": self.outcome, "message": "m", "position": None}
 
 
-def _fake_step(record: dict, *, blocks=None, error=None, exchange=None):
+def _fake_step(record: dict[str, object], *, blocks=None, error=None, exchange=None):
     async def step(app, name, client, *, emit, emit_warn, observe, on_exchange, **opts):
         record.update(app=app, name=name, client=client, opts=opts)
         emit("node open (1/2)")
@@ -412,10 +401,10 @@ VIEW = [
 async def test_step_starts_the_driver_on_the_lent_client_and_reports(
     monkeypatch,
 ) -> None:
-    record: dict = {}
+    record: dict[str, object] = {}
     exchange = {"call": "agent_fields", "node": "parse", "request": [], "reply": {}}
     monkeypatch.setattr(
-        server.stepping, "step", _fake_step(record, blocks=VIEW, exchange=exchange)
+        stepping, "step", _fake_step(record, blocks=VIEW, exchange=exchange)
     )
     session = FakeSession()
     job = server.Job()
@@ -434,6 +423,7 @@ async def test_step_starts_the_driver_on_the_lent_client_and_reports(
         job,
     )
     assert resp.status_code == 200 and _payload(resp)["ref"] == "demo/flow"
+    assert job.task is not None
     await job.task
 
     assert record["app"] == "demo" and record["name"] == "flow"
@@ -446,7 +436,9 @@ async def test_step_starts_the_driver_on_the_lent_client_and_reports(
         "stop_after": "paste",
     }
     snap = _payload(
-        await server.handle_step_state(SimpleNamespace(query_params={}), job)
+        await server.handle_step_state(
+            Request({"type": "http", "query_string": b""}), job
+        )
     )
     assert snap["running"] is False and snap["result"]["outcome"] == "paused"
     assert snap["lines"] == ["node open (1/2)", "! thin anchors"]
@@ -457,20 +449,21 @@ async def test_step_starts_the_driver_on_the_lent_client_and_reports(
 
 @pytest.mark.asyncio
 async def test_step_snapshot_sends_the_view_only_past_since(monkeypatch) -> None:
-    monkeypatch.setattr(server.stepping, "step", _fake_step({}, blocks=VIEW))
+    monkeypatch.setattr(stepping, "step", _fake_step({}, blocks=VIEW))
     job = server.Job()
     await server.handle_step(_request({"ref": "demo/flow"}), FakeSession(), job)
+    assert job.task is not None
     await job.task
 
     fresh = _payload(
         await server.handle_step_state(
-            SimpleNamespace(query_params={"since": "1", "lines": "1"}), job
+            Request({"type": "http", "query_string": b"since=1&lines=1"}), job
         )
     )
     assert "view" not in fresh and fresh["seq"] == 1
     assert fresh["lines"] == ["! thin anchors"]  # only past what the page holds
     bad = await server.handle_step_state(
-        SimpleNamespace(query_params={"since": "x"}), job
+        Request({"type": "http", "query_string": b"since=x"}), job
     )
     assert bad.status_code == 400
 
@@ -480,26 +473,29 @@ async def test_step_errors_land_in_the_snapshot_not_the_response(monkeypatch) ->
     from physiclaw.conductor.spec.model import PlaybookError
 
     monkeypatch.setattr(
-        server.stepping, "step", _fake_step({}, error=PlaybookError("no node 'nope'"))
+        stepping, "step", _fake_step({}, error=PlaybookError("no node 'nope'"))
     )
     job = server.Job()
     await server.handle_step(_request({"ref": "demo/flow"}), FakeSession(), job)
+    assert job.task is not None
     await job.task
 
     snap = job.snapshot(0)
+    assert isinstance(snap["error"], str)
     assert snap["result"] is None and "no node 'nope'" in snap["error"]
 
 
 @pytest.mark.asyncio
 async def test_step_unreachable_server_carries_the_start_hint(monkeypatch) -> None:
-    monkeypatch.setattr(server.stepping, "step", _fake_step({}))
+    monkeypatch.setattr(stepping, "step", _fake_step({}))
     job = server.Job()
     await server.handle_step(
         _request({"ref": "demo/flow"}), FakeSession(error=ConnectionError("down")), job
     )
+    assert job.task is not None
     await job.task
 
-    assert "physiclaw mcp" in job.snapshot(0)["error"]
+    assert "physiclaw mcp" in expect_type(job.snapshot(0)["error"], str)
 
 
 @pytest.mark.parametrize(
@@ -526,13 +522,14 @@ async def test_step_is_one_rig_too(monkeypatch) -> None:
         await gate.wait()
         return _Result()
 
-    monkeypatch.setattr(server.stepping, "step", slow)
+    monkeypatch.setattr(stepping, "step", slow)
     job = server.Job()
     await server.handle_step(_request({"ref": "demo/flow"}), FakeSession(), job)
 
     again = await server.handle_step(_request({"ref": "demo/flow"}), FakeSession(), job)
     reset = await server.handle_step_reset(_request({"ref": "demo/flow"}), job)
     gate.set()
+    assert job.task is not None
     await job.task
 
     assert again.status_code == 409 and "step" in _payload(again)["message"]
@@ -548,7 +545,7 @@ async def test_regression_accepted_step_reserves_rig_before_worker_acquires_it(m
         finished.set()
         return _Result()
 
-    mocker.patch.object(server.stepping, "step", step)
+    mocker.patch.object(stepping, "step", step)
     session = FakeSession()
     app = server.build_app(session)
     async with httpx.AsyncClient(
@@ -566,9 +563,7 @@ async def test_regression_accepted_step_reserves_rig_before_worker_acquires_it(m
 
 @pytest.mark.asyncio
 async def test_reset_forgets_the_position(monkeypatch) -> None:
-    monkeypatch.setattr(
-        server.stepping, "reset", lambda app, name: f"{app}/{name}: cleared"
-    )
+    monkeypatch.setattr(stepping, "reset", lambda app, name: f"{app}/{name}: cleared")
 
     resp = await server.handle_step_reset(_request({"ref": "demo/flow"}), server.Job())
 
@@ -577,11 +572,9 @@ async def test_reset_forgets_the_position(monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_playbooks_lists_the_catalog(monkeypatch) -> None:
-    monkeypatch.setattr(
-        server.stepping, "catalog", lambda: [{"app": "demo", "playbooks": []}]
-    )
+    monkeypatch.setattr(stepping, "catalog", lambda: [{"app": "demo", "playbooks": []}])
 
-    resp = await server.handle_playbooks(SimpleNamespace())
+    resp = await server.handle_playbooks(Request({"type": "http"}))
 
     assert _payload(resp) == {
         "status": "ok",
@@ -594,9 +587,9 @@ async def test_playbooks_lists_the_catalog(monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_macro_runs_the_range_on_the_lent_client(monkeypatch) -> None:
-    record: dict = {}
+    record: dict[str, object] = {}
     spec = SimpleNamespace(name="open-app")
-    monkeypatch.setattr(server.debug_macros, "find_macro", lambda name: spec)
+    monkeypatch.setattr(debug_macros, "find_macro", lambda name: spec)
 
     async def run_macro(spec_, values, client, *, emit, observe, caller, **span):
         record.update(spec=spec_, values=values, client=client, caller=caller, **span)
@@ -604,7 +597,7 @@ async def test_macro_runs_the_range_on_the_lent_client(monkeypatch) -> None:
         observe(SimpleNamespace(name="run_macro"), VIEW)
         return {"ok": True, "message": "done", "run_id": "r1"}
 
-    monkeypatch.setattr(server.debug_macros, "run_macro", run_macro)
+    monkeypatch.setattr(debug_macros, "run_macro", run_macro)
     session = FakeSession()
     job = server.Job()
 
@@ -621,6 +614,7 @@ async def test_macro_runs_the_range_on_the_lent_client(monkeypatch) -> None:
         job,
     )
     assert resp.status_code == 200 and _payload(resp)["ref"] == "demo/open-app"
+    assert job.task is not None
     await job.task
 
     assert record["spec"] is spec and record["client"] is session.client
@@ -628,8 +622,10 @@ async def test_macro_runs_the_range_on_the_lent_client(monkeypatch) -> None:
     assert record["record_as"] == "demo/open-app"
     assert record["start_at"] == "clip" and record["stop_after"] == "clip"
     snap = job.snapshot(0)
+    assert isinstance(snap["result"], dict)
     assert snap["kind"] == "macro" and snap["result"]["ok"] is True
     assert snap["lines"] == ["macro open-app: steps 2-2 completed"]
+    assert isinstance(snap["view"], dict)
     assert snap["view"]["tool"] == "run_macro"
 
 
@@ -640,7 +636,7 @@ async def test_macro_unknown_name_is_refused_before_any_job(monkeypatch) -> None
     def missing(name):
         raise MacroError(f"no macro named {name!r}")
 
-    monkeypatch.setattr(server.debug_macros, "find_macro", missing)
+    monkeypatch.setattr(debug_macros, "find_macro", missing)
     job = server.Job()
 
     resp = await server.handle_macro(_request({"name": "nope"}), FakeSession(), job)
@@ -653,11 +649,9 @@ async def test_macro_unknown_name_is_refused_before_any_job(monkeypatch) -> None
 
 @pytest.mark.asyncio
 async def test_macros_lists_the_catalog(monkeypatch) -> None:
-    monkeypatch.setattr(
-        server.debug_macros, "macro_catalog", lambda: [{"name": "mine"}]
-    )
+    monkeypatch.setattr(debug_macros, "macro_catalog", lambda: [{"name": "mine"}])
 
-    resp = await server.handle_macros(SimpleNamespace())
+    resp = await server.handle_macros(Request({"type": "http"}))
 
     assert _payload(resp) == {"status": "ok", "macros": [{"name": "mine"}]}
 
@@ -682,8 +676,8 @@ def _recorded(sid: str = "20260908-100000-abc123"):
     return d
 
 
-def _path_request(**params) -> SimpleNamespace:
-    return SimpleNamespace(path_params=params)
+def _path_request(**params) -> Request:
+    return Request({"type": "http", "path_params": params})
 
 
 @pytest.mark.asyncio
@@ -691,7 +685,7 @@ async def test_sessions_root_redirects_to_the_newest(physiclaw_home) -> None:
     _recorded("20260908-090000-aaaaaa")
     _recorded("20260908-100000-bbbbbb")
 
-    resp = server.handle_sessions(SimpleNamespace())
+    resp = server.handle_sessions(Request({"type": "http"}))
 
     assert resp.status_code == 307
     assert resp.headers["location"] == "/sessions/20260908-100000-bbbbbb/"
@@ -699,7 +693,7 @@ async def test_sessions_root_redirects_to_the_newest(physiclaw_home) -> None:
 
 @pytest.mark.asyncio
 async def test_sessions_root_without_recordings_is_404(physiclaw_home) -> None:
-    resp = server.handle_sessions(SimpleNamespace())
+    resp = server.handle_sessions(Request({"type": "http"}))
 
     assert resp.status_code == 404
 
@@ -821,6 +815,7 @@ async def test_regression_cancelled_job_reports_why_it_stopped():
     job.start(FakeSession(), server.KIND_STEP, "demo/flow", driver)
     await wait_for(started.wait())
 
+    assert job.task is not None
     job.task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await job.task

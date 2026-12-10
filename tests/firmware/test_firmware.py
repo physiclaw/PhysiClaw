@@ -12,6 +12,7 @@ import struct
 import subprocess
 import sys
 import zipfile
+from email.message import Message
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.error import HTTPError
@@ -19,8 +20,8 @@ from urllib.error import HTTPError
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
-from symlink_helpers import symlink_to
 
+from tests.symlink_helpers import symlink_to
 from tests.timing_helpers import PROCESS_TIMEOUT
 
 FILESYSTEM_IMAGE = b"filesystem".ljust(0x30000, b"\xff")
@@ -30,11 +31,14 @@ FILESYSTEM_IMAGE = b"filesystem".ljust(0x30000, b"\xff")
 def bundle(mocker, tmp_path):
     path = Path(__file__).resolve().parents[2] / "firmware/firmware.py"
     spec = importlib.util.spec_from_file_location("firmware", path)
+    assert spec is not None
     module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
     spec.loader.exec_module(module)
-    module.OUTPUT_DIR = tmp_path / "firmware/output"
-    module.CACHE_DIR = module.OUTPUT_DIR / ".cache"
-    module.DEFAULT_OUTPUT = module.OUTPUT_DIR / module.BUNDLE_NAME
+    output = tmp_path / "firmware/output"
+    mocker.patch.object(module, "OUTPUT_DIR", output)
+    mocker.patch.object(module, "CACHE_DIR", output / ".cache")
+    mocker.patch.object(module, "DEFAULT_OUTPUT", output / module.BUNDLE_NAME)
     mocker.patch.object(module.time, "sleep")
     return module
 
@@ -139,7 +143,7 @@ def test_data_partition_finds_matching_record_after_unrelated_entries(
     bundle, prefix, tail
 ):
     table = (
-        b"".join(_partition(*kind, offset=0x10000) for kind in prefix)
+        b"".join(_partition(kind, subtype, offset=0x10000) for kind, subtype in prefix)
         + _partition()
         + tail
     )
@@ -332,7 +336,9 @@ def test_fetch_multiple_partial_ranges_continue_to_total_size(bundle, tmp_path, 
 def test_fetch_rejected_range_restarts_and_closes_error(bundle, tmp_path, mocker):
     dest = tmp_path / "release.zip"
     body = io.BytesIO(b"range unavailable")
-    error = HTTPError("https://example.invalid/release.zip", 416, "range", {}, body)
+    error = HTTPError(
+        "https://example.invalid/release.zip", 416, "range", Message(), body
+    )
     download = mocker.patch.object(
         bundle.urllib.request,
         "urlopen",
@@ -420,7 +426,9 @@ def test_fetch_no_content_length_requires_nonempty_response(
 def test_fetch_missing_asset_fails_immediately(bundle, tmp_path, mocker):
     dest = tmp_path / "release.zip"
     body = io.BytesIO(b"not found")
-    error = HTTPError("https://example.invalid/release.zip", 404, "missing", {}, body)
+    error = HTTPError(
+        "https://example.invalid/release.zip", 404, "missing", Message(), body
+    )
     download = mocker.patch.object(bundle.urllib.request, "urlopen", side_effect=error)
 
     with pytest.raises(SystemExit, match="not found.*404") as failure:
@@ -437,7 +445,9 @@ def test_fetch_missing_asset_fails_immediately(bundle, tmp_path, mocker):
 def test_fetch_temporary_http_failure_retries(bundle, tmp_path, mocker, status):
     dest = tmp_path / "release.zip"
     body = io.BytesIO(b"temporarily unavailable")
-    error = HTTPError("https://example.invalid/release.zip", status, "retry", {}, body)
+    error = HTTPError(
+        "https://example.invalid/release.zip", status, "retry", Message(), body
+    )
     download = mocker.patch.object(
         bundle.urllib.request, "urlopen", side_effect=[error, Response(b"complete")]
     )
@@ -468,7 +478,7 @@ def test_main_missing_release_asset_cleans_only_managed_output(
     )
     url = f"https://github.com/bdring/FluidNC/releases/download/{tag}/{name}"
     body = io.BytesIO(b"not found")
-    error = HTTPError(url, 404, "Not Found", {}, body)
+    error = HTTPError(url, 404, "Not Found", Message(), body)
     release = _release_zip(tag=tag)
     responses = [_metadata(bundle, release, tag=tag)]
     if missing_asset == "elf":
@@ -980,12 +990,13 @@ def test_missing_release_metadata_or_asset_preserves_cache_but_clears_outputs(
     sentinel = cache / "keep.txt"
     sentinel.write_text("preserve", encoding="utf-8")
     bundle.DEFAULT_OUTPUT.write_bytes(b"old bundle")
+    response: Response | HTTPError
     if missing == "release":
         response = HTTPError(
             "https://api.github.com/repos/bdring/FluidNC/releases/tags/v-test",
             404,
             "Not Found",
-            {},
+            Message(),
             io.BytesIO(),
         )
     else:

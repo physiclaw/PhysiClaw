@@ -9,11 +9,12 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 
+from physiclaw import port as platform
 from physiclaw.common import log_style, terminal
 from physiclaw.port.backends import windows
 from tests.terminal_fakes import Console
@@ -68,10 +69,21 @@ def test_clipboard_redaction_is_shared_and_does_not_change_arguments(secret):
         "text": f"<{len(secret)} chars>"
     }
     clean = log_style.redact_tool_arguments("sequence", sequence)
+    assert isinstance(clean["actions"], list)
     assert clean["actions"][0]["arg"] == f"<{len(secret)} chars>"
     assert clean["actions"][1] == sequence["actions"][1]
     assert secret not in log_style.format_tool_call("sequence", sequence)
     assert direct["text"] == secret and sequence["actions"][0]["arg"] == secret
+
+
+def test_frozen_sequence_redacts_clipboard_without_mutating_the_action() -> None:
+    step = MappingProxyType({"tool_name": "send_to_clipboard", "arg": "private"})
+    arguments = MappingProxyType({"actions": (step,)})
+
+    summary = log_style.format_tool_call("sequence", arguments)
+
+    assert "private" not in summary and "<7 chars>" in summary
+    assert step["arg"] == "private"
 
 
 @pytest.fixture
@@ -84,7 +96,7 @@ def output(monkeypatch):
     monkeypatch.delenv("PHYSICLAW_LOG_COMPONENTS", raising=False)
     monkeypatch.setenv("TERM", "xterm-256color")
     monkeypatch.setenv("COLUMNS", "120")
-    monkeypatch.setattr(terminal.platform, "enable_terminal_color", lambda stream: True)
+    monkeypatch.setattr(platform, "enable_terminal_color", lambda stream: True)
     stream = Console()
 
     def activate():
@@ -228,7 +240,9 @@ def test_unavailable_console_does_not_interrupt_other_sinks(output, monkeypatch,
         stream.close()
     elif kind == "pipe":
         stream = Console()
-        stream.write = Mock(side_effect=BrokenPipeError(errno.EPIPE, "closed"))
+        monkeypatch.setattr(
+            stream, "write", Mock(side_effect=BrokenPipeError(errno.EPIPE, "closed"))
+        )
     else:
         stream = None
     monkeypatch.setattr(sys, "stderr", stream)

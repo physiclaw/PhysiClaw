@@ -5,11 +5,17 @@ deadline, the reader interrupts the main thread. A blocked camera read
 must return before the reader can check that deadline.
 """
 
+from __future__ import annotations
+
 import _thread
 import logging
 import threading
 import time
-from typing import Any, NamedTuple
+from collections.abc import Callable
+from typing import TYPE_CHECKING, NamedTuple
+
+if TYPE_CHECKING:
+    import numpy as np
 
 
 class PublishedFrame(NamedTuple):
@@ -18,7 +24,7 @@ class PublishedFrame(NamedTuple):
     This Unix timestamp is not the camera sensor's exposure timestamp.
     """
 
-    frame: Any
+    frame: np.ndarray
     published_at: float
 
 
@@ -51,12 +57,18 @@ class FrameReader:
     # consequences (see Camera.close's lock-timeout leak).
     JOIN_TIMEOUT_SECONDS = 3.0
 
-    def __init__(self, read_frame, reopen, *, label: str = "camera") -> None:
+    def __init__(
+        self,
+        read_frame: Callable[[], tuple[bool, np.ndarray | None]],
+        reopen: Callable[[], object],
+        *,
+        label: str = "camera",
+    ) -> None:
         """Supply a reader returning (ok, frame) and a callback that reopens the stream."""
         self._read_frame = read_frame
         self._reopen = reopen
         self._label = label
-        self._frame = None
+        self._frame: np.ndarray | None = None
         self._frame_time = 0.0
         self._published_at = 0.0
         # Count publications so exposure tuning can wait for new frames at any frame rate.
@@ -103,7 +115,7 @@ class FrameReader:
 
     # ─── Publish / consume ──────────────────────────────────────
 
-    def publish(self, frame) -> None:
+    def publish(self, frame: np.ndarray) -> None:
         """Publish a frame — the loop's good path, and the owner's warmup
         seed before the thread starts."""
         with self._cond:
@@ -174,6 +186,7 @@ class FrameReader:
                 or self._stopped.is_set()
             ):
                 return None
+            assert self._frame is not None  # ready() holds under the same lock.
             return PublishedFrame(self._frame, self._published_at)
 
     # ─── The loop ───────────────────────────────────────────────

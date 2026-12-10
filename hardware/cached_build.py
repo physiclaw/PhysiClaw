@@ -13,9 +13,12 @@ import shutil
 import sys
 import tempfile
 import time
+from collections.abc import Mapping
+from collections.abc import Set as AbstractSet
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TypedDict, cast
 
 from hardware import buildlog
 from hardware.assembly import cache
@@ -28,32 +31,37 @@ RECEIPT = "complete-build.json"
 RECEIPT_SCHEMA = 2
 
 
+class _Step(TypedDict):
+    key: str
+    svgs: list[str]
+
+
 @dataclass(frozen=True)
 class _Entry:
     source: tuple[str | None, dict[str, str]]
     annotations: tuple[str | None, dict[str, str]]
 
     @property
-    def files(self):
+    def files(self) -> dict[str, str]:
         return {
             name: sha
             for name, sha in (self.source[1] | self.annotations[1]).items()
             if not name.endswith(".md")
         }
 
-    def unchanged(self, stem):
+    def unchanged(self, stem: str) -> bool:
         return (
             cache._read_layer(stem, cache._SOURCE_KEY) == self.source
             and cache._read_layer(stem, cache._ANNOTATION_KEY) == self.annotations
         )
 
 
-def _check_cancelled():
+def _check_cancelled() -> None:
     if CancellationEvent().is_set():
         raise KeyboardInterrupt
 
 
-def _read_receipt():
+def _read_receipt() -> dict[str, _Step] | None:
     try:
         path = cache.CACHE_DIR / RECEIPT
         if path.is_symlink():
@@ -75,12 +83,14 @@ def _read_receipt():
                 return None
             if any(not cache.raw_svg_re(stem).fullmatch(name) for name in step["svgs"]):
                 return None
-        return receipt["steps"]
+        return cast(dict[str, _Step], receipt["steps"])
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
 
-def _record_build(checked_views, source_keys):
+def _record_build(
+    checked_views: Mapping[str, AbstractSet[str]], source_keys: Mapping[str, str]
+) -> bool:
     """Record the dispatcher's verified view declarations, never infer completeness."""
     if set(checked_views) != set(list_procedures()) or set(source_keys) != set(
         checked_views
@@ -121,7 +131,7 @@ def _record_build(checked_views, source_keys):
                 staged.unlink(missing_ok=True)
 
 
-def _cached_plan():
+def _cached_plan() -> tuple[dict[str, _Step], str, dict[str, _Entry]] | None:
     steps = _read_receipt()
     if steps is None:
         return None
@@ -158,7 +168,7 @@ def _cached_plan():
     return steps, annotation_key, plan
 
 
-def _restore(plan):
+def _restore(plan: Mapping[str, _Entry]) -> None:
     for stem, entry in plan.items():
         _check_cancelled()
         if not entry.unchanged(stem):
@@ -203,7 +213,7 @@ def _restore(plan):
 
 
 @locked_main
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(add_help=False)
     buildlog.add_arguments(parser)

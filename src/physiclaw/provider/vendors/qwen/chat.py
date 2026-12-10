@@ -1,7 +1,5 @@
 """Set DashScope thinking and tool-choice options for Qwen chat requests."""
 
-from typing import Any
-
 from physiclaw.contract.dto import Thinking
 from physiclaw.contract.structured import OutputSpec
 from physiclaw.provider.chat.base import THINKING_BUDGETS
@@ -19,8 +17,8 @@ class QwenChatProvider(OpenAICompatibleProvider):
     API_KEY_ENV_VARS = ("QWEN_API_KEY", "DASHSCOPE_API_KEY")
 
     def _tool_params(
-        self, spec: OutputSpec | None, *, thinking: Thinking | None
-    ) -> dict:
+        self, spec: OutputSpec[object] | None, *, thinking: Thinking | None
+    ) -> dict[str, object]:
         params = super()._tool_params(spec, thinking=thinking)
         if spec is not None and self.model.startswith("qwen"):
             params["parallel_tool_calls"] = False
@@ -34,7 +32,7 @@ class QwenChatProvider(OpenAICompatibleProvider):
                 }
         return params
 
-    def thinking_params(self, thinking: Thinking) -> dict[str, Any]:
+    def thinking_params(self, thinking: Thinking) -> dict[str, object]:
         if not self.model.startswith(_HYBRID_MODELS):
             return {}
         if thinking == "off":

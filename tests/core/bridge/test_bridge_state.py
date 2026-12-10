@@ -32,12 +32,14 @@ Accepted equivalent / unreachable mutmut survivors:
 from __future__ import annotations
 
 import itertools
+import time
 from types import SimpleNamespace
 
 import pytest
 
 from physiclaw.core.bridge import state as state_mod
 from physiclaw.core.bridge.state import BridgeState
+from tests.support.assertions import expect_type
 from tests.timing_helpers import WAIT_TIMEOUT
 
 
@@ -87,7 +89,7 @@ def test_connectivity_hint_suggests_wifi_when_page_is_silent() -> None:
 
 
 def test_connectivity_hint_none_while_phone_is_polling(bs: BridgeState, mocker) -> None:
-    fake_time = mocker.patch.object(state_mod.time, "monotonic")
+    fake_time = mocker.patch.object(time, "monotonic")
     fake_time.return_value = 1000.0
     bs.poll()
 
@@ -95,7 +97,7 @@ def test_connectivity_hint_none_while_phone_is_polling(bs: BridgeState, mocker) 
 
 
 def test_connected_true_when_polled_within_500ms(bs: BridgeState, mocker) -> None:
-    fake_time = mocker.patch.object(state_mod.time, "monotonic")
+    fake_time = mocker.patch.object(time, "monotonic")
     fake_time.return_value = 1000.0
     bs.poll()  # writes last_seen = 1000.0
     fake_time.return_value = 1000.4  # 400ms later
@@ -106,7 +108,7 @@ def test_connected_true_when_polled_within_500ms(bs: BridgeState, mocker) -> Non
 def test_connected_false_when_last_poll_was_over_500ms_ago(
     bs: BridgeState, mocker
 ) -> None:
-    fake_time = mocker.patch.object(state_mod.time, "monotonic")
+    fake_time = mocker.patch.object(time, "monotonic")
     fake_time.return_value = 1000.0
     bs.poll()
     fake_time.return_value = 1000.6  # 600ms later — over the 500ms cutoff
@@ -117,7 +119,7 @@ def test_connected_false_when_last_poll_was_over_500ms_ago(
 def test_connected_false_at_exactly_500ms_boundary(bs: BridgeState, mocker) -> None:
     # `< 0.5` (strict). Exactly 0.5s difference must NOT count as
     # connected — mutating to `<= 0.5` would flip this case.
-    fake_time = mocker.patch.object(state_mod.time, "monotonic")
+    fake_time = mocker.patch.object(time, "monotonic")
     fake_time.return_value = 1000.0
     bs.poll()
     fake_time.return_value = 1000.5  # exactly 500ms
@@ -131,10 +133,10 @@ def test_wait_for_connection_returns_true_after_settle_period(
     # Fake time advances 0.1s per call (an infinite stream). With
     # connected=True always and settle_seconds=0.5, the running stable
     # interval crosses the threshold within a few iterations.
-    mocker.patch.object(state_mod.time, "sleep")  # no real sleep
+    mocker.patch.object(time, "sleep")  # no real sleep
     mocker.patch.object(BridgeState, "connected", new=True)
     counter = itertools.count(start=0.0, step=0.1)
-    mocker.patch.object(state_mod.time, "monotonic", side_effect=lambda: next(counter))
+    mocker.patch.object(time, "monotonic", side_effect=lambda: next(counter))
 
     assert bs.wait_for_connection(timeout=10.0, settle_seconds=0.5) is True
 
@@ -142,10 +144,10 @@ def test_wait_for_connection_returns_true_after_settle_period(
 def test_wait_for_connection_returns_false_when_timeout_elapses_disconnected(
     bs: BridgeState, mocker
 ) -> None:
-    mocker.patch.object(state_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     mocker.patch.object(BridgeState, "connected", new=False)
     counter = itertools.count(start=0.0, step=0.3)
-    mocker.patch.object(state_mod.time, "monotonic", side_effect=lambda: next(counter))
+    mocker.patch.object(time, "monotonic", side_effect=lambda: next(counter))
 
     assert bs.wait_for_connection(timeout=0.5, settle_seconds=10.0) is False
 
@@ -155,7 +157,7 @@ def test_wait_for_connection_resets_settle_timer_on_dropout(
 ) -> None:
     # connected sequence: True, False (drops), True, True, True...
     # With dropout, stable_since resets to None — settle timer restarts.
-    mocker.patch.object(state_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     connected_seq = itertools.chain([True, False], itertools.repeat(True))
 
     class _Prop:
@@ -164,7 +166,7 @@ def test_wait_for_connection_resets_settle_timer_on_dropout(
 
     mocker.patch.object(BridgeState, "connected", new=_Prop())
     counter = itertools.count(start=0.0, step=0.2)
-    mocker.patch.object(state_mod.time, "monotonic", side_effect=lambda: next(counter))
+    mocker.patch.object(time, "monotonic", side_effect=lambda: next(counter))
 
     # settle_seconds=0.5, timeout=10 — eventually the long True-stretch
     # accumulates 0.5s of stable time and the helper returns True.
@@ -176,10 +178,10 @@ def test_wait_for_connection_sleeps_with_200ms_polling_interval(
 ) -> None:
     # The sleep-between-iterations interval is 0.2s; mutating it would
     # change the polling cadence noticeably.
-    sleep = mocker.patch.object(state_mod.time, "sleep")
+    sleep = mocker.patch.object(time, "sleep")
     mocker.patch.object(BridgeState, "connected", new=False)
     counter = itertools.count(start=0.0, step=0.5)
-    mocker.patch.object(state_mod.time, "monotonic", side_effect=lambda: next(counter))
+    mocker.patch.object(time, "monotonic", side_effect=lambda: next(counter))
 
     bs.wait_for_connection(timeout=1.0, settle_seconds=10.0)
 
@@ -198,10 +200,10 @@ def test_wait_for_connection_returns_true_at_exact_settle_boundary(
 ) -> None:
     # Stability starts at 0.2 and reaches the exact 0.2-second threshold at 0.4.
     # A strict comparison would add another sleep.
-    sleep = mocker.patch.object(state_mod.time, "sleep")
+    sleep = mocker.patch.object(time, "sleep")
     mocker.patch.object(BridgeState, "connected", new=True)
     times = iter([0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7])
-    mocker.patch.object(state_mod.time, "monotonic", side_effect=lambda: next(times))
+    mocker.patch.object(time, "monotonic", side_effect=lambda: next(times))
 
     bs.wait_for_connection(timeout=10.0, settle_seconds=0.2)
 
@@ -291,7 +293,7 @@ def test_is_copied_true_after_fetch(bs: BridgeState) -> None:
 
 def test_is_copied_true_after_tap_confirmation(bs: BridgeState) -> None:
     bs.send_text("old")
-    bs.mark_clipboard_copied(bs.clipboard_state()["text_id"])
+    bs.mark_clipboard_copied(expect_type(bs.clipboard_state()["text_id"], int))
 
     assert bs.is_copied() is True
 
@@ -300,7 +302,7 @@ def test_is_copied_resets_when_new_text_queued(bs: BridgeState) -> None:
     # New text hasn't been copied yet — the flag must not linger from the
     # previous copy, or the phone would falsely show a stale confirmation.
     bs.send_text("old")
-    bs.mark_clipboard_copied(bs.clipboard_state()["text_id"])
+    bs.mark_clipboard_copied(expect_type(bs.clipboard_state()["text_id"], int))
     bs.send_text("fresh")
 
     assert bs.is_copied() is False
@@ -308,7 +310,7 @@ def test_is_copied_resets_when_new_text_queued(bs: BridgeState) -> None:
 
 def test_is_copied_resets_when_text_cleared(bs: BridgeState) -> None:
     bs.send_text("old")
-    bs.mark_clipboard_copied(bs.clipboard_state()["text_id"])
+    bs.mark_clipboard_copied(expect_type(bs.clipboard_state()["text_id"], int))
     bs.clear_text()
 
     assert bs.is_copied() is False
@@ -319,7 +321,7 @@ def test_is_copied_resets_when_text_cleared(bs: BridgeState) -> None:
 
 def test_mark_clipboard_copied_sets_the_event(bs: BridgeState) -> None:
     bs.send_text("old")
-    bs.mark_clipboard_copied(bs.clipboard_state()["text_id"])
+    bs.mark_clipboard_copied(expect_type(bs.clipboard_state()["text_id"], int))
 
     assert bs._clipboard_copied.is_set() is True
 
@@ -328,7 +330,7 @@ def test_wait_clipboard_returns_true_when_signal_already_set(
     bs: BridgeState,
 ) -> None:
     bs.send_text("old")
-    bs.mark_clipboard_copied(bs.clipboard_state()["text_id"])
+    bs.mark_clipboard_copied(expect_type(bs.clipboard_state()["text_id"], int))
 
     assert bs.wait_clipboard(timeout=0.01) is True
 
@@ -347,7 +349,7 @@ def test_wait_clipboard_default_timeout_is_30_seconds() -> None:
 
 
 def test_poll_updates_last_seen_to_current_time(bs: BridgeState, mocker) -> None:
-    mocker.patch.object(state_mod.time, "time", return_value=12345.0)
+    mocker.patch.object(time, "time", return_value=12345.0)
 
     bs.poll()
 
@@ -558,7 +560,7 @@ def test_upload_ip_gate_always_allows_loopback(bs: BridgeState) -> None:
 def test_upload_ip_gate_readmits_when_everyone_expires(
     bs: BridgeState, monkeypatch: pytest.MonkeyPatch, mocker
 ) -> None:
-    mocker.patch.object(state_mod.time, "monotonic", side_effect=[10.0, 11.0])
+    mocker.patch.object(time, "monotonic", side_effect=[10.0, 11.0])
     # DHCP heal: every known IP aging past the TTL lets the next sender in
     # trust-on-first-use instead of being locked out until restart.
     assert bs.upload_ip_allowed("192.168.1.30")
@@ -569,7 +571,7 @@ def test_upload_ip_gate_readmits_when_everyone_expires(
 def test_upload_ip_gate_expires_quiet_ips(bs: BridgeState, mocker) -> None:
     # A poller that goes quiet past the TTL loses eligibility while a
     # fresh one keeps it — expiry is per-IP, not all-or-nothing.
-    fake = mocker.patch.object(state_mod.time, "monotonic")
+    fake = mocker.patch.object(time, "monotonic")
     fake.return_value = 1000.0
     bs.note_phone_ip("192.168.1.30")
     fake.return_value = 1000.0 + state_mod.PHONE_IP_TTL_SECONDS + 1.0
@@ -628,7 +630,7 @@ def test_retired_text_cannot_be_acknowledged(bs, retire):
 
 
 def test_upload_token_expires_without_losing_new_window(bs, mocker):
-    clock = mocker.patch.object(state_mod.time, "monotonic", return_value=10.0)
+    clock = mocker.patch.object(time, "monotonic", return_value=10.0)
     bs.arm_upload(1)
     old = bs.screenshot_upload_token()
     clock.return_value = 12
@@ -642,7 +644,7 @@ def test_upload_token_expires_without_losing_new_window(bs, mocker):
 
 
 def test_upload_token_expired_at_commit_is_rejected(bs, mocker):
-    clock = mocker.patch.object(state_mod.time, "monotonic", return_value=10.0)
+    clock = mocker.patch.object(time, "monotonic", return_value=10.0)
     bs.arm_upload(1)
     old = bs.screenshot_upload_token()
     clock.return_value = 11
@@ -655,8 +657,8 @@ def test_upload_token_expired_at_commit_is_rejected(bs, mocker):
 
 
 def test_regression_backward_wall_clock_does_not_keep_phone_connected(bs, mocker):
-    wall = mocker.patch.object(state_mod.time, "time", return_value=1000.0)
-    monotonic = mocker.patch.object(state_mod.time, "monotonic", return_value=100.0)
+    wall = mocker.patch.object(time, "time", return_value=1000.0)
+    monotonic = mocker.patch.object(time, "monotonic", return_value=100.0)
     bs.poll()
     wall.return_value = 900.0
     monotonic.return_value = 101.0
@@ -719,7 +721,7 @@ def test_wait_screenshot_keeps_waiting_after_another_consumer_wins(bs, mocker):
 
 
 def test_wait_screenshot_racing_consumer_cannot_extend_original_deadline(bs, mocker):
-    clock = mocker.patch.object(state_mod.time, "monotonic", return_value=10.0)
+    clock = mocker.patch.object(time, "monotonic", return_value=10.0)
     original_wait = bs._screenshot_ready.wait
 
     def consume_at_deadline(timeout):

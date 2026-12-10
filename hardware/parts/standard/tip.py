@@ -7,12 +7,13 @@ from build123d import (
     Location,
     Locations,
     Mode,
+    Part,
     RigidJoint,
     Sphere,
     chamfer,
 )
 
-from hardware.parts.base import BaseStandardPart
+from hardware.parts.base import BaseStandardPart, built_part
 
 # ── Parameters ────────────────────────────────────────────────────────────────
 # Stylus tip stack, top → bottom.
@@ -38,14 +39,14 @@ edge_chamfer = 0.2 * MM  # capped by 0.3 mm radial gap at seg1↔seg2 junction
 class Tip(BaseStandardPart):
     """Stylus tip with its rod socket at Z = 0 and its rounded contact surface toward -Z."""
 
-    def _build(self):
+    def _build(self) -> Part:
         segments = [
             (seg1_diameter, seg1_height),
             (seg2_diameter, seg2_height),
             (seg3_diameter, seg3_height),
         ]
         with BuildPart() as p:
-            z = 0
+            z = 0.0
             for diameter, height in segments:
                 with Locations((0, 0, z - height / 2)):
                     Cylinder(radius=diameter / 2, height=height)
@@ -87,7 +88,7 @@ class Tip(BaseStandardPart):
                 "solenoid_mount",
                 joint_location=Location((0, 0, -m3_hole_depth)),
             )
-        return p.part
+        return built_part(p)
 
 
 if __name__ == "__main__":

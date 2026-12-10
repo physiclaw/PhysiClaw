@@ -115,13 +115,13 @@ SVG_NAME_RE = re.compile(
 
 
 @functools.cache
-def raw_svg_re(stem: str) -> re.Pattern:
+def raw_svg_re(stem: str) -> re.Pattern[str]:
     """``<stem>_<variant>_cam<i>.svg`` — a raw render output."""
     return re.compile(rf"^{re.escape(stem)}{_SVG_BODY}\.svg$")
 
 
 @functools.cache
-def annotated_svg_re(stem: str) -> re.Pattern:
+def annotated_svg_re(stem: str) -> re.Pattern[str]:
     """``<stem>_<variant>_cam<i>_annotated_<name>.svg`` — a manual figure."""
     return re.compile(
         rf"^{re.escape(stem)}{_SVG_BODY}_annotated_{_ANNOTATION_NAME}\.svg$"

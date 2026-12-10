@@ -46,11 +46,9 @@ def test_first_image_completes_before_control_pipe_eof(tmp_path):
     }
     env["PHYSICLAW_HOME"] = str(tmp_path / "home")
     output = tmp_path / "runtime.log"
-    kwargs = (
-        {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
-        if sys.platform == "win32"
-        else {"start_new_session": True}
-    )
+    creationflags = 0
+    if sys.platform == "win32":
+        creationflags = subprocess.CREATE_NEW_PROCESS_GROUP
     with output.open("wb") as log:
         proc = subprocess.Popen(
             [sys.executable, "-I", "-S", "-u", "-c", bootstrap],
@@ -59,7 +57,8 @@ def test_first_image_completes_before_control_pipe_eof(tmp_path):
             stdin=subprocess.PIPE,
             stdout=log,
             stderr=subprocess.STDOUT,
-            **kwargs,
+            creationflags=creationflags,
+            start_new_session=sys.platform != "win32",
         )
         try:
             deadline = time.monotonic() + PROCESS_TIMEOUT

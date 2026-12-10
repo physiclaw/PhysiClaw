@@ -8,7 +8,20 @@ from __future__ import annotations
 import json
 
 import pytest
-from conductor_fakes import (
+
+from physiclaw.common.logger import write_json_atomic
+from physiclaw.conductor.bench import runs
+from physiclaw.conductor.drive import build, setup
+from physiclaw.conductor.drive.activation import Activation
+from physiclaw.conductor.drive.build import build_program
+from physiclaw.conductor.load import channel
+from physiclaw.conductor.load.pack import load_spec
+from physiclaw.conductor.route import lints
+from physiclaw.conductor.spec.model import PlaybookError
+from physiclaw.conductor.walk import program, suspension
+from physiclaw.conductor.walk.surface import Paused
+from physiclaw.contract.dto import AssistantMessage
+from tests.conductor.conductor_fakes import (
     CHANNEL_OPEN,
     DONE,
     ELSEWHERE,
@@ -17,31 +30,15 @@ from conductor_fakes import (
     PAGES,
     RESULTS,
     make_screen,
+    suspend_via_silence,
     write_channel,
     write_pack,
 )
-from conductor_fakes import build_program as _program
-from conductor_fakes import (
-    feed as _feed,
-)
-from conductor_fakes import (
-    finish as _finish,
-)
-from conductor_fakes import (
-    history as _history,
-)
-from conductor_fakes import (
-    thread_screen as _thread,
-)
-
-from physiclaw.conductor.bench import runs
-from physiclaw.conductor.drive import build, setup
-from physiclaw.conductor.load import channel
-from physiclaw.conductor.load.pack import load_spec
-from physiclaw.conductor.route import lints
-from physiclaw.conductor.spec import limits
-from physiclaw.conductor.spec.model import PlaybookError
-from physiclaw.conductor.walk import program, suspension
+from tests.conductor.conductor_fakes import build_program as _program
+from tests.conductor.conductor_fakes import feed as _feed
+from tests.conductor.conductor_fakes import finish as _finish
+from tests.conductor.conductor_fakes import history as _history
+from tests.conductor.conductor_fakes import thread_screen as _thread
 
 # ---------- the walk ----------
 
@@ -293,17 +290,8 @@ def _reply_arrives(p, h, send, bubble: str):
 def _suspend_via_silence(p, h, send) -> str:
     """Drive the full silent-round cycle to the suspension; returns the ask."""
     ask = send.tool_calls[1].arguments["inputs"]["message"]
-    thread = _thread((ask, 0.75, 0.3))
-    _feed(h, send, thread)
-    step = p.advance(h)
-    for _ in range(limits.DEFAULT_ASK_ROUNDS):
-        assert step.tool_names() == ["note", "wait"]
-        _feed(h, step, "waited")
-        peek = p.advance(h)
-        _feed(h, peek, thread)
-        step = p.advance(h)
-    assert step.tool_names() == ["note", "end_session"]
-    assert step.tool_calls[1].arguments["status"] == "WAIT"
+    assert isinstance(ask, str)
+    suspend_via_silence(p, h, send, _thread((ask, 0.75, 0.3)))
     assert p.outcome == "suspended"  # recorded BEFORE the close is minted
     return ask
 
@@ -396,6 +384,7 @@ def test_gate_patience_is_the_asks_own() -> None:
     )
     p, h, send = _at_gate(playbook=patient)
     ask = send.tool_calls[1].arguments["inputs"]["message"]
+    assert isinstance(ask, str)
     thread = _thread((ask, 0.75, 0.3))
     _feed(h, send, thread)
 
@@ -512,9 +501,11 @@ def test_gate_silence_suspends_and_resumes_on_next_wake() -> None:
     assert resumed is not None and setup.load_suspended() is None  # one-shot
     h2 = _history()
     peek = resumed.advance(h2)
+    assert isinstance(peek, AssistantMessage)
     assert peek.tool_names() == ["note", "peek"]
     _feed(h2, peek, _thread((ask, 0.75, 0.3), ("好的", 0.25, 0.5)))
     back = resumed.advance(h2)
+    assert isinstance(back, AssistantMessage)
     assert back.tool_calls[1].arguments["name"] == "demo/open-app"
 
 
@@ -524,13 +515,16 @@ def test_gate_resume_off_thread_reopens_via_channel_open() -> None:
 
     resumed = setup.load_suspended()
     h2 = _history()
+    assert resumed is not None
     peek = resumed.advance(h2)
     _feed(h2, peek, ELSEWHERE)  # user left the phone on another app
 
     reopen = resumed.advance(h2)
+    assert isinstance(reopen, AssistantMessage)
     assert reopen.tool_calls[1].arguments["name"] == "channel/open"
     _feed(h2, reopen, _thread((ask, 0.75, 0.3), ("好的", 0.25, 0.5)))
     back = resumed.advance(h2)
+    assert isinstance(back, AssistantMessage)
     assert back.tool_calls[1].arguments["name"] == "demo/open-app"
 
 
@@ -556,6 +550,7 @@ def test_resumed_gate_never_reopens_an_action_that_lands_locked(
     if locked_on_resume:
         _feed(h2, opening, LOCKED_MID)
         unlock = resumed.advance(h2)
+        assert isinstance(unlock, AssistantMessage)
         assert unlock.tool_names() == ["note", "unlock_phone"]
         _feed(h2, unlock, _thread())
         opening = resumed.advance(h2)
@@ -564,6 +559,7 @@ def test_resumed_gate_never_reopens_an_action_that_lands_locked(
     assert resumed.phase is program.Phase.LIVE
     _feed(h2, back, _sheet())
     action = resumed.advance(h2)
+    assert isinstance(action, AssistantMessage)
     assert action.tool_calls[1].arguments["name"] == "demo/add-cart"
     _feed(h2, action, LOCKED_MID)
 
@@ -656,6 +652,7 @@ def test_session_setup_builds_the_boot_and_hidden_registry() -> None:
     assert isinstance(prog.spec.nodes[-1], SelectNode)
     activation = prog.activation
     assert activation is not None
+    assert isinstance(activation, Activation)
     assert tuple(activation.entries) == ("demo/flow",)
     menu = activation._menu()
     assert "demo/flow" in menu and "keyword" in menu
@@ -737,8 +734,9 @@ def test_activation_builds_a_request_over_the_thread_screen() -> None:
         ),
         boot.thread,
     )
-    assert prog.thread is boot.thread  # the walk extends the boot's thread
     assert prog is not None
+    assert prog.thread is boot.thread  # the walk extends the boot's thread
+    assert isinstance(activation, Activation)
     assert prog.values == {"keyword": "牛奶"} and prog.channel is activation.channel
 
 
@@ -755,6 +753,7 @@ def test_activation_menu_renders_the_input_example() -> None:
     boot, _ = setup.session_setup()
     assert boot is not None and boot.activation is not None
 
+    assert isinstance(boot.activation, Activation)
     menu = boot.activation._menu()
 
     assert "keyword (what to search; e.g. rice 5kg)" in menu
@@ -863,10 +862,11 @@ def test_stepping_a_suspended_ask_pauses_before_payment(through) -> None:
     h = _history()
     _feed(h, resumed.advance(h), _thread((ask, 0.75, 0.3), ("好的", 0.25, 0.5)))
     back = resumed.advance(h)
+    assert isinstance(back, AssistantMessage)
     assert back.tool_calls[1].arguments["name"] == "demo/open-app"
     _feed(h, back, _sheet())
 
-    assert isinstance(resumed.advance(h), program.Paused)
+    assert isinstance(resumed.advance(h), Paused)
     assert resumed.course.node_id() == "pay"
     assert resumed.gate.consented == 45 and resumed.gate.currency == "¥"
     assert resumed.ledger.paid_by_currency == {}
@@ -924,9 +924,12 @@ def test_pay_consumes_the_consent() -> None:
 def test_resume_never_consumes_a_newer_checkpoint(mocker, invalid):
     write_pack(playbooks={"flow": FLOW})
     state = _program(keyword="milk").state()
-    suspension.write_suspended({**state, "idx": -1} if invalid else state)
-    newer = {**state, "values": {"keyword": "tea"}}
-    build_walk = setup.build_program
+    if invalid:
+        state["idx"] = -1
+    suspension.write_suspended(state)
+    newer = state.copy()
+    newer["values"] = {"keyword": "tea"}
+    build_walk = build_program
 
     def publish_during_load(*args, **kwargs):
         suspension.write_suspended(newer)
@@ -937,6 +940,60 @@ def test_resume_never_consumes_a_newer_checkpoint(mocker, invalid):
     assert suspension.read_suspended() == newer
     archives = list(suspension.suspended_path().parent.glob("suspended-*.json"))
     assert len(archives) == int(invalid)
+
+
+def test_resume_accepts_pair_records_and_converts_gate_words_to_text():
+    write_pack(playbooks={"flow": FLOW})
+    state = _program(keyword="milk").state()
+    state.update(
+        outputs=[["cart.item", "milk"]],
+        rounds={"cart": [["item", "milk"]], "empty": []},
+        refused=[["cart", 1]],
+        total_label=[42],
+        yes=[1],
+        no=[0],
+        replies=[True],
+    )
+    suspension.write_suspended(state)
+
+    resumed = setup.load_suspended()
+
+    assert resumed is not None
+    assert resumed.ledger.decided == {"cart.item": "milk"}
+    assert resumed.ledger.rounds == {"cart": {"item": "milk"}, "empty": {}}
+    assert resumed.ledger.refused == {"cart": 1}
+    assert resumed.gate.total_label == ("42",)
+    assert resumed.gate.yes == ("1",)
+    assert resumed.gate.no == ("0",)
+    assert resumed.gate.replies == ["True"]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"outputs": {"item": 2}},
+        {"outputs": ["ab"]},
+        {"outputs": [["item", "milk"], ["item", "tea"]]},
+        {"rounds": {"item": [1]}},
+        {"refused": {"cart": -1}},
+        {"events": [1]},
+        {"events": "sent"},
+        {"said": {"message": "hello"}},
+        {"yes": "yes"},
+        {"no": {"stop": True}},
+        {"awaiting": "false"},
+        {"baseline": "old message"},
+    ],
+)
+def test_malformed_checkpoint_is_identifiable_but_cannot_resume(changes):
+    write_pack(playbooks={"flow": FLOW})
+    state = _program(keyword="milk").state()
+    write_json_atomic(suspension.suspended_path(), {**state, **changes})
+
+    assert suspension.suspended_ref() == ("demo", "flow")
+    assert setup.load_suspended() is None
+    (archive,) = suspension.suspended_path().parent.glob("suspended-*.json")
+    assert suspension.read_suspended(archive) == {**state, **changes}
 
 
 def test_suspended_idx_outside_the_spec_archives_the_suspension() -> None:
@@ -954,18 +1011,7 @@ def test_suspended_idx_outside_the_spec_archives_the_suspension() -> None:
 
 
 def test_blocked_suspend_end_session_drops_the_suspension() -> None:
-    p, h, send = _at_gate()
-    ask = send.tool_calls[1].arguments["inputs"]["message"]
-    thread = _thread((ask, 0.75, 0.3))
-    _feed(h, send, thread)
-    step = p.advance(h)
-    for _ in range(limits.DEFAULT_ASK_ROUNDS):  # silent rounds → suspend turn
-        _feed(h, step, "waited")
-        peek = p.advance(h)
-        _feed(h, peek, thread)
-        step = p.advance(h)
-    assert step.tool_names() == ["note", "end_session"]
-
+    p, h, step = _suspended_ask()
     _feed(h, step, "BLOCKED", error=True)  # end_session refused
 
     summary = _finish(p, h, p.advance(h))
@@ -978,15 +1024,8 @@ def _suspended_ask():
     returns (program, history, the end_session turn — not yet fed)."""
     p, h, send = _at_gate()
     ask = send.tool_calls[1].arguments["inputs"]["message"]
-    thread = _thread((ask, 0.75, 0.3))
-    _feed(h, send, thread)
-    step = p.advance(h)
-    for _ in range(limits.DEFAULT_ASK_ROUNDS):
-        _feed(h, step, "waited")
-        peek = p.advance(h)
-        _feed(h, peek, thread)
-        step = p.advance(h)
-    assert step.tool_names() == ["note", "end_session"]
+    assert isinstance(ask, str)
+    step = suspend_via_silence(p, h, send, _thread((ask, 0.75, 0.3)))
     return p, h, step
 
 
@@ -1010,9 +1049,13 @@ def test_clear_suspended_drops_a_suspension_file() -> None:
     assert not suspension.suspended_path().exists()
 
 
-def _write_suspended(playbook: str, idx: int, *, values: dict, **over) -> None:
-    state = _program(name=playbook, **values).state()
-    suspension.write_suspended({**state, "idx": idx, **over})
+def _write_suspended(
+    playbook: str, idx: int, *, values: dict[str, str], **over
+) -> None:
+    state = _program(name=playbook, dry=False, **values).state()
+    state["idx"] = idx
+    state.update(over)
+    suspension.write_suspended(state)
 
 
 def test_payment_gate_total_is_quoted_only_off_a_verified_page() -> None:
@@ -1276,12 +1319,14 @@ def test_wrong_page_on_resume_runs_the_hand_then_the_move() -> None:
     h = _history()
     _feed(h, p.advance(h), HOME)  # `search` enters at results — wrong page
     back = p.advance(h)
+    assert isinstance(back, AssistantMessage)
     assert back is not None and back.tool_names() == ["note", "go_back"]
     assert "declared hand" in back.tool_calls[0].arguments["summary"]
 
     _feed(h, back, RESULTS)
     move2 = p.advance(h)
     assert move2 is not None
+    assert isinstance(move2, AssistantMessage)
     assert move2.tool_calls[1].arguments["name"] == "demo/add-cart"
     assert "recovered demo.results" in move2.tool_calls[0].arguments["summary"]
 
@@ -1300,9 +1345,11 @@ def test_a_stepping_position_recovers_in_place() -> None:
     h = _history()
     _feed(h, stepped.advance(h), ELSEWHERE)
     back = stepped.advance(h)
+    assert isinstance(back, AssistantMessage)
     assert back is not None and back.tool_names() == ["note", "go_back"]
     _feed(h, back, ELSEWHERE)  # the hand did not restore results
     again = stepped.advance(h)
+    assert isinstance(again, AssistantMessage)
     assert again is not None and again.tool_names() == ["note", "go_back"]
     assert (
         stepped.course.idx == 1
@@ -1425,10 +1472,9 @@ KEYED = FLOW.replace(
 
 def _learn_results() -> None:
     """Calibrated geometry for `results` — an overlay verdict needs it."""
-    from conductor_fakes import make_learned
-
     from physiclaw.conductor.load import prints
     from physiclaw.conductor.spec.pages import LearnedPage
+    from tests.conductor.conductor_fakes import make_learned
 
     def anchor(text, cy):
         return make_learned(text, 0.5, cy, pos_tol=0.03)
@@ -1573,10 +1619,12 @@ def test_resumed_walk_never_re_runs_the_nodes_before_its_cursor() -> None:
     h = _history()
     _feed(h, p.advance(h), HOME)  # `search` expects results
     back = p.advance(h)
+    assert isinstance(back, AssistantMessage)
     assert back.tool_names() == ["note", "go_back"]
     _feed(h, back, HOME)  # not restored
 
     again = p.advance(h)
+    assert isinstance(again, AssistantMessage)
     assert again.tool_names() == ["note", "go_back"]  # NOT `open` re-run
     _feed(h, again, HOME)
 
@@ -1595,13 +1643,16 @@ def test_resumed_walk_unlocks_a_locked_phone_before_reading() -> None:
     _feed(h, p.advance(h), LOCKED_MID)
 
     unlock = p.advance(h)
+    assert isinstance(unlock, AssistantMessage)
     assert unlock.tool_names() == ["note", "unlock_phone"]
     _feed(h, unlock, RESULTS)
     peek = p.advance(h)
+    assert isinstance(peek, AssistantMessage)
     assert peek.tool_names() == ["note", "peek"]
     _feed(h, peek, RESULTS)
 
     move2 = p.advance(h)
+    assert isinstance(move2, AssistantMessage)
     assert move2.tool_calls[1].arguments["name"] == "demo/add-cart"
 
 
@@ -1683,7 +1734,7 @@ def test_handover_records_run_line_at_the_failing_node() -> None:
     (row,) = runs.load()
     assert row["outcome"] == "handover"
     assert row["node"] == "open"
-    assert row["rescues"] >= 2
+    assert row["rescues"] is not None and row["rescues"] >= 2
 
 
 def test_completed_payment_walk_records_history_fields() -> None:
@@ -1793,6 +1844,7 @@ def test_session_setup_assembles_the_activation_context() -> None:
     boot, _ = setup.session_setup()
 
     assert boot is not None and boot.activation is not None
+    assert isinstance(boot.activation, Activation)
     ctx = boot.activation.context
     assert "bought milk ¥45" in ctx
 

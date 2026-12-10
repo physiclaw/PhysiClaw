@@ -101,8 +101,16 @@ dev = [
     "respx>=0.21",
     "mutmut>=2.5,<3",
     "mypy>=2.3.0",
+    "types-Pygments>=2.18,<3",
+    "types-shapely>=2.1,<2.2",
     "types-pyserial>=3.5.0.20260712",
     "types-croniter>=6.2.4.20260711",
+]
+typecheck = [
+    {include-group = "dev"},
+    {include-group = "cad"},
+    # Keep this version in sync with the cadquery-ocp bindings.
+    "cadquery-ocp-stubs==8.0.1.1.0",
 ]
 
 [tool.uv.dependency-groups]
@@ -161,35 +169,30 @@ extend-immutable-calls = [
 ban-relative-imports = "all"
 
 [tool.mypy]
-# Baseline gate: mypy defaults plus untyped-def bodies and ignore hygiene.
-# Ratchet toward strict per-module (disallow_untyped_defs and friends) as
-# annotations fill in, rather than blanket-strict on a retrofit codebase.
-files = ["src/physiclaw", "hardware/port"]
-python_version = "3.12"
-check_untyped_defs = true
-warn_unused_ignores = true
-warn_redundant_casts = true
-strict_equality = true
-extra_checks = true
-enable_error_code = ["ignore-without-code"]
+files = ["."]
+exclude_gitignore = true
+mypy_path = "$MYPY_CONFIG_FILE_DIR/src"
+explicit_package_bases = true
+strict = true
+disallow_any_unimported = true
+enable_error_code = ["ignore-without-code", "possibly-undefined"]
 
 [[tool.mypy.overrides]]
-# The KiCad parser is a single untyped Python module.
-module = "sexpdata"
+# Allow unannotated test helpers and fixtures. Strict mode still checks their bodies.
+module = "tests.*"
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+disallow_untyped_calls = false
+
+[[tool.mypy.overrides]]
+# These dependencies have Python source but do not ship a py.typed marker.
+module = ["colorama.*", "jsonschema.*", "onnxruntime.*", "rapidocr.*", "sexpdata", "winpty.*"]
 follow_untyped_imports = true
 
 [[tool.mypy.overrides]]
-# Ship no py.typed marker or stubs.
-module = ["rapidocr.*", "onnxruntime.*"]
-ignore_missing_imports = true
-
-[[tool.mypy.overrides]]
-# The first packages ratcheted to strict defs: every function is fully
-# annotated, so a driver's hooks (`conductor.drive.hooks`) and the walk's
-# states are checked, not trusted.
-module = ["physiclaw.conductor.*", "physiclaw.debug.*"]
-disallow_untyped_defs = true
-disallow_incomplete_defs = true
+# These packages expose InferenceSession, Backend and PtyProcess via re-exports.
+module = ["onnxruntime", "winpty"]
+implicit_reexport = true
 
 [tool.pytest.ini_options]
 # "." makes the repo-root `hardware` package importable for tests/hardware

@@ -47,7 +47,8 @@ def _strip_type_checking(tree: ast.Module) -> ast.Module:
                 return ast.Module(body=node.orelse, type_ignores=[])
             return node
 
-    return _Strip().visit(tree)
+    _Strip().visit(tree)
+    return tree
 
 
 def _imported_modules(path: Path) -> set[str]:
@@ -115,7 +116,9 @@ def test_hardware_does_not_import_runtime() -> None:
                     modules = [node.module]
                 for module in modules:
                     if module.split(".")[0] in {"src", "physiclaw"}:
-                        bad.append(f"{relative}:{node.lineno} -> {module}")
+                        bad.append(
+                            f"{relative}:{getattr(node, 'lineno', 0)} -> {module}"
+                        )
     assert not bad, "hardware must not import runtime sources:\n" + "\n".join(bad)
 
 
@@ -320,7 +323,9 @@ def test_provider_wire_building_is_internal() -> None:
                     else None
                 )
                 if name in {"build_request", "serialize_history"}:
-                    bad.append(f"{path.relative_to(SRC_ROOT)}:{node.lineno}: {name}")
+                    bad.append(
+                        f"{path.relative_to(SRC_ROOT)}:{getattr(node, 'lineno', 0)}: {name}"
+                    )
     assert not bad, "request encoding belongs to providers:\n" + "\n".join(bad)
 
 

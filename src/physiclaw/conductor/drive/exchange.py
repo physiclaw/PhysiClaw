@@ -3,6 +3,8 @@ for display.
 """
 
 import json
+from collections.abc import Mapping, Sequence
+from typing import TypedDict
 
 from physiclaw.common.listing import is_header
 from physiclaw.common.verdict import all_text
@@ -13,6 +15,24 @@ from physiclaw.contract.dto import MicroRecord
 from physiclaw.contract.wire import leaf_blocks, reply_gist
 
 
+class _RoundTrip(TypedDict):
+    call: str
+    request: list[dict[str, object]]
+    reply: dict[str, object]
+
+
+class _ExchangeDetails(_RoundTrip):
+    node: str
+    attempt: int
+    attempts: int
+    history: int
+    outcome: str
+
+
+class Exchange(_ExchangeDetails):
+    lines: list[str]
+
+
 class ModelLog:
     """A `contract.plugin.WireSink` for a rehearsal: every model
     round-trip the micro-caller makes (each attempt's serialized
@@ -21,19 +41,21 @@ class ModelLog:
     back. `walk` drains it after each decision."""
 
     def __init__(self) -> None:
-        self.exchanges: list[dict] = []
+        self.exchanges: list[_RoundTrip] = []
 
     def write_micro(self, rec: MicroRecord) -> None:
         self.exchanges.append(
             {"call": rec.call, "request": rec.request, "reply": rec.raw}
         )
 
-    def drain(self) -> list[dict]:
+    def drain(self) -> list[_RoundTrip]:
         out, self.exchanges = self.exchanges, []
         return out
 
 
-def exchanges(drained: list[dict], req: MicroRequest, decision: str) -> list[dict]:
+def exchanges(
+    drained: Sequence[_RoundTrip], req: MicroRequest, decision: str
+) -> list[Exchange]:
     """The drained round-trips of one decision as debugger records:
     which call and node, the attempt (a repair retry is a second
     round-trip), how many replayed episode turns the request carries
@@ -42,9 +64,9 @@ def exchanges(drained: list[dict], req: MicroRequest, decision: str) -> list[dic
     reply, and `lines` — the round-trip rendered once for every eye
     (the CLI prints them, the studio shows them), so no skin parses
     the provider wire itself."""
-    out = []
+    out: list[Exchange] = []
     for i, x in enumerate(drained, start=1):
-        record = {
+        record: _ExchangeDetails = {
             **x,
             "node": req.node_id,
             "attempt": i,
@@ -52,12 +74,11 @@ def exchanges(drained: list[dict], req: MicroRequest, decision: str) -> list[dic
             "history": len(req.history),
             "outcome": decision if i == len(drained) else "",
         }
-        record["lines"] = exchange_lines(record)
-        out.append(record)
+        out.append({**record, "lines": exchange_lines(record)})
     return out
 
 
-def exchange_lines(record: dict) -> list[str]:
+def exchange_lines(record: _ExchangeDetails) -> list[str]:
     """Show the system message, current request, repair messages, and reply.
 
     ``history`` counts individual messages, matching MicroRequest.history.
@@ -83,13 +104,13 @@ def exchange_lines(record: dict) -> list[str]:
     return lines
 
 
-def _message_text(message: dict) -> str:
+def _message_text(message: Mapping[str, object]) -> str:
     """A serialized message's text, whichever wire shape — the wire
     codec's own flattening."""
-    return all_text(list(leaf_blocks(message.get("content"))))
+    return all_text(leaf_blocks(message.get("content")))
 
 
-def reply_text(raw: dict) -> str:
+def reply_text(raw: dict[str, object]) -> str:
     """The model's text out of a raw provider reply — the two wire
     shapes in the tree (`wire.reply_gist`), else the reply verbatim."""
     gist = reply_gist(raw)
@@ -113,7 +134,7 @@ def describe_result(result: MicroResult) -> str:
     )
 
 
-def args_text(arguments: dict) -> str:
+def args_text(arguments: Mapping[str, object]) -> str:
     return ", ".join(f"{k}={v!r}" for k, v in (arguments or {}).items())
 
 

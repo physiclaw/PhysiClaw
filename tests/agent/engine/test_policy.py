@@ -21,6 +21,7 @@ from physiclaw.agent.engine.provenance import PluginBinding
 from physiclaw.agent.engine.session import Session
 from physiclaw.common.config import CONFIG
 from physiclaw.contract.dto import AssistantMessage, FinishReason, ToolCall, Usage
+from tests.support.assertions import present
 
 
 def _asst(tool_calls: list[ToolCall]) -> AssistantMessage:
@@ -32,7 +33,7 @@ def _asst(tool_calls: list[ToolCall]) -> AssistantMessage:
     )
 
 
-def _tc(name: str, args: dict | None = None) -> ToolCall:
+def _tc(name: str, args: dict[str, object] | None = None) -> ToolCall:
     return ToolCall(id=f"tc_{name}", name=name, arguments=args or {})
 
 
@@ -545,7 +546,7 @@ def test_all_producers_are_blocked_from_rerunning_aborted_macros() -> None:
     guard = policy_mod.BurnedMacro()
 
     blocked = _run_guards(
-        SimpleNamespace(tr=MagicMock()),
+        MagicMock(tr=MagicMock()),
         session,
         _macro_call(name="taobao/buy.app"),
         2,
@@ -607,8 +608,8 @@ def test_plan_guard_applies_to_every_producer() -> None:
         name="playbook",
     )
     call = ToolCall(id="c", name="tap", arguments={})
-    assert _run_guards(
-        SimpleNamespace(tr=MagicMock()), session, call, 5, (gate,)
+    assert present(
+        _run_guards(MagicMock(tr=MagicMock()), session, call, 5, (gate,))
     ).is_error
 
     session.active_plugin = None

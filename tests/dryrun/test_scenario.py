@@ -3,6 +3,7 @@
 import base64
 import io
 import json
+import time
 
 import cv2
 import httpx
@@ -13,7 +14,6 @@ from starlette.routing import Route
 from physiclaw.agent import layout
 from physiclaw.agent.engine import skill
 from physiclaw.common.listing import Element, format_elements
-from physiclaw.core.hardware import arm as arm_module
 from physiclaw.core.orchestration.rig import HardwareRig
 from physiclaw.core.vision.util import encode_view_jpeg
 from physiclaw.dryrun import DAILY_ACTIONS, KEY, MODEL, DryRunError
@@ -33,6 +33,9 @@ from physiclaw.dryrun.scenario import (
     SCREEN_SIZE,
     ModelStub,
     Phone,
+    _InputMessage,
+    _ModelRequest,
+    _reply_actions,
     _tool_receipt,
     _verify_image,
     calibration,
@@ -74,6 +77,14 @@ def _wake(source="phone", description="notification"):
 
 def _text(text):
     return {"type": "input_text", "text": text}
+
+
+def test_im_recipe_reports_which_step_is_missing_its_argument():
+    prompt = '\n### im\nsequence(actions=[{"tool_name": "tap"}])'
+    body: _ModelRequest = {"input": [{"role": "system", "content": [_text(prompt)]}]}
+
+    with pytest.raises(DryRunError, match="IM send sequence step 1.*arg"):
+        _reply_actions(body)
 
 
 def _receipt(tool, *details):
@@ -149,12 +160,13 @@ async def test_provider_follows_the_lamp_workflow(provider):
         ("end_session", "done", _receipt("update_progress"), ()),
     ]
 
+    action = None
     for expected, screen, receipt, labels in steps:
         phone.screen = screen
         view = _view(phone, *labels) if labels else []
         action = await _action(reply, expected, *receipt, *view)
 
-    assert action["status"] == "DONE"
+    assert action is not None and action["status"] == "DONE"
     assert model.turns == len(steps)
     extra = await reply()
     assert extra.status_code == 422
@@ -297,11 +309,11 @@ def test_chat_reply_comes_from_the_fetched_and_pasted_text():
     ],
 )
 def test_model_requires_latest_expected_action_to_succeed(header, status, execution):
-    earlier = {
+    earlier: _InputMessage = {
         "role": "user",
         "content": _receipt("update_progress", "progress updated"),
     }
-    latest = {
+    latest: _InputMessage = {
         "role": "user",
         "content": [_text(line) for line in (header, status, execution)],
     }
@@ -312,7 +324,7 @@ def test_model_requires_latest_expected_action_to_succeed(header, status, execut
 
 @pytest.mark.parametrize("x_scale, expected", [(68, "message"), (120, "notification")])
 def test_virtual_touch_depends_on_real_arm_mapping(monkeypatch, x_scale, expected):
-    monkeypatch.setattr(arm_module.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(time, "sleep", lambda _seconds: None)
     phone = Phone()
     phone.notify()
     controller = SerialDevice(PARKED, phone.touch, io.StringIO())

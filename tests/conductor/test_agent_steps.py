@@ -7,27 +7,6 @@ from __future__ import annotations
 import json
 
 import pytest
-from conductor_fakes import (
-    ELSEWHERE,
-    FRAME,
-    make_screen,
-    write_channel,
-    write_pack,
-    write_prompt,
-)
-from conductor_fakes import build_program as _program
-from conductor_fakes import (
-    feed as _feed,
-)
-from conductor_fakes import (
-    finish as _finish,
-)
-from conductor_fakes import (
-    history as _history,
-)
-from conductor_fakes import (
-    thread_screen as _thread,
-)
 
 from physiclaw.common.bbox import BANDS
 from physiclaw.common.listing import LISTING_HEADER
@@ -54,10 +33,31 @@ from physiclaw.conductor.spec.calls import (
 )
 from physiclaw.conductor.spec.fence import refusal
 from physiclaw.conductor.spec.live import disabled_macros
-from physiclaw.conductor.spec.model import AgentNode, DoNode, PlaybookError
+from physiclaw.conductor.spec.model import AgentNode, DoNode, Playbook, PlaybookError
 from physiclaw.conductor.spec.pages import AnchorDecl
 from physiclaw.contract.dto import AssistantMessage, ImageBlock, TextBlock
 from physiclaw.contract.turn import TurnMetadata
+from tests.conductor.conductor_fakes import (
+    ELSEWHERE,
+    FRAME,
+    make_screen,
+    write_channel,
+    write_pack,
+    write_prompt,
+)
+from tests.conductor.conductor_fakes import build_program as _program
+from tests.conductor.conductor_fakes import (
+    feed as _feed,
+)
+from tests.conductor.conductor_fakes import (
+    finish as _finish,
+)
+from tests.conductor.conductor_fakes import (
+    history as _history,
+)
+from tests.conductor.conductor_fakes import (
+    thread_screen as _thread,
+)
 
 BACK_LANDMARK = """\
 back:
@@ -157,8 +157,10 @@ def test_parse_the_agented_playbook() -> None:
     assert pick.enter == "results" and pick.verify == "done"
     assert pick.landmarks == {"back": "back"}
     assert pick.max_calls == 5 and pick.max_scrolls == 1
+    assert spec.recovers["home"].elsewhere is not None
     assert spec.recovers["home"].elsewhere.tool == "force_quit"
     assert spec.recovers["home"].covered is spec.recovers["home"].elsewhere
+    assert spec.recovers["results"].elsewhere is not None
     assert spec.recovers["results"].elsewhere.landmark == "back"
 
 
@@ -792,7 +794,7 @@ def test_a_page_scoped_landmark_is_checked_against_the_page_it_opens_on() -> Non
     # The grant is decided ONCE, with the rest of the context, so a
     # scope that cannot hold is the author's mistake — named at load,
     # never a spot that silently fails to appear.
-    def _scoped(page: str) -> str:
+    def _scoped(page: str) -> Playbook:
         write_pack(
             playbooks={"walk": AGENTED},
             landmarks=BACK_LANDMARK.rstrip("\n") + f"\n  page: {page}\n",
@@ -800,7 +802,9 @@ def test_a_page_scoped_landmark_is_checked_against_the_page_it_opens_on() -> Non
         return load_spec("demo", "walk")[0]
 
     spec = _scoped("results")  # the page this episode opens on
-    assert spec.nodes[3].landmarks == {"back": "back"}
+    episode = spec.nodes[3]
+    assert isinstance(episode, AgentNode)
+    assert episode.landmarks == {"back": "back"}
     with pytest.raises(PlaybookError, match="scoped to page 'home'"):
         _scoped("home")
 
@@ -1202,6 +1206,7 @@ def test_a_pack_level_prompt_is_shared_by_every_route() -> None:
 
     spec, _ = load_spec("demo", "walk")
 
+    assert isinstance(spec.nodes[0], AgentNode)
     assert spec.nodes[0].prompt == "Shared brief."
 
 
@@ -1255,10 +1260,12 @@ def test_a_prompt_name_in_both_the_pack_and_the_route_is_no_clash() -> None:
     write_prompt(root, None, "parse", "ours")
 
     spec, _ = load_spec("demo", "walk")
+    assert isinstance(spec.nodes[0], AgentNode)
     assert spec.nodes[0].prompt == "mine"
 
     _write(FILE_PROMPT.replace("prompts.parse", "app.prompts.parse"))
     spec, _ = load_spec("demo", "walk")
+    assert isinstance(spec.nodes[0], AgentNode)
     assert spec.nodes[0].prompt == "ours"
 
 
@@ -1274,6 +1281,7 @@ def test_placeholders_fill_in_a_prompt_file_too() -> None:
 
     spec, _ = load_spec("demo", "walk")
 
+    assert isinstance(spec.nodes[0], AgentNode)
     assert spec.nodes[0].prompt == "Buy for Alice."
 
 
@@ -1286,6 +1294,7 @@ def test_inline_prose_that_merely_mentions_prompts_stays_prose() -> None:
 
     spec, _ = load_spec("demo", "walk")
 
+    assert isinstance(spec.nodes[0], AgentNode)
     assert "see prompts.parse in the docs" in spec.nodes[0].prompt
     assert spec.prompts_used == frozenset()
 
@@ -1299,10 +1308,9 @@ async def test_conductor_drives_a_full_episode_over_tool_call_replies() -> None:
     # (done with args, scroll, a tap by a listed box, a tap at a granted
     # landmark, done), the walk grounds each, the frames ride and replay,
     # and the returns land in the walk's outputs.
-    from conductor_fakes import ScriptedProvider, Sink
-
     from physiclaw.conductor.drive.conductor import Conductor
     from physiclaw.conductor.micro.channel import MicroCaller
+    from tests.conductor.conductor_fakes import ScriptedProvider, Sink
 
     milk = make_screen(("综合", 0.5, 0.1), ("Milk 5kg", 0.5, 0.4)).rows[1]
     replies = [
@@ -1583,9 +1591,8 @@ def test_a_granted_macro_tapping_a_target_is_refused_at_run_time() -> None:
     # The guard judges the box against the live screen when the model
     # picks the macro — the same refusal a tap there gets, before the
     # walk fires anything.
-    from conductor_fakes import write_leaf
-
     from physiclaw.common import paths
+    from tests.conductor.conductor_fakes import write_leaf
 
     write_leaf(
         paths.playbooks_dir() / "demo",
@@ -1619,9 +1626,8 @@ def test_a_granted_playbook_local_macro_is_named_as_it_dispatches() -> None:
     # resolves through the same resolver every other macro slot uses, so
     # the node, the model's menu, the runtime guard's lookup and the run
     # all carry that one name — never the bare file stem.
-    from conductor_fakes import write_local_macro
-
     from physiclaw.common import paths
+    from tests.conductor.conductor_fakes import write_local_macro
 
     write_local_macro(
         paths.playbooks_dir() / "demo",

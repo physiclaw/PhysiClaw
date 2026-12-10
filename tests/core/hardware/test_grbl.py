@@ -6,10 +6,12 @@ so tests don't touch real hardware.
 
 from __future__ import annotations
 
+import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-from physiclaw.core.hardware import grbl
+import serial
+
 from physiclaw.core.hardware.grbl import (
     GRBL_BAUDRATE,
     candidate_ports,
@@ -40,9 +42,7 @@ def test_candidate_ports_filters_out_skip_keywords(mocker) -> None:
         _port_info("/dev/cu.usbserial-CH340", "CH340 USB Serial"),
         _port_info("/dev/cu.AirPods-WirelessiAP", "AirPods"),
     ]
-    mocker.patch.object(
-        grbl.serial.tools.list_ports, "comports", return_value=fake_ports
-    )
+    mocker.patch.object(serial.tools.list_ports, "comports", return_value=fake_ports)
 
     out = candidate_ports()
 
@@ -58,9 +58,7 @@ def test_candidate_ports_prioritizes_known_usb_serial_vid(mocker) -> None:
         _port_info("/dev/cu.someUSBthing", "", vid=0x9999),  # generic USB device
         _port_info("/dev/cu.blankname", "", vid=0x1A86),  # CH340, by VID only
     ]
-    mocker.patch.object(
-        grbl.serial.tools.list_ports, "comports", return_value=fake_ports
-    )
+    mocker.patch.object(serial.tools.list_ports, "comports", return_value=fake_ports)
 
     assert candidate_ports()[0] == "/dev/cu.blankname"
 
@@ -71,9 +69,7 @@ def test_candidate_ports_excludes_builtin_uart_without_vid(mocker) -> None:
         _port_info("/dev/ttyS0", "", vid=None),
         _port_info("/dev/ttyUSB0", "USB Serial"),
     ]
-    mocker.patch.object(
-        grbl.serial.tools.list_ports, "comports", return_value=fake_ports
-    )
+    mocker.patch.object(serial.tools.list_ports, "comports", return_value=fake_ports)
 
     assert candidate_ports() == ["/dev/ttyUSB0"]
 
@@ -82,9 +78,7 @@ def test_candidate_ports_empty_when_only_builtin_uart(mocker) -> None:
     # Board not connected → only /dev/ttyS0 present → report nothing, so flash
     # says "No board found" instead of auto-picking the phantom port.
     fake_ports = [_port_info("/dev/ttyS0", "", vid=None)]
-    mocker.patch.object(
-        grbl.serial.tools.list_ports, "comports", return_value=fake_ports
-    )
+    mocker.patch.object(serial.tools.list_ports, "comports", return_value=fake_ports)
 
     assert candidate_ports() == []
 
@@ -95,9 +89,7 @@ def test_candidate_ports_sorts_likely_first(mocker) -> None:
         _port_info("/dev/cu.usbserial-CP210", "CP2102 USB UART"),
         _port_info("/dev/cu.unknown2", "Random"),
     ]
-    mocker.patch.object(
-        grbl.serial.tools.list_ports, "comports", return_value=fake_ports
-    )
+    mocker.patch.object(serial.tools.list_ports, "comports", return_value=fake_ports)
 
     out = candidate_ports()
 
@@ -106,30 +98,28 @@ def test_candidate_ports_sorts_likely_first(mocker) -> None:
 
 
 def test_candidate_ports_returns_empty_when_no_serial_devices(mocker) -> None:
-    mocker.patch.object(grbl.serial.tools.list_ports, "comports", return_value=[])
+    mocker.patch.object(serial.tools.list_ports, "comports", return_value=[])
 
     assert candidate_ports() == []
 
 
 def test_detect_grbl_returns_none_when_no_candidates(mocker) -> None:
-    mocker.patch.object(grbl.serial.tools.list_ports, "comports", return_value=[])
+    mocker.patch.object(serial.tools.list_ports, "comports", return_value=[])
 
     assert detect_grbl() is None
 
 
 def test_detect_grbl_returns_port_on_successful_probe(mocker) -> None:
     fake_ports = [_port_info("/dev/cu.usbserial-X", "CH340")]
-    mocker.patch.object(
-        grbl.serial.tools.list_ports, "comports", return_value=fake_ports
-    )
+    mocker.patch.object(serial.tools.list_ports, "comports", return_value=fake_ports)
 
     fake_serial = MagicMock()
     fake_serial.in_waiting = 64
     fake_serial.read.return_value = b"Grbl 1.1h ['$' for help]\r\n"
     fake_serial.__enter__ = MagicMock(return_value=fake_serial)
     fake_serial.__exit__ = MagicMock(return_value=None)
-    mocker.patch.object(grbl.serial, "Serial", return_value=fake_serial)
-    mocker.patch.object(grbl.time, "sleep")
+    mocker.patch.object(serial, "Serial", return_value=fake_serial)
+    mocker.patch.object(time, "sleep")
 
     out = detect_grbl()
 
@@ -138,17 +128,15 @@ def test_detect_grbl_returns_port_on_successful_probe(mocker) -> None:
 
 def test_detect_grbl_returns_port_when_response_contains_ver_marker(mocker) -> None:
     fake_ports = [_port_info("/dev/cu.usbserial-Y", "FTDI USB Serial")]
-    mocker.patch.object(
-        grbl.serial.tools.list_ports, "comports", return_value=fake_ports
-    )
+    mocker.patch.object(serial.tools.list_ports, "comports", return_value=fake_ports)
 
     fake_serial = MagicMock()
     fake_serial.in_waiting = 64
     fake_serial.read.return_value = b"[VER:1.1h.20190825:]\r\n[OPT:V,15,128]\r\n"
     fake_serial.__enter__ = MagicMock(return_value=fake_serial)
     fake_serial.__exit__ = MagicMock(return_value=None)
-    mocker.patch.object(grbl.serial, "Serial", return_value=fake_serial)
-    mocker.patch.object(grbl.time, "sleep")
+    mocker.patch.object(serial, "Serial", return_value=fake_serial)
+    mocker.patch.object(time, "sleep")
 
     out = detect_grbl()
 
@@ -160,9 +148,7 @@ def test_detect_grbl_skips_port_when_response_is_not_grbl(mocker) -> None:
         _port_info("/dev/cu.fake", "FTDI"),
         _port_info("/dev/cu.real", "CH340"),
     ]
-    mocker.patch.object(
-        grbl.serial.tools.list_ports, "comports", return_value=fake_ports
-    )
+    mocker.patch.object(serial.tools.list_ports, "comports", return_value=fake_ports)
 
     # First port returns junk; second returns Grbl banner.
     fake_first = MagicMock()
@@ -177,8 +163,8 @@ def test_detect_grbl_skips_port_when_response_is_not_grbl(mocker) -> None:
     fake_second.__enter__ = MagicMock(return_value=fake_second)
     fake_second.__exit__ = MagicMock(return_value=None)
 
-    mocker.patch.object(grbl.serial, "Serial", side_effect=[fake_first, fake_second])
-    mocker.patch.object(grbl.time, "sleep")
+    mocker.patch.object(serial, "Serial", side_effect=[fake_first, fake_second])
+    mocker.patch.object(time, "sleep")
 
     out = detect_grbl()
 
@@ -192,9 +178,7 @@ def test_detect_grbl_continues_after_serial_exception_on_a_port(mocker) -> None:
         _port_info("/dev/cu.dead", "FTDI"),
         _port_info("/dev/cu.live", "CH340"),
     ]
-    mocker.patch.object(
-        grbl.serial.tools.list_ports, "comports", return_value=fake_ports
-    )
+    mocker.patch.object(serial.tools.list_ports, "comports", return_value=fake_ports)
 
     fake_live = MagicMock()
     fake_live.in_waiting = 32
@@ -203,11 +187,11 @@ def test_detect_grbl_continues_after_serial_exception_on_a_port(mocker) -> None:
     fake_live.__exit__ = MagicMock(return_value=None)
 
     mocker.patch.object(
-        grbl.serial,
+        serial,
         "Serial",
         side_effect=[pyserial.SerialException("port busy"), fake_live],
     )
-    mocker.patch.object(grbl.time, "sleep")
+    mocker.patch.object(time, "sleep")
 
     out = detect_grbl()
 
@@ -216,16 +200,14 @@ def test_detect_grbl_continues_after_serial_exception_on_a_port(mocker) -> None:
 
 def test_detect_grbl_returns_none_when_all_probes_fail(mocker) -> None:
     fake_ports = [_port_info("/dev/cu.x", "CH340")]
-    mocker.patch.object(
-        grbl.serial.tools.list_ports, "comports", return_value=fake_ports
-    )
+    mocker.patch.object(serial.tools.list_ports, "comports", return_value=fake_ports)
 
     fake_serial = MagicMock()
     fake_serial.in_waiting = 8
     fake_serial.read.return_value = b"random response"
     fake_serial.__enter__ = MagicMock(return_value=fake_serial)
     fake_serial.__exit__ = MagicMock(return_value=None)
-    mocker.patch.object(grbl.serial, "Serial", return_value=fake_serial)
-    mocker.patch.object(grbl.time, "sleep")
+    mocker.patch.object(serial, "Serial", return_value=fake_serial)
+    mocker.patch.object(time, "sleep")
 
     assert detect_grbl() is None

@@ -2,8 +2,13 @@
 requests.
 """
 
+from typing import TYPE_CHECKING
+
 from physiclaw.common.config import CONFIG
 from physiclaw.contract.dto import Message, UserMessage
+
+if TYPE_CHECKING:
+    from physiclaw.agent.engine.session import Session
 
 # Scratchpad ships in every prompt for the rest of the session, so its size is
 # a per-turn token cost — this cap is a working-memory ceiling, not a dumping
@@ -12,7 +17,7 @@ from physiclaw.contract.dto import Message, UserMessage
 MAX_CHARS = CONFIG.engine.scratchpad_max_chars
 
 
-def write(session, content: str) -> str:
+def write(session: "Session", content: str) -> str:
     """Replace `session.scratchpad`. Returns the model-facing status
     string. Raises `ValueError` on oversize input. Whitespace-only
     content normalizes to empty — the stored value and the reported

@@ -1,5 +1,7 @@
 """Assemble a playbook program with its page matcher, step executors, and channel."""
 
+from collections.abc import Mapping
+
 from physiclaw.conductor.load import prints
 from physiclaw.conductor.spec.channel import Channel
 from physiclaw.conductor.spec.model import Playbook
@@ -17,8 +19,8 @@ def build_program(
     values: dict[str, str],
     channel: Channel | None,
     *,
-    suspended: dict | None = None,
-    position: dict | None = None,
+    suspended: Mapping[str, object] | None = None,
+    position: Mapping[str, object] | None = None,
     dry: bool = False,
     activation: Activator | None = None,
     events: "EventSink | None" = None,

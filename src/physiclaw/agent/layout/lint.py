@@ -1,5 +1,7 @@
 """Check proposed paste gestures against the learned chat input and keyboard layout."""
 
+from collections.abc import Iterable, Mapping
+
 from physiclaw.agent.layout import store
 from physiclaw.agent.layout.store import inside_learned
 from physiclaw.common.bbox import center_of, validate_bbox
@@ -11,7 +13,7 @@ from physiclaw.common.gesture_vocab import (
 )
 
 
-def _step_center(step, tool: str) -> tuple[float, float] | None:
+def _step_center(step: object, tool: str) -> tuple[float, float] | None:
     """Return the normalized center of a matching press step, or None for an invalid
     box.
     """
@@ -25,7 +27,7 @@ def _step_center(step, tool: str) -> tuple[float, float] | None:
     return center_of(box)
 
 
-def _taps_box(steps, box) -> bool:
+def _taps_box(steps: Iterable[object], box: object) -> bool:
     """A tap reaches `box` before another long-press opens a different menu."""
     if not isinstance(box, list):
         return False
@@ -38,7 +40,9 @@ def _taps_box(steps, box) -> bool:
     return False
 
 
-def lint_gesture(name: str, arguments: dict, *, keyboard_up: bool) -> str | None:
+def lint_gesture(
+    name: str, arguments: Mapping[str, object], *, keyboard_up: bool
+) -> str | None:
     """Return a reason to block a misplaced long press, or None if the layout check
     finds no conflict.
 
@@ -54,7 +58,7 @@ def lint_gesture(name: str, arguments: dict, *, keyboard_up: bool) -> str | None
     visible = d.get("chat_input_kb_visible")
     if not (isinstance(hidden, list) and isinstance(visible, list)):
         return None
-    c = center_of(arguments.get("bbox") or [])
+    c = center_of(arguments.get("bbox"))
     if c is None or not inside_learned(c, hidden):
         return None
     return (
@@ -67,7 +71,7 @@ def lint_gesture(name: str, arguments: dict, *, keyboard_up: bool) -> str | None
     )
 
 
-def lint_sequence(actions, *, keyboard_up: bool = False) -> str | None:
+def lint_sequence(actions: object, *, keyboard_up: bool = False) -> str | None:
     """Return a reason to block a long press aimed at the hidden-keyboard input box
     when the keyboard appears to be up.
 

@@ -7,9 +7,11 @@ the shared tap helpers themselves are covered in test__common.py.
 
 from __future__ import annotations
 
+import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import cv2
 import numpy as np
 import pytest
 from hypothesis import HealthCheck, given, settings
@@ -85,7 +87,7 @@ def test_stale_viewport_rejects_grid_before_arm_probe():
 
 
 def test_calibrate_arm_succeeds(mocker) -> None:
-    mocker.patch.object(arm_cal_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     arm = MagicMock()
     cal = _make_cal()
 
@@ -116,7 +118,7 @@ def test_calibrate_arm_succeeds(mocker) -> None:
 
 
 def test_calibrate_arm_raises_on_probe_center_miss(mocker) -> None:
-    mocker.patch.object(arm_cal_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     arm = MagicMock()
     cal = _make_cal()
     mocker.patch.object(arm_cal_mod, "_tap_and_read", side_effect=[None])
@@ -126,7 +128,7 @@ def test_calibrate_arm_raises_on_probe_center_miss(mocker) -> None:
 
 
 def test_calibrate_arm_raises_on_probe_x_miss(mocker) -> None:
-    mocker.patch.object(arm_cal_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     arm = MagicMock()
     cal = _make_cal()
     mocker.patch.object(
@@ -140,7 +142,7 @@ def test_calibrate_arm_raises_on_probe_x_miss(mocker) -> None:
 
 
 def test_calibrate_arm_raises_on_probe_y_miss(mocker) -> None:
-    mocker.patch.object(arm_cal_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     arm = MagicMock()
     cal = _make_cal()
     mocker.patch.object(
@@ -158,7 +160,7 @@ def test_calibrate_arm_raises_on_probe_y_miss(mocker) -> None:
 
 
 def test_calibrate_arm_raises_when_too_few_grid_hits(mocker) -> None:
-    mocker.patch.object(arm_cal_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     arm = MagicMock()
     cal = _make_cal()
     # 3 probes succeed, all 15 grid taps miss (None) — only 3 valid pairs.
@@ -179,7 +181,7 @@ def test_calibrate_arm_raises_when_too_few_grid_hits(mocker) -> None:
 
 
 def test_calibrate_arm_uses_viewport_pct_when_shift_set(mocker) -> None:
-    mocker.patch.object(arm_cal_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     arm = MagicMock()
     vshift = ViewportShift(
         offset_x=0,
@@ -210,7 +212,7 @@ def test_calibrate_arm_uses_viewport_pct_when_shift_set(mocker) -> None:
 def test_calibrate_arm_requires_viewport_shift(mocker) -> None:
     """Without the shift the fit would land in raw viewport 0-1 —
     numerically valid and wrong — so it must refuse to run."""
-    mocker.patch.object(arm_cal_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     cal = _make_cal(viewport_shift=None)
 
     with pytest.raises(RuntimeError, match="Viewport shift not measured"):
@@ -248,6 +250,7 @@ class _ReportingArm:
         self.position = np.zeros(2)
 
     def _report(self, _duration):
+        xy: np.ndarray | tuple[float, float] | None
         if self.reports is None:
             xy = np.linalg.solve(self.affine[:, :2], self.position - self.affine[:, 2])
         else:
@@ -263,7 +266,7 @@ def _physical_affine(width=70.0, height=140.0, angle=0.0):
 
 
 def _reporting_setup(mocker, *, reports=None, affine=None):
-    mocker.patch.object(arm_cal_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     cal = CalibrationState()
     cal.viewport_shift = ViewportShift(0, 0, 1, 600, 900)
     cal.screen_dimension = {"viewport_width": 600, "viewport_height": 900}
@@ -321,7 +324,7 @@ def test_regression_unrelated_grid_touches_cannot_certify_final_fit(mocker):
 
 
 def _replace_final_fit(mocker, affine, mask):
-    estimate = arm_cal_mod.cv2.estimateAffine2D
+    estimate = cv2.estimateAffine2D
     calls = 0
 
     def fit(screen, positions):
@@ -329,7 +332,7 @@ def _replace_final_fit(mocker, affine, mask):
         calls += 1
         return estimate(screen, positions) if calls == 1 else (affine, mask)
 
-    mocker.patch.object(arm_cal_mod.cv2, "estimateAffine2D", side_effect=fit)
+    mocker.patch.object(cv2, "estimateAffine2D", side_effect=fit)
 
 
 @pytest.mark.parametrize(

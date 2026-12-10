@@ -4,7 +4,6 @@ import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
 
 from hardware.port._select import native as _native
 
@@ -31,7 +30,7 @@ def output_lock(path: Path) -> Iterator[None]:
 
 
 @contextmanager
-def child_inheritance() -> Iterator[dict[str, Any]]:
+def child_inheritance() -> Iterator[_native.ChildInheritance]:
     """Limit inheritable handles to the protected process-creation window."""
     with _native.child_inheritance() as options:
         yield options

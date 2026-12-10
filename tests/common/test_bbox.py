@@ -7,7 +7,6 @@ The rejection and accepted band coordinates are checked without pinning prose.
 from __future__ import annotations
 
 import math
-from typing import Any
 
 import pytest
 from hypothesis import given
@@ -29,7 +28,7 @@ from physiclaw.common.bbox import (
     "bbox",
     [None, "0,0,1,1", [0.1, 0.2, 0.9], [0.1, 0.2, 0.9, 1.0, 0.5], (), {}, 0.5],
 )
-def test_wrong_shape_raises(bbox: Any) -> None:
+def test_wrong_shape_raises(bbox: object) -> None:
     with pytest.raises(
         ValueError, match=r"^bbox: must be \[left, top, right, bottom\];"
     ):
@@ -47,7 +46,7 @@ def test_wrong_shape_raises(bbox: Any) -> None:
         [0.1, 0.2, 0.3, [0.4]],
     ],
 )
-def test_non_number_coord_raises(bbox: list) -> None:
+def test_non_number_coord_raises(bbox: list[object]) -> None:
     with pytest.raises(ValueError, match=r"^bbox: each coord must be a number;"):
         validate_bbox(bbox)
     assert bbox_on_screen(bbox) is False
@@ -270,3 +269,11 @@ def test_valid_bbox_values_survive_validation_and_parsing(box) -> None:
 
     assert validated is box
     assert parsed == tuple(box)
+
+
+def test_center_of_accepts_an_indexed_sequence():
+    class Box:
+        def __getitem__(self, index):
+            return (0, 0, 1, 1)[index]
+
+    assert center_of(Box()) == (0.5, 0.5)

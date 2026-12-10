@@ -13,9 +13,11 @@ import cv2
 import numpy as np
 import pytest
 
-from physiclaw.core.hardware import camera as camera_mod
+from physiclaw import port as platform
+from physiclaw.common.config import CONFIG
 from physiclaw.core.hardware.camera import Camera
 from physiclaw.core.hardware.device import DeviceNotFound
+from physiclaw.core.hardware.frame_reader import FrameReader
 from physiclaw.port.backends import windows
 from tests.timing_helpers import WAIT_TIMEOUT
 
@@ -126,9 +128,9 @@ class WindowsCapture:
 def windows_camera(monkeypatch):
     driver = WindowsDriver()
     gate = ObservedLock()
-    monkeypatch.setattr(camera_mod.cv2, "VideoCapture", driver.open)
-    monkeypatch.setattr(camera_mod.FrameReader, "start", lambda self: None)
-    monkeypatch.setattr(camera_mod.CONFIG.camera, "auto_exposure", True)
+    monkeypatch.setattr(cv2, "VideoCapture", driver.open)
+    monkeypatch.setattr(FrameReader, "start", lambda self: None)
+    monkeypatch.setattr(CONFIG.camera, "auto_exposure", True)
     for name in (
         "camera_backend",
         "camera_size_cap",
@@ -140,8 +142,8 @@ def windows_camera(monkeypatch):
         "camera_set_auto_exposure",
         "camera_set_manual_exposure",
     ):
-        monkeypatch.setattr(camera_mod.platform, name, getattr(windows, name))
-    monkeypatch.setattr(camera_mod.platform, "camera_capture_lock", lambda **_: gate)
+        monkeypatch.setattr(platform, name, getattr(windows, name))
+    monkeypatch.setattr(platform, "camera_capture_lock", lambda **_: gate)
     camera = Camera(index=0)
     try:
         yield SimpleNamespace(camera=camera, driver=driver, gate=gate)

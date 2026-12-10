@@ -9,17 +9,19 @@ import logging
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
 from time import monotonic
-from typing import Any
+from typing import Self
 from urllib.parse import urlparse
 
 import httpx2
 from mcp import ClientSession, MCPError
 from mcp.client.streamable_http import streamable_http_client
-from mcp.types import INVALID_REQUEST, ImageContent, TextContent
+from mcp.types import INVALID_REQUEST, CallToolResult, ImageContent, TextContent
 
 from physiclaw import port as platform
 from physiclaw.agent.runtime.stopping import checkpoint
 from physiclaw.common.config import server_url
+from physiclaw.common.mcp_blocks import McpBlock
+from physiclaw.contract.dto import ToolSchema
 
 log = logging.getLogger(__name__)
 
@@ -41,7 +43,7 @@ class McpClient:
     its anyio cancellation scopes in the task that entered the context.
     """
 
-    def __init__(self, base_url: str | None = None):
+    def __init__(self, base_url: str | None = None) -> None:
         base = base_url or server_url()
         self._url = base.rstrip("/") + "/mcp"
         self._stack = AsyncExitStack()
@@ -50,7 +52,7 @@ class McpClient:
         self._reconnect_pending = False
         self.server_instructions: str = ""
 
-    async def __aenter__(self) -> "McpClient":
+    async def __aenter__(self) -> Self:
         """Connect, or raise ConnectionError naming the URL. Unwind partial
         setup on every failure, including cancellation. Cancellation keeps
         its original type: the transport's anyio scopes can cancel the host
@@ -108,7 +110,7 @@ class McpClient:
         except BaseException:
             log.debug("MCP teardown after failed connect", exc_info=True)
 
-    async def _with_session(self, op: Callable[[], Awaitable[Any]]) -> Any:
+    async def _with_session[T](self, op: Callable[[], Awaitable[T]]) -> T:
         """Run an operation on the current session. Reconnect and retry once if the
         server explicitly rejected an expired session before execution.
         """
@@ -173,7 +175,7 @@ class McpClient:
         log.info("MCP client connected (%s)", self._url)
         return self
 
-    async def __aexit__(self, *exc) -> None:
+    async def __aexit__(self, *exc: object) -> None:
         self._reconnect_pending = False
         try:
             await self._stack.aclose()
@@ -181,7 +183,7 @@ class McpClient:
             self._session = None
             self.server_instructions = ""
 
-    async def list_tools(self) -> list[dict]:
+    async def list_tools(self) -> list[ToolSchema]:
         """Return tool schemas as plain dicts: {name, description, input_schema}."""
         result = await self._with_session(lambda: self._live().list_tools())
         return [
@@ -196,10 +198,10 @@ class McpClient:
     async def call_tool(
         self,
         name: str,
-        args: dict[str, Any] | None = None,
+        args: dict[str, object] | None = None,
         *,
         expires_at: float | None = None,
-    ) -> list[dict]:
+    ) -> list[McpBlock]:
         """Return the tool's text and image blocks. A tool-reported error raises
         RuntimeError.
 
@@ -209,13 +211,13 @@ class McpClient:
         progress.
         """
 
-        async def invoke():
+        async def invoke() -> CallToolResult:
             if expires_at is not None and monotonic() >= expires_at:
                 raise ToolCallExpired("proposal expired before tool execution")
             return await self._live().call_tool(name, args or {})
 
         result = await self._with_session(invoke)
-        blocks: list[dict] = []
+        blocks: list[McpBlock] = []
         for c in result.content:
             if isinstance(c, TextContent):
                 blocks.append({"type": "text", "text": c.text})
@@ -234,9 +236,7 @@ class McpClient:
                 # resource/embedded types later; we don't fail on those.
                 blocks.append({"type": "text", "text": repr(c)})
         if getattr(result, "is_error", False):
-            joined = " | ".join(
-                b.get("text", "") for b in blocks if b["type"] == "text"
-            )
+            joined = " | ".join(b["text"] for b in blocks if b["type"] == "text")
             raise RuntimeError(f"tool {name!r} failed: {joined}")
         return blocks
 
@@ -245,7 +245,7 @@ class McpClient:
 
 _stack: AsyncExitStack | None = None
 _mcp: "McpClient | None" = None
-_tools_cache: list[dict] | None = None
+_tools_cache: list[ToolSchema] | None = None
 
 
 async def get_mcp() -> McpClient:
@@ -270,7 +270,7 @@ async def get_mcp() -> McpClient:
     return _mcp
 
 
-async def list_tools_cached() -> list[dict]:
+async def list_tools_cached() -> list[ToolSchema]:
     """Cached MCP tool schemas. Stable for the runtime's lifetime — the
     MCP server is the runtime's parent process, so the tool surface can't
     change without restarting both."""

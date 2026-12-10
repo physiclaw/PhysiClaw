@@ -18,15 +18,15 @@ from pathlib import Path
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
-from symlink_helpers import symlink_to
 from typer.testing import CliRunner
 
 from physiclaw.cli import app
+from tests.symlink_helpers import symlink_to
 
 runner = CliRunner()
 
 
-def _summary(sid: str, sentinel: str = "DONE", recap: str = "ok") -> dict:
+def _summary(sid: str, sentinel: str = "DONE", recap: str = "ok") -> dict[str, object]:
     return {
         "schema": 1,
         "sid": sid,
@@ -467,7 +467,7 @@ def test_usage_with_rates_reports_partial_cost_as_unknown(sessions, capsys):
     (sd / "events.jsonl").write_text(
         "\n".join(map(json.dumps, events)), encoding="utf-8"
     )
-    rates = {"decision": {"vendor/model": {"input": 0.042}}}
+    rates: dict[str, object] = {"decision": {"vendor/model": {"input": 0.042}}}
 
     _show_usage(sd, as_json=False, rates=rates)
     assert "total unknown (1 incomplete calls)" in capsys.readouterr().out
@@ -564,10 +564,20 @@ def test_regression_logs_bad_event_format_keeps_later_events(sessions, event):
     assert "healthy tail" in result.output
 
 
-@pytest.mark.parametrize("bad", ["not-a-number", [1], {"a": 2}, float("inf")])
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"output": "not-a-number"},
+        {"output": [1]},
+        {"output": {"a": 2}},
+        {"output": float("inf")},
+        {"output": 10**400},
+        {"elapsed_ms": 10**400},
+    ],
+)
 def test_regression_logs_bad_usage_does_not_abort_or_partially_bill(sessions, bad):
     directory = _write_session(sessions, "usage-abc123")
-    damaged = {"event": "usage", "model": "test/model", "input": 999, "output": bad}
+    damaged = {"event": "usage", "model": "test/model", "input": 999, **bad}
     healthy = _usage_event(1, "turn", "test/model", 123, 100, 23, 0, 11)
     (directory / "events.jsonl").write_text(
         json.dumps(damaged) + "\n" + healthy + "\n", encoding="utf-8"
@@ -790,7 +800,9 @@ def test_usage_json_preserves_generated_rows_around_damaged_lines(sessions, rows
 def test_logs_crashed_session_is_distinct_from_terminal_sentinel(sessions):
     directory = _write_session(sessions, "crashed-abc123")
     summary = _summary(directory.name)
-    summary["outcome"]["crashed"] = True
+    outcome = summary["outcome"]
+    assert isinstance(outcome, dict)
+    outcome["crashed"] = True
     (directory / "summary.json").write_text(json.dumps(summary), encoding="utf-8")
 
     result = runner.invoke(app, ["logs"])

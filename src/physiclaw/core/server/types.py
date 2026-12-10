@@ -59,7 +59,7 @@ ClipboardText = Annotated[
 # only pins the container: 2–5 objects (a 1-action "batch" is the plain
 # tool's job — same attached view, no bundling value).
 SequenceActions = Annotated[
-    list[dict],
+    list[dict[str, object]],
     Field(
         description=(
             '2-5 actions, run in order. Each: {"tool_name": tap / '

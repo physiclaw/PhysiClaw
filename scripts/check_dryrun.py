@@ -11,13 +11,13 @@ from typing import NoReturn
 
 
 def _install_guard(root: Path) -> None:
-    def reject(operation: str, /, *args, **kwargs) -> NoReturn:
+    def reject(operation: str, /, *args: object, **kwargs: object) -> NoReturn:
         # Keep evidence even if the application catches the exception.
         with (root / "violations.log").open("a", encoding="utf-8") as log:
             print(operation, file=log)
         raise AssertionError(f"dryrun attempted {operation}")
 
-    def audit(event: str, args: tuple) -> None:
+    def audit(event: str, args: tuple[object, ...]) -> None:
         if event == "socket.connect" and isinstance(args[1], tuple):
             host = args[1][0]
         elif event == "socket.getaddrinfo":
@@ -35,9 +35,12 @@ def _install_guard(root: Path) -> None:
 
     from physiclaw import port
 
-    cv2.VideoCapture = partial(reject, "native camera capture")
-    serial.Serial = partial(reject, "native serial port open")
-    list_ports.comports = partial(reject, "native serial port discovery")
+    for module, name, operation in (
+        (cv2, "VideoCapture", "native camera capture"),
+        (serial, "Serial", "native serial port open"),
+        (list_ports, "comports", "native serial port discovery"),
+    ):
+        setattr(module, name, partial(reject, operation))
     for name in port.__all__:
         if name == "ensure_camera_permission" or (
             name.startswith("camera_") and name != "camera_capture_lock"

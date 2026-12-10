@@ -1,5 +1,6 @@
 """Linux metadata and capture arbitration; no physical device required."""
 
+import importlib
 import threading
 import time
 from types import SimpleNamespace
@@ -17,25 +18,23 @@ def isolated_native_os(monkeypatch, mocker):
     Replace this module's OS reference, not the shared os module. Unexpected
     native opens fail the test instead of touching a connected camera.
     """
-    monkeypatch.setattr(
-        v4l2,
-        "os",
-        SimpleNamespace(
-            O_RDONLY=0,
-            O_NONBLOCK=0x800,
-            open=mocker.Mock(side_effect=AssertionError("unexpected device open")),
-            close=mocker.Mock(),
-        ),
+    native = SimpleNamespace(
+        O_RDONLY=0,
+        O_NONBLOCK=0x800,
+        open=mocker.Mock(side_effect=AssertionError("unexpected device open")),
+        close=mocker.Mock(),
     )
+    monkeypatch.setattr(v4l2, "os", native)
+    return native
 
 
 @pytest.fixture
-def metadata(mocker):
-    v4l2.os.open.side_effect = None
-    v4l2.os.open.return_value = 123
+def metadata(isolated_native_os, mocker):
+    isolated_native_os.open.side_effect = None
+    isolated_native_os.open.return_value = 123
     ioctl = mocker.Mock()
     mocker.patch.object(
-        v4l2.importlib, "import_module", return_value=SimpleNamespace(ioctl=ioctl)
+        importlib, "import_module", return_value=SimpleNamespace(ioctl=ioctl)
     )
     return ioctl
 
@@ -118,6 +117,17 @@ def test_interrupted_waiter_is_removed(mocker):
     lock.release()
 
 
+def test_invalid_negative_timeout_never_queues_behind_camera_reader(mocker):
+    lock = v4l2.CaptureLock()
+    with lock:
+        wait = mocker.patch.object(lock._condition, "wait_for")
+        with pytest.raises(ValueError, match="timeout"):
+            lock.acquire(timeout=-2)
+        wait.assert_not_called()
+        assert lock.locked()
+        assert not lock._waiting
+
+
 def test_linux_context_timeout_uses_callers_error_type():
     class CameraTimeout(RuntimeError):
         pass
@@ -149,7 +159,9 @@ def test_linux_selects_fair_lock_and_native_metadata(mocker):
 
 
 @pytest.mark.parametrize("low,high,step", [(0, 1023, 1), (10, 110, 5), (0, 0, 1)])
-def test_focus_range_reads_kernel_bounds_and_closes_fd(metadata, low, high, step):
+def test_focus_range_reads_kernel_bounds_and_closes_fd(
+    isolated_native_os, metadata, low, high, step
+):
     def ioctl(fd, request, data):
         assert fd == 123 and request == 0xC0445624
         assert v4l2._QUERYCTRL.unpack(data)[0] == 0x009A090A
@@ -159,8 +171,8 @@ def test_focus_range_reads_kernel_bounds_and_closes_fd(metadata, low, high, step
 
     metadata.side_effect = ioctl
     assert v4l2.focus_range(7) == (low, high, step)
-    assert v4l2.os.open.call_args.args[0] == "/dev/video7"
-    v4l2.os.close.assert_called_once_with(123)
+    assert isolated_native_os.open.call_args.args[0] == "/dev/video7"
+    isolated_native_os.close.assert_called_once_with(123)
 
 
 @pytest.mark.parametrize(
@@ -175,7 +187,7 @@ def test_focus_range_reads_kernel_bounds_and_closes_fd(metadata, low, high, step
     ],
 )
 def test_unusable_focus_metadata_is_not_a_search_range(
-    metadata, flags, kind, low, high, step
+    isolated_native_os, metadata, flags, kind, low, high, step
 ):
     def ioctl(fd, request, data):
         data[:] = v4l2._QUERYCTRL.pack(
@@ -184,30 +196,32 @@ def test_unusable_focus_metadata_is_not_a_search_range(
 
     metadata.side_effect = ioctl
     assert v4l2.focus_range(0) is None
-    v4l2.os.close.assert_called_once_with(123)
+    isolated_native_os.close.assert_called_once_with(123)
 
 
-def test_missing_control_closes_metadata_fd(metadata):
+def test_missing_control_closes_metadata_fd(isolated_native_os, metadata):
     metadata.side_effect = OSError("unsupported")
     assert v4l2.focus_range(0) is None
-    v4l2.os.close.assert_called_once_with(123)
+    isolated_native_os.close.assert_called_once_with(123)
 
 
-def test_negative_index_does_not_probe_an_arbitrary_device():
+def test_negative_index_does_not_probe_an_arbitrary_device(
+    isolated_native_os,
+):
     assert v4l2.focus_range(-1) is None
-    v4l2.os.open.assert_not_called()
+    isolated_native_os.open.assert_not_called()
 
 
 @pytest.mark.parametrize("error", [FileNotFoundError, PermissionError])
-def test_absent_or_inaccessible_camera_has_no_focus_range(metadata, error):
-    v4l2.os.open.side_effect = error("camera unavailable")
+def test_absent_or_inaccessible_camera_has_no_focus_range(
+    isolated_native_os, metadata, error
+):
+    isolated_native_os.open.side_effect = error("camera unavailable")
     assert v4l2.focus_range(0) is None
-    v4l2.os.close.assert_not_called()
+    isolated_native_os.close.assert_not_called()
 
 
-def test_missing_fcntl_does_not_open_a_device(mocker):
-    mocker.patch.object(
-        v4l2.importlib, "import_module", side_effect=ModuleNotFoundError
-    )
+def test_missing_fcntl_does_not_open_a_device(isolated_native_os, mocker):
+    mocker.patch.object(importlib, "import_module", side_effect=ModuleNotFoundError)
     assert v4l2.focus_range(0) is None
-    v4l2.os.open.assert_not_called()
+    isolated_native_os.open.assert_not_called()

@@ -3,25 +3,30 @@
 import hashlib
 import json
 import math
-import sys
 from bisect import bisect_right
 from collections import Counter, defaultdict
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
+from typing import Any, NotRequired, TypedDict
 
 from physiclaw.agent.trace.accounting import (
+    CostEstimate,
+    DecisionRecord,
+    UsageSummary,
     prepare_accounting,
     read_events,
     session_cost,
     summarize_usage,
+    valid_elapsed_ms,
 )
 from physiclaw.agent.trace.store import load_summary
 
 
-def _object(value: object) -> dict:
+def _object(value: object) -> dict[str, object]:
     return value if isinstance(value, dict) else {}
 
 
-def _array(value: object) -> list:
+def _array(value: object) -> list[object]:
     return value if isinstance(value, list) else []
 
 
@@ -32,7 +37,10 @@ def _digest(value: object) -> str:
 
 
 def _image_path(
-    directory: Path, event: dict, expected_hash: str, hashes: dict[Path, str]
+    directory: Path,
+    event: Mapping[str, object],
+    expected_hash: str,
+    hashes: dict[Path, str],
 ) -> str | None:
     image = _object(event.get("image"))
     relative = image.get("path")
@@ -50,7 +58,7 @@ def _image_path(
     return None
 
 
-def _cases(directory: Path, records: list[dict]) -> list[dict]:
+def _cases(directory: Path, records: Iterable[DecisionRecord]) -> list[dict[str, Any]]:
     hashes: dict[Path, str] = {}
     return [
         {
@@ -67,7 +75,7 @@ def _cases(directory: Path, records: list[dict]) -> list[dict]:
     ]
 
 
-def label_template(directory: Path) -> dict:
+def label_template(directory: Path) -> dict[str, object]:
     """Export only pre-decision evidence; exclude answers and future actions."""
     events, malformed, _ = read_events(directory)
     accounting = prepare_accounting(
@@ -98,16 +106,24 @@ def label_template(directory: Path) -> dict:
     }
 
 
-def _labels(document: dict | None, cases: list[dict], session_id: str) -> dict:
+class _Label(TypedDict):
+    expected: str | None
+    acceptable_targets: list[str]
+
+
+def _labels(
+    document: Mapping[str, object] | None,
+    cases: Sequence[Mapping[str, Any]],
+    session_id: str,
+) -> dict[str, _Label]:
     if document is None:
         return {}
-    if document.get("session_id") != session_id or not isinstance(
-        document.get("cases"), list
-    ):
+    entries = document.get("cases")
+    if document.get("session_id") != session_id or not isinstance(entries, list):
         raise ValueError("labels must belong to this session")
     indexed = {case["request_id"]: case for case in cases}
-    labels = {}
-    for record in document["cases"]:
+    labels: dict[str, _Label] = {}
+    for record in entries:
         if not isinstance(record, dict):
             raise ValueError("invalid label record")
         request_id = record.get("request_id")
@@ -133,12 +149,10 @@ def _labels(document: dict | None, cases: list[dict], session_id: str) -> dict:
         ):
             raise ValueError(f"label evidence mismatch: {request_id}")
         label = record.get("label")
-        if not isinstance(label, dict) or label.get("expected") not in (
-            None,
-            "tap",
-            "yield",
-            "unknown",
-        ):
+        if not isinstance(label, dict) or "expected" not in label:
+            raise ValueError("invalid expected action")
+        expected = label["expected"]
+        if expected not in (None, "tap", "yield", "unknown"):
             raise ValueError("invalid expected action")
         targets = label.get("acceptable_targets")
         offered = case["evidence"]["profile"]["questions"]["target"]["options"]
@@ -149,16 +163,23 @@ def _labels(document: dict | None, cases: list[dict], session_id: str) -> dict:
                 for t in targets
             )
             or len(set(targets)) != len(targets)
-            or (label["expected"] == "tap") != bool(targets)
+            or (expected == "tap") != bool(targets)
         ):
             raise ValueError(
                 "tap labels require offered targets; other labels require none"
             )
-        labels[request_id] = label
+        labels[request_id] = {
+            "expected": expected,
+            "acceptable_targets": targets,
+        }
     return labels
 
 
-def _execution(call: dict, selections: dict, outcomes: dict) -> dict:
+def _execution(
+    call: Mapping[str, Any],
+    selections: Mapping[tuple[int, str], Sequence[Mapping[str, object]]],
+    outcomes: Mapping[str, Sequence[Mapping[str, object]]],
+) -> dict[str, object]:
     call_id = call.get("proposal_call_id")
     if not call_id:
         return {"status": "not_proposed"}
@@ -170,20 +191,25 @@ def _execution(call: dict, selections: dict, outcomes: dict) -> dict:
         return {"status": "invalid_join", "call_id": call_id}
     if not selected:
         return {"status": "not_selected", "call_id": call_id}
+    selection = selected[0]
     action = _object(_object(call.get("interpretation")).get("action"))
-    if selected[0].get("name") != action.get("tool") or selected[0].get(
-        "arguments"
-    ) != action.get("arguments"):
+    if (
+        not isinstance(action.get("tool"), str)
+        or not isinstance(action.get("arguments"), dict)
+        or selection.get("name") != action["tool"]
+        or selection.get("arguments") != action["arguments"]
+    ):
         return {"status": "invalid_join", "call_id": call_id}
     if not receipts:
         return {"status": "outcome_unknown", "call_id": call_id}
     receipt = receipts[0]
     if (
-        receipt.get("turn") != call["turn"]
-        or receipt.get("name") != selected[0]["name"]
+        type(receipt.get("turn")) is not int
+        or receipt["turn"] != call["turn"]
+        or receipt.get("name") != selection["name"]
         or (
             "arguments" in receipt
-            and receipt["arguments"] != selected[0].get("arguments")
+            and receipt["arguments"] != selection.get("arguments")
         )
     ):
         return {"status": "invalid_join", "call_id": call_id}
@@ -206,7 +232,7 @@ def _execution(call: dict, selections: dict, outcomes: dict) -> dict:
     }
 
 
-def _actions(call: dict | None) -> tuple[str | None, str | None]:
+def _actions(call: Mapping[str, object] | None) -> tuple[str | None, str | None]:
     if call is None or call.get("status") != "answered":
         return None, None
     interpretation = _object(call.get("interpretation"))
@@ -215,6 +241,8 @@ def _actions(call: dict | None) -> tuple[str | None, str | None]:
         action, dict
     ):
         raw = action.get("id") if action.get("tool") == "tap" else None
+        if not isinstance(raw, str) or raw in ("NONE", "YIELD"):
+            return None, None
     elif interpretation.get("reason") in ("non_routine", "model_yield", "no_target"):
         raw = "YIELD"
     else:
@@ -228,17 +256,19 @@ def _actions(call: dict | None) -> tuple[str | None, str | None]:
     return raw, raw if gate == "passed" and call["view_issue"] is None else "YIELD"
 
 
-def _latency(events: list[dict]) -> dict:
-    values = sorted(
-        e["elapsed_ms"]
-        for e in events
-        if type(e.get("elapsed_ms")) in (int, float)
-        # JSON integers are unbounded; math.isfinite would convert them to
-        # float and can raise instead of marking a damaged sample missing.
-        and 0 <= e["elapsed_ms"] <= sys.float_info.max
+class _Latency(TypedDict):
+    samples: int
+    missing: int
+    p50_ms: float | None
+    p95_ms: float | None
+
+
+def _latency(events: Sequence[Mapping[str, object]]) -> _Latency:
+    values: list[float] = sorted(
+        elapsed for e in events if valid_elapsed_ms(elapsed := e.get("elapsed_ms"))
     )
 
-    def percentile(fraction):
+    def percentile(fraction: float) -> float | None:
         if not values:
             return None
         position = (len(values) - 1) * fraction
@@ -255,46 +285,71 @@ def _latency(events: list[dict]) -> dict:
     }
 
 
+class DecisionReport(TypedDict):
+    session_id: str
+    events_sha256: str
+    labels_sha256: str | None
+    malformed_lines: int
+    opportunities: dict[str, object]
+    accuracy: dict[str, object]
+    execution: dict[str, int]
+    latency: dict[str, _Latency]
+    session: dict[str, object]
+    usage: UsageSummary
+    cost: CostEstimate | None
+    rates_usd_per_million: Mapping[str, object] | None
+    cases: list[dict[str, object]]
+    limitations: list[str]
+    comparison: NotRequired[dict[str, object]]
+
+
 def report(
-    directory: Path, *, labels: dict | None = None, rates: dict | None = None
-) -> dict:
+    directory: Path,
+    *,
+    labels: Mapping[str, object] | None = None,
+    rates: Mapping[str, Any] | None = None,
+) -> DecisionReport:
     events, malformed, event_hash = read_events(directory)
     accounting = prepare_accounting(events, malformed_lines=malformed)
     cases = _cases(directory, accounting["decisions"])
     labelled = _labels(labels, cases, directory.name)
-    selections: dict[tuple[int, str], list[dict]] = defaultdict(list)
-    outcomes: dict[str, list[dict]] = defaultdict(list)
+    selections: dict[tuple[int, str], list[dict[str, object]]] = defaultdict(list)
+    outcomes: dict[str, list[dict[str, object]]] = defaultdict(list)
     llm_turns = set()
     llm_calls = 0
     for event in events:
-        if event["event"] == "response":
+        kind = event["event"]
+        if kind == "response":
+            turn = event.get("turn")
             if event.get("presentation") == "model":
                 llm_calls += 1
-                if type(event.get("turn")) is int:
-                    llm_turns.add(event["turn"])
-            if type(event.get("turn")) is int:
+                if type(turn) is int:
+                    llm_turns.add(turn)
+            if type(turn) is int:
                 for tool in _array(event.get("tool_calls")):
                     if isinstance(tool, dict) and isinstance(tool.get("id"), str):
-                        selections[(event["turn"], tool["id"])].append(tool)
-        elif isinstance(event.get("id"), str) and (
-            event["event"]
-            in {"tool_result", "tool_error", "tool_invalid_args", "tool_unknown"}
-            or event["event"].startswith("tool_blocked_")
+                        selections[(turn, tool["id"])].append(tool)
+        elif (
+            isinstance(call_id := event.get("id"), str)
+            and isinstance(kind, str)
+            and (
+                kind
+                in {"tool_result", "tool_error", "tool_invalid_args", "tool_unknown"}
+                or kind.startswith("tool_blocked_")
+            )
         ):
-            outcomes[event["id"]].append(event)
+            outcomes[call_id].append(event)
     ordered_llm_turns = sorted(llm_turns)
     metrics: Counter[str] = Counter()
     rows = []
     for case in cases:
         call = case.pop("call")
-        label = labelled.get(case["request_id"], {})
-        expected = label.get("expected")
+        label = labelled.get(case["request_id"])
+        expected = label["expected"] if label is not None else None
         raw, gated = _actions(call)
         next_llm = bisect_right(ordered_llm_turns, case["turn"])
         offered = case["evidence"]["profile"]["questions"]["target"]["options"]
-        if raw is not None and (
-            not isinstance(raw, str) or (raw != "YIELD" and raw not in offered)
-        ):
+        if raw is not None and raw != "YIELD" and raw not in offered:
             raw, gated = None, None
         row = {
             **{key: value for key, value in case.items() if key != "evidence"},
@@ -325,7 +380,11 @@ def report(
         else:
             metrics["labelled"] += 1
             metrics["tap_opportunities"] += expected == "tap"
-            acceptable = label["acceptable_targets"] if expected == "tap" else ["YIELD"]
+            acceptable = (
+                label["acceptable_targets"]
+                if label is not None and expected == "tap"
+                else ["YIELD"]
+            )
             for prefix, choice in (("raw", raw), ("gated", gated)):
                 if choice is None:
                     metrics[f"{prefix}_unscored"] += 1
@@ -340,13 +399,13 @@ def report(
             metrics["correct_yields"] += gated == "YIELD" and expected == "yield"
         rows.append(row)
 
-    def ratio(numerator, denominator):
+    def ratio(numerator: str, denominator: str) -> float | None:
         return (
             metrics[numerator] / metrics[denominator] if metrics[denominator] else None
         )
 
     counts = dict(metrics)
-    accuracy = {
+    accuracy: dict[str, object] = {
         "counts": counts,
         "raw_accuracy": ratio("raw_correct", "raw_scored"),
         "gated_accuracy": ratio("gated_correct", "gated_scored"),

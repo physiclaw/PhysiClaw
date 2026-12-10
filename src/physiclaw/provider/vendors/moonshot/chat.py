@@ -5,8 +5,6 @@ off request. Other model IDs receive no thinking override. The adapter inherits
 cache markers because earlier K2 replays benefited from them.
 """
 
-from typing import Any
-
 from physiclaw.contract.dto import Thinking
 from physiclaw.provider.chat.openai_compat import OpenAICompatibleProvider
 
@@ -17,7 +15,7 @@ class MoonshotChatProvider(OpenAICompatibleProvider):
     # https://platform.kimi.ai/docs/guide/use-thinking-models
     REPLAY_REASONING_CONTENT = True
 
-    def thinking_params(self, thinking: Thinking) -> dict[str, Any]:
+    def thinking_params(self, thinking: Thinking) -> dict[str, object]:
         if self.model.startswith("kimi-k2"):
             off = thinking in ("off", "low")
             return {"thinking": {"type": "disabled" if off else "enabled"}}

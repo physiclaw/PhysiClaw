@@ -22,6 +22,7 @@ import logging
 import sys
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 # Run directly from a checkout without requiring the full application install.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -45,8 +46,8 @@ except ImportError:
     raise SystemExit(1) from None
 
 
-# Support both `python scripts/...py` and package imports from tests/tools.
-if __package__:
+# Support both direct script execution and package imports.
+if TYPE_CHECKING or __package__:
     from scripts import grbl_protocol
 else:
     import grbl_protocol

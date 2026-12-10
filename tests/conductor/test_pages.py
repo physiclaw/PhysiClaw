@@ -6,7 +6,6 @@ from __future__ import annotations
 import json
 
 import pytest
-from conductor_fakes import make_learned
 
 from physiclaw.common import paths
 from physiclaw.common.bbox import BANDS
@@ -20,6 +19,7 @@ from physiclaw.conductor.spec.pages import (
     parse_landmarks,
     parse_pages,
 )
+from tests.conductor.conductor_fakes import make_learned
 
 VALID = """\
 results:
@@ -190,7 +190,7 @@ def test_scaffolded_ios_pages_are_matchable_prints_without_geometry() -> None:
 
 
 def _write_pack(app: str, text: str) -> None:
-    from conductor_fakes import compose_pack_doc
+    from tests.conductor.conductor_fakes import compose_pack_doc
 
     d = paths.playbooks_dir() / app
     d.mkdir(parents=True)

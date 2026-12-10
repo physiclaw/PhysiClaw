@@ -7,6 +7,7 @@ element listings and exposure measurements.
 import logging
 import threading
 import time
+from collections.abc import Callable
 from functools import cached_property
 
 import numpy as np
@@ -19,12 +20,12 @@ from physiclaw.core.hardware.frame_reader import PublishedFrame
 from physiclaw.core.orchestration.rig import HardwareRig
 from physiclaw.core.vision import quality
 from physiclaw.core.vision.icon_detect import IconDetector
-from physiclaw.core.vision.keypad import find_numpad_digit
+from physiclaw.core.vision.keypad import KeypadLabel, find_numpad_digit
 from physiclaw.core.vision.ocr import OCRReader
 from physiclaw.core.vision.preprocess import rectify_phone_screen
 from physiclaw.core.vision.ui_elements import detect_ui_elements
 from physiclaw.core.vision.util import normalized_bbox
-from physiclaw.core.vision.watchdog import Watchdog
+from physiclaw.core.vision.watchdog import WakeDecision, Watchdog
 
 log = logging.getLogger(__name__)
 
@@ -46,7 +47,7 @@ class Perception:
     # polling attempts before the keypad disappears.
     NUMPAD_OCR_MAX_EDGE = 900
 
-    def __init__(self, rig: HardwareRig):
+    def __init__(self, rig: HardwareRig) -> None:
         self._rig = rig
         # Serialize first-use model construction (the watch route and a
         # concurrent tool op could otherwise double-load a heavy model).
@@ -82,7 +83,7 @@ class Perception:
 
     # ─── Frame acquisition ────────────────────────────────────
 
-    def camera_view(self):
+    def camera_view(self) -> np.ndarray:
         """Capture a frame from the overhead camera. Returns BGR numpy array.
 
         Takes the frame as-is — the stylus may be visible.
@@ -101,7 +102,7 @@ class Perception:
             raise RuntimeError("Camera capture failed")
         return sample._replace(frame=self._screen_view(sample.frame))
 
-    def _screen_view(self, frame):
+    def _screen_view(self, frame: np.ndarray) -> np.ndarray:
         """The same screen pixels for detection, gesture verdicts and exposure."""
         transforms = self._rig.require_transforms()
         return rectify_phone_screen(
@@ -144,11 +145,13 @@ class Perception:
         )
         return format_elements(e.to_element() for e in elements), annotated
 
-    def _ocr_elements(self, frame, max_edge: int | None = None) -> list[dict]:
+    def _ocr_elements(
+        self, frame: np.ndarray, max_edge: int | None = None
+    ) -> list[KeypadLabel]:
         """Read keypad labels in the same upright screen coordinates used by tap."""
         screen = self._screen_view(frame)
         h, w = screen.shape[:2]
-        elements = []
+        elements: list[KeypadLabel] = []
         for result in self.ocr_reader().read(screen, max_edge=max_edge):
             box = normalized_bbox(result.bbox, w, h)
             if bbox_on_screen(box):
@@ -212,7 +215,7 @@ class Perception:
 
     # ─── Watchdog ────────────────────────────────────────────
 
-    def watch(self) -> dict:
+    def watch(self) -> WakeDecision:
         """Poll the camera for wake events. Returns ``{"wake": bool, "reason": str}``."""
         with self._rig.engaged():
             frame = self._rig.require_cam().peek()
@@ -226,7 +229,7 @@ class Perception:
 
     # ─── Camera settle (exposure tune) ───────────────────────
 
-    def _screen_crop(self):
+    def _screen_crop(self) -> np.ndarray | None:
         """Wait for new frames and return the screen crop for exposure measurement, or None."""
         cam = self._rig.cam
         if cam is None or not self._rig.calibration.transforms_ready:
@@ -238,7 +241,7 @@ class Perception:
             return None
         return self._screen_view(frame)
 
-    def _with_rig_parked(self, name: str, body) -> bool:
+    def _with_rig_parked(self, name: str, body: Callable[[], object]) -> bool:
         """Acquire the rig, request parking and run the callback under the lock.
 
         Return False if the rig is busy or parking or the callback raises.
@@ -283,7 +286,7 @@ class Perception:
         started = time.monotonic()
         try:
 
-            def meter():
+            def meter() -> quality.QualityReport | None:
                 crop = self._screen_crop()
                 return None if crop is None else quality.assess(crop)
 

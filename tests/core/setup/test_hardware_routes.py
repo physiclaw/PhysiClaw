@@ -6,8 +6,7 @@
 from __future__ import annotations
 
 import json
-from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, Mock
 
 import pytest
 from starlette.responses import HTMLResponse
@@ -69,7 +68,7 @@ async def test_hardware_routes_forward_to_handlers(
 
 @pytest.fixture
 def setup_rig(fake_mcp, mocker):
-    rig = SimpleNamespace(ready=False)
+    rig = Mock(ready=False)
     rig.status = lambda: {"ready": rig.ready}
     rig.setup_recording = SetupRecorder(
         lambda: {"hardware": rig.status(), "bridge_connected": False}

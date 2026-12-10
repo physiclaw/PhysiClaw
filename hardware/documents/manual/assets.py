@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import base64
 import shutil
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
@@ -22,7 +22,9 @@ from hardware.scheme import SVG_DIR, SVG_NAME_RE
 ASSETS_SUBDIR = "assets"  # where external mode writes images, relative to the HTML.
 
 # Authored figures copied into the manual's render pool at build time.
-HAND_FIGURES = {"wire_splice.svg": lambda: figure.wire_splice_svg}
+HAND_FIGURES: dict[str, Callable[[], str]] = {
+    "wire_splice.svg": lambda: figure.wire_splice_svg
+}
 
 
 def _render_stem(basename: str) -> str:

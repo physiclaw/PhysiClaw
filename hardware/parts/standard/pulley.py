@@ -13,6 +13,7 @@ from build123d import (
     GeomType,
     Locations,
     Mode,
+    Part,
     Plane,
     PolarLocations,
     RegularPolygon,
@@ -20,7 +21,7 @@ from build123d import (
     extrude,
 )
 
-from hardware.parts.base import BaseStandardPart
+from hardware.parts.base import BaseStandardPart, BomKey, built_part
 
 # ── Parameters ────────────────────────────────────────────────────────────────
 # GT2 timing belt geometry — shared between the motor pulley (driven) and a
@@ -71,7 +72,7 @@ chamfer_r_tol = 1.0 * MM  # radial slack inside hub_r when picking the entry cur
 KINDS = ("pulley", "idler")
 
 
-def _build_set_screw():
+def _build_set_screw() -> Part:
     """One M3 set screw on +Y — plain rod with a hex socket on the outer
     end. Threads aren't modeled; just the visible body + drive socket.
     Built along +Z, then rotated so its axis lies on +Y (the radial
@@ -87,7 +88,8 @@ def _build_set_screw():
         with BuildSketch(Plane.XY.offset(set_screw_length)):
             RegularPolygon(radius=hex_circumradius, side_count=6)
         extrude(amount=-set_screw_hex_depth, mode=Mode.SUBTRACT)
-    return ss.part.rotate(Axis.X, -90).translate(
+    ss_part = built_part(ss)
+    return ss_part.rotate(Axis.X, -90).translate(
         (0, hub_diameter / 2 - set_screw_length, set_screw_z)
     )
 
@@ -100,7 +102,9 @@ class Pulley2GT20T(BaseStandardPart):
     smooth idler supports the back of the belt.
     """
 
-    def __init__(self, kind: str = "pulley", toothed: bool = True, qty: int = 1):
+    def __init__(
+        self, kind: str = "pulley", toothed: bool = True, qty: int = 1
+    ) -> None:
         super().__init__(qty=qty)
         if kind not in KINDS:
             raise ValueError(
@@ -118,10 +122,10 @@ class Pulley2GT20T(BaseStandardPart):
         smooth_tag = "" if self.toothed else "_smooth"
         return f"_{self.kind}{smooth_tag}_x{self.qty}"
 
-    def bom_key(self):
+    def bom_key(self) -> BomKey:
         return ("Pulley2GT20T", self.kind, "toothed" if self.toothed else "smooth")
 
-    def _build(self):
+    def _build(self) -> Compound:
         is_pulley = self.kind == "pulley"
         hub_h = hub_height if is_pulley else 0.0
         flange_thick = (flange_belt_h - belt_width) / 2
@@ -235,6 +239,7 @@ class Pulley2GT20T(BaseStandardPart):
                     ):
                         entry_edges.append(e)
                 chamfer(entry_edges, length=set_screw_chamfer)
+        part = built_part(p)
 
         if is_pulley:
             # Bundle the pulley body with two separate set-screw solids
@@ -244,9 +249,9 @@ class Pulley2GT20T(BaseStandardPart):
             screw_x = screw_y.rotate(Axis.Z, -90)  # +Y screw → +X screw
             return Compound(
                 label="pulley",
-                children=[p.part, screw_y, screw_x],
+                children=[part, screw_y, screw_x],
             )
-        return p.part
+        return part
 
 
 if __name__ == "__main__":

@@ -1,7 +1,8 @@
 """Decode a generic structured reply without knowing any agent tool semantics."""
 
 import json
-from typing import Literal
+from collections.abc import Iterable
+from typing import Literal, Never
 
 from physiclaw.contract.dto import AssistantMessage, FinishReason
 from physiclaw.contract.structured import (
@@ -14,7 +15,7 @@ from physiclaw.contract.structured import (
 def strict_json(text: str) -> object:
     """Reject duplicate keys and non-JSON numeric constants before validation."""
 
-    def pairs(items):
+    def pairs(items: Iterable[tuple[str, object]]) -> dict[str, object]:
         value = {}
         for key, item in items:
             if key in value:
@@ -22,7 +23,7 @@ def strict_json(text: str) -> object:
             value[key] = item
         return value
 
-    def constant(value):
+    def constant(value: str) -> Never:
         raise ValueError(f"invalid JSON constant: {value}")
 
     return json.loads(text, object_pairs_hook=pairs, parse_constant=constant)

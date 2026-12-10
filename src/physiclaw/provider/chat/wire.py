@@ -6,8 +6,8 @@ Each vendor owns the opaque state needed to replay its responses.
 
 import json
 import logging
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Callable, Mapping
+from typing import Literal, TypedDict
 
 from physiclaw.contract.dto import (
     AssistantMessage,
@@ -25,7 +25,12 @@ log = logging.getLogger(__name__)
 # ---------- request-side: tool schema → wire ----------
 
 
-def tool_to_wire(tool: dict) -> dict:
+class FunctionTool(TypedDict):
+    type: Literal["function"]
+    function: dict[str, object]
+
+
+def tool_to_wire(tool: Mapping[str, object]) -> FunctionTool:
     """Local tool schema → OpenAI `tools=` wire format."""
     return {
         "type": "function",
@@ -70,11 +75,11 @@ def output_result_to_message(
     return UserMessage(content=content)
 
 
-def assistant_to_wire(asst: AssistantMessage) -> dict[str, Any]:
+def assistant_to_wire(asst: AssistantMessage) -> dict[str, object]:
     """`AssistantMessage` (DTO) → OpenAI assistant message wire format.
     Drops provider-specific leakage — `reasoning_content` etc. never
     ride along in history."""
-    msg: dict[str, Any] = {"role": "assistant", "content": asst.content or ""}
+    msg: dict[str, object] = {"role": "assistant", "content": asst.content or ""}
     if asst.tool_calls:
         msg["tool_calls"] = [
             {
@@ -90,7 +95,7 @@ def assistant_to_wire(asst: AssistantMessage) -> dict[str, Any]:
     return msg
 
 
-def tool_result_to_wire(result: ToolResultMessage) -> dict[str, Any]:
+def tool_result_to_wire(result: ToolResultMessage) -> dict[str, object]:
     """`ToolResultMessage` (DTO) → OpenAI `role: tool` message. Principle 6:
     `tool_call_id` pairs the result with its originating call."""
     return {
@@ -100,7 +105,7 @@ def tool_result_to_wire(result: ToolResultMessage) -> dict[str, Any]:
     }
 
 
-def tool_result_with_user_images(result: ToolResultMessage) -> list[dict]:
+def tool_result_with_user_images(result: ToolResultMessage) -> list[dict[str, object]]:
     """Keep the paired tool receipt and move images to a user message."""
     text_blocks: list[ContentBlock] = []
     image_blocks: list[ContentBlock] = []
@@ -124,10 +129,10 @@ def tool_result_with_user_images(result: ToolResultMessage) -> list[dict]:
 def encode_content(
     content: str | list[ContentBlock] | None,
     *,
-    image_part: Callable[[ImageBlock], dict],
-    empty: str | list[dict],
+    image_part: Callable[[ImageBlock], dict[str, object]],
+    empty: str | list[dict[str, object]],
     label: str,
-) -> str | list[dict]:
+) -> str | list[dict[str, object]]:
     """Shared ContentBlock dispatch for every wire shape. Plain strings
     pass through unchanged so text-only messages stay cheap; unknown
     block types are dropped with a warning (tagged `label` so the log
@@ -140,7 +145,7 @@ def encode_content(
         return content
     if not isinstance(content, list):
         return str(content) if content is not None else ""
-    parts: list[dict] = []
+    parts: list[dict[str, object]] = []
     for block in content:
         if isinstance(block, TextBlock):
             parts.append({"type": "text", "text": block.text})
@@ -151,7 +156,7 @@ def encode_content(
     return parts or empty
 
 
-def anthropic_image_part(block: ImageBlock) -> dict:
+def anthropic_image_part(block: ImageBlock) -> dict[str, object]:
     """An `ImageBlock` in Anthropic's base64 image format."""
     return {
         "type": "image",
@@ -163,14 +168,16 @@ def anthropic_image_part(block: ImageBlock) -> dict:
     }
 
 
-def _openai_image_part(block: ImageBlock) -> dict:
+def _openai_image_part(block: ImageBlock) -> dict[str, object]:
     return {
         "type": "image_url",
         "image_url": {"url": f"data:{block.media_type};base64,{block.data_b64}"},
     }
 
 
-def user_content_to_openai(content: str | list[ContentBlock]) -> str | list[dict]:
+def user_content_to_openai(
+    content: str | list[ContentBlock],
+) -> str | list[dict[str, object]]:
     """Engine ContentBlocks → OpenAI multipart content array."""
     return encode_content(
         content,

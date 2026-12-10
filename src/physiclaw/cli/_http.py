@@ -8,7 +8,10 @@ import json
 import sys
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from contextlib import nullcontext
+from http.client import HTTPResponse
+from typing import Protocol, cast
 
 import typer
 
@@ -29,7 +32,9 @@ _OPENER = (
 )
 
 
-def api(base: str, method: str, path: str, body=None, timeout=60):
+def api(
+    base: str, method: str, path: str, body: object = None, timeout: float = 60
+) -> object:
     """Return the local server's parsed JSON response, including a JSON error body.
 
     Connection failures and responses that cannot be decoded return None.
@@ -55,7 +60,7 @@ def api(base: str, method: str, path: str, body=None, timeout=60):
         return None
 
 
-def fetch_json(url: str, timeout: float = 60):
+def fetch_json(url: str, timeout: float = 60) -> object:
     """Fetch JSON from a local server URL and propagate HTTP, transport, and decoding
     errors.
     """
@@ -69,15 +74,29 @@ def head(url: str, timeout: float) -> None:
         pass
 
 
-def http_get(url: str, timeout: int = 120):
+def http_get(url: str, timeout: int = 120) -> HTTPResponse:
     """Open a public download with the CLI User-Agent. The caller closes the response."""
-    return urllib.request.urlopen(
-        urllib.request.Request(url, headers={"User-Agent": USER_AGENT}),
-        timeout=timeout,
+    return cast(
+        HTTPResponse,
+        urllib.request.urlopen(
+            urllib.request.Request(url, headers={"User-Agent": USER_AGENT}),
+            timeout=timeout,
+        ),
     )
 
 
-def stream(resp, write, label: str, *, progress: bool = True) -> None:
+class DownloadStream(Protocol):
+    def getheader(self, name: str, /) -> str | None: ...
+    def read(self, size: int, /) -> bytes: ...
+
+
+def stream(
+    resp: DownloadStream,
+    write: Callable[[bytes], object],
+    label: str,
+    *,
+    progress: bool = True,
+) -> None:
     """Copy the response body to the supplied writer, showing progress when its size
     is known and progress is enabled.
 

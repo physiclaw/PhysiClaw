@@ -9,18 +9,21 @@ from __future__ import annotations
 
 import logging
 import threading
+from unittest.mock import Mock
 
 import pytest
 
+from physiclaw.core.bridge.calib import CalibrationState
 from physiclaw.core.bridge.page import PageState
+from physiclaw.core.bridge.state import BridgeState
 
 
-def _bridge_stub(text: str = "default text", copied: bool = False) -> object:
-    obj = type("BridgeStub", (), {})()
+def _bridge_stub(text: str = "default text", copied: bool = False) -> Mock:
+    obj = Mock(spec=BridgeState)
     obj.current_text = lambda: text
     obj.is_copied = lambda: copied
     obj.clipboard_state = lambda: {"text": text, "text_id": 1, "copied": copied}
-    obj.arm_upload_calls: list[float] = []
+    obj.arm_upload_calls = []
     obj.arm_upload = lambda seconds: obj.arm_upload_calls.append(seconds)
     return obj
 
@@ -28,12 +31,12 @@ def _bridge_stub(text: str = "default text", copied: bool = False) -> object:
 def _cal_stub(
     *,
     screen_dimension: object | None = None,
-    state: dict | None = None,
-) -> object:
-    obj = type("CalStub", (), {})()
+    state: dict[str, object] | None = None,
+) -> Mock:
+    obj = Mock(spec=CalibrationState)
     obj.screen_dimension = screen_dimension
     obj.get_state = lambda: state or {}
-    obj.set_phase_calls: list[tuple[str, dict]] = []
+    obj.set_phase_calls = []
 
     def set_phase(phase: str, **kwargs: object) -> None:
         obj.set_phase_calls.append((phase, kwargs))
@@ -89,9 +92,9 @@ def test_set_mode_calibrate_with_phase_forwards_to_cal_set_phase() -> None:
     cal = _cal_stub()
     p = PageState(_bridge_stub(), cal)
 
-    p.set_mode("calibrate", phase="grid", index=5)
+    p.set_mode("calibrate", phase="grid", dot_x=5)
 
-    assert cal.set_phase_calls == [("grid", {"index": 5})]
+    assert cal.set_phase_calls == [("grid", {"dot_x": 5})]
 
 
 def test_set_mode_calibrate_without_phase_does_not_call_set_phase() -> None:

@@ -18,16 +18,53 @@ import tomllib
 import urllib.error
 import urllib.request
 import zipfile
+from collections.abc import Container, Iterable, Mapping
 from email.parser import BytesParser
 from pathlib import Path
+from typing import TYPE_CHECKING, NotRequired, TypedDict
 
 # Support both direct script execution and imports by tests/tools.
-if __package__:
+if TYPE_CHECKING or __package__:
     from scripts import release
 else:
     import release
 
+
+class _IndexFile(TypedDict):
+    filename: str
+    hashes: dict[str, str]
+    yanked: NotRequired[bool | str]
+
+
+class _PackageIndex(TypedDict):
+    versions: list[str]
+    files: list[_IndexFile]
+
+
+class _PublishedFile(TypedDict):
+    filename: str
+    url: str
+    digests: dict[str, str]
+    yanked: NotRequired[bool]
+
+
+class Manifest(TypedDict):
+    version: str
+    commit: str
+    files: dict[str, str]
+    upgrade_from: NotRequired[str]
+
+
 REPOSITORY = "https://github.com/physiclaw/PhysiClaw"
+# Windows needs a new process group to receive CTRL_BREAK_EVENT.
+if sys.platform == "win32":
+    _SERVER_CREATION_FLAGS = subprocess.CREATE_NEW_PROCESS_GROUP
+    _SERVER_INTERRUPT = signal.CTRL_BREAK_EVENT
+else:
+    _SERVER_CREATION_FLAGS = 0
+    _SERVER_INTERRUPT = signal.SIGINT
+
+
 UPGRADE_FILES = (
     "config.toml",
     "calibration/bundle.json",
@@ -59,6 +96,7 @@ macro = next(entry for entry in scan() if entry.name == 'upgrade-canary')
 assert macro.spec is not None and not macro.error, macro.error
 """
 RESOURCES = (
+    "py.typed",
     "agent/context/AGENT.md",
     "agent/context/PHYSICLAW.md",
     "static/trace/viewer.html",
@@ -81,7 +119,7 @@ def filenames(version: str) -> set[str]:
     return {f"physiclaw-{version}-py3-none-any.whl", f"physiclaw-{version}.tar.gz"}
 
 
-def pypi_index(*, timeout: float = 30) -> dict:
+def pypi_index(*, timeout: float = 30) -> _PackageIndex:
     request = urllib.request.Request(
         "https://pypi.org/simple/physiclaw/",
         headers={
@@ -90,7 +128,8 @@ def pypi_index(*, timeout: float = 30) -> dict:
         },
     )
     with urllib.request.urlopen(request, timeout=timeout) as response:
-        return json.load(response)
+        index: _PackageIndex = json.load(response)
+        return index
 
 
 def select_upgrade_baseline(candidate: str) -> str:
@@ -102,7 +141,7 @@ def select_upgrade_baseline(candidate: str) -> str:
         for item in index["files"]
         if item.get("yanked", False) is False
     }
-    candidates = []
+    candidates: list[str] = []
     for version in index["versions"]:
         try:
             key = release.version_key(version)
@@ -164,8 +203,10 @@ def record(bundle: Path) -> None:
     )
 
 
-def verify_local(bundle: Path) -> dict:
-    manifest = json.loads((bundle / "manifest.json").read_text(encoding="utf-8"))
+def verify_local(bundle: Path) -> Manifest:
+    manifest: Manifest = json.loads(
+        (bundle / "manifest.json").read_text(encoding="utf-8")
+    )
     if os.environ.get("GITHUB_SHA") and manifest["commit"] != os.environ["GITHUB_SHA"]:
         raise ValueError("Artifact commit does not match this workflow run")
     if os.environ.get("GITHUB_REF_TYPE") == "tag" and os.environ.get("GITHUB_REF") != (
@@ -245,7 +286,9 @@ def smoke(bundle: Path) -> None:
             run(str(cli), "--help")
 
 
-def _server_response(opener, url: str, deadline: float) -> tuple[str, bytes]:
+def _server_response(
+    opener: urllib.request.OpenerDirector, url: str, deadline: float
+) -> tuple[str, bytes]:
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise TimeoutError("Installed server did not become HTTP-ready")
@@ -259,16 +302,16 @@ def _server_response(opener, url: str, deadline: float) -> tuple[str, bytes]:
         return response.headers.get_content_type(), body
 
 
-def _stop_server(process, ports: tuple[int, ...], *, interrupt: bool = False) -> None:
+def _stop_server(
+    process: subprocess.Popen[bytes], ports: Iterable[int], *, interrupt: bool = False
+) -> None:
     windows = os.name == "nt"
     kill_tree = ["taskkill", "/PID", str(process.pid), "/T", "/F"]
     was_running = process.poll() is None
     try:
         if was_running:
             if interrupt:
-                process.send_signal(
-                    signal.CTRL_BREAK_EVENT if windows else signal.SIGINT
-                )
+                process.send_signal(_SERVER_INTERRUPT)
             elif windows:
                 # The Windows launcher owns a Python child. Stop the whole tree.
                 result = subprocess.run(kill_tree, check=False, timeout=15)
@@ -305,7 +348,7 @@ def _stop_server(process, ports: tuple[int, ...], *, interrupt: bool = False) ->
         raise RuntimeError(f"Server failed during shutdown: {process.returncode}")
 
 
-def _smoke_port(used: set[int]) -> int:
+def _smoke_port(used: Container[int]) -> int:
     # Stay below the default client ephemeral ranges, so readiness connections
     # cannot take the bridge port while the installed CLI is still starting.
     # Disjoint pairs avoid reusing either port from an earlier attempt.
@@ -339,7 +382,7 @@ def _bind_conflict(log: str, port: int) -> int | None:
 def _smoke_server_attempt(
     cli: Path,
     root: Path,
-    env: dict[str, str],
+    env: Mapping[str, str],
     *,
     port: int,
     deadline: float,
@@ -371,7 +414,7 @@ def _smoke_server_attempt(
             stdout=output,
             stderr=subprocess.STDOUT,
             # Target the installed Windows launcher and its Python child together.
-            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
+            creationflags=_SERVER_CREATION_FLAGS,
         )
         conflict = None
         ready = False
@@ -460,7 +503,7 @@ def _smoke_server_attempt(
 
 
 def smoke_server(
-    cli: Path, root: Path, env: dict[str, str], *, timeout: float = 60
+    cli: Path, root: Path, env: Mapping[str, str], *, timeout: float = 60
 ) -> None:
     """Require real HTTP responses; retry only port collisions within one budget."""
     deadline = time.monotonic() + timeout
@@ -494,10 +537,10 @@ def smoke_installer(
 ) -> None:
     """Check a fresh install or a state-preserving upgrade to this run's wheel."""
     manifest = verify_local(bundle)
-    baseline = manifest.get("upgrade_from")
-    if upgrade:
-        if not isinstance(baseline, str):
-            raise ValueError("Missing upgrade baseline; record the bundle again")
+    baseline = manifest.get("upgrade_from") if upgrade else None
+    if upgrade and not isinstance(baseline, str):
+        raise ValueError("Missing upgrade baseline; record the bundle again")
+    if baseline is not None:
         key = release.version_key(baseline)
         if key[3] != 3 or key >= release.version_key(manifest["version"]):
             raise ValueError(
@@ -556,7 +599,7 @@ def smoke_installer(
         python = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
         cli = bin_dir / ("physiclaw.exe" if os.name == "nt" else "physiclaw")
         saved = {}
-        if upgrade:
+        if baseline is not None:
             baseline_env = {k: v for k, v in env.items() if k != "UV_CONSTRAINT"}
             baseline_env["PHYSICLAW_VERSION"] = baseline
             for command in (
@@ -612,7 +655,7 @@ def smoke_installer(
             log_dir = log_dir.resolve()
             log_dir.mkdir(parents=True, exist_ok=True)
         smoke_server(cli, log_dir if log_dir is not None else root, env)
-        if upgrade:
+        if baseline is not None:
             subprocess.run(
                 [str(python), "-I", "-c", UPGRADE_CHECK],
                 cwd=root,
@@ -629,19 +672,20 @@ def smoke_installer(
             )
 
 
-def published_files(version: str) -> dict[str, dict]:
+def published_files(version: str) -> dict[str, _PublishedFile]:
     try:
         with urllib.request.urlopen(
             f"https://pypi.org/pypi/physiclaw/{version}/json", timeout=30
         ) as response:
-            return {item["filename"]: item for item in json.load(response)["urls"]}
+            files: list[_PublishedFile] = json.load(response)["urls"]
+            return {item["filename"]: item for item in files}
     except urllib.error.HTTPError as error:
         if error.code == 404:
             return {}
         raise
 
 
-def wait_for_pypi_index(expected: dict[str, str], *, timeout: float = 300) -> None:
+def wait_for_pypi_index(expected: Mapping[str, str], *, timeout: float = 300) -> None:
     """Wait for installation metadata, without retrying conflicting release files."""
     deadline = time.monotonic() + timeout
     reason = "release files are missing"
@@ -695,15 +739,16 @@ def verify_pypi(bundle: Path, *, allow_missing: bool = False) -> None:
     """Before retries, reject different existing files; after upload verify all bytes."""
     manifest = verify_local(bundle)
     expected = manifest["files"]
-    for attempt in range(6 if not allow_missing else 1):
+    for attempt in range(6):
         published = published_files(manifest["version"])
         if set(published) - set(expected):
             raise ValueError("PyPI has unexpected files for this version")
         if allow_missing or set(published) == set(expected):
             break
-        if attempt == 5:
-            raise ValueError("PyPI does not have both release files yet")
-        time.sleep(10)
+        if attempt < 5:
+            time.sleep(10)
+    else:
+        raise ValueError("PyPI does not have both release files yet")
     for name, item in published.items():
         if item["digests"]["sha256"] != expected[name] or item.get("yanked"):
             raise ValueError(f"Existing PyPI file differs or is yanked: {name}")

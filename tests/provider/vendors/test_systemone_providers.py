@@ -24,7 +24,8 @@ from physiclaw.provider import (
     provider_capabilities,
     provider_key_status,
 )
-from physiclaw.provider.decision import base as decision_base
+from physiclaw.provider.decision.systemone_compat import SystemOneDecisionProvider
+from tests.provider.decision_clock import deadline
 from tests.timing_helpers import wait_for
 
 ROUTES = [
@@ -43,10 +44,6 @@ async def provider(request, monkeypatch):
     instance = make_decision_provider(vendor, model, require_images=True)
     yield instance
     await instance.aclose()
-
-
-def deadline():
-    return decision_base.asyncio.get_running_loop().time() + 5
 
 
 def answer():
@@ -253,8 +250,9 @@ async def test_cancellation_and_deadline_do_not_retry(
     with pytest.raises(ProviderTransientError, match="timeout"):
         await provider.evaluate(
             decision_request,
-            deadline=decision_base.asyncio.get_running_loop().time() + 0.05,
+            deadline=deadline(0.05),
         )
+    assert decision_time.deadlines == [deadline(), deadline(0.05)]
     assert len(attempts) == 2
     route.respond(json=answer())
     assert (
@@ -306,6 +304,7 @@ async def test_custom_endpoint_and_config_credentials(
     )
     provider = make_decision_provider(vendor, model)
     try:
+        assert isinstance(provider, SystemOneDecisionProvider)
         route = respx_mock.post(
             "https://proxy.example/custom/v1/" + provider.ENDPOINT
         ).respond(json=answer())

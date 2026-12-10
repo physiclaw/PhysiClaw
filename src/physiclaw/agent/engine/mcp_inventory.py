@@ -14,7 +14,7 @@ log = logging.getLogger(__name__)
 _TOOLS_PY = Path(__file__).resolve().parents[2] / "core" / "server" / "tools.py"
 
 
-def discover_mcp_tools() -> list[dict]:
+def discover_mcp_tools() -> list[dict[str, str]]:
     """Return the name and full docstring of each function decorated with mcp.tool.
 
     A missing docstring gives an empty description. A missing, unreadable, or
@@ -29,7 +29,7 @@ def discover_mcp_tools() -> list[dict]:
         log.exception("mcp_inventory: failed to parse or read %s", _TOOLS_PY)
         return []
 
-    out: list[dict] = []
+    out: list[dict[str, str]] = []
     for node in ast.walk(tree):
         if not isinstance(node, (ast.AsyncFunctionDef, ast.FunctionDef)):
             continue

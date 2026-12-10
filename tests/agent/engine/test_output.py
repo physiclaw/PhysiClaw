@@ -1,5 +1,6 @@
 """Whole-output validation before the internal note/action bridge."""
 
+from collections.abc import Mapping
 from copy import deepcopy
 
 import pytest
@@ -9,7 +10,9 @@ from hypothesis import strategies as st
 from physiclaw.agent.engine.output import ActionCatalog
 from physiclaw.agent.engine.validator import ValidationError
 from physiclaw.contract.decision import decision_json
+from physiclaw.contract.dto import ToolSchema
 from physiclaw.contract.turn import TurnOutput
+from tests.support.assertions import assert_frozen
 
 
 @pytest.fixture(scope="module")
@@ -120,7 +123,7 @@ def test_decode_lower_roundtrip_does_not_mutate_input(actions, scratchpad, summa
 
 
 def test_catalog_local_precedence_and_snapshot_isolation(mcp_schemas):
-    local = [
+    local: list[ToolSchema] = [
         {
             "name": "peek",
             "description": "Local",
@@ -147,12 +150,12 @@ def test_catalog_local_precedence_and_snapshot_isolation(mcp_schemas):
 
 @pytest.mark.parametrize("note_index", [0, 1, 2])
 def test_catalog_excludes_note_without_dropping_following_actions(note_index):
-    tools = [
+    tools: list[ToolSchema] = [
         {"name": "first", "input_schema": {}},
         {"name": "second", "input_schema": {}},
     ]
     inputs = deepcopy(tools)
-    inputs.insert(note_index, {"name": "note"})
+    inputs.insert(note_index, {"name": "note", "input_schema": {}})
 
     actions = ActionCatalog.compile(inputs, [], max_scratchpad=32)
 
@@ -164,7 +167,7 @@ def test_catalog_excludes_note_without_dropping_following_actions(note_index):
     [{"$ref": "#/$defs/x"}, {"type": "alien"}, {"pattern": ".*"}, {"oneOf": []}],
 )
 def test_catalog_unsupported_constraints_fail_compilation(schema):
-    tools = [{"name": "custom", "input_schema": schema}]
+    tools: list[ToolSchema] = [{"name": "custom", "input_schema": schema}]
 
     with pytest.raises(ValueError, match="schema"):
         ActionCatalog.compile(tools, [], max_scratchpad=32)
@@ -192,7 +195,7 @@ def test_lower_revalidates_manually_constructed_contract(actions):
 
 
 def test_catalog_union_constraints_and_live_only_actions():
-    tools = [
+    tools: list[ToolSchema] = [
         {
             "name": "live",
             "input_schema": {
@@ -297,27 +300,25 @@ def test_catalog_schema_matches_reviewed_wire_contract():
     ],
 )
 def test_catalog_rejects_unsupported_nested_constraints(schema):
-    tools = [{"name": "live", "input_schema": schema}]
+    tools: list[ToolSchema] = [{"name": "live", "input_schema": schema}]
 
     with pytest.raises(ValueError, match="unsupported action schema"):
         ActionCatalog.compile(tools, [], max_scratchpad=32)
 
 
 def test_catalog_is_frozen_after_setup(actions):
-    from dataclasses import FrozenInstanceError
 
-    with pytest.raises(FrozenInstanceError):
-        actions.max_scratchpad = 0
+    assert_frozen(actions, "max_scratchpad", 0)
 
 
 def test_catalog_identity_ignores_object_key_order():
-    first = [
+    first: list[ToolSchema] = [
         {
             "name": "custom",
             "input_schema": {"type": "object", "properties": {"x": {"type": "string"}}},
         }
     ]
-    second = [
+    second: list[ToolSchema] = [
         {
             "input_schema": {"properties": {"x": {"type": "string"}}, "type": "object"},
             "name": "custom",
@@ -329,12 +330,13 @@ def test_catalog_identity_ignores_object_key_order():
 
     assert a.identity == b.identity
     assert a.tools[0].get("description", "") == ""
-    assert (
-        a.schema["properties"]["action"]["oneOf"][0]["properties"]["custom"][
-            "description"
-        ]
-        == ""
-    )
+    properties = a.schema["properties"]
+    assert isinstance(properties, Mapping)
+    action = properties["action"]
+    assert isinstance(action, Mapping)
+    variants = action["oneOf"]
+    assert isinstance(variants, (list, tuple))
+    assert variants[0]["properties"]["custom"]["description"] == ""
 
 
 def test_sequence_partial_catalog_keeps_only_eligible_members(mcp_schemas):
@@ -378,7 +380,7 @@ def test_sequence_rejects_unknown_step_fields(actions):
     "schema", [False, True, None, {"type": "array"}, {"type": ["object", "null"]}]
 )
 def test_catalog_rejects_non_object_root_schema(schema):
-    tools = [{"name": "custom", "input_schema": schema}]
+    tools: list[ToolSchema] = [{"name": "custom", "input_schema": schema}]
 
     with pytest.raises(ValueError, match="action input schema must describe an object"):
         ActionCatalog.compile(tools, [], max_scratchpad=32)
@@ -386,7 +388,7 @@ def test_catalog_rejects_non_object_root_schema(schema):
 
 @pytest.mark.parametrize("kind", ["future_type", ["string", "future_type"], {}, [[]]])
 def test_catalog_rejects_unsupported_nested_types(kind):
-    tools = [
+    tools: list[ToolSchema] = [
         {
             "name": "custom",
             "input_schema": {"type": "object", "properties": {"x": {"type": kind}}},

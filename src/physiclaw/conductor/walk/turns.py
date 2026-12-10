@@ -9,6 +9,7 @@ from physiclaw.contract.dto import (
     AssistantMessage,
     FinishReason,
     Message,
+    ToolArguments,
     ToolCall,
     ToolResultMessage,
 )
@@ -27,7 +28,7 @@ _ID_UNSAFE = re.compile(r"[^A-Za-z0-9_-]")
 SCROLL_BBOX = (0.2, 0.35, 0.8, 0.65)
 
 
-def scroll_args(*, down: bool) -> dict:
+def scroll_args(*, down: bool) -> dict[str, list[float] | str]:
     """The `swipe` arguments that scroll the content one notch: `down`
     = see what lies further down (the stylus drags up)."""
     return {"bbox": list(SCROLL_BBOX), "direction": "up" if down else "down"}
@@ -97,7 +98,13 @@ class Turnsmith:
         return pending, result, None
 
     def synth(
-        self, kind: str, summary: str, tool: str, args: dict, *, channel: bool = False
+        self,
+        kind: str,
+        summary: str,
+        tool: str,
+        args: ToolArguments,
+        *,
+        channel: bool = False,
     ) -> AssistantMessage:
         """One ``[note, one-other]`` turn, with its action registered as
         the pending one. The note carries `summary` verbatim — callers

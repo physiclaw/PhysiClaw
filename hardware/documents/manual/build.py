@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import argparse
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -42,6 +42,16 @@ from hardware.documents.manual.assets import (
 )
 from hardware.documents.manual.pages import load_pages
 from hardware.documents.manual.paginate import assign_page_numbers, paginate_bom_pages
+from hardware.documents.manual.types import (
+    Figure,
+    Label,
+    Note,
+    OverlayBOM,
+    Page,
+    PageHead,
+    contents_rows,
+    purchasing_rows,
+)
 from hardware.documents.pdf import render_pdf
 from hardware.port.desktop import find_browser
 from hardware.scheme import OUTPUT_DIR as _OUTPUT_ROOT
@@ -70,7 +80,7 @@ class Ctx:
 # --------------------------------------------------------------------------- #
 # Shared sub-renderers
 # --------------------------------------------------------------------------- #
-def render_note(note: dict, ctx: Ctx) -> str:
+def render_note(note: Note, ctx: Ctx) -> str:
     """Render a `.note` block (plain, or an absolute overlay card).
 
     ``classes`` and the optional ``style`` are emitted verbatim; the body may
@@ -95,7 +105,7 @@ def render_note(note: dict, ctx: Ctx) -> str:
     return f'<div class="{note["classes"]}"{style}>{inner}</div>'
 
 
-def render_bom(bom: dict, ctx: Ctx) -> str:
+def render_bom(bom: OverlayBOM, ctx: Ctx) -> str:
     """Render the bill-of-materials overlay table."""
     rows = "".join(
         f"<tr><td>{loc(r['component'], ctx.lang)}</td>"
@@ -118,7 +128,7 @@ def render_bom(bom: dict, ctx: Ctx) -> str:
     )
 
 
-def figure_alt(fig: dict) -> str:
+def figure_alt(fig: Figure) -> str:
     """Accessible alt text for a figure render.
 
     Authors may pin an exact ``alt`` per figure; otherwise it is derived from
@@ -127,8 +137,8 @@ def figure_alt(fig: dict) -> str:
     ``assembled``) as a separate word — ``frame_10_extrusion_tnut_exploded_cam0_annotated_nut_insertion.svg``
     becomes ``frame_10_extrusion_tnut exploded``.
     """
-    if fig.get("alt") is not None:
-        return fig["alt"]
+    if isinstance(alt := fig.get("alt"), str):
+        return alt
     match = SVG_NAME_RE.fullmatch(fig["src"])
     if match:
         return f"{match['stem']} {match['variant']}"
@@ -137,7 +147,7 @@ def figure_alt(fig: dict) -> str:
 
 
 def render_figure(
-    fig: dict, ctx: Ctx, extra_class: str = "", style_on: str = "img"
+    fig: Figure, ctx: Ctx, extra_class: str = "", style_on: str = "img"
 ) -> str:
     """Render a `.fig` cell wrapping a lazily-loaded `<img>` for one SVG render.
 
@@ -158,12 +168,12 @@ def render_figure(
     )
 
 
-def render_label(label: dict, ctx: Ctx) -> str:
+def render_label(label: Label, ctx: Ctx) -> str:
     """Render a free-floating absolutely-positioned text label over the figure."""
     return f'<div style="{label["style"]}">{loc(label["text"], ctx.lang)}</div>'
 
 
-def render_notes_and_bom(page: dict, ctx: Ctx) -> str:
+def render_notes_and_bom(page: Page, ctx: Ctx) -> str:
     """Render the page overlays: free labels, then notes, then the optional BOM."""
     out = [render_label(lbl, ctx) for lbl in page.get("labels", [])]
     out += [render_note(n, ctx) for n in page.get("notes", [])]
@@ -175,7 +185,7 @@ def render_notes_and_bom(page: dict, ctx: Ctx) -> str:
 # --------------------------------------------------------------------------- #
 # Shared page chrome
 # --------------------------------------------------------------------------- #
-def render_head(head: dict | None, ctx: Ctx) -> str:
+def render_head(head: PageHead | None, ctx: Ctx) -> str:
     """Render the masthead, including the site mark even when the title is empty.
 
     Chapter openers put the title in the body and can omit the head field.
@@ -192,7 +202,7 @@ def render_head(head: dict | None, ctx: Ctx) -> str:
     )
 
 
-def render_foot(page: dict) -> str:
+def render_foot(page: Page) -> str:
     """Render the footer: page number, a rule, then the page number again.
 
     The number is assigned by position in ``assign_page_numbers`` — never
@@ -201,7 +211,7 @@ def render_foot(page: dict) -> str:
     return f'<div class="foot"><span>{num}</span><span class="rule"></span><span>{num}</span></div>'
 
 
-def page_shell(page: dict, ctx: Ctx, body: str, section_class: str = "") -> str:
+def page_shell(page: Page, ctx: Ctx, body: str, section_class: str = "") -> str:
     """Wrap a page body in the standard `.page > .page-inner` chrome.
 
     This is the single place the header/footer boilerplate is written. Every
@@ -227,7 +237,7 @@ def page_shell(page: dict, ctx: Ctx, body: str, section_class: str = "") -> str:
 # --------------------------------------------------------------------------- #
 # Per-type page renderers
 # --------------------------------------------------------------------------- #
-def render_cover(page: dict, ctx: Ctx) -> str:
+def render_cover(page: Page, ctx: Ctx) -> str:
     # The cover render is the largest above-the-fold image; it is preloaded in
     # <head> for a fast LCP.
     render_src = ctx.assets.figure(page["render"]["src"])
@@ -248,7 +258,7 @@ def render_cover(page: dict, ctx: Ctx) -> str:
     return page_shell(page, ctx, body, "cover")
 
 
-def render_toc(page: dict, ctx: Ctx) -> str:
+def render_toc(page: Page, ctx: Ctx) -> str:
     # Each row references a page by its semantic ``page`` id; the number is
     # resolved from that page's position (see assign_page_numbers), so the TOC
     # never hardcodes page numbers either.
@@ -256,12 +266,12 @@ def render_toc(page: dict, ctx: Ctx) -> str:
         f'<a class="toc-row" href="#{r.get("page", "")}">'
         f"<span>{loc(r['label'], ctx.lang)}</span>"
         f'<span class="pg">{r["_pgno"]:02d}</span></a>'
-        for r in page["rows"]
+        for r in contents_rows(page)
     )
     return page_shell(page, ctx, f'<div class="toc-grid">{rows}</div>')
 
 
-def render_intro(page: dict, ctx: Ctx) -> str:
+def render_intro(page: Page, ctx: Ctx) -> str:
     notes = "".join(render_note(n, ctx) for n in page["notes"])
     link_cells = []
     for link in page["links"]:
@@ -282,7 +292,7 @@ def render_intro(page: dict, ctx: Ctx) -> str:
     return page_shell(page, ctx, body)
 
 
-def render_hardware_ref(page: dict, ctx: Ctx) -> str:
+def render_hardware_ref(page: Page, ctx: Ctx) -> str:
     entries = []
     for e in page["entries"]:
         ref = f'<p class="ref">{loc(e["ref"], ctx.lang)}</p>' if e.get("ref") else ""
@@ -307,7 +317,7 @@ def render_hardware_ref(page: dict, ctx: Ctx) -> str:
     return page_shell(page, ctx, f'<div class="hw-grid">{"".join(entries)}</div>')
 
 
-def render_printed_parts(page: dict, ctx: Ctx) -> str:
+def render_printed_parts(page: Page, ctx: Ctx) -> str:
     before = "".join(render_note(n, ctx) for n in page["notesBefore"])
     specs = "".join(
         f'<div class="spec-item"><p class="k">{loc(s["k"], ctx.lang)}</p>'
@@ -322,7 +332,7 @@ def render_printed_parts(page: dict, ctx: Ctx) -> str:
     return page_shell(page, ctx, body)
 
 
-def render_opener(page: dict, ctx: Ctx) -> str:
+def render_opener(page: Page, ctx: Ctx) -> str:
     body = (
         '<div class="opener">'
         f'<div class="secnum">{loc(page["secnum"], ctx.lang)}</div>'
@@ -333,13 +343,13 @@ def render_opener(page: dict, ctx: Ctx) -> str:
     return page_shell(page, ctx, body)
 
 
-def render_solo(page: dict, ctx: Ctx) -> str:
+def render_solo(page: Page, ctx: Ctx) -> str:
     figs = "".join(render_figure(f, ctx) for f in page["figures"])
     body = f'<div class="solo">{figs}</div>{render_notes_and_bom(page, ctx)}'
     return page_shell(page, ctx, body)
 
 
-def render_tall_left(page: dict, ctx: Ctx) -> str:
+def render_tall_left(page: Page, ctx: Ctx) -> str:
     figures = page["figures"]
     # figures[0] is the tall LEFT cell; the rest stack on the right in order.
     cells = [render_figure(figures[0], ctx, "tall")]
@@ -353,7 +363,7 @@ def render_tall_left(page: dict, ctx: Ctx) -> str:
     return page_shell(page, ctx, body)
 
 
-def render_wide_top(page: dict, ctx: Ctx) -> str:
+def render_wide_top(page: Page, ctx: Ctx) -> str:
     figures = page["figures"]
     # figures[0] is the wide TOP cell; the rest sit below in order.
     cells = [render_figure(figures[0], ctx, "wide")]
@@ -364,12 +374,12 @@ def render_wide_top(page: dict, ctx: Ctx) -> str:
     return page_shell(page, ctx, body)
 
 
-def render_main_inset_br(page: dict, ctx: Ctx) -> str:
+def render_main_inset_br(page: Page, ctx: Ctx) -> str:
     # By default overlays are positioned relative to the page. With
     # notesInside they use the main figure's box as their reference.
     figs = [render_figure(page["main"], ctx, "main", style_on="fig")]
-    if page.get("inset"):
-        figs.append(render_figure(page["inset"], ctx, "inset", style_on="fig"))
+    if inset := page.get("inset"):
+        figs.append(render_figure(inset, ctx, "inset", style_on="fig"))
     overlays = render_notes_and_bom(page, ctx)
     if page.get("notesInside"):
         body = f'<div class="main-inset-br">{"".join(figs)}{overlays}</div>'
@@ -378,7 +388,7 @@ def render_main_inset_br(page: dict, ctx: Ctx) -> str:
     return page_shell(page, ctx, body)
 
 
-def render_back(page: dict, ctx: Ctx) -> str:
+def render_back(page: Page, ctx: Ctx) -> str:
     sub = f"<div>{loc(page['sub'], ctx.lang)}</div>" if page.get("sub") else ""
     body = (
         f'<div class="corner">{icon.back_corner_svg}</div>'
@@ -394,7 +404,7 @@ def render_back(page: dict, ctx: Ctx) -> str:
     return page_shell(page, ctx, body, "back")
 
 
-def render_bom_page(page: dict, ctx: Ctx) -> str:
+def render_bom_page(page: Page, ctx: Ctx) -> str:
     """Full-page consolidated bill of materials — a five-column table
     (Class / Component / Spec / Qty / Application). Rows are grouped so the Class
     cell merges over all its components and each Component cell merges over its
@@ -402,7 +412,7 @@ def render_bom_page(page: dict, ctx: Ctx) -> str:
     across a page break simply repeats its label on the continuation page. Rows
     are authored in ``documents/bom/bom.json``; ``paginate_bom_pages`` splits an
     over-long list across continuation pages."""
-    rows = page.get("rows", [])
+    rows = purchasing_rows(page)
     cls_span = _rowspans(rows, lambda r: r["cls"]["en"])
     comp_span = _rowspans(rows, lambda r: (r["cls"]["en"], r["component"]["en"]))
 
@@ -447,7 +457,7 @@ def render_bom_page(page: dict, ctx: Ctx) -> str:
 
 
 # Dispatch table: page "type" -> renderer.
-RENDERERS: dict[str, Callable[[dict, Ctx], str]] = {
+RENDERERS: dict[str, Callable[[Page, Ctx], str]] = {
     "cover": render_cover,
     "toc": render_toc,
     "intro": render_intro,
@@ -466,13 +476,13 @@ RENDERERS: dict[str, Callable[[dict, Ctx], str]] = {
 # --------------------------------------------------------------------------- #
 # Document assembly
 # --------------------------------------------------------------------------- #
-def cover_render_src(pages: list[dict], ctx: Ctx) -> str | None:
+def cover_render_src(pages: Sequence[Page], ctx: Ctx) -> str | None:
     """The cover render's resolved src, for preloading (None if no cover)."""
     cover = next((p for p in pages if p["type"] == "cover"), None)
     return ctx.assets.figure(cover["render"]["src"]) if cover else None
 
 
-def cover_title(pages: list[dict], ctx: Ctx) -> str:
+def cover_title(pages: Sequence[Page], ctx: Ctx) -> str:
     """The cover's localized title, reused as the browser-tab <title> so the
     two never drift (and the ZH manual gets a ZH tab title)."""
     cover = next((p for p in pages if p["type"] == "cover"), None)
@@ -483,7 +493,7 @@ def cover_title(pages: list[dict], ctx: Ctx) -> str:
     )
 
 
-def render_document(pages: list[dict], css: str, ctx: Ctx) -> str:
+def render_document(pages: Sequence[Page], css: str, ctx: Ctx) -> str:
     """Assemble the full HTML document for one language."""
     sections = typeset_quantities(
         "\n".join(RENDERERS[p["type"]](p, ctx) for p in pages)
@@ -524,7 +534,7 @@ def _clear_output_dir(out_dir: Path) -> None:
 
 
 def build(
-    langs: list[str],
+    langs: Iterable[str],
     out_dir: Path,
     inline: bool,
     pdf: bool = False,

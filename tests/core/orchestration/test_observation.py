@@ -7,7 +7,8 @@ test_orchestrator.py)."""
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock
+import time
+from unittest.mock import MagicMock, Mock
 
 import numpy as np
 import pytest
@@ -17,6 +18,7 @@ from hypothesis import strategies as st
 from physiclaw.core.hardware.frame_reader import PublishedFrame
 from physiclaw.core.orchestration import observation
 from physiclaw.core.orchestration.observation import GestureObserver, GestureResult
+from physiclaw.core.vision import quality
 
 
 def _sharp() -> np.ndarray:
@@ -36,7 +38,7 @@ def _blown() -> np.ndarray:
     return frame
 
 
-def _observer(frames: list, *, detect=None, fix=None) -> GestureObserver:
+def _observer(frames: list[np.ndarray], *, detect=None, fix=None) -> GestureObserver:
     """Observer over a scripted frame sequence; quality is neutralized
     via the injectable monitor (re-armed per test through `_quality`),
     settle sleeps are zeroed, and the gesture blur-retry is disabled —
@@ -60,9 +62,14 @@ def _observer(frames: list, *, detect=None, fix=None) -> GestureObserver:
 
 def test_grab_screen_parks_before_grabbing() -> None:
     order = []
+
+    def grab():
+        order.append("grab")
+        return PublishedFrame(_sharp(), 100.0)
+
     obs = GestureObserver(
         park=lambda: order.append("park"),
-        grab=lambda: order.append("grab") or PublishedFrame(_sharp(), 100.0),
+        grab=grab,
         detect=MagicMock(),
     )
     obs.GRAB_BLUR_THRESHOLD = 50.0
@@ -73,7 +80,7 @@ def test_grab_screen_parks_before_grabbing() -> None:
 
 
 def test_grab_screen_returns_sharp_frame_without_retry(mocker) -> None:
-    sleep = mocker.patch.object(observation.time, "sleep")
+    sleep = mocker.patch.object(time, "sleep")
     obs = _observer([_sharp()])
     obs.GRAB_BLUR_THRESHOLD = 50.0
 
@@ -84,7 +91,7 @@ def test_grab_screen_returns_sharp_frame_without_retry(mocker) -> None:
 
 
 def test_grab_screen_settles_before_capture(mocker) -> None:
-    sleep = mocker.patch.object(observation.time, "sleep")
+    sleep = mocker.patch.object(time, "sleep")
     obs = _observer([_sharp()])
     obs.GRAB_BLUR_THRESHOLD = 50.0
 
@@ -96,7 +103,7 @@ def test_grab_screen_settles_before_capture(mocker) -> None:
 def test_grab_screen_retries_once_when_blurry(mocker) -> None:
     # A frame captured mid-autofocus-hunt (low Laplacian variance) is
     # re-grabbed once after a settle wait.
-    sleep = mocker.patch.object(observation.time, "sleep")
+    sleep = mocker.patch.object(time, "sleep")
     sharp = _sharp()
     obs = _observer([_flat(), sharp])
     obs.GRAB_BLUR_THRESHOLD = 50.0
@@ -112,7 +119,7 @@ def test_grab_screen_retries_once_when_blurry(mocker) -> None:
 def test_grab_screen_retries_once_when_blown(mocker) -> None:
     # A washed-out frame (exposure not yet settled after the screen
     # flipped dark→bright) gets the same wait-and-regrab as blur.
-    sleep = mocker.patch.object(observation.time, "sleep")
+    sleep = mocker.patch.object(time, "sleep")
     sharp = _sharp()
     obs = _observer([_blown(), sharp])  # blur disabled by _observer
 
@@ -126,7 +133,7 @@ def test_grab_screen_retries_once_when_blown(mocker) -> None:
 def test_grab_screen_flags_frame_still_blurry_after_retry(mocker) -> None:
     # The retry frame is kept for the fused view but flagged unsharp so
     # the caller withholds the verdict (blur diffs as changed everywhere).
-    mocker.patch.object(observation.time, "sleep")
+    mocker.patch.object(time, "sleep")
     blurry = _flat()
     obs = _observer([blurry, blurry])
     obs.GRAB_BLUR_THRESHOLD = 50.0
@@ -142,7 +149,7 @@ def test_grab_screen_fixes_exposure_when_retry_stays_blown(mocker) -> None:
     # not settling: the injected tune runs and the corrected frame ships
     # instead of a washed-out one. The retuned flag tells with_view to
     # withhold the verdict (exposure changed mid-pair).
-    mocker.patch.object(observation.time, "sleep")
+    mocker.patch.object(time, "sleep")
     fix = MagicMock()
     good = _sharp()
     obs = _observer([_blown(), _blown(), good], fix=fix)
@@ -153,13 +160,14 @@ def test_grab_screen_fixes_exposure_when_retry_stays_blown(mocker) -> None:
     assert g.frame is good
     assert g.retuned is True
     assert g.observed_after == 102.0
+    assert g.report is not None
     assert not g.report.blown
 
 
 def test_grab_screen_keeps_blown_frame_without_a_fixer(mocker) -> None:
     # No fix_exposure injected → old behavior: the blown retry frame
     # ships (with the ⚠ warning attached downstream).
-    mocker.patch.object(observation.time, "sleep")
+    mocker.patch.object(time, "sleep")
     blown = _blown()
     obs = _observer([_blown(), blown])
 
@@ -167,6 +175,7 @@ def test_grab_screen_keeps_blown_frame_without_a_fixer(mocker) -> None:
 
     assert g.frame is blown
     assert g.retuned is False
+    assert g.report is not None
     assert g.report.blown
 
 
@@ -175,7 +184,7 @@ def test_grab_screen_fix_crash_keeps_blown_frame(mocker) -> None:
     # counts as retuned: a tune that died mid-run may have moved the
     # exposure, and a pair diffed across exposures reads as changed
     # everywhere (a false `changed` would reset the stuck guard).
-    mocker.patch.object(observation.time, "sleep")
+    mocker.patch.object(time, "sleep")
     blown = _blown()
     obs = _observer([_blown(), blown], fix=MagicMock(side_effect=RuntimeError("boom")))
 
@@ -184,6 +193,7 @@ def test_grab_screen_fix_crash_keeps_blown_frame(mocker) -> None:
     assert g.frame is blown
     assert g.retuned is True
     assert g.observed_after == 101.0
+    assert g.report is not None
     assert g.report.blown
 
 
@@ -192,7 +202,7 @@ def test_grab_screen_regrab_crash_after_tune_still_flags_retuned(mocker) -> None
     # HAS changed while the kept frame predates it — the caller must
     # withhold the verdict, so retuned stays True (the old flag conflated
     # "tune ran" with "regrab succeeded" and reported False here).
-    mocker.patch.object(observation.time, "sleep")
+    mocker.patch.object(time, "sleep")
     blown = _blown()
     frames = iter([PublishedFrame(_blown(), 100.0), PublishedFrame(blown, 101.0)])
 
@@ -217,6 +227,7 @@ def test_grab_screen_regrab_crash_after_tune_still_flags_retuned(mocker) -> None
     assert g.frame is blown  # the pre-tune frame still serves the view
     assert g.observed_after == 101.0  # Failed recovery cannot refresh its age.
     assert g.retuned is True
+    assert g.report is not None
     assert g.report.blown  # the report describes the returned frame
 
 
@@ -224,7 +235,7 @@ def test_grab_screen_fixes_deferred_tune_on_clean_bright_frame(mocker) -> None:
     # The injected predicate can demand a fix on a CLEAN frame too — the
     # deferred-tune case: the first bright reference after a cold start
     # gets tuned inline, without a settle-retry (nothing is settling).
-    sleep = mocker.patch.object(observation.time, "sleep")
+    sleep = mocker.patch.object(time, "sleep")
     fix = MagicMock()
     first, corrected = _sharp(), _sharp()
     calls = []
@@ -269,7 +280,7 @@ def test_grab_screen_fails_open_when_park_raises() -> None:
 
 
 def test_peek_frame_returns_sharp_frame_without_retry(mocker) -> None:
-    sleep = mocker.patch.object(observation.time, "sleep")
+    sleep = mocker.patch.object(time, "sleep")
     frame = _sharp()
     obs = _observer([frame])
 
@@ -282,7 +293,7 @@ def test_peek_frame_retries_once_and_keeps_retry_frame(mocker) -> None:
     # Unlike grab_screen there's no verdict to protect: a still-blurry
     # retry frame is used as-is, with no second blur gate (only a
     # still-BLOWN one escalates further, to the exposure fix).
-    sleep = mocker.patch.object(observation.time, "sleep")
+    sleep = mocker.patch.object(time, "sleep")
     retry = _flat()
     obs = _observer([_flat(), retry])
 
@@ -294,7 +305,7 @@ def test_peek_frame_retries_once_and_keeps_retry_frame(mocker) -> None:
 def test_peek_frame_retries_once_when_blown(mocker) -> None:
     # Blown covers the post-flip exposure transient; blur is disabled here so the
     # washout is what triggers the retry.
-    sleep = mocker.patch.object(observation.time, "sleep")
+    sleep = mocker.patch.object(time, "sleep")
     retry = _flat()
     obs = _observer([_blown(), retry])
     obs.PEEK_BLUR_THRESHOLD = 0
@@ -305,7 +316,7 @@ def test_peek_frame_retries_once_when_blown(mocker) -> None:
 
 
 def test_peek_frame_fixes_exposure_when_retry_stays_blown(mocker) -> None:
-    mocker.patch.object(observation.time, "sleep")
+    mocker.patch.object(time, "sleep")
     fix = MagicMock()
     good = _flat()
     obs = _observer([_blown(), _blown(), good], fix=fix)
@@ -315,6 +326,7 @@ def test_peek_frame_fixes_exposure_when_retry_stays_blown(mocker) -> None:
 
     fix.assert_called_once()
     assert grab.frame is good
+    assert grab.report is not None
     assert not grab.report.blown
     assert grab.retuned  # the caller must not double-fire the background tune
 
@@ -358,7 +370,7 @@ def test_with_view_withholds_verdict_when_after_grab_retuned(mocker) -> None:
     # captured under different exposures — the diff would read "changed
     # everywhere", so the verdict is withheld (no marker), but the
     # corrected view still ships.
-    mocker.patch.object(observation.time, "sleep")
+    mocker.patch.object(time, "sleep")
     mocker.patch.object(observation, "encode_view_jpeg", return_value=b"VIEW_JPG")
     frames = [_flat(128), _blown(), _blown(), _flat(30)]
     obs = _observer(frames, fix=MagicMock())
@@ -379,7 +391,7 @@ def test_with_view_withholds_verdict_when_before_grab_tune_regrab_fails(
     # withheld. (A before-grab fix whose regrab succeeds would be safe —
     # both frames share the new exposure — but the flag can't prove
     # which case happened, so both withhold: the fail-open direction.)
-    mocker.patch.object(observation.time, "sleep")
+    mocker.patch.object(time, "sleep")
     mocker.patch.object(observation, "encode_view_jpeg", return_value=b"VIEW_JPG")
     script = iter(
         [_blown(), _blown(), RuntimeError("camera hiccup"), _flat(30), _flat(30)]
@@ -389,6 +401,7 @@ def test_with_view_withholds_verdict_when_before_grab_tune_regrab_fails(
         step = next(script)
         if isinstance(step, Exception):
             raise step
+        assert isinstance(step, np.ndarray)
         return PublishedFrame(step, 100.0)
 
     monitor = MagicMock()
@@ -414,7 +427,7 @@ def test_with_view_regrabs_after_brightness_flip(mocker) -> None:
     # means the after frame was likely grabbed mid-transition — one extra
     # settle + regrab replaces it; the verdict still stands (both the
     # mid-transition and settled frames diff as changed).
-    sleep = mocker.patch.object(observation.time, "sleep")
+    sleep = mocker.patch.object(time, "sleep")
     mocker.patch.object(observation, "encode_view_jpeg", return_value=b"VIEW_JPG")
     settled = _flat(210)
     obs = _observer([_flat(30), _flat(220), settled])
@@ -427,7 +440,7 @@ def test_with_view_regrabs_after_brightness_flip(mocker) -> None:
 
 
 def test_failed_flip_regrab_keeps_after_view_and_time_but_withholds_verdict(mocker):
-    mocker.patch.object(observation.time, "sleep")
+    mocker.patch.object(time, "sleep")
     obs = _observer([_flat(30), _flat(220)])
 
     out = obs.with_view(lambda: "Acted")
@@ -438,7 +451,7 @@ def test_failed_flip_regrab_keeps_after_view_and_time_but_withholds_verdict(mock
 
 
 def test_failed_blur_retry_keeps_first_capture_and_time(mocker):
-    mocker.patch.object(observation.time, "sleep")
+    mocker.patch.object(time, "sleep")
     first = _flat(90)
     obs = _observer([first])
     obs.GRAB_BLUR_THRESHOLD = 1
@@ -452,7 +465,7 @@ def test_failed_blur_retry_keeps_first_capture_and_time(mocker):
 
 def test_with_view_no_flip_means_no_extra_grab(mocker) -> None:
     # Same-page delta stays under FLIP_MEDIAN_DELTA — exactly two grabs.
-    sleep = mocker.patch.object(observation.time, "sleep")
+    sleep = mocker.patch.object(time, "sleep")
     mocker.patch.object(observation, "encode_view_jpeg", return_value=b"VIEW_JPG")
     obs = _observer([_flat(128), _flat(150)])  # would StopIteration on a 3rd grab
 
@@ -476,7 +489,7 @@ def test_with_view_unmarked_when_grabs_fail() -> None:
 def test_with_view_withholds_verdict_when_side_blurry(mocker) -> None:
     # A blurry side diffs as "changed everywhere" (false `changed`, the
     # harmful direction) — verdict skipped, view still attached.
-    mocker.patch.object(observation.time, "sleep")
+    mocker.patch.object(time, "sleep")
     mocker.patch.object(observation, "encode_view_jpeg", return_value=b"VIEW_JPG")
     # Every grab reads blurry → each grab_screen consumes two frames.
     obs = _observer([_flat(128), _flat(128), _flat(30), _flat(30)])
@@ -538,6 +551,7 @@ def test_with_view_fails_open_when_detection_raises(mocker) -> None:
 def test_with_view_warning_preserves_listing(mocker) -> None:
     mocker.patch.object(observation, "encode_view_jpeg", return_value=b"VIEW_JPG")
     obs = _observer([_flat(128), _flat(30)])
+    assert isinstance(obs._quality.observe, Mock)
     obs._quality.observe.return_value = "⚠ camera: bad"
 
     out = obs.with_view(lambda: "Acted")
@@ -552,12 +566,27 @@ def test_with_view_warning_rides_action_text_when_detect_fails(mocker) -> None:
     # frame is a plausible CAUSE of the failed view.
     detect = MagicMock(side_effect=RuntimeError("model gone"))
     obs = _observer([_flat(128), _flat(30)], detect=detect)
+    assert isinstance(obs._quality.observe, Mock)
     obs._quality.observe.return_value = "⚠ camera: bad"
 
     out = obs.with_view(lambda: "Acted")
 
     assert out.listing is None
     assert out.text.endswith("\n⚠ camera: bad")
+
+
+def test_with_view_keeps_frame_without_quality_report(mocker) -> None:
+    obs = _observer([_flat()])
+    after = observation.Grab(frame=_flat(), report=None, sharp=False, retuned=False)
+    mocker.patch.object(obs, "_after_action", return_value=(after, False))
+    mocker.patch.object(obs, "render_view", return_value=(b"VIEW_JPG", "LISTING"))
+    observe = mocker.spy(obs, "observe_quality")
+
+    out = obs.with_view(lambda: "Acted")
+
+    assert out.jpeg == b"VIEW_JPG"
+    assert out.warning is None
+    observe.assert_not_called()
 
 
 def test_with_view_no_quality_check_without_after_frame() -> None:
@@ -575,14 +604,15 @@ def test_with_view_no_quality_check_without_after_frame() -> None:
 # ---------- observe_quality ----------
 
 
-def _report_of(frame: np.ndarray) -> observation.quality.QualityReport:
+def _report_of(frame: np.ndarray) -> quality.QualityReport:
     """The acquisition paths hand observe_quality an already-computed
     report — mirror that contract here."""
-    return observation.quality.assess(frame)
+    return quality.assess(frame)
 
 
 def test_observe_quality_returns_warning_line() -> None:
     obs = _observer([])
+    assert isinstance(obs._quality.observe, Mock)
     obs._quality.observe.return_value = "⚠ camera: bad"
 
     assert obs.observe_quality("peek", _report_of(_flat())) == "⚠ camera: bad"
@@ -615,6 +645,7 @@ def test_observe_quality_none_on_good_view() -> None:
 def test_observe_quality_fails_open_on_crash() -> None:
     # A crash in the check never costs the view.
     obs = _observer([])
+    assert isinstance(obs._quality.observe, Mock)
     obs._quality.observe.side_effect = RuntimeError("boom")
 
     assert obs.observe_quality("peek", _report_of(_flat())) is None
@@ -692,7 +723,7 @@ def test_with_view_flip_regrab_skipped_when_after_was_retuned(mocker) -> None:
     # exposure, not a mid-transition flip — the flip settle+regrab would spend
     # seconds (and could re-fire the tune) to protect a verdict that is
     # already withheld.
-    sleep = mocker.patch.object(observation.time, "sleep")
+    sleep = mocker.patch.object(time, "sleep")
     mocker.patch.object(observation, "encode_view_jpeg", return_value=b"VIEW_JPG")
     # before (lit), dark after, tuned regrab — a flip regrab would be a
     # 4th grab and raise StopIteration.
@@ -720,7 +751,7 @@ def test_with_view_flip_regrab_still_runs_when_only_before_was_retuned(mocker) -
     # still be exactly the mid-transition white-out the flip regrab
     # exists to catch, and the fused view (not just the withheld
     # verdict) would ship it.
-    sleep = mocker.patch.object(observation.time, "sleep")
+    sleep = mocker.patch.object(time, "sleep")
     mocker.patch.object(observation, "encode_view_jpeg", return_value=b"VIEW_JPG")
     # before: dark → inline fix regrabs (40); after: 150 → delta 110
     # trips the flip → settle + 4th grab.
@@ -746,7 +777,7 @@ def test_with_view_flip_regrab_still_runs_when_only_before_was_retuned(mocker) -
 def test_observe_quality_skips_on_quality_when_grab_was_retuned() -> None:
     # The inline tune already ran on this grab — feeding the report to
     # the background policy would schedule the identical probe again.
-    calls: list = []
+    calls: list[quality.QualityReport] = []
     monitor = MagicMock()
     monitor.observe.return_value = None
     obs = GestureObserver(
@@ -757,7 +788,7 @@ def test_observe_quality_skips_on_quality_when_grab_was_retuned() -> None:
         on_quality=lambda report, streak: calls.append(report),
     )
 
-    obs.observe_quality("peek", observation.quality.assess(_flat()), retuned=True)
+    obs.observe_quality("peek", quality.assess(_flat()), retuned=True)
 
     assert calls == []
 
@@ -784,7 +815,7 @@ def test_regression_bad_exposure_withholds_verdict_even_when_sharp(
         grab=lambda: PublishedFrame(current["frame"], 100.0),
         detect=lambda frame, kinds: ("elements", frame),
     )
-    mocker.patch.object(observation.time, "sleep")
+    mocker.patch.object(time, "sleep")
 
     def act():
         current["frame"] = pair["after"]
@@ -794,10 +825,7 @@ def test_regression_bad_exposure_withholds_verdict_even_when_sharp(
 
     assert "screen:" not in result.text
     assert result.jpeg is not None
-    assert (
-        observation.quality.assess(frames[exposure]).sharpness
-        >= observer.GRAB_BLUR_THRESHOLD
-    )
+    assert quality.assess(frames[exposure]).sharpness >= observer.GRAB_BLUR_THRESHOLD
 
 
 @given(
@@ -811,10 +839,10 @@ def test_grab_comparison_is_symmetric_and_retuning_invalidates_it(
 ):
     from dataclasses import replace
 
-    report = observation.quality.QualityReport(200, clip, median, p99_luma=190)
-    good = observation.quality.QualityReport(200, 0, 100, p99_luma=190)
-    candidate = observation.Grab(object(), report, sharp, retuned)
-    reference = observation.Grab(object(), good, True, False)
+    report = quality.QualityReport(200, clip, median, p99_luma=190)
+    good = quality.QualityReport(200, 0, 100, p99_luma=190)
+    candidate = observation.Grab(_sharp(), report, sharp, retuned)
+    reference = observation.Grab(_sharp(), good, True, False)
 
     comparable = candidate.comparable_to(reference)
 

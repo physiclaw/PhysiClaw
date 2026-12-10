@@ -7,6 +7,7 @@ only sanity-checks and merges. No bridge fetch, no vision model.
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,7 @@ import pytest
 from physiclaw.agent import layout
 from physiclaw.agent.engine.skill import Skill
 from physiclaw.common import paths
+from physiclaw.contract.dto import Message, UserMessage
 
 
 @pytest.fixture(autouse=True)
@@ -26,7 +28,7 @@ def _isolate_layout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return d
 
 
-def _write_layout(fields: dict) -> None:
+def _write_layout(fields: Mapping[str, object]) -> None:
     d = paths.screen_layout_dir()
     d.mkdir(parents=True, exist_ok=True)
     paths.screen_layout_json().write_text(json.dumps(fields), encoding="utf-8")
@@ -234,7 +236,7 @@ def test_inject_tail_appends_reminder_when_incomplete() -> None:
 
 def test_inject_tail_noop_when_complete() -> None:
     _write_layout(_COMPLETE)
-    original = ["a", "b"]
+    original: list[Message] = [UserMessage("a"), UserMessage("b")]
     assert layout.inject_tail(original) == original
 
 

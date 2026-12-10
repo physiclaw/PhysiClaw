@@ -24,7 +24,7 @@ class OutputSpec[T]:
             raise ValueError("output schema and function names must be nonempty")
         object.__setattr__(self, "schema", freeze_mapping(self.schema))
 
-    def tool(self) -> dict:
+    def tool(self) -> dict[str, object]:
         """Fresh generic tool schema; never exposes mutable specification state."""
         return {
             "name": self.function_name,

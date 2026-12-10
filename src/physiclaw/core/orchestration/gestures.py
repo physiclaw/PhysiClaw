@@ -1,6 +1,6 @@
 """Gesture types, iOS macros, and input validation."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, get_args
 
@@ -22,22 +22,22 @@ SWIPE_SPEEDS: tuple[Speed, ...] = get_args(Speed)
 
 @dataclass(frozen=True)
 class Tap:
-    bbox: list[float]
+    bbox: Sequence[float]
 
 
 @dataclass(frozen=True)
 class DoubleTap:
-    bbox: list[float]
+    bbox: Sequence[float]
 
 
 @dataclass(frozen=True)
 class LongPress:
-    bbox: list[float]
+    bbox: Sequence[float]
 
 
 @dataclass(frozen=True)
 class Swipe:
-    bbox: list[float]
+    bbox: Sequence[float]
     direction: Direction
     size: Size = "m"
     speed: Speed = "medium"
@@ -103,11 +103,11 @@ class GestureValidator:
         self,
         assistive_touch: Callable[[], "AssistiveTouch"],
         transforms: Callable[[], "ScreenTransforms"],
-    ):
+    ) -> None:
         self._assistive_touch = assistive_touch
         self._transforms = transforms
 
-    def require_no_at_overlap(self, bbox: list[float], gesture: str):
+    def require_no_at_overlap(self, bbox: Sequence[float], gesture: str) -> None:
         """Raise if the bbox center would hit the AssistiveTouch button."""
         cx, cy = self._transforms().bbox_center_pct(bbox)
         if self._assistive_touch().overlaps_at(cx, cy):
@@ -115,7 +115,9 @@ class GestureValidator:
                 f"{gesture} target {bbox} overlaps AssistiveTouch button — aim aside"
             )
 
-    def require_no_at_crossing(self, bbox: list[float], direction: str, size: Size):
+    def require_no_at_crossing(
+        self, bbox: Sequence[float], direction: str, size: Size
+    ) -> None:
         """Reject swipes whose screen-clamped path crosses AssistiveTouch."""
         t = self._transforms()
         cx, cy = t.bbox_center_pct(bbox)
@@ -125,7 +127,9 @@ class GestureValidator:
                 f"swipe {direction} at {bbox} crosses AssistiveTouch button — aim aside"
             )
 
-    def validate_swipe(self, bbox, direction, size, speed):
+    def validate_swipe(
+        self, bbox: object, direction: str, size: str, speed: str
+    ) -> None:
         """Raises ValueError if any swipe arg is out of range."""
         validate_bbox(bbox)
         if direction not in SWIPE_DIRS:
@@ -139,18 +143,15 @@ class GestureValidator:
         if speed not in SWIPE_SPEEDS:
             raise ValueError(f"speed must be one of {SWIPE_SPEEDS}, got {speed!r}")
 
-    def parse_step(self, tool: str, arg) -> Gesture:
+    def parse_step(self, tool: object, arg: object) -> Gesture:
         """Validate and convert a sequence step to a gesture."""
         # Raw arguments in errors could mimic a screen-change verdict.
         if tool == "tap":
-            validate_bbox(arg)
-            return Tap(arg)
+            return Tap(validate_bbox(arg))
         if tool == "double_tap":
-            validate_bbox(arg)
-            return DoubleTap(arg)
+            return DoubleTap(validate_bbox(arg))
         if tool == "long_press":
-            validate_bbox(arg)
-            return LongPress(arg)
+            return LongPress(validate_bbox(arg))
         if tool == "swipe":
             if not isinstance(arg, dict) or "bbox" not in arg or "direction" not in arg:
                 raise ValueError(

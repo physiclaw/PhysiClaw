@@ -24,9 +24,9 @@ EXPLODE = 40  # mm — exploded: tube lifted off along +Z
 
 # Socket mouth + boss axis in the TubeHolder native frame (placed by board_32).
 _SOCKET_NATIVE = TH.socket_mouth
-_SOCKET_BACK = tuple(
-    m - a for m, a in zip(TH.socket_mouth, TH.socket_axis, strict=True)
-)
+_sx, _sy, _sz = TH.socket_mouth
+_ax, _ay, _az = TH.socket_axis
+_SOCKET_BACK = (_sx - _ax, _sy - _ay, _sz - _az)
 
 
 def _world_point(location: Location, point: tuple[float, float, float]) -> Vector:

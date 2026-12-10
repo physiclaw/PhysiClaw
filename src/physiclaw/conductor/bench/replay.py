@@ -18,7 +18,12 @@ from physiclaw.conductor.spec.limits import MAX_REPLAY_TURNS
 from physiclaw.conductor.spec.model import AgentNode
 from physiclaw.conductor.walk.program import Program
 from physiclaw.conductor.walk.surface import Paused
-from physiclaw.contract.dto import SystemMessage, ToolResultMessage, UserMessage
+from physiclaw.contract.dto import (
+    Message,
+    SystemMessage,
+    ToolResultMessage,
+    UserMessage,
+)
 
 
 @dataclass(frozen=True)
@@ -46,7 +51,7 @@ def replay(
     walk's next action, until it finishes, hands over, suspends, needs a
     decision the replay cannot supply, or runs out of screens."""
     outputs = outputs or {}
-    history: list = [
+    history: list[Message] = [
         SystemMessage(content="replay"),
         UserMessage(content="replay the walk over recorded screens"),
     ]

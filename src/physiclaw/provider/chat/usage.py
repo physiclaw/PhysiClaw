@@ -1,9 +1,7 @@
 """Tolerant parsing of provider-reported token counters."""
 
-from typing import Any
 
-
-def token_count_or_none(value: Any) -> int | None:
+def token_count_or_none(value: object) -> int | None:
     """Parse a reported counter without confusing invalid values with zero."""
     if isinstance(value, bool) or not isinstance(value, (int, str)):
         return None
@@ -14,7 +12,7 @@ def token_count_or_none(value: Any) -> int | None:
     return count if count >= 0 else None
 
 
-def token_count(value: Any) -> int:
+def token_count(value: object) -> int:
     """An optional usage counter: accept integers and proxy-stringified integers.
 
     Malformed accounting must not discard an otherwise usable model reply.

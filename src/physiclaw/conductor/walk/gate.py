@@ -2,9 +2,19 @@
 approved total.
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from physiclaw.conductor.walk.money import Price, valid_amount
+from physiclaw.conductor.walk.suspension import GateState, saved_strings
+
+
+def _saved_words(value: object) -> list[str]:
+    if not isinstance(value, (list, tuple)) or any(
+        not isinstance(word, (str, int, float)) for word in value
+    ):
+        raise ValueError("invalid saved gate text")
+    return [str(word) for word in value]
 
 
 @dataclass
@@ -110,7 +120,7 @@ class Gate:
         self.currency = None
         return price
 
-    def to_suspended(self) -> dict:
+    def to_suspended(self) -> GateState:
         """The persisted projection — the one field list, beside the
         fields. Counters and the in-flight handshake deliberately reset
         on resume; `consented` persists so a post-consent suspension can
@@ -130,7 +140,7 @@ class Gate:
         }
 
     @classmethod
-    def from_suspended(cls, data: dict) -> "Gate":
+    def from_suspended(cls, data: Mapping[str, object]) -> "Gate":
         quoted, consented = data.get("quoted"), data.get("consented")
         currency = data.get("currency")
         if quoted is not None and (
@@ -141,21 +151,27 @@ class Gate:
             not valid_amount(consented) or consented != quoted
         ):
             raise ValueError("saved consent does not match the quote")
+        if currency is not None and not isinstance(currency, str):
+            raise ValueError("invalid saved payment currency")
         counts = data.get("revisions_by_run")
         if not isinstance(counts, dict) or any(
             type(count) is not int or count < 0 for count in counts.values()
         ):
             raise ValueError("invalid suspended revision counts")
+        ask = data.get("ask_text", "")
+        awaiting = data.get("awaiting", False)
+        if not isinstance(ask, str) or not isinstance(awaiting, bool):
+            raise ValueError("invalid saved gate state")
         return cls(
-            ask=str(data.get("ask_text") or ""),
-            baseline=set(data.get("baseline") or []),
+            ask=ask,
+            baseline=set(saved_strings(data.get("baseline", []))),
             quoted=quoted,
             consented=consented,
             currency=currency,
-            total_label=tuple(str(r) for r in (data.get("total_label") or [])),
-            awaiting=bool(data.get("awaiting")),
-            yes=tuple(str(w) for w in (data.get("yes") or [])),
-            no=tuple(str(w) for w in (data.get("no") or [])),
-            replies=[str(r) for r in (data.get("replies") or [])],
+            total_label=tuple(_saved_words(data.get("total_label", []))),
+            awaiting=awaiting,
+            yes=tuple(_saved_words(data.get("yes", []))),
+            no=tuple(_saved_words(data.get("no", []))),
+            replies=_saved_words(data.get("replies", [])),
             revisions_by_run=counts.copy(),
         )

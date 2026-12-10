@@ -16,14 +16,13 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 if TYPE_CHECKING:
-    from mcp.server.mcpserver import MCPServer
-
     from physiclaw.core.orchestration import PhysiClaw
+    from physiclaw.core.server.planes import RouteRegistrar
 
 log = logging.getLogger(__name__)
 
 
-def register(mcp: "MCPServer", physiclaw: "PhysiClaw") -> None:
+def register(mcp: "RouteRegistrar", physiclaw: "PhysiClaw") -> None:
     """Wire the /api/phone/watch route onto the MCPServer server."""
 
     @mcp.custom_route("/api/phone/watch", methods=["GET"])

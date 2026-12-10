@@ -9,6 +9,7 @@ from build123d import Compound, Location, Plane
 
 from hardware.assembly.base import ASSEMBLED_CAM0, EXPLODED_CAM1, BaseAssembly
 from hardware.assembly.projection import Camera
+from hardware.parts.base import ModelShape
 from hardware.parts.standard.bracket import (
     CornerBracket,
 )
@@ -46,7 +47,7 @@ class Camera10Bracket(BaseAssembly):
     def _build(self) -> Compound:
         return Compound(label=self.compound_label, children=self._parts())
 
-    def _parts(self) -> list:
+    def _parts(self) -> list[ModelShape]:
         """Build and place every part, returning them as a flat list.
         Also stashes the camera-screw anchors (``cam_y`` / ``cam_z`` /
         ``cam_offset``) on ``self`` — downstream steps (camera_20) build
@@ -80,7 +81,7 @@ class Camera10Bracket(BaseAssembly):
         # Before installation the nut hangs on the screw tip. In the
         # exploded view its base stays at Z = 0 as the bracket lifts.
         if self.exploded:
-            tnut_z = 0
+            tnut_z = 0.0
         else:
             screw_tip_z = screw_z - BHCS_LENGTH
             tnut_z = screw_tip_z + HAMMER_LOOSE_ENGAGE - HAMMER_TOTAL_HEIGHT

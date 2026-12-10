@@ -12,7 +12,7 @@ import json
 import logging
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import NotRequired, TypedDict
 
 from physiclaw.common.logger.logger import _open_log_file
 from physiclaw.common.text import read_text, write_text, write_text_atomic
@@ -85,7 +85,7 @@ def iso_now() -> str:
     return dt.datetime.now().isoformat(timespec="milliseconds")
 
 
-def env_snapshot() -> dict[str, Any]:
+def env_snapshot() -> dict[str, object]:
     """The session's environment — versions, OS, rig identity, and the
     behavior-relevant config, captured once per session (OTel calls these
     resource attributes). This is what makes a shared session dir
@@ -119,25 +119,29 @@ def env_snapshot() -> dict[str, Any]:
     }
 
 
-def write_json_atomic(path: Path, obj: dict[str, Any]) -> None:
+def _json_default(value: object) -> object:
+    return dict(value) if isinstance(value, Mapping) else repr(value)
+
+
+def write_json_atomic(path: Path, obj: Mapping[str, object]) -> None:
     """Replace with one complete JSON document, even with concurrent writers.
 
     Each writer owns a sibling temporary file; the last rename wins.
     A failed write/rename leaves the previous document intact.
     """
     # ASCII JSON escapes preserve every code point, including lone surrogates.
-    text = json.dumps(obj, indent=2, default=repr) + "\n"
+    text = json.dumps(obj, indent=2, default=_json_default) + "\n"
     write_text_atomic(path, text)
 
 
-def append_stats(log_dir: Path, summary: dict[str, Any]) -> None:
+def append_stats(log_dir: Path, summary: Mapping[str, object]) -> None:
     """Append one session's summary as a line to `<log_dir>/session-stats.jsonl` —
     the durable per-session aggregate that outlives session-dir retention
     (the engine appends to the sweep-free `log/` root).
     Fail-open: losing a stats line must never cost the session close."""
     try:
         log_dir.mkdir(parents=True, exist_ok=True)
-        line = json.dumps(summary, default=repr)
+        line = json.dumps(summary, default=_json_default)
         with _open_log_file(log_dir / "session-stats.jsonl") as f:
             f.write(line + "\n")
     except (OSError, UnicodeError):
@@ -252,6 +256,54 @@ _ERROR_KEYS = (
 )
 
 
+class _Outcome(TypedDict):
+    sentinel: str | None
+    recap: str
+    crashed: bool
+
+
+class _Usage(TypedDict):
+    input_tokens: int
+    new_tokens: int
+    output_tokens: int
+    cache_read_tokens: int
+    cache_creation_tokens: int
+    cache_hit_pct: float
+    by_model: NotRequired[dict[str, dict[str, int]]]
+
+
+class SessionSummary(TypedDict):
+    """Fields written to summary.json at session close."""
+
+    schema: int
+    sid: str
+    started_at: str
+    ended_at: str
+    duration_s: float
+    model_ref: str
+    provider: str
+    prompt_hash: str
+    triggers: list[dict[str, object]]
+    outcome: _Outcome
+    turns: int
+    provider_calls: int
+    conductor_turns: int
+    plugin_turns: int
+    micro_calls: int
+    decision_calls: int
+    decision_time_ms: int
+    provider_time_ms: int
+    tool_time_ms: NotRequired[int]
+    usage: _Usage
+    tool_calls: dict[str, int]
+    verdicts: NotRequired[dict[str, int]]
+    walks: NotRequired[list[dict[str, object]]]
+    errors: dict[str, int]
+    stuck_events: int
+    images: int
+    env: dict[str, object]
+
+
 def build_summary(
     *,
     sid: str,
@@ -259,7 +311,7 @@ def build_summary(
     duration_s: float,
     model_ref: str,
     prompt_hash: str,
-    triggers: list[dict],
+    triggers: list[dict[str, object]],
     sentinel: str | None,
     recap: str,
     crashed: bool,
@@ -280,12 +332,12 @@ def build_summary(
     tool_calls: Mapping[str, int],
     tool_time_ms: int | None = None,
     verdicts: Mapping[str, int] | None = None,
-    walks: list[dict[str, Any]] | None = None,
+    walks: list[dict[str, object]] | None = None,
     errors: Mapping[str, int],
     stuck_events: int,
     images: int,
-    env: dict[str, Any],
-) -> dict[str, Any]:
+    env: dict[str, object],
+) -> SessionSummary:
     """Build the schema-v1 summary, stamping ``ended_at`` at finalize time.
 
     Missing error counters render as zero. Optional timing, verdict, and walk
@@ -297,7 +349,7 @@ def build_summary(
         # A counter incremented somewhere without a matching _ERROR_KEYS
         # entry would otherwise silently never reach summary.json.
         log.warning("summary errors dropped unknown counter(s): %s", sorted(unknown))
-    summary: dict[str, Any] = {
+    summary: SessionSummary = {
         "schema": 1,
         "sid": sid,
         "started_at": started_at,
@@ -320,7 +372,7 @@ def build_summary(
         "decision_calls": decision_calls,
         "decision_time_ms": decision_time_ms,
         "provider_time_ms": provider_time_ms,
-        "tool_time_ms": tool_time_ms,
+        "tool_time_ms": tool_time_ms if tool_time_ms is not None else 0,
         "usage": {
             "input_tokens": input_tokens,
             # The full-price part of the input: what was neither read
@@ -339,31 +391,21 @@ def build_summary(
                 if input_tokens
                 else 0.0
             ),
-            # Per model: calls and the same buckets, so a
-            # session mixing a decision tier with the main model can be
-            # billed model by model — multiply each bucket by its rate.
-            **(
-                {"by_model": {m: dict(c) for m, c in by_model.items()}}
-                if by_model is not None
-                else {}
-            ),
         },
         "tool_calls": dict(tool_calls),
-        "verdicts": dict(verdicts) if verdicts is not None else None,
-        # The conductor's walks, in order — app, playbook, outcome, the
-        # node it ended at, and the reason (absent when no
-        # walk ran, so "was a playbook used?" is one key away).
-        "walks": list(walks) if walks is not None else None,
+        "verdicts": dict(verdicts) if verdicts is not None else {},
+        "walks": list(walks) if walks is not None else [],
         "errors": {key: int(errors.get(key, 0)) for key in _ERROR_KEYS},
         "stuck_events": stuck_events,
         "images": images,
         "env": env,
     }
-    for optional in (
-        "tool_time_ms",
-        "verdicts",
-        "walks",
-    ):
-        if summary[optional] is None:
-            del summary[optional]
+    if by_model is not None:
+        summary["usage"]["by_model"] = {m: dict(c) for m, c in by_model.items()}
+    if tool_time_ms is None:
+        del summary["tool_time_ms"]
+    if verdicts is None:
+        del summary["verdicts"]
+    if walks is None:
+        del summary["walks"]
     return summary

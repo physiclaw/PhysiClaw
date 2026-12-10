@@ -18,13 +18,12 @@ from physiclaw.core.setup.calibration_handlers import (
 )
 
 if TYPE_CHECKING:
-    from mcp.server.mcpserver import MCPServer
-
     from physiclaw.core.orchestration import HardwareRig
+    from physiclaw.core.server.planes import RouteRegistrar
 
 
 def register(
-    mcp: "MCPServer",
+    mcp: "RouteRegistrar",
     rig: "HardwareRig",
     bridge: BridgeState,
     calib: CalibrationState,

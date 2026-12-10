@@ -25,7 +25,7 @@ def test_propose_renders_the_site_and_the_mining_commands() -> None:
     walklog.record(
         app="taobao",
         playbook="buy",
-        outcome="handover",
+        outcome=walklog.Outcome.HANDOVER,
         idx=2,
         nodes=9,
         node="choose",

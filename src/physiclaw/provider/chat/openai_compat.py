@@ -8,12 +8,14 @@ The shared usage parser accepts several provider spellings for cache token count
 import json
 import logging
 import uuid
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
-from typing import Any, assert_never
+from typing import assert_never
 
 from physiclaw.common.provider_errors import (
     ProviderTransientError,
 )
+from physiclaw.contract.chat import ToolSchemas
 from physiclaw.contract.dto import (
     AssistantMessage,
     FinishReason,
@@ -28,11 +30,16 @@ from physiclaw.contract.dto import (
 )
 from physiclaw.contract.structured import OutputSpec
 from physiclaw.contract.turn import TurnMetadata
-from physiclaw.provider.chat.history import EPHEMERAL_CACHE_CONTROL, CacheMarkers
+from physiclaw.provider.chat.history import (
+    EPHEMERAL_CACHE_CONTROL,
+    CacheMarkers,
+    EncodedMessage,
+)
 from physiclaw.provider.chat.http import HTTPChatProvider
 from physiclaw.provider.chat.structured import strict_json
 from physiclaw.provider.chat.usage import token_count
 from physiclaw.provider.chat.wire import (
+    FunctionTool,
     assistant_to_wire,
     output_result_to_message,
     tool_result_to_wire,
@@ -52,11 +59,13 @@ class OpenAICacheMarkers(CacheMarkers):
     unchanged.
     """
 
-    def mark_system(self, entry: dict) -> dict:
+    def mark_system(self, entry: dict[str, object]) -> dict[str, object]:
         return _with_cache_marker(entry)
 
-    def mark_stub(self, entry: dict) -> dict:
-        block = {**entry["content"][0], "cache_control": EPHEMERAL_CACHE_CONTROL}
+    def mark_stub(self, entry: dict[str, object]) -> dict[str, object]:
+        blocks = entry["content"]
+        assert isinstance(blocks, Sequence)
+        block = {**blocks[0], "cache_control": EPHEMERAL_CACHE_CONTROL}
         return {**entry, "content": [block]}
 
 
@@ -73,32 +82,32 @@ class OpenAICompatibleProvider(HTTPChatProvider):
     # Opt in only where the vendor requires this field on tool continuations.
     REPLAY_REASONING_CONTENT = False
 
-    def _request_params(self, *, metadata: TurnMetadata | None) -> dict[str, Any]:
+    def _request_params(self, *, metadata: TurnMetadata | None) -> dict[str, object]:
         """Additional vendor request fields; empty for the standard protocol."""
         return {}
 
-    def _output_tool(self, spec: OutputSpec) -> dict:
+    def _output_tool(self, spec: OutputSpec[object]) -> FunctionTool:
         return tool_to_wire(spec.tool())
 
     def _tool_params(
-        self, spec: OutputSpec | None, *, thinking: Thinking | None
-    ) -> dict:
+        self, spec: OutputSpec[object] | None, *, thinking: Thinking | None
+    ) -> dict[str, object]:
         return {"tool_choice": "auto"}
 
     def build_request(
         self,
-        history: list[Message],
-        tools: list[dict],
+        history: Sequence[Message],
+        tools: ToolSchemas,
         *,
         metadata: TurnMetadata | None = None,
         thinking: Thinking | None = None,
-        output_spec: OutputSpec | None = None,
-    ) -> dict:
+        output_spec: OutputSpec[object] | None = None,
+    ) -> dict[str, object]:
         if output_spec is not None:
             self.validate_output_spec(output_spec, thinking=thinking)
             history = self._structured_history(history, output_spec)
         wire = self.serialize_history(history, metadata=metadata)
-        payload: dict[str, Any] = {
+        payload: dict[str, object] = {
             "model": self.model,
             "messages": wire,
             **self._request_params(metadata=metadata),
@@ -117,7 +126,7 @@ class OpenAICompatibleProvider(HTTPChatProvider):
 
         return payload
 
-    def _decode_response(self, raw: Any, *, structured: bool) -> AssistantMessage:
+    def _decode_response(self, raw: object, *, structured: bool) -> AssistantMessage:
         try:
             reply = self._parse_response(raw)
         except ProviderTransientError as exc:
@@ -153,7 +162,7 @@ class OpenAICompatibleProvider(HTTPChatProvider):
 
     # Gemini may split a tool result into a receipt and a user message for
     # images.
-    def _encode_message(self, msg: Message) -> dict | list[dict] | None:
+    def _encode_message(self, msg: Message) -> EncodedMessage:
         if isinstance(msg, OutputResultMessage):
             return self._encode_message(output_result_to_message(msg))
         if isinstance(msg, SystemMessage):
@@ -186,7 +195,7 @@ class OpenAICompatibleProvider(HTTPChatProvider):
 
     # ---------- response parsing (vendor-overridable) ----------
 
-    def _parse_response(self, raw: dict) -> AssistantMessage:
+    def _parse_response(self, raw: object) -> AssistantMessage:
         """Parse a completion, retaining raw data for logs and diagnostics.
 
         Vendors that enable reasoning replay also retain provider/model-scoped
@@ -281,7 +290,7 @@ class OpenAICompatibleProvider(HTTPChatProvider):
             }
         return reply
 
-    def _parse_usage(self, raw: dict) -> Usage:
+    def _parse_usage(self, raw: Mapping[str, object]) -> Usage:
         """OpenAI-standard `usage` block → normalized `Usage`. Cache
         stats live under `prompt_tokens_details.cached_tokens` and
         `prompt_tokens_details.cache_write_tokens` (some compatible providers
@@ -321,7 +330,7 @@ class OpenAICompatibleProvider(HTTPChatProvider):
 # ---------- cache marker helper ----------
 
 
-def _with_cache_marker(entry: dict) -> dict:
+def _with_cache_marker(entry: Mapping[str, object]) -> dict[str, object]:
     """Shallow-copy `entry` and wrap its string content in a single text
     block carrying an ephemeral cache_control. Only for the always-
     marked system entry: the string→list rewrap changes shape between

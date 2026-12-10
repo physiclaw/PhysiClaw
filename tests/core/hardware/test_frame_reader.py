@@ -4,6 +4,7 @@ except where the thread itself is under test, no cv2)."""
 
 from __future__ import annotations
 
+import _thread
 import logging
 import threading
 from types import SimpleNamespace
@@ -13,13 +14,18 @@ import pytest
 
 from physiclaw.core.hardware import frame_reader as fr_mod
 from physiclaw.core.hardware.frame_reader import FrameReader
+from tests.support.assertions import present
 from tests.timing_helpers import WAIT_TIMEOUT
+
+FRAME_TIME = 100.0
 
 
 @pytest.fixture(autouse=True)
 def fixed_frame_clock(monkeypatch):
     monkeypatch.setattr(
-        fr_mod, "time", SimpleNamespace(monotonic=lambda: 100.0, time=lambda: 1100.0)
+        fr_mod,
+        "time",
+        SimpleNamespace(monotonic=lambda: FRAME_TIME, time=lambda: 1100.0),
     )
 
 
@@ -30,7 +36,6 @@ def _frame(h: int = 4, w: int = 4) -> np.ndarray:
 def _reader(reads=None, reopen=None, raise_on_read: bool = False) -> FrameReader:
     """A FrameReader over a scripted read_frame; exhausted → (False, None)."""
     queue = list(reads or [])
-    calls = {"reopen": 0}
 
     def read_frame():
         if raise_on_read:
@@ -38,12 +43,10 @@ def _reader(reads=None, reopen=None, raise_on_read: bool = False) -> FrameReader
         return queue.pop(0) if queue else (False, None)
 
     def _reopen():
-        calls["reopen"] += 1
         if reopen is not None:
             reopen()
 
     r = FrameReader(read_frame, _reopen, label="test-cam")
-    r._reopen_calls = calls  # test-side visibility
     return r
 
 
@@ -88,7 +91,9 @@ def test_changed_read_error_is_reported_during_an_existing_empty_frame_outage(
     mocker, caplog
 ):
     mocker.patch.object(
-        fr_mod, "time", SimpleNamespace(monotonic=lambda: 100.0, time=lambda: 1100.0)
+        fr_mod,
+        "time",
+        SimpleNamespace(monotonic=lambda: FRAME_TIME, time=lambda: 1100.0),
     )
     reader = FrameReader(
         mocker.Mock(
@@ -122,7 +127,7 @@ def test_changed_read_error_is_reported_during_an_existing_empty_frame_outage(
 
 def test_brief_read_error_reports_recovery_without_claiming_a_reconnect(mocker, caplog):
     r = _reader(raise_on_read=True)
-    r._frame_time = fr_mod.time.monotonic()
+    r._frame_time = FRAME_TIME
 
     with caplog.at_level(logging.INFO, logger=fr_mod.__name__):
         _run_one_tick(r, mocker)
@@ -143,7 +148,7 @@ def test_publish_and_fresh_frame_roundtrip() -> None:
 
     r.publish(f)
 
-    assert r.fresh_frame().frame is f
+    assert present(r.fresh_frame()).frame is f
 
 
 def test_fresh_frame_returns_none_when_nothing_published(mocker) -> None:
@@ -155,16 +160,20 @@ def test_fresh_frame_returns_none_when_nothing_published(mocker) -> None:
 
 def test_returned_frame_keeps_its_time_after_another_publish(mocker) -> None:
     reader = _reader()
-    wall = mocker.patch.object(fr_mod.time, "time", return_value=1000.0)
+    wall = mocker.patch(
+        "physiclaw.core.hardware.frame_reader.time.time", return_value=1000.0
+    )
     first, second = _frame(), _frame()
     reader.publish(first)
     sample = reader.fresh_frame()
     wall.return_value = 1001.0
     reader.publish(second)
 
+    assert sample is not None
     assert sample.frame is first
     assert sample.published_at == 1000.0
     latest = reader.fresh_frame()
+    assert latest is not None
     assert latest.frame is second
     assert latest.published_at == 1001.0
 
@@ -187,7 +196,7 @@ def test_fresh_frame_rejects_stale_capture_and_recovers(mocker) -> None:
 
     recovered = _frame()
     reader.publish(recovered)
-    assert reader.fresh_frame().frame is recovered
+    assert present(reader.fresh_frame()).frame is recovered
 
 
 def test_reopen_cannot_make_cached_capture_fresh_or_healthy(mocker) -> None:
@@ -204,7 +213,7 @@ def test_reopen_cannot_make_cached_capture_fresh_or_healthy(mocker) -> None:
 
     recovered = _frame()
     reader.publish(recovered)
-    assert reader.fresh_frame().frame is recovered
+    assert present(reader.fresh_frame()).frame is recovered
     assert reader.healthy()
 
 
@@ -289,18 +298,19 @@ def test_loop_survives_read_exception(mocker) -> None:
 
 
 def test_loop_reopens_after_stale(mocker) -> None:
-    r = _reader()  # every read fails
+    reopen = mocker.Mock()
+    r = _reader(reopen=reopen)  # every read fails
     r._frame_time = 0.0  # very old → stale branch fires
 
     _run_one_tick(r, mocker)
 
-    assert r._reopen_calls["reopen"] == 1
+    reopen.assert_called_once_with()
 
 
 def test_loop_fatal_after_long_drought(mocker) -> None:
     r = _reader()
-    r._first_fail_time = fr_mod.time.monotonic() - FrameReader.FATAL_AFTER_SECONDS - 1
-    interrupt_spy = mocker.patch.object(fr_mod._thread, "interrupt_main")
+    r._first_fail_time = FRAME_TIME - FrameReader.FATAL_AFTER_SECONDS - 1
+    interrupt_spy = mocker.patch.object(_thread, "interrupt_main")
     r._stopped.clear()
 
     r._loop()
@@ -318,7 +328,7 @@ def test_loop_good_frame_resets_fail_clock() -> None:
         return (True, _frame())
 
     r = FrameReader(read_frame, lambda: None, label="test-cam")
-    r._first_fail_time = fr_mod.time.monotonic() - 30
+    r._first_fail_time = FRAME_TIME - 30
     r._stopped.clear()
 
     r._loop()
@@ -374,7 +384,7 @@ def test_loop_backs_off_on_fail_path(mocker, raise_on_read) -> None:
     # Check the requested backoff without depending on the OS timer resolution.
     r = _reader(raise_on_read=raise_on_read)
     r.READER_BACKOFF_SECONDS = 0.05
-    r._frame_time = fr_mod.time.monotonic()  # not stale → no reopen
+    r._frame_time = FRAME_TIME  # not stale → no reopen
 
     reads = 0
     original_read = r._read_frame
@@ -409,7 +419,7 @@ def test_regression_stop_discards_inflight_read(mocker, outcome, elapsed) -> Non
         ),
     )
     reopen = mocker.Mock()
-    interrupt = mocker.patch.object(fr_mod._thread, "interrupt_main")
+    interrupt = mocker.patch.object(_thread, "interrupt_main")
     calls = 0
     seed, late = _frame(), _frame()
 

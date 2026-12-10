@@ -12,6 +12,7 @@ import time
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import IPv4Address
+from typing import TypedDict
 from urllib.parse import parse_qs, urlsplit
 
 from physiclaw import port as platform
@@ -33,7 +34,13 @@ def random_code(previous: str = "") -> str:
     return code
 
 
-def connection_info(phone_port: int) -> dict:
+class ConnectionInfo(TypedDict):
+    hostname: str | None
+    ip: str | None
+    port: int
+
+
+def connection_info(phone_port: int) -> ConnectionInfo:
     """Addresses for the phone listener, independent of the core server."""
     name = platform.local_hostname()
     hostname = f"{name.lower()}.local" if name else None
@@ -62,10 +69,10 @@ class TestSession:
     text: str = field(default_factory=random_code)
     text_id: int = 0
     clipboard_reads: int = 0
-    connection: dict | None = None
+    connection: ConnectionInfo | None = None
     lock: threading.Lock = field(default_factory=threading.Lock)
 
-    def snapshot(self) -> dict:
+    def snapshot(self) -> dict[str, object]:
         # The handler holds the lock for each state operation.
         return {
             "instance_id": self.instance_id,
@@ -83,7 +90,7 @@ class TestSession:
 
 
 class RequestError(Exception):
-    def __init__(self, status: int, message: str):
+    def __init__(self, status: int, message: str) -> None:
         self.status = status
         super().__init__(message)
 
@@ -95,7 +102,7 @@ class TestHTTPServer(ThreadingHTTPServer):
 
     def __init__(
         self, address: tuple[str, int], session: TestSession, *, desktop: bool
-    ):
+    ) -> None:
         self.session = session
         self.desktop = desktop
         super().__init__(address, TestHandler)
@@ -108,7 +115,7 @@ class TestHandler(BaseHTTPRequestHandler):
         super().setup()
         self.connection.settimeout(5)
 
-    def log_message(self, format: str, *args) -> None:
+    def log_message(self, format: str, *args: object) -> None:
         pass
 
     def _reply(self, status: int, data: bytes, content_type: str) -> None:
@@ -120,7 +127,7 @@ class TestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def _json(self, data: dict, status: int = 200) -> None:
+    def _json(self, data: dict[str, object], status: int = 200) -> None:
         self._reply(status, json.dumps(data).encode(), "application/json")
 
     def _read_exact(self, size: int) -> bytes:
@@ -168,13 +175,10 @@ class TestHandler(BaseHTTPRequestHandler):
     def _check_page_origin(self) -> None:
         host = self.headers.get("Host", "").lower()
         names = {"127.0.0.1", "localhost"}
-        if not self.server.desktop:
-            connection = self.server.session.connection or {}
-            names.update(
-                str(connection[key]).lower()
-                for key in ("hostname", "ip")
-                if connection.get(key)
-            )
+        if not self.server.desktop and (connection := self.server.session.connection):
+            for name in (connection.get("hostname"), connection.get("ip")):
+                if name:
+                    names.add(str(name).lower())
         allowed = {f"{name}:{self.server.server_port}" for name in names}
         if self.server.server_port == 80:
             allowed.update(names)

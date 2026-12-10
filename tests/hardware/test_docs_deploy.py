@@ -5,11 +5,16 @@ import json
 import os
 import subprocess
 import sys
+import time
+from collections.abc import Iterator
+from email.message import Message
 from http.client import BadStatusLine, InvalidURL
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 from unittest.mock import Mock
+from urllib.error import HTTPError
+from urllib.request import build_opener
 
 import pytest
 
@@ -228,25 +233,27 @@ def clock(monkeypatch):
             self.now += duration
 
     clock = Clock()
-    monkeypatch.setattr(docs_deploy.time, "monotonic", lambda: clock.now)
-    monkeypatch.setattr(docs_deploy.time, "sleep", clock.sleep)
+    monkeypatch.setattr(time, "monotonic", lambda: clock.now)
+    monkeypatch.setattr(time, "sleep", clock.sleep)
     return clock
+
+
+class MarkerResponse(io.BytesIO):
+    status = 200
 
 
 @pytest.fixture
 def markers(monkeypatch, clock):
     """Fresh reads at the HTTP boundary; no real sleeps or external network."""
     requested = []
-    values = iter([])
+    values: Iterator[bytes | Exception] = iter(())
 
     def open_marker(request, timeout):
         requested.append((request.full_url, timeout))
         value = next(values)
         if isinstance(value, Exception):
             raise value
-        response = io.BytesIO(value)
-        response.status = 200
-        return response
+        return MarkerResponse(value)
 
     def configure(sequence):
         nonlocal values
@@ -262,7 +269,7 @@ def test_matching_release_markers_still_require_asset_verification(
     docs_hook, monkeypatch, audit_result, tmp_path
 ):
     _, posts, _ = docs_hook
-    opener = docs_deploy.build_opener(docs_deploy.NoRedirect)
+    opener = build_opener(docs_deploy.NoRedirect)
     probes = []
     audit = Mock(return_value=audit_result)
 
@@ -270,9 +277,7 @@ def test_matching_release_markers_still_require_asset_verification(
         if request.get_method() == "POST":
             return opener.open(request, timeout=timeout)
         probes.append(request.full_url.split("/.release-version")[0])
-        response = io.BytesIO(TAG.encode())
-        response.status = 200
-        return response
+        return MarkerResponse(TAG.encode())
 
     monkeypatch.setattr(docs_deploy, "build_opener", lambda *_: Mock(open=open_request))
     monkeypatch.setattr(docs_deploy, "audit_sites", audit)
@@ -288,7 +293,7 @@ def test_matching_release_markers_still_require_asset_verification(
 def test_same_release_redeploy_waits_for_unique_url_before_production(markers, clock):
     requested = markers(
         [
-            docs_deploy.HTTPError(DEPLOYMENT, 404, "not yet", {}, None),
+            HTTPError(DEPLOYMENT, 404, "not yet", Message(), None),
             b"old-release",
             TAG.encode(),
             TAG.encode(),
@@ -316,7 +321,7 @@ def test_readiness_has_one_deadline_across_deployment_and_production(markers, cl
 
 @pytest.mark.parametrize("status", [301, 302, 401, 403])
 def test_readiness_does_not_follow_redirects_or_hide_access_errors(markers, status):
-    markers([docs_deploy.HTTPError(DEPLOYMENT, status, "no", {}, None)])
+    markers([HTTPError(DEPLOYMENT, status, "no", Message(), None)])
     with pytest.raises(docs_deploy.DeployError, match=f"HTTP {status}"):
         docs_deploy.wait_for_deployment(DEPLOYMENT, TAG, 30, 15)
 
@@ -344,6 +349,7 @@ def run_docs_command(tmp_path, argv):
         except subprocess.TimeoutExpired as exc:
             owner.stop(timeout=0)
             stdout, stderr = process.communicate(timeout=5)
+            assert isinstance(stdout, str) and isinstance(stderr, str)
             pytest.fail(f"{exc}\nstdout:\n{stdout}\nstderr:\n{stderr}")
         return subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
 

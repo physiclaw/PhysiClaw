@@ -11,7 +11,6 @@ from __future__ import annotations
 import json
 from contextlib import nullcontext
 from types import SimpleNamespace
-from typing import Any
 
 import pytest
 
@@ -29,6 +28,7 @@ from physiclaw.core.bridge.handler import (
 from physiclaw.core.bridge.page import PageState
 from physiclaw.core.bridge.state import BridgeState
 from physiclaw.core.calibration.transforms import ViewportShift
+from physiclaw.core.geometry.screen import ScreenDimensions
 from tests.core.conftest import stream_request
 
 
@@ -39,7 +39,7 @@ def _no_real_save_screenshot(mocker) -> None:
 
 def _fake_request(
     body_bytes: bytes | None = None,
-    json_obj: Any = None,
+    json_obj: object = None,
     url_port: int | None = 8048,
     client_host: str = "127.0.0.1",
     headers: dict[str, str] | None = None,
@@ -139,7 +139,7 @@ async def test_handle_phone_state_calls_poll_and_returns_state(mocker) -> None:
 
     import json
 
-    body = json.loads(resp.body)
+    body = json.loads(bytes(resp.body))
     assert body["mode"] == "bridge"
     # `bridge.poll` updates last_seen — was 0, now > 0.
     assert bridge.last_seen > 0
@@ -160,7 +160,7 @@ async def test_handle_clipboard_copied_marks_event() -> None:
 
     import json
 
-    assert json.loads(resp.body) == {"ok": True}
+    assert json.loads(bytes(resp.body)) == {"ok": True}
     assert bridge._clipboard_copied.is_set()
 
 
@@ -185,7 +185,7 @@ async def test_handle_screen_dimension_records_into_calib() -> None:
 
     import json
 
-    assert json.loads(resp.body) == {"ok": True}
+    assert json.loads(bytes(resp.body)) == {"ok": True}
     assert cal.screen_dimension == {
         "width": 1170,
         "height": 2532,
@@ -235,7 +235,7 @@ async def test_handle_screenshot_upload_stores_data_and_returns_size() -> None:
 
     import json
 
-    body = json.loads(resp.body)
+    body = json.loads(bytes(resp.body))
     assert body == {"ok": True, "size": len(PNG)}
     assert bridge._screenshot_data == PNG
 
@@ -353,7 +353,7 @@ async def test_handle_recent_screenshots_returns_base64_oldest_to_newest() -> No
 
     resp = await handle_recent_screenshots(_fake_get(), bridge)
 
-    shots = json.loads(resp.body)["screenshots"]
+    shots = json.loads(bytes(resp.body))["screenshots"]
     assert [base64.b64decode(s) for s in shots] == [b"a", b"b"]
 
 
@@ -369,7 +369,7 @@ async def test_handle_recent_screenshots_honours_n_param() -> None:
 
     resp = await handle_recent_screenshots(_fake_get({"n": "1"}), bridge)
 
-    assert len(json.loads(resp.body)["screenshots"]) == 1
+    assert len(json.loads(bytes(resp.body))["screenshots"]) == 1
 
 
 @pytest.mark.asyncio
@@ -383,7 +383,7 @@ async def test_handle_recent_screenshots_defaults_on_bad_n() -> None:
 
     resp = await handle_recent_screenshots(_fake_get({"n": "notint"}), bridge)
 
-    assert len(json.loads(resp.body)["screenshots"]) == 1
+    assert len(json.loads(bytes(resp.body))["screenshots"]) == 1
 
 
 # ---------- handle_clipboard_fetch ----------
@@ -435,7 +435,7 @@ async def test_mode_switch_bridge_returns_ok() -> None:
 
     import json
 
-    body = json.loads(resp.body)
+    body = json.loads(bytes(resp.body))
     assert body == {"ok": True, "mode": "bridge"}
 
 
@@ -460,7 +460,7 @@ async def test_mode_switch_calibrate_with_phase_passes_kwargs() -> None:
 
     import json
 
-    body = json.loads(resp.body)
+    body = json.loads(bytes(resp.body))
     assert body == {"ok": True, "mode": "calibrate", "phase": "dot"}
     assert cal.phase == "dot"
     assert cal.dot_position == (0.3, 0.7)
@@ -535,7 +535,7 @@ async def test_handle_calib_touch_records_touch_with_screenshot_pcts() -> None:
 
     import json
 
-    assert json.loads(resp.body) == {"ok": True}
+    assert json.loads(bytes(resp.body)) == {"ok": True}
     assert len(cal.touches) == 1
     touch = cal.touches[0]
     assert touch["x"] == 0.5  # 100/200
@@ -620,7 +620,7 @@ async def test_handle_calib_touch_409_before_viewport_shift_measured() -> None:
 @pytest.mark.parametrize("value", [float("inf"), float("nan"), True, 10**400])
 async def test_regression_invalid_dimension_preserves_previous_geometry(value):
     cal = CalibrationState()
-    previous = {
+    previous: ScreenDimensions = {
         "width": 200,
         "height": 400,
         "viewport_width": 200,

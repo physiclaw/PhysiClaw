@@ -8,6 +8,7 @@ time.
 import datetime as dt
 import logging
 import re
+from collections.abc import Iterable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
@@ -246,7 +247,7 @@ def _parse_minute(ts_str: str) -> dt.datetime | None:
 # ---------- due check ----------
 
 
-def find_due(jobs: list[Job], now: dt.datetime) -> list[Job]:
+def find_due(jobs: Iterable[Job], now: dt.datetime) -> list[Job]:
     """Return jobs whose Next fire time has arrived.
 
     Only `Status: pend` jobs with a valid Next fire time are eligible. Uses
@@ -324,7 +325,7 @@ def _update_field(text: str, job_id: str, field_name: str, value: str) -> str:
     return new_text
 
 
-def update_fields(path: Path, updates: dict[str, dict[str, str]]) -> None:
+def update_fields(path: Path, updates: Mapping[str, Mapping[str, str]]) -> None:
     """Apply `{job_id: {field: value, ...}}` updates to `path` in place.
 
     Preserves the rest of the file byte-for-byte where possible.

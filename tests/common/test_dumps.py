@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 from freezegun import freeze_time
 
-from physiclaw.common import dumps
+from physiclaw.common import dumps, paths
 from physiclaw.common.image import read_image
 
 
@@ -17,9 +17,9 @@ def fake_dirs(tmp_path: Path, mocker) -> dict[str, Path]:
     tc = tmp_path / "tool_calls"
     sn = tmp_path / "snapshots"
     ss = tmp_path / "screenshots"
-    mocker.patch.object(dumps.paths, "tool_calls_dir", return_value=tc)
-    mocker.patch.object(dumps.paths, "snapshots_dir", return_value=sn)
-    mocker.patch.object(dumps.paths, "screenshots_dir", return_value=ss)
+    mocker.patch.object(paths, "tool_calls_dir", return_value=tc)
+    mocker.patch.object(paths, "snapshots_dir", return_value=sn)
+    mocker.patch.object(paths, "screenshots_dir", return_value=ss)
     return {"tool_calls": tc, "snapshots": sn, "screenshots": ss}
 
 
@@ -155,7 +155,7 @@ def test_save_snapshot_writes_jpeg(
 def test_camera_dump_writes_unicode_paths(tmp_path, monkeypatch, save, env, directory):
     target = tmp_path / "截图 🚀"
     monkeypatch.setenv(env, "1")
-    monkeypatch.setattr(dumps.paths, directory, lambda: target)
+    monkeypatch.setattr(paths, directory, lambda: target)
 
     save(np.zeros((16, 16, 3), dtype=np.uint8))
 
@@ -311,7 +311,7 @@ def test_dump_camera_unsuccessful_write_is_reported(
     monkeypatch.setenv("PHYSICLAW_SAVE_RAW_CAMERA", "1")
     mocker.patch.object(cv2, "imencode", return_value=(False, None))
 
-    dumps.save_raw_camera(None)
+    dumps.save_raw_camera(np.zeros((1, 1, 3), dtype=np.uint8))
 
     assert "camera dump failed" in caplog.text
 
@@ -322,7 +322,7 @@ def test_dump_raw_camera_disabled_does_not_encode(monkeypatch, mocker) -> None:
     monkeypatch.delenv("PHYSICLAW_SAVE_RAW_CAMERA", raising=False)
     encode = mocker.patch.object(cv2, "imencode")
 
-    dumps.save_raw_camera(None)
+    dumps.save_raw_camera(np.zeros((1, 1, 3), dtype=np.uint8))
 
     encode.assert_not_called()
 

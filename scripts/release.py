@@ -8,7 +8,9 @@ import subprocess
 import sys
 import time
 import tomllib
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any, TypedDict
 
 VERSION_PATTERN = (
     r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:(a|b|rc)(0|[1-9][0-9]*))?"
@@ -16,7 +18,7 @@ VERSION_PATTERN = (
 REPOSITORY = "physiclaw/PhysiClaw"
 
 
-def version_key(version: str) -> tuple[int, ...]:
+def version_key(version: str) -> tuple[int, int, int, int, int]:
     """Our public version policy: X.Y.Z, optionally followed by aN/bN/rcN."""
     match = re.fullmatch(VERSION_PATTERN, version)
     if match is None:
@@ -31,8 +33,25 @@ def version_key(version: str) -> tuple[int, ...]:
     )
 
 
+class _Repository(TypedDict):
+    full_name: str
+
+
+class _ReleaseRun(TypedDict):
+    id: int
+    run_attempt: int
+    repository: _Repository
+    path: str
+    event: str
+    head_branch: str | None
+    head_sha: str
+    status: str
+    conclusion: str | None
+    html_url: str
+
+
 class ReleaseError(Exception):
-    def __init__(self, message: str, code: int = 1):
+    def __init__(self, message: str, code: int = 1) -> None:
         super().__init__(message)
         self.code = code
 
@@ -54,7 +73,7 @@ def artifact_paths(version: str) -> tuple[Path, Path]:
 
 
 class Release:
-    def __init__(self):
+    def __init__(self) -> None:
         self.verbose = os.environ.get("VERBOSE") == "1"
         self.json_output = os.environ.get("JSON") == "1"
         self.color = (
@@ -81,7 +100,7 @@ class Release:
         capture: bool = False,
         check: bool = True,
         stream: bool = False,
-    ):
+    ) -> subprocess.CompletedProcess[str]:
         """Pass argument lists directly; show successful logs only with VERBOSE=1."""
         if self.verbose:
             print(
@@ -182,7 +201,7 @@ class Release:
             if project
             else None
         )
-        if version is None or version[2] != current:
+        if project is None or version is None or version[2] != current:
             raise ReleaseError("Couldn't update [project].version in pyproject.toml")
         start = project.start(1) + version.start(2)
         end = project.start(1) + version.end(2)
@@ -342,14 +361,15 @@ class Release:
         self.done(f"Pushed v{current}; CI must pass and publication must be approved")
         self.summary()
 
-    def github(self, endpoint: str, *options: str):
+    def github(self, endpoint: str, *options: str) -> Any:
         """Use the local reviewer's gh credentials, always against github.com."""
         result = self.run(
             "gh", "api", "--hostname", "github.com", endpoint, *options, capture=True
         )
+        # gh returns an endpoint-specific object, an array, or a list of pages with --slurp.
         return json.loads(result.stdout)
 
-    def release_run(self):
+    def release_run(self) -> tuple[str, _ReleaseRun]:
         run_id = os.environ.get("RUN_ID", "")
         if not run_id:
             tag = f"v{read_version()}"
@@ -525,7 +545,7 @@ class Release:
         print("  Next: make release-status\n")
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "action",

@@ -12,7 +12,7 @@ from hardware.assembly import base, build_procedures, render_checkpoint
 from hardware.assembly.base import GHOST_LABEL, SOLID_LABEL, BaseAssembly
 from hardware.assembly.projection import Camera
 
-CAMERA = [[1, 2, 3], [0, 1, 0], [0, 0, 0]]
+CAMERA: list[list[float]] = [[1, 2, 3], [0, 1, 0], [0, 0, 0]]
 
 
 class TwoViews(BaseAssembly):
@@ -76,6 +76,7 @@ def test_resume_preserves_exact_layers_cameras_and_finished_views(output, monkey
     monkeypatch.setattr(TwoViews, "_build", cannot_build)
     timing = build_procedures._run_one(TwoViews, False, only_missing=True)
 
+    assert timing is not None
     assert timing[:2] == (0.0, 0.0)
     assert finished.stat().st_mtime_ns == modified
     assert [(output / f"cam{i}.svg").read_bytes() for i in range(2)] == expected

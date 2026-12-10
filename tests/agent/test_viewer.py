@@ -9,15 +9,16 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
 from freezegun import freeze_time
 from hypothesis import example, given
 from hypothesis import strategies as st
-from symlink_helpers import symlink_to
 
 from physiclaw.agent.trace import viewer
+from tests.symlink_helpers import symlink_to
 
 JPEG = b"\xff\xd8\xff\xd9"
 
@@ -34,12 +35,21 @@ JSON_VALUE = st.recursive(
 )
 
 
-def _lines(*records: dict) -> str:
+def test_trace_record_required_keys_match_runtime_metadata() -> None:
+    # Postponed annotations can hide Required and NotRequired from TypedDict.
+    from physiclaw.agent.trace.accounting import CostEstimate
+
+    assert viewer._Record.__required_keys__ == {"src", "line", "rec"}
+    assert viewer._TurnGroup.__optional_keys__ == {"t_end"}
+    assert CostEstimate.__optional_keys__ == {"incomplete_trace"}
+
+
+def _lines(*records: Mapping[str, object]) -> str:
     return "".join(json.dumps(r) + "\n" for r in records)
 
 
-def _text(text: str, *, marked: bool = False) -> dict:
-    block = {"type": "text", "text": text}
+def _text(text: str, *, marked: bool = False) -> dict[str, object]:
+    block: dict[str, object] = {"type": "text", "text": text}
     if marked:
         block["cache_control"] = {"type": "ephemeral"}
     return block
@@ -204,12 +214,12 @@ def session_dir(tmp_path: Path) -> Path:
     return d
 
 
-def _records(model: dict, turn: int | None) -> list[dict]:
+def _records(model: viewer.ViewerModel, turn: int | None) -> list[viewer._Record]:
     group = next(g for g in model["groups"] if g["turn"] == turn)
     return group["records"]
 
 
-def _kinds(records: list[dict]) -> list[str]:
+def _kinds(records: list[viewer._Record]) -> list[object]:
     return [
         r["rec"].get("event") or r["rec"].get("kind") or "unparsed" for r in records
     ]
@@ -278,7 +288,9 @@ def test_load_carries_the_narrative_files_and_the_inventory(session_dir: Path) -
     model = viewer.load(session_dir)
 
     assert model["sid"] == session_dir.name
-    assert model["summary"]["outcome"]["sentinel"] == "DONE"
+    assert model["summary"] is not None
+    outcome = model["summary"]["outcome"]
+    assert isinstance(outcome, dict) and outcome["sentinel"] == "DONE"
     assert model["narrative"]["notes.md"] == "# notes\n"
     assert model["narrative"]["server.log"] == ""
     assert [f["name"] for f in model["files"]] == [
@@ -427,6 +439,7 @@ def test_records_are_stamped_with_their_words(session_dir: Path) -> None:
         {"event": []},
         {"event": "tool_result", "name": "tap", "arguments": {"bbox": 1}},
         {"event": "tool_result", "images": 1},
+        {"event": "tool_result", "images": "images/frame.jpg"},
     ],
 )
 def test_regression_malformed_record_keeps_raw_data_and_following_record(
@@ -737,7 +750,7 @@ def test_load_exposes_generated_at_and_sentinel_words(tmp_path):
 
 
 def test_render_rejects_nonfinite_direct_model():
-    model = {"value": float("nan")}
+    model: dict[str, object] = {"value": float("nan")}
 
     with pytest.raises(ValueError, match="Out of range float values"):
         viewer.render(model)
@@ -880,10 +893,15 @@ def test_responses_frames_and_moving_markers_are_visible_without_false_delta():
         ],
     }
     original = deepcopy(message)
-    row = {"src": "wire", "rec": {"kind": "request", "messages": [message]}}
+    row: viewer._Record = {
+        "src": "wire",
+        "line": 1,
+        "rec": {"kind": "request", "messages": [message]},
+    }
     viewer._stamp(row)
     assert row["frames"] == ["images/frame.jpg"]
     unmarked = deepcopy(message)
+    assert isinstance(unmarked["output"], list)
     del unmarked["output"][-1]["prompt_cache_breakpoint"]
     assert viewer._without_cache_marks(message) == unmarked
     assert message == original

@@ -29,6 +29,7 @@ from physiclaw.provider.client.base import BaseAPIProvider
 
 
 class BaseDecisionProvider(BaseAPIProvider):
+    _client: httpx.AsyncClient
     api_kind: ClassVar[Literal["decision"]] = "decision"
 
     def __init__(

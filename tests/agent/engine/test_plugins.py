@@ -6,10 +6,10 @@ appends the LLM; all slots obey the same invocation contract.
 
 from __future__ import annotations
 
+import importlib
 from types import SimpleNamespace
 
 import pytest
-from engine_fakes import _arbitration_run, _turn_metadata
 
 from physiclaw.agent.engine import plugins as plugins_mod
 from physiclaw.agent.engine.provenance import PluginBinding
@@ -19,6 +19,12 @@ from physiclaw.contract.plugin import (
     PluginRegistration,
     PluginServices,
     TurnPlugin,
+)
+from tests.agent.engine.engine_fakes import (
+    _arbitration_run,
+    _llm,
+    _turn_metadata,
+    mcp_calls,
 )
 
 
@@ -76,9 +82,9 @@ def test_wrong_registration_is_skipped(monkeypatch, caplog) -> None:
 
 def test_registered_factory_must_create_a_turn_plugin(monkeypatch, mocker, caplog):
     monkeypatch.setattr(CONFIG.agent, "plugins", "test.plugin:build")
-    registration = PluginRegistration("test.plugin", "Test", object)
+    registration = PluginRegistration("test.plugin", "Test", object)  # type: ignore[arg-type]  # Exercise an invalid plugin factory.
     mocker.patch.object(
-        plugins_mod.importlib,
+        importlib,
         "import_module",
         return_value=SimpleNamespace(build=lambda: registration),
     )
@@ -99,7 +105,7 @@ def test_invalid_registration_identity_is_rejected_before_creation(
     metadata = {"name": "Test", "id": "test.plugin"}
     metadata[field] = value
     mocker.patch.object(
-        plugins_mod.importlib,
+        importlib,
         "import_module",
         return_value=SimpleNamespace(
             build=lambda: PluginRegistration(create=create, **metadata)
@@ -125,7 +131,7 @@ def test_duplicate_id_is_rejected_before_creating_the_second_instance(
     )
     monkeypatch.setattr(CONFIG.agent, "plugins", "test.plugin:build,test.plugin:build")
     mocker.patch.object(
-        plugins_mod.importlib,
+        importlib,
         "import_module",
         return_value=SimpleNamespace(build=lambda: next(registrations)),
     )
@@ -152,7 +158,7 @@ def test_distinct_registrations_cannot_share_a_runtime_instance(
     )
     monkeypatch.setattr(CONFIG.agent, "plugins", "test.plugin:build,test.plugin:build")
     mocker.patch.object(
-        plugins_mod.importlib,
+        importlib,
         "import_module",
         return_value=SimpleNamespace(build=lambda: next(registrations)),
     )
@@ -165,9 +171,8 @@ def test_distinct_registrations_cannot_share_a_runtime_instance(
 
 
 async def test_default_stack_without_a_playbook_or_decision_uses_the_llm(mocker):
-    from engine_fakes import _reply
-
     from physiclaw.agent.engine.loop import _advance
+    from tests.agent.engine.engine_fakes import _reply
 
     bindings = plugins_mod.load_plugins()
     provider = SimpleNamespace(respond=mocker.AsyncMock())
@@ -183,6 +188,7 @@ async def test_default_stack_without_a_playbook_or_decision_uses_the_llm(mocker)
             _turn_metadata(),
         )
 
+        assert result is not None
         assert result.binding.id == "physiclaw.llm" and result.message.tool_names() == [
             "note",
             "end_session",
@@ -201,12 +207,11 @@ async def test_active_decision_uses_generic_arbitration_and_private_contexts(
     import asyncio
     import time
 
-    from engine_fakes import _asst, _reply
-
     from physiclaw.agent.engine import loop
     from physiclaw.contract.decision import DecisionAnswer, DecisionResult
     from physiclaw.contract.observation import OBSERVATION_META
     from physiclaw.decision.plugin import DecisionPlugin
+    from tests.agent.engine.engine_fakes import _asst, _reply
 
     monkeypatch.setattr(CONFIG.decision, "model", "test/decision")
     monkeypatch.setattr(CONFIG.decision, "mode", "active")
@@ -267,11 +272,12 @@ async def test_active_decision_uses_generic_arbitration_and_private_contexts(
     )
     run.schema_by_name = {
         "tap": {
+            "name": "tap",
             "input_schema": {
                 "type": "object",
                 "properties": {"bbox": {"type": "array", "minItems": 4, "maxItems": 4}},
                 "required": ["bbox"],
-            }
+            },
         }
     }
     llm_advance = mocker.spy(run.plugins[-1].plugin, "advance")
@@ -284,7 +290,7 @@ async def test_active_decision_uses_generic_arbitration_and_private_contexts(
 
     await plugin.session_setup(
         PluginServices(
-            session_provider=run.plugins[-1].plugin.provider,
+            session_provider=_llm(run).provider,
             events=SimpleNamespace(write=write),
             decision_provider_factory=lambda *args, **kwargs: decision_provider,
         )
@@ -295,10 +301,12 @@ async def test_active_decision_uses_generic_arbitration_and_private_contexts(
         decision_provider.evaluate.assert_awaited_once()
         request = decision_provider.evaluate.call_args.args[0]
         assert "private LLM" not in repr(request.context)
+        assert session.facts.observation is not None
         assert request.context.observation_id == session.facts.observation.id
         assert decision_advance.call_args.kwargs["metadata"] is metadata
         validate_proposal.assert_called_once()
 
+        assert result is not None
         if outcome == "accepted":
             assert result.binding.id == "physiclaw.decision"
             assert result.message.tool_names() == ["tap"]
@@ -328,7 +336,7 @@ async def test_active_decision_uses_generic_arbitration_and_private_contexts(
             assert call["threshold_gate"]["status"] == (
                 "passed" if outcome == "accepted" else "failed"
             )
-        assert not run.mcp.tool_calls
+        assert not mcp_calls(run)
     finally:
         await plugin.aclose()
     decision_provider.aclose.assert_awaited_once()
@@ -348,12 +356,17 @@ def test_bad_paths_do_not_sink_good_ones(monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_advance_passes_a_crashing_plugin_to_the_provider() -> None:
-    from engine_fakes import _reply
-
     from physiclaw.agent.engine.loop import _advance
+    from tests.agent.engine.engine_fakes import _reply
 
     class Crashing:
-        async def advance(self, messages, *, metadata):
+        async def session_setup(self, ctx):
+            return None
+
+        async def aclose(self):
+            pass
+
+        async def advance(self, turn, *, metadata):
             raise RuntimeError("plugin bug")
 
     spoken = _reply(None, {"peek": {}})
@@ -371,6 +384,7 @@ async def test_advance_passes_a_crashing_plugin_to_the_provider() -> None:
         _turn_metadata(),
     )
 
+    assert turn is not None
     assert turn.message.tool_names() == ["note", "peek"]
     assert turn.binding.id == "physiclaw.llm"
 
@@ -381,7 +395,7 @@ def test_regression_debug_loader_skips_invalid_interceptor(
 ):
     monkeypatch.setenv(DEBUG_ENV_VAR, "1")
     module = SimpleNamespace(build=lambda: interceptor)
-    mocker.patch.object(plugins_mod.importlib, "import_module", return_value=module)
+    mocker.patch.object(importlib, "import_module", return_value=module)
 
     result = plugins_mod.load_debug_intercept()
 
@@ -397,7 +411,7 @@ def test_debug_loader_returns_valid_intercept(monkeypatch, mocker, caplog):
         return None
 
     module = SimpleNamespace(build=lambda: SimpleNamespace(intercept=intercept))
-    mocker.patch.object(plugins_mod.importlib, "import_module", return_value=module)
+    mocker.patch.object(importlib, "import_module", return_value=module)
 
     result = plugins_mod.load_debug_intercept()
 

@@ -7,6 +7,12 @@ launches.
 
 from __future__ import annotations
 
+import glob
+import os
+import shutil
+import socket
+import subprocess
+import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock, call
 
@@ -21,9 +27,9 @@ def isolated_aim_viewer(monkeypatch):
 
 
 def test_regression_aim_viewer_tries_next_after_launch_failure(mocker) -> None:
-    mocker.patch.object(linux.shutil, "which", side_effect=lambda name: "/bin/" + name)
+    mocker.patch.object(shutil, "which", side_effect=lambda name: "/bin/" + name)
     launch = mocker.patch.object(
-        linux.subprocess, "Popen", side_effect=[PermissionError, MagicMock()]
+        subprocess, "Popen", side_effect=[PermissionError, MagicMock()]
     )
 
     linux.open_camera_aim_app()
@@ -39,7 +45,7 @@ def test_aim_cleanup_tolerates_viewer_exiting_during_shutdown(mocker) -> None:
     viewer.poll.return_value = None
     viewer.terminate.side_effect = ProcessLookupError
     mocker.patch.object(linux, "_aim_viewer", viewer)
-    sleep = mocker.patch.object(linux.time, "sleep")
+    sleep = mocker.patch.object(time, "sleep")
 
     linux.quit_camera_aim_app()
 
@@ -48,7 +54,7 @@ def test_aim_cleanup_tolerates_viewer_exiting_during_shutdown(mocker) -> None:
 
 
 def test_regression_image_viewer_tolerates_execution_denied(mocker) -> None:
-    run = mocker.patch.object(linux.subprocess, "run", side_effect=PermissionError)
+    run = mocker.patch.object(subprocess, "run", side_effect=PermissionError)
 
     linux.open_image_files(["capture.png"])
 
@@ -57,15 +63,15 @@ def test_regression_image_viewer_tolerates_execution_denied(mocker) -> None:
 
 def test_regression_primary_video_group_does_not_warn(mocker) -> None:
     mocker.patch.object(
-        linux.glob,
+        glob,
         "glob",
         side_effect=lambda pattern: ["/dev/video0"] if pattern == "/dev/video*" else [],
     )
     mocker.patch.object(
         linux, "grp", SimpleNamespace(getgrnam=lambda name: SimpleNamespace(gr_gid=123))
     )
-    mocker.patch.object(linux.os, "getegid", return_value=123, create=True)
-    mocker.patch.object(linux.os, "getgroups", return_value=[], create=True)
+    mocker.patch.object(os, "getegid", return_value=123, create=True)
+    mocker.patch.object(os, "getgroups", return_value=[], create=True)
 
     hints = linux.hardware_permission_hints()
 
@@ -96,13 +102,15 @@ def test_trust_proxy_env_is_true() -> None:
     assert linux.TRUST_PROXY_ENV is True
 
 
-def test_ensure_camera_permission_is_a_noop() -> None:
+def test_ensure_camera_permission_is_a_noop(mocker) -> None:
     # No prompt on Linux — must not raise and must not shell out.
-    assert linux.ensure_camera_permission() is None
+    launch = mocker.patch("subprocess.Popen")
+    linux.ensure_camera_permission()
+    launch.assert_not_called()
 
 
 def test_local_hostname_strips_dns_suffix(monkeypatch) -> None:
-    monkeypatch.setattr(linux.socket, "gethostname", lambda: "rig.local")
+    monkeypatch.setattr(socket, "gethostname", lambda: "rig.local")
     assert linux.local_hostname() == "rig"
 
 
@@ -110,38 +118,36 @@ def test_local_hostname_returns_none_on_failure(monkeypatch) -> None:
     def boom() -> str:
         raise OSError("no hostname")
 
-    monkeypatch.setattr(linux.socket, "gethostname", boom)
+    monkeypatch.setattr(socket, "gethostname", boom)
     assert linux.local_hostname() is None
 
 
 def test_open_camera_aim_app_launches_first_available(monkeypatch) -> None:
     # cheese is missing, guvcview is present → guvcview is launched.
-    monkeypatch.setattr(
-        linux.shutil, "which", lambda app: app if app == "guvcview" else None
-    )
+    monkeypatch.setattr(shutil, "which", lambda app: app if app == "guvcview" else None)
     popen = MagicMock()
-    monkeypatch.setattr(linux.subprocess, "Popen", popen)
+    monkeypatch.setattr(subprocess, "Popen", popen)
     linux.open_camera_aim_app()
     popen.assert_called_once()
     assert popen.call_args[0][0] == ["guvcview"]
 
 
 def test_open_camera_aim_app_noop_when_none_installed(monkeypatch) -> None:
-    monkeypatch.setattr(linux.shutil, "which", lambda app: None)
+    monkeypatch.setattr(shutil, "which", lambda app: None)
     popen = MagicMock()
-    monkeypatch.setattr(linux.subprocess, "Popen", popen)
+    monkeypatch.setattr(subprocess, "Popen", popen)
     linux.open_camera_aim_app()
     popen.assert_not_called()
 
 
 def test_quit_camera_aim_app_closes_only_the_launched_viewer(monkeypatch) -> None:
-    monkeypatch.setattr(linux.shutil, "which", lambda app: app)
+    monkeypatch.setattr(shutil, "which", lambda app: app)
     viewer = MagicMock()
     viewer.poll.return_value = None
-    monkeypatch.setattr(linux.subprocess, "Popen", MagicMock(return_value=viewer))
+    monkeypatch.setattr(subprocess, "Popen", MagicMock(return_value=viewer))
     run = MagicMock()
-    monkeypatch.setattr(linux.subprocess, "run", run)
-    monkeypatch.setattr(linux.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(time, "sleep", lambda _s: None)
     linux.open_camera_aim_app()
     linux.quit_camera_aim_app()
     linux.quit_camera_aim_app()
@@ -152,7 +158,7 @@ def test_quit_camera_aim_app_closes_only_the_launched_viewer(monkeypatch) -> Non
 
 def test_open_image_files_uses_xdg_open(monkeypatch) -> None:
     run = MagicMock()
-    monkeypatch.setattr(linux.subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "run", run)
     linux.open_image_files(["/tmp/a.jpg", "/tmp/b.jpg"])
     assert [call.args[0] for call in run.call_args_list] == [
         ["xdg-open", "/tmp/a.jpg"],
@@ -176,7 +182,7 @@ def test_opencv_import_hint_only_for_libgl() -> None:
 def test_hardware_permission_hints_warns_when_not_in_group(monkeypatch) -> None:
     # video + ttyUSB nodes exist; user is in neither 'video' nor 'dialout'.
     monkeypatch.setattr(
-        linux.glob,
+        glob,
         "glob",
         lambda pat: ["/dev/video0"] if "video" in pat else ["/dev/ttyUSB0"],
     )
@@ -188,7 +194,7 @@ def test_hardware_permission_hints_warns_when_not_in_group(monkeypatch) -> None:
 
 
 def test_hardware_permission_hints_silent_when_in_group(monkeypatch) -> None:
-    monkeypatch.setattr(linux.glob, "glob", lambda pat: ["/dev/video0"])
+    monkeypatch.setattr(glob, "glob", lambda pat: ["/dev/video0"])
     monkeypatch.setattr(linux, "_in_group", lambda name: True)
     monkeypatch.setattr(linux, "_group_exists", lambda name: True)
     assert linux.hardware_permission_hints() == []

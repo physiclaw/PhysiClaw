@@ -10,9 +10,9 @@ import ctypes
 import os
 import signal
 import subprocess
+from collections.abc import Callable
 from ctypes import wintypes
 from pathlib import Path
-from typing import Any
 
 
 class _Limits(ctypes.Structure):
@@ -52,8 +52,8 @@ class _ThreadEntry(ctypes.Structure):
     ]
 
 
-def _kernel() -> Any:
-    kernel = getattr(ctypes, "WinDLL")("kernel32", use_last_error=True)
+def _kernel() -> ctypes.CDLL:
+    kernel: ctypes.CDLL = getattr(ctypes, "WinDLL")("kernel32", use_last_error=True)
     kernel.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
     kernel.CreateJobObjectW.restype = wintypes.HANDLE
     kernel.SetInformationJobObject.argtypes = [
@@ -75,7 +75,7 @@ def _kernel() -> Any:
     return kernel
 
 
-def _resume_primary(kernel: Any, pid: int) -> None:
+def _resume_primary(kernel: ctypes.CDLL, pid: int) -> None:
     snapshot = kernel.CreateToolhelp32Snapshot(0x4, 0)  # TH32CS_SNAPTHREAD
     if snapshot == ctypes.c_void_p(-1).value:
         raise _last_error()
@@ -105,7 +105,12 @@ def _resume_primary(kernel: Any, pid: int) -> None:
 class ProcessTree:
     """One non-inheritable job handle; closing it reaps the entire owned tree."""
 
-    def __init__(self, process: subprocess.Popen, kernel: Any, handle: int):
+    def __init__(
+        self,
+        process: subprocess.Popen[str] | subprocess.Popen[bytes],
+        kernel: ctypes.CDLL,
+        handle: int,
+    ) -> None:
         self.process = process
         self._kernel = kernel
         self._handle: int | None = handle
@@ -131,7 +136,9 @@ class ProcessTree:
             self.process.wait()
 
 
-def own_process(process: subprocess.Popen) -> ProcessTree:
+def own_process(
+    process: subprocess.Popen[str] | subprocess.Popen[bytes],
+) -> ProcessTree:
     kernel = _kernel()
     job = kernel.CreateJobObjectW(None, None)
     if not job:
@@ -153,4 +160,5 @@ def own_process(process: subprocess.Popen) -> ProcessTree:
 
 
 def _last_error() -> OSError:
-    return getattr(ctypes, "WinError")(getattr(ctypes, "get_last_error")())
+    win_error: Callable[[int], OSError] = getattr(ctypes, "WinError")
+    return win_error(getattr(ctypes, "get_last_error")())

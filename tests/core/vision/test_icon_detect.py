@@ -5,10 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import MagicMock
 
+import cv2
 import numpy as np
 import pytest
 
-from physiclaw.core.vision import icon_detect
 from physiclaw.core.vision.icon_detect import (
     Element,
     IconDetector,
@@ -22,7 +22,7 @@ def _make_detector(mocker, output: np.ndarray, model_path: Path):
     fake_net = MagicMock()
     fake_net.forward.return_value = output[None]  # add batch dim
     mocker.patch.object(
-        icon_detect.cv2.dnn,
+        cv2.dnn,
         "readNetFromONNX",
         return_value=fake_net,
     )
@@ -62,7 +62,7 @@ def test_init_loads_model(tmp_path: Path, mocker) -> None:
     model.touch()
     fake_net = MagicMock()
     spy = mocker.patch.object(
-        icon_detect.cv2.dnn,
+        cv2.dnn,
         "readNetFromONNX",
         return_value=fake_net,
     )

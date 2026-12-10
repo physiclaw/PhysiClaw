@@ -6,7 +6,10 @@ checked separately without requiring a listener in the fast test suite.
 
 from __future__ import annotations
 
+import socket
+import time
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from hypothesis import given, settings
@@ -37,15 +40,15 @@ def _probe(mocker, *, failures=0, latency=0):
         sleeps.append(seconds)
         clock.now += seconds
 
-    mocker.patch.object(net.time, "monotonic", side_effect=lambda: clock.now)
-    mocker.patch.object(net.time, "sleep", side_effect=sleep)
+    mocker.patch.object(time, "monotonic", side_effect=lambda: clock.now)
+    mocker.patch.object(time, "sleep", side_effect=sleep)
 
     def resolve(host, port, type):
-        family = net.socket.AF_INET6 if ":" in host else net.socket.AF_INET
+        family = socket.AF_INET6 if ":" in host else socket.AF_INET
         return [(family, type, 0, "", (host, port))]
 
-    mocker.patch.object(net.socket, "getaddrinfo", side_effect=resolve)
-    mocker.patch.object(net.socket, "socket", return_value=sock)
+    mocker.patch.object(socket, "getaddrinfo", side_effect=resolve)
+    mocker.patch.object(socket, "socket", return_value=sock)
     sock.connect.side_effect = connect
     return SimpleNamespace(clock=clock, sock=sock, attempts=attempts, sleeps=sleeps)
 
@@ -53,12 +56,12 @@ def _probe(mocker, *, failures=0, latency=0):
 @pytest.mark.parametrize(
     ("host", "expected", "family"),
     [
-        ("127.0.0.1", "127.0.0.1", net.socket.AF_INET),
-        ("0.0.0.0", "127.0.0.1", net.socket.AF_INET),
-        ("", "127.0.0.1", net.socket.AF_INET),
-        ("::", "::1", net.socket.AF_INET6),
-        ("::1", "::1", net.socket.AF_INET6),
-        ("device.local", "device.local", net.socket.AF_INET),
+        ("127.0.0.1", "127.0.0.1", socket.AF_INET),
+        ("0.0.0.0", "127.0.0.1", socket.AF_INET),
+        ("", "127.0.0.1", socket.AF_INET),
+        ("::", "::1", socket.AF_INET6),
+        ("::1", "::1", socket.AF_INET6),
+        ("device.local", "device.local", socket.AF_INET),
     ],
 )
 def test_wait_for_port_probes_dialable_address_and_closes_connection(
@@ -70,7 +73,8 @@ def test_wait_for_port_probes_dialable_address_and_closes_connection(
 
     assert result is True
     assert probe.attempts == [((expected, 8048), min(net.PORT_WAIT_CONNECT_TIMEOUT, 1))]
-    net.socket.socket.assert_called_once_with(family, net.socket.SOCK_STREAM, 0)
+    assert isinstance(socket.socket, Mock)
+    socket.socket.assert_called_once_with(family, socket.SOCK_STREAM, 0)
     probe.sock.__exit__.assert_called_once()
 
 
@@ -116,10 +120,11 @@ def test_wait_for_port_limits_final_sleep_to_remaining_time(mocker):
 
 def test_regression_wait_for_port_addresses_share_one_deadline(mocker):
     probe = _probe(mocker, failures=10, latency=10)
-    net.socket.getaddrinfo.side_effect = None
-    net.socket.getaddrinfo.return_value = [
-        (net.socket.AF_INET6, net.socket.SOCK_STREAM, 0, "", ("::1", 8048)),
-        (net.socket.AF_INET, net.socket.SOCK_STREAM, 0, "", ("127.0.0.1", 8048)),
+    assert isinstance(socket.getaddrinfo, Mock)
+    socket.getaddrinfo.side_effect = None
+    socket.getaddrinfo.return_value = [
+        (socket.AF_INET6, socket.SOCK_STREAM, 0, "", ("::1", 8048)),
+        (socket.AF_INET, socket.SOCK_STREAM, 0, "", ("127.0.0.1", 8048)),
     ]
 
     result = wait_for_port("localhost", 8048, timeout=0.01)
@@ -131,10 +136,11 @@ def test_regression_wait_for_port_addresses_share_one_deadline(mocker):
 
 def test_wait_for_port_falls_back_to_second_address_without_sleep(mocker):
     probe = _probe(mocker, failures=1)
-    net.socket.getaddrinfo.side_effect = None
-    net.socket.getaddrinfo.return_value = [
-        (net.socket.AF_INET6, net.socket.SOCK_STREAM, 0, "", ("::1", 8048)),
-        (net.socket.AF_INET, net.socket.SOCK_STREAM, 0, "", ("127.0.0.1", 8048)),
+    assert isinstance(socket.getaddrinfo, Mock)
+    socket.getaddrinfo.side_effect = None
+    socket.getaddrinfo.return_value = [
+        (socket.AF_INET6, socket.SOCK_STREAM, 0, "", ("::1", 8048)),
+        (socket.AF_INET, socket.SOCK_STREAM, 0, "", ("127.0.0.1", 8048)),
     ]
 
     result = wait_for_port("localhost", 8048, timeout=1)
@@ -146,7 +152,8 @@ def test_wait_for_port_falls_back_to_second_address_without_sleep(mocker):
 
 def test_wait_for_port_dns_failure_retries_until_deadline(mocker):
     probe = _probe(mocker)
-    net.socket.getaddrinfo.side_effect = OSError("DNS unavailable")
+    assert isinstance(socket.getaddrinfo, Mock)
+    socket.getaddrinfo.side_effect = OSError("DNS unavailable")
 
     result = wait_for_port("device.local", 8048, timeout=0.01)
 
@@ -178,11 +185,11 @@ def test_wait_for_port_failed_attempts_respect_budget(timeout):
         clock.now += seconds
 
     with (
-        patch.object(net.time, "monotonic", side_effect=lambda: clock.now),
-        patch.object(net.time, "sleep", side_effect=sleep),
-        patch.object(net.socket, "socket", side_effect=connection),
+        patch.object(time, "monotonic", side_effect=lambda: clock.now),
+        patch.object(time, "sleep", side_effect=sleep),
+        patch.object(socket, "socket", side_effect=connection),
         patch.object(
-            net.socket, "getaddrinfo", return_value=[(10, 1, 0, "", ("::1", 8048))]
+            socket, "getaddrinfo", return_value=[(10, 1, 0, "", ("::1", 8048))]
         ),
     ):
         result = wait_for_port("::1", 8048, timeout=timeout)

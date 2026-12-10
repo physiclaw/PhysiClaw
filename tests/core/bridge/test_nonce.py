@@ -51,7 +51,9 @@ from physiclaw.core.geometry import (
 )
 
 
-def _viewport(dpr: float = 1.0, offset_x: int = 0, offset_y: int = 0) -> ViewportShift:
+def _viewport(
+    dpr: float = 1.0, offset_x: float = 0, offset_y: float = 0
+) -> ViewportShift:
     # screenshot dimensions large enough that the indices land in-bounds
     # for DPR=1 and offsets=0; tests that need different image sizes pass
     # them in directly to the fixture-builder below.

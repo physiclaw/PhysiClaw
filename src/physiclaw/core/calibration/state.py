@@ -11,10 +11,13 @@ import dataclasses
 import json
 import logging
 import math
+from collections.abc import Mapping
 from pathlib import Path
+from typing import cast
 
 import cv2
 import numpy as np
+from numpy.typing import NDArray
 
 from physiclaw.common import paths
 from physiclaw.common.logger import write_json_atomic
@@ -26,7 +29,11 @@ from physiclaw.core.calibration.transforms import (
     arm_span_reachable,
 )
 from physiclaw.core.geometry import apply_affine, validate_affine
-from physiclaw.core.geometry.screen import same_camera_aspect, validate_screen_mapping
+from physiclaw.core.geometry.screen import (
+    ScreenDimensions,
+    same_camera_aspect,
+    validate_screen_mapping,
+)
 
 log = logging.getLogger(__name__)
 
@@ -84,7 +91,9 @@ def _same_camera_mapping(current: np.ndarray, saved: np.ndarray) -> bool:
     return bool(np.allclose(current_normalized, saved_normalized, rtol=1e-14, atol=0))
 
 
-def _load_mapping(payload: dict, field: str) -> np.ndarray | None:
+def _load_mapping(
+    payload: Mapping[str, object], field: str
+) -> NDArray[np.float64] | None:
     value = payload.get(field)
     if value is None:
         return None
@@ -133,7 +142,7 @@ class Calibration:
     cam_size: tuple[int, int] | None = None  # (width, height) in camera pixels
     cam_index: int | None = None  # Camera to reopen when restoring calibration.
     # Phone screen and viewport sizes in CSS pixels.
-    screen_dimension: dict | None = None
+    screen_dimension: ScreenDimensions | None = None
     # Optional verified lens position in driver units. Fixed-focus cameras need no value.
     cam_focus: float | None = None
     validated: bool = False  # full-chain tap check passed for the current mappings
@@ -213,9 +222,9 @@ class Calibration:
             return None
         return apply_affine(self.pct_to_grbl, x, y)
 
-    def summary(self) -> dict:
+    def summary(self) -> dict[str, str | bool]:
         """Per-step status for /api/status — one line per filled field."""
-        out: dict = {}
+        out: dict[str, str | bool] = {}
         if self.viewport_shift is not None:
             t = self.viewport_shift
             out["viewport_shift"] = f"dpr={t.dpr}, offset=({t.offset_x}, {t.offset_y})"
@@ -239,7 +248,7 @@ class Calibration:
 
     # ─── Persistence ────────────────────────────────────────
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, object]:
         """JSON-safe snapshot of this bundle. numpy arrays become nested lists."""
         if self.pct_to_cam is not None and self.pct_to_cam.shape != (3, 3):
             raise ValueError("pct_to_cam must be a 3-by-3 homography")
@@ -267,7 +276,7 @@ class Calibration:
         }
 
     @classmethod
-    def from_dict(cls, payload: dict) -> Calibration:
+    def from_dict(cls, payload: object) -> Calibration:
         """Reconstruct from the output of to_dict().
 
         Populated fields must be usable before readiness checks or motion.
@@ -323,7 +332,7 @@ class Calibration:
             pct_to_cam=_load_mapping(payload, "pct_to_cam"),
             cam_size=_positive_size(cs, "cam_size") if cs is not None else None,
             cam_index=index,
-            screen_dimension=dimension,
+            screen_dimension=cast(ScreenDimensions | None, dimension),
             cam_focus=focus,
         )
         verified = payload.get("validated", False)

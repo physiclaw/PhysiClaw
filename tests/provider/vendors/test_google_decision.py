@@ -22,17 +22,13 @@ from physiclaw.provider import (
     make_decision_provider,
     provider_capabilities,
 )
-from physiclaw.provider.decision import base as decision_base
 from physiclaw.provider.vendors.google.chat import GoogleChatProvider
 from physiclaw.provider.vendors.google.decision import GoogleDecisionProvider
+from tests.provider.decision_clock import deadline
 
 URL = "https://generativelanguage.googleapis.com/v1beta/decisions"
 CHAT_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
 SECRET = "google-fixture-not-a-real-key"
-
-
-def deadline():
-    return decision_base.asyncio.get_running_loop().time() + 5
 
 
 def answer(choice="a1"):
@@ -157,6 +153,7 @@ async def test_chat_and_decision_use_separate_endpoints(
             await chat.chat([UserMessage("Read the request")], [])
         ).content == "Ready"
         await provider.evaluate(decision_request, deadline=deadline())
+        assert isinstance(chat, GoogleChatProvider)
         assert chat._client is not provider._client
         assert chat_route.call_count == decision_route.call_count == 1
         assert "questions" not in json.loads(chat_route.calls[0].request.content)

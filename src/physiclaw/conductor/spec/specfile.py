@@ -3,7 +3,7 @@ specification error.
 """
 
 from collections.abc import Callable
-from typing import Any
+from typing import Protocol
 
 from physiclaw.common.placeholders import resolve_data_placeholders
 from physiclaw.common.yaml import safe_yaml
@@ -39,7 +39,7 @@ def load_yaml(
     error_cls: type[Exception],
     where: str = "",
     values: dict[str, str] | None = None,
-) -> Any:
+) -> object:
     """Load YAML with aliases disabled and resolve string placeholders. Parsing
     failures raise error_cls.
     """
@@ -51,19 +51,23 @@ def load_yaml(
     return resolve_data_placeholders(data, error_cls, values)
 
 
+class _ProseValidator(Protocol):
+    def __call__(self, value: object, where: str, *, lines: int = 1) -> str: ...
+
+
 def bind(
     err: type[ValueError],
 ) -> tuple[
-    Callable[[Any, str], str],
-    Callable[..., str],
-    Callable[[Any, str], str | None],
-    Callable[[Any, str], None],
+    Callable[[object, str], str],
+    _ProseValidator,
+    Callable[[object, str], str | None],
+    Callable[[object, str], None],
 ]:
     """Return string, prose, optional-prose, and name validators that raise the
     supplied error type.
     """
 
-    def require_str(value: Any, where: str) -> str:
+    def require_str(value: object, where: str) -> str:
         if isinstance(value, str) and value.strip():
             return value.strip()
         if value is None or isinstance(value, str):
@@ -73,7 +77,7 @@ def bind(
             f'({type(value).__name__}) — quote it: "{value}"'
         )
 
-    def prose(value: Any, where: str, *, lines: int = 1) -> str:
+    def prose(value: object, where: str, *, lines: int = 1) -> str:
         """Bounded prose: one line by default, each line under
         MAX_PROSE_LEN; `lines` admits that many (a message to the user)."""
         text = require_str(value, where)
@@ -90,10 +94,10 @@ def bind(
                 )
         return text
 
-    def opt_prose(value: Any, where: str) -> str | None:
+    def opt_prose(value: object, where: str) -> str | None:
         return None if value is None else prose(value, where)
 
-    def name_check(name: Any, where: str) -> None:
+    def name_check(name: object, where: str) -> None:
         if not isinstance(name, str):
             raise err(f"{where} must be a string (got {name!r})")
         try:

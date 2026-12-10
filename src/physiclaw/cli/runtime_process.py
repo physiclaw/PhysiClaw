@@ -10,14 +10,32 @@ import logging
 import subprocess
 import time
 from collections.abc import Callable
+from typing import Protocol
 
 log = logging.getLogger(__name__)
 GRACE_SECONDS = 30.0
 FORCE_SECONDS = 5.0
 
 
+class ControlPipe(Protocol):
+    def close(self) -> None: ...
+
+
+class RuntimeProcess(Protocol):
+    @property
+    def stdin(self) -> ControlPipe | None: ...
+    @property
+    def pid(self) -> int: ...
+    @property
+    def returncode(self) -> int | None: ...
+    def poll(self) -> int | None: ...
+    def terminate(self) -> None: ...
+    def kill(self) -> None: ...
+    def wait(self, *, timeout: float) -> int: ...
+
+
 class ManagedRuntime:
-    def __init__(self, proc: subprocess.Popen, *, timeout: float = GRACE_SECONDS):
+    def __init__(self, proc: RuntimeProcess, *, timeout: float = GRACE_SECONDS) -> None:
         self.proc = proc
         self.timeout = timeout
         self._requested = False
@@ -79,7 +97,7 @@ class ManagedRuntime:
         )
 
 
-def terminate_child(proc: subprocess.Popen, timeout: float = FORCE_SECONDS) -> None:
+def terminate_child(proc: RuntimeProcess, timeout: float = FORCE_SECONDS) -> None:
     """Terminate the child and wait up to timeout seconds. If it still runs, kill it
     and wait once more with the same timeout.
     """

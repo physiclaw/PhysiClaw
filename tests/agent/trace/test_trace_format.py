@@ -21,6 +21,7 @@ from physiclaw.agent.trace.format import (
     usage_summary,
     usage_text,
 )
+from tests.support.sessions import session_summary
 
 
 @pytest.mark.parametrize(
@@ -39,6 +40,7 @@ def test_response_labels_follow_host_identity(kind, presentation, expected):
         "finish_reason": "stop",
     }
     text = summarize_event(event)
+    assert text is not None
     assert expected in text
     if presentation != "playbook":
         assert "by playbook" not in text
@@ -75,10 +77,7 @@ def test_final_result_keeps_receipts_and_required_actions_after_a_long_recap(sta
         "Verified item and delivery details. " * 12
         + "Order 12345: payment still needs approval."
     )
-    summary = {
-        "outcome": {"sentinel": status, "crashed": False, "recap": recap},
-        "duration_s": 12.0,
-    }
+    summary = session_summary(status=status, recap=recap, duration=12.0)
     footer = session_footer(summary)
     assert footer.endswith(recap)
     assert "\n" not in footer
@@ -86,14 +85,7 @@ def test_final_result_keeps_receipts_and_required_actions_after_a_long_recap(sta
 
 @pytest.mark.parametrize("status", ["DONE", "FAIL", "WAIT", "IDLE", "STUCK"])
 def test_final_result_does_not_repeat_a_status_only_recap(status):
-    summary = {
-        "outcome": {
-            "sentinel": status,
-            "crashed": False,
-            "recap": status.lower() + ".",
-        },
-        "duration_s": 1.0,
-    }
+    summary = session_summary(status=status, recap=status.lower() + ".")
     assert " — " not in session_footer(summary)
 
 

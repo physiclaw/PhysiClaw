@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 import typer
+from click.testing import Result
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from typer.testing import CliRunner
@@ -18,6 +19,7 @@ from physiclaw.common.config import CONFIG
 from physiclaw.macros import runlog as macro_runlog
 from physiclaw.macros import runner as macro_runner
 from physiclaw.macros import stats as macro_stats
+from tests.support.assertions import present
 
 app = typer.Typer()
 app.add_typer(macros_app, name="macros")
@@ -352,13 +354,17 @@ def test_runs_lists_recent_runs(mocker) -> None:
     assert "cli" in result.output
 
 
+def _run_and_replay(mocker, *args: str) -> Result:
+    _patch_mcp(mocker)
+    ran = runner.invoke(app, ["macros", "run", *args])
+    assert ran.exit_code == 0, ran.output
+    run_id = present(re.search(r"macro-run-([0-9a-f]{6})", ran.output)).group(1)
+    return runner.invoke(app, ["macros", "runs", run_id])
+
+
 def test_runs_replays_one_run_by_bare_hex(mocker) -> None:
     _write("demo")
-    _patch_mcp(mocker)
-    ran = runner.invoke(app, ["macros", "run", "demo", "-i", "msg=hi"])
-    hex6 = re.search(r"macro-run-([0-9a-f]{6})", ran.output).group(1)
-
-    result = runner.invoke(app, ["macros", "runs", hex6])
+    result = _run_and_replay(mocker, "demo", "-i", "msg=hi")
 
     assert result.exit_code == 0
     assert "✓ 1. send_to_clipboard" in result.output
@@ -370,11 +376,7 @@ def test_runs_shows_the_arguments_each_step_fired_with(mocker) -> None:
     # rendering it is what makes the run log answer the rehearsal question
     # without opening the macro file.
     _write("tap-demo", TAP_MACRO)
-    _patch_mcp(mocker)
-    ran = runner.invoke(app, ["macros", "run", "tap-demo"])
-    hex6 = re.search(r"macro-run-([0-9a-f]{6})", ran.output).group(1)
-
-    result = runner.invoke(app, ["macros", "runs", hex6])
+    result = _run_and_replay(mocker, "tap-demo")
 
     assert result.exit_code == 0
     # The label renders WITH the bbox — the annotated target is what the
@@ -387,11 +389,7 @@ def test_runs_shows_arguments_after_substitution(mocker) -> None:
     # Post-substitution, so the log shows what actually fired rather than
     # the `{msg}` template that produced it.
     _write("demo")
-    _patch_mcp(mocker)
-    ran = runner.invoke(app, ["macros", "run", "demo", "-i", "msg=hello there"])
-    hex6 = re.search(r"macro-run-([0-9a-f]{6})", ran.output).group(1)
-
-    result = runner.invoke(app, ["macros", "runs", hex6])
+    result = _run_and_replay(mocker, "demo", "-i", "msg=hello there")
 
     assert 'args: text: "hello there"' in result.output
     assert "{msg}" not in result.output
@@ -401,11 +399,7 @@ def test_runs_omits_the_args_line_for_a_step_with_no_arguments(mocker) -> None:
     # `home_screen` takes none — an empty `args: ` line would be noise on
     # every navigation step.
     _write("nav-demo", NAV_MACRO)
-    _patch_mcp(mocker)
-    ran = runner.invoke(app, ["macros", "run", "nav-demo"])
-    hex6 = re.search(r"macro-run-([0-9a-f]{6})", ran.output).group(1)
-
-    result = runner.invoke(app, ["macros", "runs", hex6])
+    result = _run_and_replay(mocker, "nav-demo")
 
     assert "✓ 1. home_screen" in result.output
     assert "args:" not in result.output
@@ -413,11 +407,7 @@ def test_runs_omits_the_args_line_for_a_step_with_no_arguments(mocker) -> None:
 
 def test_runs_clips_an_overlong_argument_value(mocker) -> None:
     _write("long-demo")
-    _patch_mcp(mocker)
-    ran = runner.invoke(app, ["macros", "run", "long-demo", "-i", f"msg={'x' * 400}"])
-    hex6 = re.search(r"macro-run-([0-9a-f]{6})", ran.output).group(1)
-
-    result = runner.invoke(app, ["macros", "runs", hex6])
+    result = _run_and_replay(mocker, "long-demo", "-i", f"msg={'x' * 400}")
 
     args_line = next(ln for ln in result.output.splitlines() if "args:" in ln)
 
@@ -479,7 +469,7 @@ def test_run_start_at_is_forwarded_to_the_runner(mocker) -> None:
     # be able to exercise that same path — otherwise the one thing you are
     # told to test before enabling is untestable.
     _write("demo")
-    seen: dict = {}
+    seen: dict[str, str] = {}
 
     async def fake(
         spec, values, mcp, caller="engine", start_at="", stop_after="", record_as=""
@@ -515,10 +505,10 @@ def test_run_resolves_a_pack_macro_by_qualified_name(mocker, monkeypatch) -> Non
     # `macros run demo/open-app` — the same name a walk dispatches, so a
     # pack's hand is rehearsed gesture by gesture without a playbook.
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "conductor"))
-    from conductor_fakes import write_pack
+    from tests.conductor.conductor_fakes import write_pack
 
     write_pack(macros=("open-app",))
-    seen: dict = {}
+    seen: dict[str, str] = {}
 
     async def fake(
         spec, values, mcp, caller="engine", start_at="", stop_after="", record_as=""
@@ -548,7 +538,7 @@ def test_regression_pack_rehearsal_keeps_qualified_stats_and_history(
     mocker, monkeypatch
 ):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "conductor"))
-    from conductor_fakes import write_pack
+    from tests.conductor.conductor_fakes import write_pack
 
     write_pack(macros=("open-app",))
     _write("open-app")
@@ -573,7 +563,7 @@ def test_regression_pack_rehearsal_keeps_qualified_stats_and_history(
 
 def test_init_app_scaffolds_into_the_pack_or_the_playbook(monkeypatch) -> None:
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "conductor"))
-    from conductor_fakes import FLOW, write_pack
+    from tests.conductor.conductor_fakes import FLOW, write_pack
 
     root = write_pack(playbooks={"flow": FLOW})
 
@@ -591,7 +581,7 @@ def test_init_app_scaffolds_into_the_pack_or_the_playbook(monkeypatch) -> None:
 
 def test_init_app_refuses_an_unknown_pack_or_playbook(monkeypatch) -> None:
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "conductor"))
-    from conductor_fakes import FLOW, write_pack
+    from tests.conductor.conductor_fakes import FLOW, write_pack
 
     write_pack(playbooks={"flow": FLOW})
 
@@ -953,7 +943,7 @@ def test_run_reports_returned_image_count(mocker):
     assert "(1 image(s) in the result" in result.output
 
 
-_json_text = st.text(st.characters(blacklist_categories=("Cs",)), max_size=30)
+_json_text = st.text(st.characters(exclude_categories=["Cs"]), max_size=30)
 _json_value = st.recursive(
     st.none() | st.booleans() | st.integers() | _json_text,
     lambda inner: (
@@ -1028,7 +1018,7 @@ def test_run_lookup_hint_resolves_the_same_run(mocker):
     _patch_mcp(mocker)
 
     ran = runner.invoke(app, ["macros", "run", "demo", "-i", "msg=hi"])
-    hint = re.search(r"physiclaw macros runs (\S+)", ran.output).group(1)
+    hint = present(re.search(r"physiclaw macros runs (\S+)", ran.output)).group(1)
     replayed = runner.invoke(app, ["macros", "runs", hint])
 
     assert ran.exit_code == replayed.exit_code == 0
@@ -1131,7 +1121,7 @@ def test_run_records_cli_caller_for_history_consumers(mocker):
     _patch_mcp(mocker)
 
     result = runner.invoke(app, ["macros", "run", "demo", "-i", "msg=hi"])
-    run_id = re.search(r"macro-run-[a-f0-9]{6}", result.output).group()
+    run_id = present(re.search(r"macro-run-[a-f0-9]{6}", result.output)).group()
     start = json.loads(
         (paths.macros_log_dir() / run_id / "events.jsonl")
         .read_text(encoding="utf-8")

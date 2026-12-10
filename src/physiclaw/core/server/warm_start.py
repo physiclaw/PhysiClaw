@@ -8,7 +8,8 @@ it cannot detect an arm or phone that moved while disconnected.
 
 import logging
 import sys
-from typing import TYPE_CHECKING, cast
+from collections.abc import Mapping
+from typing import TYPE_CHECKING
 
 from physiclaw.common.config import CONFIG
 
@@ -17,7 +18,6 @@ from physiclaw.core.server.net import wait_for_port as wait_for_port
 
 if TYPE_CHECKING:
     from physiclaw.core.bridge import CalibrationState, PageState
-    from physiclaw.core.calibration import ViewportShift
     from physiclaw.core.calibration.state import Calibration
     from physiclaw.core.orchestration import HardwareRig, PhysiClaw
 
@@ -160,7 +160,9 @@ def _load_resume_calibration(verify: bool) -> "Calibration | None":
     return loaded
 
 
-def _phone_dimensions_match(saved: dict | None, reported: dict | None) -> bool:
+def _phone_dimensions_match(
+    saved: Mapping[str, object] | None, reported: Mapping[str, object] | None
+) -> bool:
     """Return false if the saved and reported values differ for any shared dimension."""
     if saved is not None and reported is not None:
         for field in ("width", "height", "viewport_width", "viewport_height"):
@@ -183,7 +185,9 @@ def _restore_phone_geometry(
     Keep the phone's current dimensions when available. Reject a dimension
     mismatch or an invalid target before connecting hardware.
     """
-    shift = cast("ViewportShift", saved.viewport_shift)
+    shift = saved.viewport_shift
+    if shift is None:
+        return False
     with calib.lock:
         if not _phone_dimensions_match(saved.screen_dimension, calib.screen_dimension):
             return False

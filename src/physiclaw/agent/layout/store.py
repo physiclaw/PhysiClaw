@@ -8,6 +8,7 @@ for the agent.
 
 import json
 import logging
+from collections.abc import Mapping, Sequence
 from typing import NotRequired, TypedDict
 
 from physiclaw.common import paths
@@ -25,7 +26,7 @@ log = logging.getLogger(__name__)
 BOX_MARGIN = 0.02
 
 
-def inside_learned(center: tuple[float, float], box: list) -> bool:
+def inside_learned(center: tuple[float, float], box: Sequence[float]) -> bool:
     """Return whether a normalized screen point lies within the learned box, allowing
     the configured box margin.
     """
@@ -74,7 +75,7 @@ def _is_chat_page(page: str) -> bool:
     return page.startswith("chat")
 
 
-def _load() -> dict:
+def _load() -> dict[str, object]:
     """Read the accumulated layout, or {} if none/unreadable yet."""
     p = paths.screen_layout_json()
     try:
@@ -118,7 +119,7 @@ def repeatable_key_boxes() -> list[list[float]]:
     """Bboxes of the learned keyboard keys that are safe to press
     repeatedly. Includes only the valid keys captured so far."""
     d = _load()
-    return [d[f] for f in REPEATABLE_KEY_FIELDS if isinstance(d.get(f), list)]
+    return [box for f in REPEATABLE_KEY_FIELDS if isinstance(box := d.get(f), list)]
 
 
 def load_layout_md() -> str:
@@ -207,7 +208,7 @@ _REGION: dict[str, _Region] = {
 }
 
 
-def _validate_box(field: str, raw) -> str | None:
+def _validate_box(field: str, raw: Sequence[float]) -> str | None:
     """Return an error string if `raw` is not a plausible bbox for `field`,
     else None. Checks geometry then the field's rough region."""
     try:
@@ -236,13 +237,13 @@ def _validate_box(field: str, raw) -> str | None:
 # ─── Rendering ────────────────────────────────────────────────
 
 
-def _fmt(bbox) -> str:
-    if not bbox:
+def _fmt(bbox: object) -> str:
+    if not isinstance(bbox, (list, tuple)) or not bbox:
         return "(not captured yet)"
     return "[" + ", ".join(f"{v:.3f}" for v in bbox) + "]"
 
 
-def _render_md(layout: dict) -> str:
+def _render_md(layout: Mapping[str, object]) -> str:
     """Render the accumulated layout as the markdown injected into SYSTEM.
     Partial-aware — uncaptured boxes show `(not captured yet)`."""
     im_app = layout.get("im_app")
@@ -286,7 +287,7 @@ def _render_md(layout: dict) -> str:
 # ─── Record (the tool entry point) ────────────────────────────
 
 
-def record(page: str, field: str, bbox, app: str | None = None) -> str:
+def record(page: str, field: str, bbox: Sequence[float], app: str | None = None) -> str:
     """Validate ONE box the agent measured — `field` (e.g. 'send') with its
     `bbox` on `page` — and, if it passes, merge it into layout.json and
     re-render layout.md. `app` (any chat app) is required for the chat pages:

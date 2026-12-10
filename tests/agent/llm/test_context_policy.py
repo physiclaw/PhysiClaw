@@ -1,7 +1,5 @@
 """Prompt and compaction policy is agent-owned and available offline."""
 
-import dataclasses
-
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
@@ -11,6 +9,7 @@ from physiclaw.agent.llm.context_policy import (
     CollapsePolicy,
     context_policy_for,
 )
+from tests.support.assertions import assert_frozen
 
 # ---------- CollapsePolicy ----------
 
@@ -18,8 +17,7 @@ from physiclaw.agent.llm.context_policy import (
 def test_collapse_policy_is_frozen() -> None:
     policy = CollapsePolicy(first_at=30, keep=10, interval=20)
 
-    with pytest.raises(dataclasses.FrozenInstanceError):
-        policy.keep = 5  # type: ignore[misc]
+    assert_frozen(policy, "keep", 5)
 
 
 def test_collapse_policy_keep_may_equal_first_at() -> None:

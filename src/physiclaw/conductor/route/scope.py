@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Protocol
 
 from physiclaw.common.pack_format import (
     entry_of,
@@ -23,7 +23,7 @@ class SlotResolve(Protocol):
     `macros.parse.MacroResolver`, the name-only lookup it wraps."""
 
     def __call__(
-        self, raw: Any, where: str, nid: str, role: str | None = None
+        self, raw: object, where: str, nid: str, role: str | None = None
     ) -> Macro: ...
 
 
@@ -35,7 +35,7 @@ class Waypoint:
 
     pos: int  # the route line, 1-based
     id: str
-    entry: dict
+    entry: dict[str, object]
 
     @property
     def where(self) -> str:
@@ -55,7 +55,7 @@ class Line:
     pos: int  # the route line, 1-based
     kind: str
     name: str
-    entry: dict
+    entry: dict[str, object]
     before: str | None
     after: str | None
 

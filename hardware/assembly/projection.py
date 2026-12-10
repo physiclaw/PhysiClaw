@@ -1,7 +1,11 @@
 import math
 from dataclasses import dataclass
+from typing import Any
 
 from build123d import Shape, Vector
+
+# Shape's invariant parameter is the native OCCT type, which varies across an assembly.
+type CADShape = Shape[Any]
 
 
 @dataclass(frozen=True)
@@ -65,7 +69,7 @@ MAIN_FRAME_VIEW = Camera(-15, -15, -3)
 
 
 def camera_view(
-    shape: Shape,
+    shape: CADShape,
     camera: Camera,
     *,
     distance_factor: float = 4,

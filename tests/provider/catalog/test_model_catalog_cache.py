@@ -30,7 +30,7 @@ def test_cache_path_lives_under_underscore_DIR(_dir_fixture: Path) -> None:
 
 
 def test_save_writes_models_with_fetched_at_timestamp(_dir_fixture: Path) -> None:
-    models = [{"id": "gpt-5"}, {"id": "gpt-4"}]
+    models: list[dict[str, object]] = [{"id": "gpt-5"}, {"id": "gpt-4"}]
 
     discovery.save("openai", models)
 

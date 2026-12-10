@@ -7,7 +7,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from symlink_helpers import symlink_to
 from typer.testing import CliRunner
 
 from physiclaw.cli import app
@@ -16,6 +15,8 @@ from physiclaw.common.placeholders import (
     PLACEHOLDER_VALUES_FILENAME,
     placeholder_values,
 )
+from physiclaw.macros.steps import GestureStep
+from tests.symlink_helpers import symlink_to
 
 runner = CliRunner()
 
@@ -79,7 +80,9 @@ def test_installed_macro_resolves_from_the_values_file(template: Path) -> None:
     # Pack-private location — scan the pack's macro root directly.
     entries = store.scan(paths.playbooks_dir() / "channel" / "wechat" / "macros")
     spec = entries[0].spec
-    assert spec is not None and spec.steps[0].args == {"text": "Alice"}
+    assert spec is not None
+    assert isinstance(spec.steps[0], GestureStep)
+    assert spec.steps[0].args == {"text": "Alice"}
 
 
 def test_install_prompts_for_missing_placeholders(template: Path) -> None:

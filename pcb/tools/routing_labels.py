@@ -1,8 +1,10 @@
 """Place static PCB captions in free space around their physical footprints."""
 
 from collections import defaultdict
+from collections.abc import Collection, Iterable, Mapping
 
 from pcb.tools.inspection_views import Box, box_inside, boxes_overlap
+from pcb.tools.kicad_board import Point
 
 BOARD_NAMES = {
     "U3": ("ESP 32", 0, -4.7),
@@ -26,7 +28,7 @@ OFFSETS = sorted(
 )
 
 
-def bounds(boxes):
+def bounds(boxes: Collection[Box]) -> Box:
     return (
         min(box[0] for box in boxes),
         min(box[1] for box in boxes),
@@ -35,18 +37,20 @@ def bounds(boxes):
     )
 
 
-def area(box):
+def area(box: Box) -> float:
     a, b, c, d = box
     return (c - a) * (d - b)
 
 
-def text_width(text):
+def text_width(text: str) -> float:
     # Upper bounds for the drawing's Arial capitals, digits and lower-case names.
     widths = {"W": 0.97, "m": 0.86, " ": 0.30, "i": 0.30, "l": 0.30}
     return 0.15 + sum(widths.get(c, 0.80 if c.isupper() else 0.58) for c in text)
 
 
-def place_label(anchor, size, frame, *obstacle_sets):
+def place_label(
+    anchor: Point, size: Point, frame: Box, *obstacle_sets: Iterable[Box]
+) -> Box:
     """Find the nearest free position, trying the strictest clearance first."""
     x, y = anchor
     w, h = size
@@ -70,7 +74,15 @@ def place_label(anchor, size, frame, *obstacle_sets):
     raise ValueError(f"No space for a PCB label near {anchor}")
 
 
-def routing_labels(anchors, bodies, hits, artwork, lands, frame, branches):
+def routing_labels(
+    anchors: Mapping[str, Point],
+    bodies: Mapping[str, Box],
+    hits: Mapping[str, Box],
+    artwork: list[Box],
+    lands: list[Box],
+    frame: Box,
+    branches: Iterable[Collection[str]],
+) -> dict[str, list[tuple[str, Box]]]:
     result = {}
     fixed: list[Box] = []
     # Only the six landmark names occupy space while the board is at rest.
@@ -99,7 +111,7 @@ def routing_labels(anchors, bodies, hits, artwork, lands, frame, branches):
         fixed.append(box)
 
     # Only references on the same physical branch can appear together.
-    branch_mates = defaultdict(set)
+    branch_mates: defaultdict[str, set[str]] = defaultdict(set)
     for branch in branches:
         for ref in branch:
             branch_mates[ref].update(branch)

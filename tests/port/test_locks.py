@@ -11,6 +11,7 @@ the advancing monotonic clock exceeds the deadline does not extend the budget.
 import errno
 import os
 import sys
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -24,7 +25,7 @@ from physiclaw.port.locks import FileLockBusy, exclusive_file_lock
 def test_lock_creates_parents_and_rejects_competing_holder(tmp_path, mocker):
     path = tmp_path / "nested" / "deeper" / "operation.lock"
     sleep = mocker.patch.object(
-        file_lock.time,
+        time,
         "sleep",
         side_effect=AssertionError("default lock must not wait"),
     )
@@ -40,6 +41,8 @@ def test_lock_creates_parents_and_rejects_competing_holder(tmp_path, mocker):
 
 @pytest.mark.skipif(os.name != "nt", reason="Native Windows byte-range locks")
 def test_regression_empty_locked_file_reports_contention(tmp_path):
+    if sys.platform != "win32":
+        pytest.skip("Needs Windows byte-range locks")
     import msvcrt
 
     path = tmp_path / "operation.lock"
@@ -111,7 +114,7 @@ def test_lock_waits_until_competing_holder_releases(tmp_path, mocker):
     holder = exclusive_file_lock(path)
     holder.__enter__()
     sleep = mocker.patch.object(
-        file_lock.time, "sleep", side_effect=lambda _: holder.__exit__(None, None, None)
+        time, "sleep", side_effect=lambda _: holder.__exit__(None, None, None)
     )
 
     try:
@@ -129,7 +132,7 @@ def test_lock_timeout_stops_waiting_without_entering_body(tmp_path, mocker):
 
     with freeze_time("1970-01-01") as clock:
         sleep = mocker.patch.object(
-            file_lock.time, "sleep", side_effect=lambda _: clock.tick(0.01)
+            time, "sleep", side_effect=lambda _: clock.tick(0.01)
         )
         with exclusive_file_lock(path):
             with pytest.raises(FileLockBusy, match="lock is held"):
@@ -141,7 +144,7 @@ def test_lock_timeout_stops_waiting_without_entering_body(tmp_path, mocker):
 
 
 def test_lock_does_not_retry_a_body_that_raises_busy(tmp_path, mocker):
-    sleep = mocker.patch.object(file_lock.time, "sleep")
+    sleep = mocker.patch.object(time, "sleep")
     body = mocker.Mock(side_effect=FileLockBusy("body failed"))
 
     with pytest.raises(FileLockBusy, match="body failed"):

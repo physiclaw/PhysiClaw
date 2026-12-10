@@ -45,7 +45,7 @@ class Pack:
     # The raw playbook files (`<name>/PLAYBOOK.yml`) — parsed per entry
     # by `scan_playbooks`, so one broken walk excludes itself, never the
     # pack; the files that would not load ride as errors.
-    playbook_docs: dict = field(default_factory=dict)
+    playbook_docs: dict[str, object] = field(default_factory=dict)
     playbook_errors: dict[str, str] = field(default_factory=dict)
     # The pack's shared prose (`prompts/*.md`, `app.prompts.<name>`)
     # and each playbook's own leaf folders, by playbook — the route's

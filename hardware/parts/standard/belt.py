@@ -1,11 +1,12 @@
 """Reusable GT2 belt geometry; callers supply fully positioned waypoints."""
 
 import math
+from collections.abc import Iterable, Sequence
 from itertools import pairwise
 
 from build123d import MM, Solid, Vector, Wire
 
-from hardware.parts.base import BaseStandardPart
+from hardware.parts.base import BaseStandardPart, BomKey, ModelShape
 from hardware.parts.standard.pulley import belt_width as pulley_belt_width
 from hardware.parts.standard.pulley import pitch_diameter as pulley_pitch_diameter
 
@@ -16,7 +17,12 @@ idler_pitch_r = pulley_pitch_diameter / 2  # ≈ 6.37 mm
 wrap_r = idler_pitch_r + belt_thickness / 2  # belt centerline radius at wrap
 
 
-def _expand_wraps(waypoints, step_deg=10):
+type _Point3D = tuple[float, float, float]
+
+
+def _expand_wraps[Waypoint: Sequence[float]](
+    waypoints: Sequence[tuple[Waypoint, float | None]], step_deg: float = 10
+) -> list[Waypoint | _Point3D]:
     """Convert a list of (position, radius) waypoints into a denser polyline
     that has straight tangent segments between waypoints and short
     polyline approximations of the wrap arcs at each interior waypoint.
@@ -30,7 +36,7 @@ def _expand_wraps(waypoints, step_deg=10):
     Y-twist between waypoints.
     """
 
-    def _norm_xz(vx, vz):
+    def _norm_xz(vx: float, vz: float) -> tuple[float, float]:
         n = math.sqrt(vx * vx + vz * vz)
         return (vx / n, vz / n) if n > 1e-9 else (0.0, 0.0)
 
@@ -38,7 +44,7 @@ def _expand_wraps(waypoints, step_deg=10):
     if n < 2:
         return [p for p, _ in waypoints]
 
-    out = [waypoints[0][0]]
+    out: list[Waypoint | _Point3D] = [waypoints[0][0]]
     for i in range(1, n - 1):
         A = waypoints[i - 1][0]
         C, r = waypoints[i]
@@ -76,7 +82,7 @@ def _expand_wraps(waypoints, step_deg=10):
     return out
 
 
-def _perp_y(z_dir):
+def _perp_y(z_dir: Sequence[float]) -> tuple[float, float, float]:
     """Direction perpendicular to z_dir with maximum +Y projection — used as
     the cross-section x-axis so the belt's width axis tracks world Y. For
     segments lying in world XZ this returns (0, 1, 0) exactly; segments
@@ -101,24 +107,29 @@ class Belt(BaseStandardPart):
     Route selection and motor placement belong to hardware.assembly.belt_routing.
     """
 
-    def __init__(self, path, name="", qty=1):
+    def __init__(
+        self,
+        path: Iterable[tuple[Iterable[float], float | None]],
+        name: str = "",
+        qty: int = 1,
+    ) -> None:
         super().__init__(qty=qty)
-        self.path = tuple((tuple(p), r) for p, r in path)
+        self.path = tuple((tuple(point), radius) for point, radius in path)
         self.name = name
 
     def name_suffix(self) -> str:
         return f"_{self.name}_x{self.qty}" if self.name else f"_x{self.qty}"
 
-    def bom_key(self):
+    def bom_key(self) -> BomKey:
         # Belt is a continuous strip cut to length; one BOM line per machine.
         return ("Belt", "GT2", "loop")
 
-    def geom_key(self):
+    def geom_key(self) -> tuple[object, ...]:
         # Purchasable identity is shared; each routed shape is distinct.
         return ("Belt", self.path)
 
-    def _build(self):
-        points = []
+    def _build(self) -> ModelShape:
+        points: list[Vector] = []
         for point in map(Vector, _expand_wraps(self.path)):
             if not points or (point - points[-1]).length > 1e-6:
                 points.append(point)

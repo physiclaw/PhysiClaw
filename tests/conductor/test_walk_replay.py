@@ -5,7 +5,13 @@ from __future__ import annotations
 
 import json
 
-from conductor_fakes import (
+from typer.testing import CliRunner
+
+from physiclaw.cli.playbooks import playbooks_app
+from physiclaw.common import paths
+from physiclaw.conductor.bench import replay
+from physiclaw.conductor.walk import suspension, walklog
+from tests.conductor.conductor_fakes import (
     DONE,
     ELSEWHERE,
     FLOW,
@@ -16,12 +22,6 @@ from conductor_fakes import (
     write_channel,
     write_pack,
 )
-from typer.testing import CliRunner
-
-from physiclaw.cli.playbooks import playbooks_app
-from physiclaw.common import paths
-from physiclaw.conductor.bench import replay
-from physiclaw.conductor.walk import suspension, walklog
 
 AGENT_FLOW = """\
 description: parse then walk

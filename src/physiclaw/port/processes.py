@@ -1,11 +1,12 @@
 """Application process operations; callers own runtime policy and shutdown budgets."""
 
 import subprocess
+from collections.abc import Sequence
 
 from physiclaw.port._select import native as _native
 
 
-def spawn_managed(argv: list[str]) -> subprocess.Popen:
+def spawn_managed(argv: Sequence[str]) -> subprocess.Popen[bytes]:
     """Isolate terminal signals; the caller requests graceful shutdown via stdin EOF."""
     return subprocess.Popen(
         argv, stdin=subprocess.PIPE, **_native.process_group_options()

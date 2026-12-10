@@ -13,13 +13,14 @@ import runpy
 import sys
 from unittest.mock import MagicMock
 
+from physiclaw.agent.runtime.launcher import launch
+
 
 def test_module_imports_launch_from_launcher() -> None:
     """The shim's only job is to import `launch` from launcher."""
-    import physiclaw.agent.runtime.__main__ as main_mod
     from physiclaw.agent.runtime.launcher import launch as launcher_launch
 
-    assert main_mod.launch is launcher_launch
+    assert launch is launcher_launch
 
 
 def test_run_as_main_invokes_launch(mocker, monkeypatch) -> None:

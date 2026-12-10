@@ -1,5 +1,6 @@
 """Gesture and target selection scales without executable cross products."""
 
+from collections.abc import Mapping
 from dataclasses import replace
 
 import pytest
@@ -11,21 +12,23 @@ from physiclaw.decision.policy import (
     REVIEW_TOOLS,
     question_profile,
 )
+from tests.support.assertions import present
 
 
 @pytest.fixture
 def context(observation_blocks):
     observation = read_observation(observation_blocks())
+    assert observation is not None
     return DecisionContext(
         observation.id,
         frame=observation.frame,
         ocr=tuple(
-            DecisionElement(observation.element_ref(e), e.bbox, e.label)
-            for e in observation.ocr
+            DecisionElement(present(observation).element_ref(e), e.bbox, e.label)
+            for e in present(observation).ocr
         ),
         icons=tuple(
-            DecisionElement(observation.element_ref(e), e.bbox)
-            for e in observation.icons
+            DecisionElement(present(observation).element_ref(e), e.bbox)
+            for e in present(observation).icons
         ),
     )
 
@@ -33,6 +36,7 @@ def context(observation_blocks):
 def test_all_boxes_are_offered_once_and_gestures_are_a_separate_question(context):
     profile = question_profile(context, tools={"tap", "long_press"})
     questions = profile.to_dict()["questions"]
+    assert isinstance(questions, dict)
     assert list(questions) == ["phase", "action_type", "target"]
     assert set(questions["phase"]["options"]) == {
         "ROUTINE",
@@ -71,6 +75,7 @@ def test_only_tap_is_offered_among_available_tools(context):
         "sequence",
     }
     questions = question_profile(context, tools=tools).to_dict()["questions"]
+    assert isinstance(questions, dict)
     assert list(questions["action_type"]["options"]) == ["YIELD", "tap"]
 
 
@@ -154,7 +159,10 @@ def test_duplicate_box_cannot_hide_a_consequential_label_in_either_channel(conte
     profile = question_profile(context, tools=REVIEW_TOOLS)
     assert not profile.questions
     assert set(profile.blocked_targets) == {first.ref, context.icons[0].ref}
-    assert profile.blocked_targets[context.icons[0].ref]["text"] == "支付"
+    assert profile.blocked_targets is not None
+    blocked = profile.blocked_targets[context.icons[0].ref]
+    assert isinstance(blocked, Mapping)
+    assert blocked["text"] == "支付"
 
 
 def test_source_indices_survive_channel_order_vetoes_and_duplicate_boxes(context):
@@ -181,10 +189,10 @@ def test_source_indices_survive_channel_order_vetoes_and_duplicate_boxes(context
         f"{observation_id}:40",
         f"{observation_id}:62",
     ]
-    assert (
-        profile.blocked_targets[f"{observation_id}:0"]["evidence_ref"]
-        == f"{observation_id}:1"
-    )
+    assert profile.blocked_targets is not None
+    blocked = profile.blocked_targets[f"{observation_id}:0"]
+    assert isinstance(blocked, Mapping)
+    assert blocked["evidence_ref"] == f"{observation_id}:1"
     assert set(profile.blocked_targets) == {
         f"{observation_id}:0",
         f"{observation_id}:1",

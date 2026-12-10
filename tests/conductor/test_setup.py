@@ -9,7 +9,22 @@ from __future__ import annotations
 import logging
 
 import pytest
-from conductor_fakes import (
+
+from physiclaw.common import paths
+from physiclaw.common.log_style import FailureState
+from physiclaw.common.logger import setup_logging
+from physiclaw.conductor.drive import setup
+from physiclaw.conductor.drive.build import build_program
+from physiclaw.conductor.load import channel
+from physiclaw.conductor.load.pack import (
+    discover,
+    load_pack,
+    load_spec,
+    playbook_gap,
+    scan_playbooks,
+)
+from physiclaw.conductor.walk import suspension
+from tests.conductor.conductor_fakes import (
     CHANNEL_OPEN,
     FLOW,
     PACK_MACRO,
@@ -17,19 +32,7 @@ from conductor_fakes import (
     write_channel,
     write_pack,
 )
-
-from physiclaw.common import paths
-from physiclaw.common.log_style import FailureState
-from physiclaw.common.logger import setup_logging
-from physiclaw.conductor.drive import setup
-from physiclaw.conductor.load import channel
-from physiclaw.conductor.load.pack import (
-    discover,
-    load_pack,
-    playbook_gap,
-    scan_playbooks,
-)
-from physiclaw.conductor.walk import suspension
+from tests.support.assertions import present
 
 DISABLED_MACRO = "enabled: false\n" + PACK_MACRO.format(name="open-app")
 
@@ -106,7 +109,7 @@ def test_playbook_gap_reads_the_one_live_rule() -> None:
 
     assert playbook_gap(by_name["flow"], pack) is None
     assert playbook_gap(by_name["later"], pack) == "disabled"
-    assert playbook_gap(by_name["bad"], pack).startswith("invalid: ")
+    assert present(playbook_gap(by_name["bad"], pack)).startswith("invalid: ")
     assert discover().entries.keys() == {"demo/flow"}
 
 
@@ -281,8 +284,8 @@ def test_resuming_warns_only_about_setup_it_needs_without_loading_other_packs(
     wake_log, channel_status
 ) -> None:
     write_pack(playbooks={"flow": FLOW})
-    spec, pack = setup.load_spec("demo", "flow")
-    walk = setup.build_program(spec, pack, {"keyword": "milk"}, None)
+    spec, pack = load_spec("demo", "flow")
+    walk = build_program(spec, pack, {"keyword": "milk"}, None)
     suspension.write_suspended(walk.state())
     if channel_status == "broken_boot":
         write_channel(CHANNEL_OPEN)

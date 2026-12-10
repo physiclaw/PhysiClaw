@@ -10,13 +10,14 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from symlink_helpers import symlink_to
 
 from physiclaw.common import paths
 from physiclaw.common.config import CONFIG
 from physiclaw.macros import store as store_mod
 from physiclaw.macros.model import MacroError
+from physiclaw.macros.parse import parse_macro
 from physiclaw.macros.scaffold import README_CONTENT
+from physiclaw.macros.steps import GestureStep
 from physiclaw.macros.store import (
     discover_enabled,
     ensure_format_readme,
@@ -25,6 +26,7 @@ from physiclaw.macros.store import (
     render_section,
     scan,
 )
+from tests.symlink_helpers import symlink_to
 
 VALID = """
 kind: macro
@@ -75,6 +77,7 @@ def test_scan_default_search_path_preserves_explicit_placeholder_values() -> Non
     (entry,) = scan(values={"CONTACT": "Staged"})
 
     assert entry.spec is not None
+    assert isinstance(entry.spec.steps[1], GestureStep)
     assert entry.spec.steps[1].args == {"text": "Staged"}
 
 
@@ -292,7 +295,7 @@ def test_a_file_the_loader_cannot_survive_is_excluded_not_fatal(mocker) -> None:
     # the nesting limit depends on the remaining stack depth.
     _write("demo")
     _write("boom")
-    real = store_mod.parse_macro
+    real = parse_macro
 
     def _explode(text: str, stem: str, pages=None, macros=None, *, values=None):
         if stem == "boom":
@@ -339,6 +342,8 @@ def test_scan_resolves_a_run_step_in_its_own_folder_whatever_the_file_order() ->
         spec = entries[name].spec
         assert spec is not None and spec.callees()[0].name == "open"
     # One parse per file: the two callers share the one `open`.
+    assert entries["send"].spec is not None
+    assert entries["a-send"].spec is not None
     assert entries["send"].spec.callees()[0] is entries["a-send"].spec.callees()[0]
 
 

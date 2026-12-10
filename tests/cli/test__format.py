@@ -52,9 +52,7 @@ def test_cli_decorations_respect_encoding_and_no_color(monkeypatch):
     from physiclaw.cli._format import step_fail, step_ok, step_warn
 
     class ASCIIConsole(io.StringIO):
-        @property
-        def encoding(self):
-            return "ascii"
+        encoding = "ascii"
 
         def isatty(self):
             return True

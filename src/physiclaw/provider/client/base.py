@@ -4,9 +4,15 @@ Inference interfaces live in physiclaw.contract. This base owns no
 chat history, cache policy, decision context, or inference endpoint.
 """
 
+from typing import Protocol, cast
+
 import httpx
 
 from physiclaw.provider.client.configuration import CredentialSpec, configured_base_url
+
+
+class _SDKClient(Protocol):
+    async def close(self) -> None: ...
 
 
 class BaseAPIProvider:
@@ -43,7 +49,9 @@ class BaseAPIProvider:
     def ref(self) -> str:
         return f"{self.PROVIDER_ID}/{self.model}"
 
-    def _build_client(self, key: str, *, timeout: float, base_url: str | None):
+    def _build_client(
+        self, key: str, *, timeout: float, base_url: str | None
+    ) -> httpx.AsyncClient | _SDKClient:
         # Native SDKs can use their own default; the HTTP implementation needs
         # the endpoint resolved by construction before it creates a client.
         assert base_url is not None
@@ -72,8 +80,8 @@ class BaseAPIProvider:
             self._closed = True
 
     async def _close_client(self) -> None:
-        """SDK adapters override the close operation, not lifecycle state."""
-        await self._client.aclose()
+        """Close the default HTTP transport. Native SDK adapters override this hook."""
+        await cast(httpx.AsyncClient, self._client).aclose()
 
     @classmethod
     def credentials(cls) -> CredentialSpec:

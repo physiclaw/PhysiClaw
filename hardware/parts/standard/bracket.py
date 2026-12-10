@@ -4,14 +4,16 @@ from build123d import (
     Axis,
     Box,
     BuildPart,
+    Edge,
     GridLocations,
     Hole,
     Locations,
+    Part,
     Plane,
     fillet,
 )
 
-from hardware.parts.base import BaseStandardPart
+from hardware.parts.base import BaseStandardPart, BomKey, built_part
 
 # ── FlatBracket parameters ────────────────────────────────────────────────────
 flat_plate_width = 40 * MM  # W, along X
@@ -69,16 +71,16 @@ class FlatBracket(BaseStandardPart):
     def name_suffix(self) -> str:
         return f"_flat_x{self.qty}"
 
-    def bom_key(self):
+    def bom_key(self) -> BomKey:
         return ("FlatBracket",)
 
-    def _build(self):
+    def _build(self) -> Part:
         with BuildPart() as p:
             Box(flat_plate_width, flat_plate_height, flat_plate_thick)
             with Locations((0, 0, flat_plate_thick / 2)):
                 with GridLocations(flat_hole_spacing, 0, 2, 1):
                     Hole(radius=flat_hole_diameter / 2)
-        return p.part
+        return built_part(p)
 
 
 class MotorBracket(BaseStandardPart):
@@ -89,10 +91,10 @@ class MotorBracket(BaseStandardPart):
     def name_suffix(self) -> str:
         return f"_motor_x{self.qty}"
 
-    def bom_key(self):
+    def bom_key(self) -> BomKey:
         return ("MotorBracket",)
 
-    def _build(self):
+    def _build(self) -> Part:
         # The plate is centered at X = 0. Measure the shaft offset from
         # the left edge and the two M5 holes from the right edge.
         shaft_x = -motor_plate_length / 2 + motor_shaft_x_offset
@@ -110,7 +112,7 @@ class MotorBracket(BaseStandardPart):
             # holes are cylindrical (no straight Z-edges), so filtering
             # by Axis.Z picks exactly the corners we want to round.
             fillet(p.edges().filter_by(Axis.Z), radius=motor_corner_fillet)
-        return p.part
+        return built_part(p)
 
 
 class CornerBracket(BaseStandardPart):
@@ -122,10 +124,10 @@ class CornerBracket(BaseStandardPart):
     def name_suffix(self) -> str:
         return f"_corner_x{self.qty}"
 
-    def bom_key(self):
+    def bom_key(self) -> BomKey:
         return ("CornerBracket",)
 
-    def _build(self):
+    def _build(self) -> Part:
         t, b, d = corner_thickness, corner_bend_length, corner_face_depth
         with BuildPart() as p:
             # Horizontal face: x 0..d, z 0..t. Vertical face: x 0..t, z 0..d.
@@ -152,7 +154,7 @@ class CornerBracket(BaseStandardPart):
             # center). The concave bend where the two faces meet takes the larger
             # radius; the two free-end edges far from it take a smaller round —
             # they sit on the 4 mm arms and can't carry the full bend radius.
-            def y_edges_at(*centers):
+            def y_edges_at(*centers: tuple[float, float]) -> list[Edge]:
                 return [
                     e
                     for e in p.edges().filter_by(Axis.Y)
@@ -166,7 +168,7 @@ class CornerBracket(BaseStandardPart):
             fillet(y_edges_at((t, t)), radius=corner_bend_fillet)
             # re-query: the bend fillet rebuilt the solid
             fillet(y_edges_at((d, t), (t, d)), radius=corner_end_fillet)
-        return p.part
+        return built_part(p)
 
 
 if __name__ == "__main__":

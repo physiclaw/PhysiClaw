@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from physiclaw.conductor.walk import views
 from physiclaw.conductor.walk.turns import Turnsmith
-from physiclaw.contract.dto import FinishReason, TextBlock, ToolResultMessage
+from physiclaw.contract.dto import FinishReason, Message, TextBlock, ToolResultMessage
 
 
 def test_synth_is_a_note_plus_one_other() -> None:
@@ -33,7 +33,7 @@ def test_pending_call_id_resolves_against_real_history() -> None:
     t = Turnsmith("walk")
     asst = t.synth("peek", "looking", "peek", {})
     assert t.pending is not None
-    history = [
+    history: list[Message] = [
         asst,
         ToolResultMessage(
             tool_call_id=t.pending.call_id,

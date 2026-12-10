@@ -2,8 +2,8 @@
 the final playbook summary.
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any
 
 from physiclaw.conductor.micro.compose import settled
 from physiclaw.conductor.micro.decision import (
@@ -13,6 +13,7 @@ from physiclaw.conductor.micro.decision import (
     MicroRequest,
 )
 from physiclaw.conductor.walk.ledger import Ledger
+from physiclaw.conductor.walk.suspension import ThreadState
 from physiclaw.contract.dto import THINKING_LEVELS, ImageBlock, Thinking
 
 
@@ -72,14 +73,14 @@ class Thread:
         self.turns.extend(settled(req, outcome))
         ledger.commit()
 
-    def to_suspended(self) -> dict[str, Any]:
+    def to_suspended(self) -> ThreadState:
         """What survives a wake. The turns do NOT: a new wake is a new
         conversation. The think level does — it is a declaration, and
         without it a walk that resumes and finishes with no model call
         of its own would close at the vendor's default."""
         return {"think": self.thinking}
 
-    def restore(self, data: dict[str, Any]) -> None:
+    def restore(self, data: Mapping[str, object]) -> None:
         """Restore the walk's declared thinking level."""
         think = data.get("think")
         self.thinking = think if think in THINKING_LEVELS else None

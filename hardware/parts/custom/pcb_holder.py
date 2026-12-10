@@ -12,6 +12,7 @@ from build123d import (
     Hole,
     Locations,
     Mode,
+    Part,
     Plane,
     RegularPolygon,
     SlotOverall,
@@ -26,7 +27,7 @@ from hardware.parts._fits import (
     M5_CSK_HEAD,
     M5_NORMAL,
 )
-from hardware.parts.base import BaseCustomPart
+from hardware.parts.base import BaseCustomPart, built_part
 
 # ── Plate ─────────────────────────────────────────────────────────────────────
 thickness = 3 * MM
@@ -96,12 +97,12 @@ corner_d = 4 * MM
 edge_tol = 0.5 * MM  # fuzz for matching fillet edges by center
 
 
-def standoff_locs(z):
+def standoff_locs(z: float) -> list[tuple[float, float, float]]:
     """The four standoff (x, y) positions lifted to height z."""
     return [(sx, sy, z) for sx, sy in standoff_xy]
 
 
-def _lightening_centers():
+def _lightening_centers() -> list[tuple[float, float]]:
     pitch = hex_flat + hex_wall  # nearest-neighbour centre distance
     hx = hex_flat / 2  # horizontal half-extent (apothem)
     hy = hex_flat / math.sqrt(3)  # vertical half-extent (vertex, pointy-top)
@@ -146,7 +147,7 @@ def _lightening_centers():
 class PcbHolder(BaseCustomPart):
     """Support the control board on four standoffs above a frame-mounting rib."""
 
-    def _build(self):
+    def _build(self) -> Part:
         with BuildPart() as my_part:
             # Base plate: z = 0 .. thickness.
             Box(
@@ -222,8 +223,7 @@ class PcbHolder(BaseCustomPart):
                 and abs(abs(e.center().Y) - plate_half_y) < edge_tol
             ]
             fillet(plate_corners, radius=corner_d / 2)
-
-        return my_part.part
+        return built_part(my_part)
 
 
 if __name__ == "__main__":

@@ -54,7 +54,7 @@ def test_gate_spend_returns_the_price_once_and_clears_the_money() -> None:
 
     assert gate.spend() == Price("¥", 45.0)
     assert gate.spend() is None
-    assert gate.consented is gate.quoted is gate.currency is None
+    assert gate.consented is None and gate.quoted is None and gate.currency is None
     assert gate.total_label == ()
 
 

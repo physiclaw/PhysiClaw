@@ -3,9 +3,8 @@ model call.
 """
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
-from typing import Any
 
 from physiclaw.common.bbox import parse_box
 from physiclaw.conductor.micro import prompts
@@ -120,7 +119,9 @@ class CallSpec:
     # The user block's parts in order: text, and the frame where it
     # sits (None when the request carries none — the part is skipped).
     user_parts: "Callable[[MicroRequest], list[str | ImageBlock | None]]"
-    to_outcome: "Callable[[MicroRequest, str, str, float, dict], MicroOutcome]"
+    to_outcome: (
+        "Callable[[MicroRequest, str, str, float, Mapping[str, object]], MicroOutcome]"
+    )
     # What the call's data block is made of, said once in the system
     # prompt when the shape needs saying (an episode's OCR rows).
     material_note: str = ""
@@ -167,7 +168,7 @@ def _is_unfilled(value: object) -> bool:
     return isinstance(value, str) and value.strip().casefold() in _UNFILLED
 
 
-def _string_fields(mapping: dict) -> dict[str, str]:
+def _string_fields(mapping: Mapping[str, object]) -> dict[str, str]:
     """Payload values are strings by contract. A LIST is the one
     structured value with a text shape of its own — one item per line,
     which is what a field asked for "one per line" already holds, what
@@ -180,7 +181,7 @@ def _string_fields(mapping: dict) -> dict[str, str]:
     return {str(k): _text_value(v) for k, v in mapping.items() if not _is_unfilled(v)}
 
 
-def _text_value(v: Any) -> str:
+def _text_value(v: object) -> str:
     if isinstance(v, str):
         return v
     if isinstance(v, list) and all(isinstance(x, (str, int, float)) for x in v):
@@ -189,7 +190,11 @@ def _text_value(v: Any) -> str:
 
 
 def _answer_outcome(
-    req: MicroRequest, answer: str, reason: str, confidence: float, obj: dict
+    req: MicroRequest,
+    answer: str,
+    reason: str,
+    confidence: float,
+    obj: Mapping[str, object],
 ) -> MicroOutcome:
     """A question's outcome: the word, and the fields beside it where
     the row keeps them — under `payload_key` (parse_task's `inputs`) or
@@ -208,7 +213,11 @@ def _answer_outcome(
 
 
 def _parse_task_outcome(
-    req: MicroRequest, answer: str, reason: str, confidence: float, obj: dict
+    req: MicroRequest,
+    answer: str,
+    reason: str,
+    confidence: float,
+    obj: Mapping[str, object],
 ) -> MicroOutcome:
     """parse_task: the inputs ride only with a playbook. An escape
     carries none — a `scroll_up` or `not_a_task` answer has read only
@@ -221,7 +230,11 @@ def _parse_task_outcome(
 
 
 def _agent_done_outcome(
-    req: MicroRequest, action: str, reason: str, confidence: float, obj: dict
+    req: MicroRequest,
+    action: str,
+    reason: str,
+    confidence: float,
+    obj: Mapping[str, object],
 ) -> MicroOutcome:
     """done / escalate: done's args are the return fields (the program
     validates them against the node's DECLARED fields; a missing one
@@ -233,7 +246,11 @@ def _agent_done_outcome(
 
 
 def _act_outcome(
-    req: MicroRequest, action: str, reason: str, confidence: float, obj: dict
+    req: MicroRequest,
+    action: str,
+    reason: str,
+    confidence: float,
+    obj: Mapping[str, object],
 ) -> MicroOutcome:
     """A validated tool call to the walk's arm: tap and run_macro
     ground to a pick (`ACT_ARM`), scroll and back to their swipe arms,

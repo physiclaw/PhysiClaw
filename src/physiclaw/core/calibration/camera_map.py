@@ -36,7 +36,12 @@ from physiclaw.core.vision.grid_detect import (
     sort_dots_to_grid,
 )
 from physiclaw.core.vision.preprocess import grayscale
-from physiclaw.core.vision.quality import NORMALIZED_WIDTH, assess, laplacian_variance
+from physiclaw.core.vision.quality import (
+    NORMALIZED_WIDTH,
+    QualityReport,
+    assess,
+    laplacian_variance,
+)
 
 log = logging.getLogger(__name__)
 
@@ -478,7 +483,7 @@ def _recover_grid_exposure(
     if not (quality.blown or quality.clip_pct > exposure.TUNE_CLIP_PCT):
         return False
 
-    def meter():
+    def meter() -> QualityReport | None:
         if not cam.wait_frames(exposure.SETTLE_FRAMES, timeout=5):
             return None
         raw = cam.raw_frame()

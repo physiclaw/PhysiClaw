@@ -4,6 +4,8 @@ Both resize helpers preserve aspect ratio and leave smaller frames at their
 original size.
 """
 
+from typing import TYPE_CHECKING
+
 import cv2
 import numpy as np
 
@@ -13,6 +15,9 @@ from physiclaw.core.geometry.screen import (
     screen_corners,
     validate_screen_mapping,
 )
+
+if TYPE_CHECKING:
+    from physiclaw.core.calibration.transforms import ScreenTransforms
 
 
 def grayscale(frame: np.ndarray) -> np.ndarray:
@@ -57,7 +62,7 @@ def resize_to_width(frame: np.ndarray, width: int) -> np.ndarray:
 
 
 def phone_screen_crop_box(
-    frame: np.ndarray, transforms
+    frame: np.ndarray, transforms: "ScreenTransforms | None"
 ) -> tuple[int, int, int, int] | None:
     """Camera pixel rectangle (left, top, right, bottom) enclosing the phone screen.
 
@@ -79,7 +84,9 @@ def phone_screen_crop_box(
 
 
 def crop_to_phone_screen(
-    frame: np.ndarray, transforms, max_long_edge: int | None = None
+    frame: np.ndarray,
+    transforms: "ScreenTransforms | None",
+    max_long_edge: int | None = None,
 ) -> np.ndarray:
     """Crop to the phone-screen region and downscale to cap vision tokens.
 

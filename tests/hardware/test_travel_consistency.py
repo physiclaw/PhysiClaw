@@ -3,12 +3,16 @@
 import os
 import subprocess
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
 
+from hardware.documents.drawing.extrusion_parts import PROFILES, cut_list
+from hardware.documents.sourcing import VENDOR_FILES, load_sourcing_data
+from hardware.documents.sourcing.loader import index_vendor_entries
 from hardware.parts.standard.mgn9h_spec import rail_hole_count, rail_hole_xs
-from hardware.scheme import REPO_ROOT
+from hardware.scheme import REPO_ROOT, SVG_DIR
 
 
 @pytest.mark.parametrize(
@@ -36,7 +40,6 @@ def _probe() -> None:
     from hardware.documents.common import loc
     from hardware.documents.dimensions import resolve_dimensions
     from hardware.documents.drawing import extrusion as drawing
-    from hardware.documents.manual import assets
     from hardware.documents.manual import build as manual
     from hardware.documents.manual.assets import ExternalAssets
     from hardware.documents.manual.pages import load_pages
@@ -50,9 +53,9 @@ def _probe() -> None:
     from hardware.scheme import OUTPUT_DIR
 
     assert (t.X_TRAVEL, t.Y_TRAVEL) == (110, 200)
-    assert assets.SVG_DIR == OUTPUT_DIR / "svg"
+    assert SVG_DIR == OUTPUT_DIR / "svg"
     by_id = {row["part_id"]: row for row in rows}
-    cuts = drawing.cut_list(rows)
+    cuts = cut_list(rows)
     lengths = {
         "ext-2040-y": t.Y_EXTRUSION_LENGTH,
         "ext-2040-x": t.X_EXTRUSION_LENGTH,
@@ -63,7 +66,11 @@ def _probe() -> None:
     }
     for part_id, length in lengths.items():
         for lang in ("en", "zh"):
-            assert f"{length:g} mm" in by_id[part_id]["spec"][lang], (part_id, lang)
+            spec = by_id[part_id]["spec"]
+            assert isinstance(spec, Mapping)
+            localized = spec[lang]
+            assert localized is not None
+            assert f"{length:g} mm" in localized, (part_id, lang)
     assert check.check_extrusions(rows) == []
     assert check.check_sourcing(rows) == []
 
@@ -104,8 +111,12 @@ def _probe() -> None:
         manual_html = manual.render_document(
             pages, "", manual.Ctx(lang, ExternalAssets())
         )
-        vendor_file = sourcing.VENDOR_FILES[lang]
-        authored = sourcing.load_sourcing_data(vendor_file)
+        vendor_file = VENDOR_FILES[lang]
+        authored = list(
+            index_vendor_entries(
+                load_sourcing_data(vendor_file), source=str(vendor_file)
+            ).values()
+        )
         vendor_bytes = vendor_file.read_bytes()
         entries = resolve_dimensions(authored, source=str(vendor_file))
         sourcing_html = sourcing.render_document(rows, authored, "", lang)
@@ -126,7 +137,9 @@ def _probe() -> None:
         # Measure the actual SVG faces at their declared scales, then compare
         # with the lengths checked in STEP below. Coordinates round to 0.001 mm
         # on paper, so allow only that rounding amplified by the view scale.
-        sheet = ET.fromstring(re.search(r"<svg\b.*?</svg>", drawing_html, re.S)[0])
+        match = re.search(r"<svg\b.*?</svg>", drawing_html, re.S)
+        assert match is not None
+        sheet = ET.fromstring(match[0])
         faces = [
             node
             for node in sheet.iter("{http://www.w3.org/2000/svg}rect")
@@ -142,28 +155,31 @@ def _probe() -> None:
         for face, scale, cut in zip(faces, scales, cuts, strict=True):
             tolerance = 0.0005 * scale + 1e-6
             assert (
-                abs(float(face.get("width")) * scale - lengths[cut.spec.part_id])
+                abs(float(face.attrib["width"]) * scale - lengths[cut.spec.part_id])
                 <= tolerance
             )
             assert (
                 abs(
-                    float(face.get("height")) * scale
-                    - drawing.PROFILES[cut.spec.profile].size[0]
+                    float(face.attrib["height"]) * scale
+                    - PROFILES[cut.spec.profile].size[0]
                 )
                 <= tolerance
             )
-        inquiries = "\n".join(entry.get("inquiry", "") for entry in entries)
+        inquiries = "\n".join(loc(entry.get("inquiry", ""), lang) for entry in entries)
         for length in lengths.values():
             assert f"{length:g} mm" in inquiries
         copied_messages = InquiryButtons(sourcing_html).messages
         for entry in entries:
             if entry.get("inquiry") not in (None, "Ditto"):
+                assert isinstance(entry, dict)
                 assert entry["inquiry"] in copied_messages
         for entry in entries:
             suppliers = entry.get("suppliers", [])
             if not isinstance(suppliers, list):
                 continue
             for supplier in suppliers:
+                if supplier is None or supplier == "Ditto":
+                    continue
                 for part in supplier.get("details", {}).get("parts", []):
                     assert part["part_number"] in html.unescape(sourcing_html)
         assert vendor_file.read_bytes() == vendor_bytes

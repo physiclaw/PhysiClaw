@@ -6,10 +6,10 @@ waypoint and written bare in that route only."""
 from __future__ import annotations
 
 import pytest
-from conductor_fakes import PAGES, write_pack
 
 from physiclaw.conductor.load import pack as pb
 from physiclaw.conductor.spec.model import PlaybookError
+from tests.conductor.conductor_fakes import PAGES, write_pack
 
 ROUTE = """\
 description: one move
@@ -72,7 +72,7 @@ def test_a_declaration_under_an_app_pages_waypoint_is_refused() -> None:
 
 
 def test_a_manifest_hand_and_a_landmark_use_the_app_root_too() -> None:
-    from conductor_fakes import PAGES
+    from tests.conductor.conductor_fakes import PAGES
 
     write_pack(
         "demo",

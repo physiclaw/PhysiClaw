@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from physiclaw.core.vision import change
+from tests.support.assertions import present
 
 
 def _frame(h: int = 200, w: int = 100, value: int = 128) -> np.ndarray:
@@ -34,7 +35,7 @@ def test_large_region_change_detected() -> None:
     a = _frame()
     b = a.copy()
     b[80:160, 20:80] = 250  # a dialog-sized bright region
-    assert change.change_ratio(a, b) > change.RATIO_THRESHOLD
+    assert present(change.change_ratio(a, b)) > change.RATIO_THRESHOLD
 
 
 def test_status_bar_change_cropped_out() -> None:
@@ -47,7 +48,7 @@ def test_status_bar_change_cropped_out() -> None:
 def test_mismatched_shapes_resized_not_raised() -> None:
     a = _frame(200, 100)
     b = _frame(202, 101)  # re-crop rounding drift
-    assert change.change_ratio(a, b) < change.RATIO_THRESHOLD
+    assert present(change.change_ratio(a, b)) < change.RATIO_THRESHOLD
 
 
 def test_frames_changed_true_on_page_transition() -> None:
@@ -68,7 +69,9 @@ def test_small_localized_change_detected() -> None:
     a = _frame(1000, 500, value=128)
     b = a.copy()
     b[100:124, 100:124] = 240  # 24x24 badge, ~0.12% of the frame
-    assert change.change_ratio(a, b) < change.RATIO_THRESHOLD  # ratio alone misses it
+    assert (
+        present(change.change_ratio(a, b)) < change.RATIO_THRESHOLD
+    )  # ratio alone misses it
     assert change.frames_changed(a, b) is True  # blob catches it
 
 

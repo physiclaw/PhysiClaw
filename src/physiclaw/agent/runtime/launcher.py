@@ -63,7 +63,7 @@ async def _run_runtime(runtime: Runtime, *, managed: bool = False) -> None:
     loop = asyncio.get_running_loop()
     previous = {}
 
-    def request_stop(*_args) -> None:
+    def request_stop(*_args: object) -> None:
         loop.call_soon_threadsafe(runtime.stop)
 
     if managed:

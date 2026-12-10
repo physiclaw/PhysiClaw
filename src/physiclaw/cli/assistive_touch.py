@@ -4,9 +4,10 @@ import signal
 import sys
 import threading
 import webbrowser
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import ExitStack
-from typing import Annotated
+from socketserver import BaseServer
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 
@@ -16,8 +17,11 @@ from physiclaw.common import config, paths, runtime_state
 from physiclaw.common.terminal import color_enabled, stdout_text
 from physiclaw.port.locks import FileLockBusy, exclusive_file_lock
 
+if TYPE_CHECKING:
+    from physiclaw.cli._assistive_touch_http import ConnectionInfo
 
-def _serve(servers, on_started: Callable[[], None]) -> None:
+
+def _serve(servers: Iterable[BaseServer], on_started: Callable[[], object]) -> None:
     """Own both HTTP loops; closing the command closes both listeners."""
     with ExitStack() as cleanup:
         if threading.current_thread() is threading.main_thread():
@@ -43,7 +47,7 @@ def _serve(servers, on_started: Callable[[], None]) -> None:
         exit_error("The AssistiveTouch test stopped unexpectedly.")
 
 
-def _open_page(url: str, connection: dict, open_browser: bool) -> None:
+def _open_page(url: str, connection: "ConnectionInfo", open_browser: bool) -> None:
     hostname = connection.get("hostname") or ""
     host = hostname or connection.get("ip")
     base = f"http://{host}:{connection['port']}/api/bridge" if host else None

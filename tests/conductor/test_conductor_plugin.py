@@ -9,9 +9,12 @@ advance is a pass (None) whenever no driver is live.
 
 from __future__ import annotations
 
+from unittest.mock import AsyncMock, Mock
+
 import pytest
 
 from physiclaw.conductor import plugin as plugin_mod
+from physiclaw.conductor.drive import setup as conductor_setup
 from physiclaw.contract.plugin import (
     PluginRegistration,
     PluginServices,
@@ -69,6 +72,7 @@ async def test_aclose_closes_the_owned_micro_client(mocker) -> None:
 
     await plug.aclose()
 
+    assert isinstance(plug._micro.aclose, AsyncMock)
     plug._micro.aclose.assert_awaited_once()
 
 
@@ -84,6 +88,7 @@ async def test_aclose_abandons_the_in_flight_walk(mocker) -> None:
 
     await plug.aclose()
 
+    assert isinstance(plug._conductor.abandon, Mock)
     plug._conductor.abandon.assert_called_once()
 
 
@@ -130,7 +135,7 @@ def test_wire_micro_bad_ref_falls_back_to_the_session_model(
 @pytest.mark.asyncio
 async def test_setup_crash_degrades_to_a_plain_model_session(mocker) -> None:
     mocker.patch.object(
-        plugin_mod.conductor_setup, "session_setup", side_effect=RuntimeError("boom")
+        conductor_setup, "session_setup", side_effect=RuntimeError("boom")
     )
     plug = plugin_mod.ConductorPlugin()
 
@@ -146,8 +151,9 @@ async def test_setup_crash_degrades_to_a_plain_model_session(mocker) -> None:
 @pytest.mark.asyncio
 async def test_advance_crash_drops_the_conductor_for_the_session(mocker) -> None:
     plug = plugin_mod.ConductorPlugin()
-    plug._conductor = mocker.Mock()
-    plug._conductor.advance = mocker.AsyncMock(side_effect=RuntimeError("boom"))
+    plug._conductor = mocker.Mock(
+        advance=mocker.AsyncMock(side_effect=RuntimeError("boom"))
+    )
 
     assert (
         await plug.advance(TurnInput(None, "not_observed"), metadata=TURN_METADATA)
@@ -164,14 +170,15 @@ async def test_advance_crash_drops_the_conductor_for_the_session(mocker) -> None
 async def test_aclose_survives_both_closers_failing(mocker) -> None:
     plug = plugin_mod.ConductorPlugin()
     plug._conductor = mocker.Mock()
+    assert isinstance(plug._conductor.abandon, Mock)
     plug._conductor.abandon.side_effect = RuntimeError("record failed")
-    plug._micro = mocker.Mock()
-    plug._micro.aclose = mocker.AsyncMock(side_effect=OSError("transport"))
+    close = mocker.AsyncMock(side_effect=OSError("transport"))
+    plug._micro = mocker.Mock(aclose=close)
 
     await plug.aclose()
 
     plug._conductor.abandon.assert_called_once()
-    plug._micro.aclose.assert_awaited_once()
+    close.assert_awaited_once()
 
 
 async def test_playbook_projects_only_its_own_results_from_neutral_input(mocker):
@@ -187,6 +194,7 @@ async def test_playbook_projects_only_its_own_results_from_neutral_input(mocker)
     plug = plugin_mod.ConductorPlugin()
     plug._conductor = mocker.Mock(advance=mocker.AsyncMock(side_effect=[message, None]))
     first = await plug.advance(TurnInput(None, "not_observed"), metadata=TURN_METADATA)
+    assert first is not None
     assert first.message is message
     facts = FactualState()
     facts.record(
@@ -202,6 +210,7 @@ async def test_playbook_projects_only_its_own_results_from_neutral_input(mocker)
         await plug.advance(facts.snapshot(schemas={}), metadata=TURN_METADATA) is None
     )
 
+    assert isinstance(plug._conductor.advance, Mock)
     context = plug._conductor.advance.call_args.args[0]
     assert len(context) == 1 and context[0].tool_call_id == "owned"
     assert context[0].content == "owned result"

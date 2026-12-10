@@ -20,7 +20,7 @@ from physiclaw.common.placeholders import (
     placeholder_values,
     write_placeholder_values,
 )
-from physiclaw.conductor.load.files import read_template_manifest
+from physiclaw.conductor.load.files import TemplateManifest, read_template_manifest
 from physiclaw.conductor.load.pack import load_pack, scan_playbooks
 from physiclaw.conductor.spec.model import PlaybookError, check_name
 from physiclaw.conductor.spec.pack import Pack
@@ -37,7 +37,7 @@ class Template:
     app: str
     relative: Path
     files: dict[Path, str]
-    metadata: dict
+    metadata: TemplateManifest
 
     @property
     def tokens(self) -> list[str]:

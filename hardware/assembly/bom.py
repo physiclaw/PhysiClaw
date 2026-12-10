@@ -9,20 +9,21 @@ use their own authored purchasing list.
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
 from hardware.assembly.base import BaseAssembly
 from hardware.assembly.discovery import predecessor_module as predecessor_module
 from hardware.assembly.dispatch import load_step
-from hardware.parts.base import BOM_REGISTRY, BomCategory
+from hardware.parts.base import BOM_REGISTRY, BomCategory, BomKey
 from hardware.scheme import BOM_DIR
 
 
 @dataclass(frozen=True, order=True)
 class BomEntry:
     category: BomCategory
-    key: tuple
+    key: BomKey
     qty: int
     custom_display: str | None = None
 
@@ -45,13 +46,12 @@ class BomEntry:
 def collect(step: BaseAssembly) -> list[BomEntry]:
     """Rebuild the step with an empty registry and return totals sorted by category and key."""
     BOM_REGISTRY.clear()
-    if hasattr(step, "_built"):
-        delattr(step, "_built")
+    step._built = None
     step.build()
 
-    sums: dict[tuple, int] = defaultdict(int)
-    categories: dict[tuple, BomCategory] = {}
-    displays: dict[tuple, str | None] = {}
+    sums: dict[BomKey, int] = defaultdict(int)
+    categories: dict[BomKey, BomCategory] = {}
+    displays: dict[BomKey, str | None] = {}
     for key, qty, category, display in BOM_REGISTRY:
         sums[key] += qty
         categories[key] = category
@@ -65,7 +65,7 @@ def collect(step: BaseAssembly) -> list[BomEntry]:
 # ── Delta against a predecessor step ──────────────────────────────────────────
 
 
-def delta(current: list[BomEntry], previous: list[BomEntry]) -> list[BomEntry]:
+def delta(current: Iterable[BomEntry], previous: Iterable[BomEntry]) -> list[BomEntry]:
     """Return positive quantity increases, including the full quantity of any new part."""
     prev_qty = {e.key: e.qty for e in previous}
     out: list[BomEntry] = []
@@ -80,7 +80,7 @@ def delta(current: list[BomEntry], previous: list[BomEntry]) -> list[BomEntry]:
 # ── Markdown writer ───────────────────────────────────────────────────────────
 
 
-def to_markdown(entries: list[BomEntry], *, title: str) -> str:
+def to_markdown(entries: Collection[BomEntry], *, title: str) -> str:
     standard = [e for e in entries if e.category == "standard"]
     custom = [e for e in entries if e.category == "custom"]
     lines = [f"# {title}", ""]
@@ -89,7 +89,7 @@ def to_markdown(entries: list[BomEntry], *, title: str) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
-def _section(heading: str, entries: list[BomEntry]) -> list[str]:
+def _section(heading: str, entries: Collection[BomEntry]) -> list[str]:
     if not entries:
         return []
     out = [f"## {heading}", "", "| Qty | Part |", "|----:|------|"]

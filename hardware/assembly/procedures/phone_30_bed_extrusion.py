@@ -10,12 +10,12 @@ from build123d import Axis, Compound, Location
 from hardware.assembly.base import ASSEMBLED_CAM0, BaseAssembly
 from hardware.assembly.procedures.phone_10_extrusion import (
     BEAM_LENGTH,
-    BEAM_TOP_Y,
     PH10Extrusion,
 )
 from hardware.assembly.procedures.phone_20_bed_tnut import PH20BedTnut
 from hardware.assembly.projection import FRONT_LEFT_HIGH, Camera
 from hardware.parts.custom.phone_bed import ear_y_center
+from hardware.parts.standard.extrusion_spec import half_x_1020 as BEAM_TOP_Y
 
 BED_EXPLODE = 40  # mm — exploded: bed assembly lifted off the beams in +Z
 

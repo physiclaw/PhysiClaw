@@ -5,14 +5,22 @@ exact field and rule; the money lint is the safety substance."""
 from __future__ import annotations
 
 import pytest
-from conductor_fakes import CHANNEL_OPEN, write_pack, write_playbook
 
 from physiclaw.common import paths
+from physiclaw.common.pack_format import PACK_MACROS_DIRNAME
 from physiclaw.conductor.load import pack as pb
 from physiclaw.conductor.route import playbook
 from physiclaw.conductor.spec.live import disabled_macros
-from physiclaw.conductor.spec.model import PlaybookError
+from physiclaw.conductor.spec.model import (
+    AgentNode,
+    AskNode,
+    DoNode,
+    PlaybookError,
+    SelectNode,
+)
 from physiclaw.conductor.spec.pack import qualified_inline
+from tests.conductor.conductor_fakes import CHANNEL_OPEN, write_pack, write_playbook
+from tests.support.assertions import expect_type
 
 VALID = """\
 kind: entry
@@ -107,9 +115,12 @@ def test_parse_valid_playbook() -> None:
     kinds = [type(n).__name__ for n in p.nodes]
     assert kinds == ["DoNode", "AgentNode", "DoNode", "TellNode", "AskNode"]
     choose = p.nodes[1]
+    assert isinstance(choose, AgentNode)
     assert choose.tools == ("tap", "scroll") and choose.return_fields == ("pick",)
     assert choose.max_calls == 4 and choose.max_scrolls == 2
+    assert isinstance(p.nodes[2], DoNode)
     assert p.nodes[2].irreversible is None
+    assert isinstance(p.nodes[4], AskNode)
     assert p.nodes[4].approve == "payment"
 
 
@@ -118,8 +129,11 @@ def test_derived_checks_come_from_the_waypoints() -> None:
     # that follows it — no enter/verify keys exist to author.
     p = playbook.parse_playbook(VALID, "buy", _pack())
 
+    assert isinstance(p.nodes[0], DoNode)
     assert p.nodes[0].enter == "home" and p.nodes[0].verify == "home"
+    assert isinstance(p.nodes[1], AgentNode)
     assert p.nodes[1].enter == "home" and p.nodes[1].verify == "results"
+    assert isinstance(p.nodes[2], DoNode)
     assert p.nodes[2].enter == "results" and p.nodes[2].verify == "done"
 
 
@@ -379,6 +393,7 @@ def test_payment_move_behind_ask_parses() -> None:
 
     p = playbook.parse_playbook(VALID + PAY_TAIL, "buy", pack)
 
+    assert isinstance(p.nodes[-1], DoNode)
     assert p.nodes[-1].irreversible == "payment"
     # The derived enter (the waypoint before the ask) is what guarantees
     # money fires on a verified app page, never blind off the IM thread.
@@ -398,6 +413,7 @@ def test_an_agent_prompt_may_quote_its_own_returns() -> None:
     p = playbook.parse_playbook(text, "buy", pack)
 
     choose = next(n for n in p.nodes if n.id == "choose")
+    assert isinstance(choose, AgentNode)
     assert choose.given["last"] == "{choose.pick}"
     with pytest.raises(PlaybookError, match="no output"):
         playbook.parse_playbook(
@@ -459,6 +475,7 @@ def test_payment_agent_episode_takes_the_ask_total() -> None:
 
     p = playbook.parse_playbook(text, "buy", pack)
 
+    assert isinstance(p.nodes[-1], AgentNode)
     assert p.nodes[-1].irreversible == "payment" and p.nodes[-1].enter == "done"
 
 
@@ -499,11 +516,14 @@ route:
 """
     spec = playbook.parse_playbook(text, "flow", _pack())
     recovery = spec.recovers["home"]
+    assert recovery.covered is not None
+    assert recovery.elsewhere is not None
     assert recovery.covered.macro != recovery.elsewhere.macro
     for hand, tool in (
         (recovery.covered, "go_back"),
         (recovery.elsewhere, "home_screen"),
     ):
+        assert hand.macro is not None
         assert [step.tool for step in spec.inline_macros[hand.macro].steps] == [tool]
         assert action(hand, "demo", {}) == ("run_macro", {"name": f"demo/{hand.macro}"})
 
@@ -518,6 +538,7 @@ def test_agent_context_is_declared_and_checked() -> None:
     )
 
     p = playbook.parse_playbook(text, "buy", _pack())
+    assert isinstance(p.nodes[1], AgentNode)
     assert p.nodes[1].given == {"keyword": "{inputs.keyword}"}
     assert p.nodes[1].memory == {"shopping": True, "log": 5}
 
@@ -614,7 +635,7 @@ def test_load_pack_carries_macro_errors() -> None:
 
 
 def test_load_pack_bad_pages_raises_playbook_error() -> None:
-    from conductor_fakes import compose_pack_doc
+    from tests.conductor.conductor_fakes import compose_pack_doc
 
     root = paths.playbooks_dir() / "demo"
     root.mkdir(parents=True)
@@ -650,7 +671,7 @@ def test_scaffolded_ios_pack_parses_clean() -> None:
 
     assert set(pb.load_pack(conventions.IOS_APP).pages) == {"locked"}
     assert pb.scan_playbooks(conventions.IOS_APP) == []
-    assert not (root / pb.PACK_MACROS_DIRNAME).exists()
+    assert not (root / PACK_MACROS_DIRNAME).exists()
 
 
 def test_scaffolded_pack_parses_clean() -> None:
@@ -749,6 +770,7 @@ def test_do_macro_may_embed_the_body() -> None:
     p = playbook.parse_playbook(_inline(), "buy", _pack())
 
     node = p.nodes[0]
+    assert isinstance(node, DoNode)
     assert node.macro == "buy.open"  # synthesized: <playbook>.<move>
     m = p.inline_macros["buy.open"]
     assert m.enabled is True  # the playbook's own `enabled:` is the gate
@@ -843,6 +865,7 @@ def test_ask_resume_may_embed_the_body() -> None:
     spec = playbook.parse_playbook(text, "buy", pack)
 
     ask = spec.nodes[4]
+    assert isinstance(ask, AskNode)
     assert ask.resume == "buy.pay.resume"  # <playbook>.<move>.<role>
     assert [s.tool for s in spec.inline_macros["buy.pay.resume"].steps] == [
         "home_screen"
@@ -905,7 +928,7 @@ def test_text_door_validates_inplace_declarations_too() -> None:
 def test_disabled_recover_macro_is_reported_not_run() -> None:
     # `recover:` may name a directory macro; a disabled one must surface
     # in the readiness check (rehearse-then-enable).
-    from conductor_fakes import PACK_MACRO
+    from tests.conductor.conductor_fakes import PACK_MACRO
 
     root = write_pack()
     (root / "macros" / "go-home.yml").write_text(
@@ -919,6 +942,7 @@ def test_disabled_recover_macro_is_reported_not_run() -> None:
 
     spec = playbook.parse_playbook(text, "buy", pack)
 
+    assert spec.recovers["home"].elsewhere is not None
     assert spec.recovers["home"].elsewhere.macro == "go-home"
     assert disabled_macros(spec, pack) == ["go-home"]
 
@@ -941,7 +965,7 @@ route:
 
 
 def _channel_pack():
-    from conductor_fakes import write_channel
+    from tests.conductor.conductor_fakes import write_channel
 
     write_channel(CHANNEL_OPEN)
     return pb.load_pack("channel")
@@ -965,6 +989,7 @@ def test_the_boot_parses_with_its_activate_step_last() -> None:
         "boot",
         _channel_pack(),
     )
+    assert isinstance(bounded.nodes[-1], SelectNode)
     assert bounded.nodes[-1].max_scrolls == 0
 
 
@@ -1064,14 +1089,29 @@ def test_agent_think_is_read_and_bounded_to_the_levels() -> None:
         "    limit: {calls: 4, scrolls: 2}\n",
         "    limit: {calls: 4, scrolls: 2}\n    think: low\n",
     )
-    assert playbook.parse_playbook(text, "buy", _pack()).nodes[1].think == "low"
+    assert (
+        expect_type(
+            playbook.parse_playbook(text, "buy", _pack()).nodes[1], AgentNode
+        ).think
+        == "low"
+    )
     # YAML 1.2 keeps `off` a string — the level, not a boolean.
     text = _mutate(
         "    limit: {calls: 4, scrolls: 2}\n",
         "    limit: {calls: 4, scrolls: 2}\n    think: off\n",
     )
-    assert playbook.parse_playbook(text, "buy", _pack()).nodes[1].think == "off"
-    assert playbook.parse_playbook(VALID, "buy", _pack()).nodes[1].think is None
+    assert (
+        expect_type(
+            playbook.parse_playbook(text, "buy", _pack()).nodes[1], AgentNode
+        ).think
+        == "off"
+    )
+    assert (
+        expect_type(
+            playbook.parse_playbook(VALID, "buy", _pack()).nodes[1], AgentNode
+        ).think
+        is None
+    )
 
     with pytest.raises(PlaybookError, match="`think` must be one of off, low"):
         playbook.parse_playbook(
@@ -1090,6 +1130,7 @@ def test_the_boot_select_takes_think_too() -> None:
         "boot",
         _channel_pack(),
     )
+    assert isinstance(spec.nodes[-1], SelectNode)
     assert spec.nodes[-1].think == "off"
 
 
@@ -1320,8 +1361,14 @@ def test_denied_is_a_message_with_the_ask_refs() -> None:
         pack,
     ).nodes[4]
 
+    assert isinstance(node, AskNode)
     assert node.denied == "no ¥{ask.total} taken"
-    assert playbook.parse_playbook(VALID, "buy", pack).nodes[4].denied is None
+    assert (
+        expect_type(
+            playbook.parse_playbook(VALID, "buy", pack).nodes[4], AskNode
+        ).denied
+        is None
+    )
     with pytest.raises(PlaybookError, match="`denied`"):
         playbook.parse_playbook(
             _mutate('    no: ["no"]\n', '    no: ["no"]\n    denied: "{nope.x}"\n'),
@@ -1375,7 +1422,7 @@ def test_a_granted_macro_with_a_templated_box_is_refused_under_never_tap() -> No
     # run fills from an input default has no centre to judge, so under
     # a never_tap the grant is refused at parse — and stays legal where
     # nothing is declared.
-    from conductor_fakes import write_leaf, write_pack
+    from tests.conductor.conductor_fakes import write_leaf, write_pack
 
     root = write_pack()
     write_leaf(
@@ -1442,13 +1489,19 @@ def test_never_tap_takes_a_reading_a_list_or_a_label_with_a_band() -> None:
     )
     node = playbook.parse_playbook(text, "buy", _pack()).nodes[1]
 
+    assert isinstance(node, AgentNode)
     assert node.never_tap == (
         AnchorDecl(text="Pay Now"),
         AnchorDecl(text="Place Order", alts=("Confirm Payment",)),
         AnchorDecl(text="Pay Now", within=BANDS["bottom"]),
         AnchorDecl(text="Buy", within=(0.0, 0.9, 1.0, 1.0)),
     )
-    assert playbook.parse_playbook(VALID, "buy", _pack()).nodes[1].never_tap == ()
+    assert (
+        expect_type(
+            playbook.parse_playbook(VALID, "buy", _pack()).nodes[1], AgentNode
+        ).never_tap
+        == ()
+    )
 
 
 @pytest.mark.parametrize(
@@ -1500,6 +1553,7 @@ def test_never_tap_is_allowed_on_an_episode_that_only_runs_a_macro() -> None:
     )
 
     node = next(n for n in spec.nodes if n.id == "choose")
+    assert isinstance(node, AgentNode)
     assert node.never_tap and node.macros == ("add-cart",)
 
 
@@ -1530,7 +1584,7 @@ def test_a_grant_that_walks_around_never_tap_is_refused_at_parse() -> None:
     # landmark is a box the model may press blind — and one with no text
     # row leaves the runtime check nothing to find. A granted macro
     # presses its recorded targets without proposing a tap at all.
-    from conductor_fakes import write_pack
+    from tests.conductor.conductor_fakes import write_pack
 
     def spec(extra: str) -> str:
         return _mutate(

@@ -8,8 +8,12 @@ the platform themselves.
 from __future__ import annotations
 
 import sys
+import threading
+
+import pytest
 
 from physiclaw import port as platform
+from physiclaw.port.backends import darwin, linux, windows
 
 
 def test_dispatch_binds_correct_backend_for_this_os() -> None:
@@ -38,9 +42,48 @@ def test_public_api_surface_is_exhaustive() -> None:
 
 
 def test_all_backends_export_the_same_api() -> None:
-    from physiclaw.port.backends import darwin, linux, windows
-
     public = set(platform.__all__)
     for module in (darwin, linux, windows):
         missing = [n for n in public if not hasattr(module, n)]
         assert not missing, f"{module.__name__} missing {missing}"
+
+
+@pytest.mark.parametrize("backend", [darwin, linux, windows])
+def test_opencv_import_hint_accepts_the_public_keyword(backend) -> None:
+    assert backend.opencv_import_hint(exc=ImportError("other error")) is None
+
+
+@pytest.mark.parametrize("backend", [darwin, linux, windows])
+def test_capture_lock_supports_the_portable_operations(backend) -> None:
+    lock = backend.camera_capture_lock()
+    with lock:
+        assert lock.locked()
+        assert not lock.acquire(blocking=False)
+    assert lock.acquire(timeout=0)
+    lock.release()
+    assert not lock.locked()
+
+
+@pytest.mark.parametrize("backend", [darwin, linux, windows])
+@pytest.mark.parametrize(
+    ("blocking", "timeout", "error"),
+    [
+        (False, 0, ValueError),
+        (False, 0.1, ValueError),
+        (True, -2, ValueError),
+        (True, -0.5, ValueError),
+        (True, float("nan"), ValueError),
+        (True, float("inf"), OverflowError),
+        (True, float("-inf"), OverflowError),
+        (True, threading.TIMEOUT_MAX * 2, OverflowError),
+    ],
+)
+def test_invalid_capture_lock_timeout_leaves_it_unlocked(
+    backend, blocking, timeout, error
+) -> None:
+    lock = backend.camera_capture_lock()
+    with pytest.raises(error):
+        lock.acquire(blocking=blocking, timeout=timeout)
+    assert not lock.locked()
+    assert lock.acquire(blocking=False, timeout=-1)
+    lock.release()

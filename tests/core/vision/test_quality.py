@@ -18,6 +18,7 @@ from physiclaw.core.vision.quality import (
     assess,
     laplacian_variance,
 )
+from tests.support.assertions import present
 
 
 def _checkerboard(
@@ -212,6 +213,7 @@ def test_good_view_returns_none() -> None:
 
 def test_blurry_view_warns_with_blur_note() -> None:
     line = QualityMonitor().observe(_bad())
+    assert line is not None
     assert line.startswith("⚠ camera:")
     assert quality.BLUR_NOTE in line
     assert quality.UNRELIABLE_NOTE in line
@@ -219,6 +221,7 @@ def test_blurry_view_warns_with_blur_note() -> None:
 
 def test_blown_view_warns_with_clip_percentage() -> None:
     line = QualityMonitor().observe(_blown())
+    assert line is not None
     assert quality.BLOWN_NOTE in line
     assert "30%" in line
 
@@ -226,6 +229,7 @@ def test_blown_view_warns_with_clip_percentage() -> None:
 def test_both_issues_join_in_one_line() -> None:
     r = QualityReport(sharpness=10.0, clip_pct=0.3, median_luma=100.0)
     line = QualityMonitor().observe(r)
+    assert line is not None
     assert quality.BLUR_NOTE in line
     assert quality.BLOWN_NOTE in line
 
@@ -233,13 +237,16 @@ def test_both_issues_join_in_one_line() -> None:
 def test_transient_bad_view_does_not_escalate() -> None:
     m = QualityMonitor()
     line = m.observe(_bad())
+    assert line is not None
     assert "report it to your user" not in line
 
 
 def test_persistent_bad_views_escalate_to_user_reminder() -> None:
     m = QualityMonitor()
     lines = [m.observe(_bad()) for _ in range(quality.PERSIST_AFTER)]
+    assert lines[-2] is not None
     assert "report it to your user" not in lines[-2]
+    assert lines[-1] is not None
     assert "report it to your user" in lines[-1]
     assert f"{quality.PERSIST_AFTER} in a row" in lines[-1]
 
@@ -250,7 +257,7 @@ def test_good_view_resets_the_streak() -> None:
         m.observe(_bad())
     assert m.observe(_good()) is None
     # Streak restarted — the next bad view warns softly again.
-    assert "report it to your user" not in m.observe(_bad())
+    assert "report it to your user" not in present(m.observe(_bad()))
 
 
 def test_streak_property_mirrors_consecutive_bad_views() -> None:

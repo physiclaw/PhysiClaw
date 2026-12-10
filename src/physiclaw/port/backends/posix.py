@@ -5,8 +5,9 @@ import os
 import shlex
 import signal
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
-from typing import BinaryIO
+from typing import BinaryIO, TypedDict
 
 REMOTE_SHUTDOWN_SUPPORTED = True
 EDITOR_CANDIDATES = ("vim", "vi", "nano")
@@ -21,7 +22,11 @@ def termination_signals() -> tuple[int, ...]:
     return (signal.SIGTERM,)
 
 
-def process_group_options() -> dict:
+class _ProcessGroupOptions(TypedDict):
+    start_new_session: bool
+
+
+def process_group_options() -> _ProcessGroupOptions:
     return {"start_new_session": True}
 
 
@@ -54,5 +59,7 @@ def lock_stream(stream: BinaryIO) -> None:
     fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
-def remove_readonly(function, path, error) -> None:
+def remove_readonly(
+    function: Callable[[str], object], path: str, error: BaseException
+) -> None:
     raise error

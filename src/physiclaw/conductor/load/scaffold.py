@@ -18,7 +18,6 @@ from physiclaw.conductor.load.stubs import (
     CHANNEL_PACK_STUB,
     CHANNEL_SEND_STUB,
     EXAMPLE_MACRO,
-    EXAMPLE_PLAYBOOK,
     IOS_PACK_STUB,
     README_CONTENT,
     channel_boot_stub,
@@ -27,6 +26,9 @@ from physiclaw.conductor.load.stubs import (
     render_pack_readme,
     render_playbook_readme,
     render_playbook_stub,
+)
+from physiclaw.conductor.load.stubs import (
+    EXAMPLE_PLAYBOOK as EXAMPLE_PLAYBOOK,
 )
 from physiclaw.conductor.spec.conventions import (
     BOOT_PLAYBOOK,

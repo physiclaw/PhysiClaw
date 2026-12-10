@@ -17,7 +17,9 @@ def _load_package():
     spec = importlib.util.spec_from_file_location(
         "_physiclaw_package_probe", physiclaw.__file__
     )
+    assert spec is not None
     module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
     spec.loader.exec_module(module)
     return module
 

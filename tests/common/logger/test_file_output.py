@@ -29,7 +29,9 @@ def fixed_retention_date(monkeypatch):
             return dt.datetime(2026, 8, 30, 12, tzinfo=tz)
 
     # Only the handler sees this date; thread/process watchdogs keep real clocks.
-    monkeypatch.setattr(logger_mod, "dt", SimpleNamespace(datetime=FixedDateTime))
+    clock = SimpleNamespace(datetime=FixedDateTime)
+    monkeypatch.setattr(logger_mod, "dt", clock)
+    return clock
 
 
 @pytest.fixture
@@ -47,6 +49,15 @@ def emit(sink, text):
     sink.handle(
         logging.LogRecord("physiclaw.test", logging.INFO, __file__, 1, text, (), None)
     )
+
+
+def test_handle_reports_whether_the_record_passed_filters(sink):
+    record = logging.LogRecord(
+        "physiclaw.test", logging.INFO, __file__, 1, "ok", (), None
+    )
+    assert sink.handle(record) is True
+    sink.addFilter(lambda record: False)
+    assert sink.handle(record) is False
 
 
 def test_size_rotation_counts_utf8_bytes_and_bounds_archives(sink):
@@ -133,19 +144,21 @@ def test_restart_with_lower_backup_count_removes_excess_archives(sink):
     assert len(list(archive.iterdir())) == 2
 
 
-def test_long_running_handler_purges_at_date_change(sink, monkeypatch):
+def test_long_running_handler_purges_at_date_change(
+    sink, monkeypatch, fixed_retention_date
+):
     path = Path(sink.baseFilename)
     old = path.parent / "archive" / "runtime.log.1"
     old.write_text("expired", encoding="utf-8")
     os.utime(old, (1, 1))
-    tomorrow = logger_mod.dt.datetime.now() + dt.timedelta(days=1)
+    tomorrow = fixed_retention_date.datetime.now() + dt.timedelta(days=1)
 
     class NextDay(dt.datetime):
         @classmethod
         def now(cls, tz=None):
             return tomorrow
 
-    monkeypatch.setattr(logger_mod.dt, "datetime", NextDay)
+    monkeypatch.setattr(fixed_retention_date, "datetime", NextDay)
     emit(sink, "after midnight")
 
     assert not old.exists()
@@ -183,15 +196,17 @@ def test_busy_retention_does_not_disable_logging_at_startup(tmp_path, monkeypatc
     assert "startup evidence" in (tmp_path / "runtime.log").read_text(encoding="utf-8")
 
 
-def test_file_count_stays_bounded_across_many_days(sink, monkeypatch):
-    day = logger_mod.dt.datetime.now()
+def test_file_count_stays_bounded_across_many_days(
+    sink, monkeypatch, fixed_retention_date
+):
+    day = fixed_retention_date.datetime.now()
 
     class CurrentDay(dt.datetime):
         @classmethod
         def now(cls, tz=None):
             return day
 
-    monkeypatch.setattr(logger_mod.dt, "datetime", CurrentDay)
+    monkeypatch.setattr(fixed_retention_date, "datetime", CurrentDay)
     for i in range(60):
         day += dt.timedelta(days=1)
         emit(sink, f"day {i}")
@@ -255,7 +270,7 @@ def test_failed_rotation_notice_cannot_fail_a_completed_action(sink, monkeypatch
     def fail(*args, **kwargs):
         raise OSError("sink unavailable")
 
-    errors = []
+    errors: list[logging.LogRecord] = []
     monkeypatch.setattr(sink, "handleError", errors.append)
     monkeypatch.setattr(sink, "rotate", fail)
     monkeypatch.setattr(logger_mod.log, "warning", fail)
@@ -267,7 +282,7 @@ def test_failed_rotation_notice_cannot_fail_a_completed_action(sink, monkeypatch
 
 
 def test_busy_sink_does_not_raise_into_the_caller(sink, monkeypatch):
-    errors = []
+    errors: list[logging.LogRecord] = []
     monkeypatch.setattr(sink, "handleError", errors.append)
 
     # No waiting is necessary to exercise the handler's fail-open path.

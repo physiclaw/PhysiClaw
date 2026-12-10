@@ -1,5 +1,6 @@
 """Cross-call belief about the on-screen keyboard, fed by gesture results."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from physiclaw.agent.layout import store
@@ -47,7 +48,9 @@ class KeyboardTracker:
 
     state: str = "unknown"  # "up" | "down" | "unknown"
 
-    def observe(self, name: str, arguments: dict, changed: bool | None) -> None:
+    def observe(
+        self, name: str, arguments: Mapping[str, object], changed: bool | None
+    ) -> None:
         if name in NAV_TOOLS:
             if changed is not False:
                 self.state = "down"
@@ -70,7 +73,7 @@ class KeyboardTracker:
             return
         if name not in PRESS_TOOLS:
             return  # views / local tools / clipboard — screen untouched
-        c = center_of(arguments.get("bbox") or [])
+        c = center_of(arguments.get("bbox"))
         if c is None:
             self.state = "unknown"
             return

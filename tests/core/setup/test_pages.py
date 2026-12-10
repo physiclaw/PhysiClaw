@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from physiclaw.common import runtime_state
 from physiclaw.core.setup import pages
 from physiclaw.core.setup.pages import (
     handle_setup_page,
@@ -28,7 +29,7 @@ async def test_bridge_name_resolution_leaves_event_loop_free_for_phone_polls(
         assert threading.get_ident() != event_loop_thread
         return "http://phone.local:8049", "http://10.0.0.1:8049"
 
-    mocker.patch.object(pages.runtime_state, "read_live", return_value={})
+    mocker.patch.object(runtime_state, "read_live", return_value={})
     mocker.patch.object(pages, "bridge_base_urls", side_effect=resolve)
     assert (await serve(_fake_request())).status_code == 200
 
@@ -72,7 +73,7 @@ async def test_serve_qr_page_substitutes_phone_url(
 
     resp = await serve_qr_page(_fake_request(url_port=8048))
 
-    body = resp.body.decode()
+    body = bytes(resp.body).decode()
     assert "http://mac.local:8048/bridge / http://192.168.1.1:8048/bridge" in body
 
 
@@ -96,10 +97,10 @@ async def test_serve_qr_page_uses_default_port_when_url_port_none(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("no_runtime", [False, True])
+@pytest.mark.parametrize("no_runtime", [False, True, "false", 1])
 async def test_handle_setup_page_serves_wizard(mocker, no_runtime) -> None:
     mocker.patch.object(
-        pages.runtime_state, "read_live", return_value={"no_runtime": no_runtime}
+        runtime_state, "read_live", return_value={"no_runtime": no_runtime}
     )
     mocker.patch.object(
         pages,
@@ -122,4 +123,4 @@ async def test_handle_setup_page_serves_wizard(mocker, no_runtime) -> None:
     assert b"http://device.local:8048/bridge" in body
     assert b"<iframe" not in body
     assert b"__NO_RUNTIME__" not in body
-    assert (b"if (true)" if no_runtime else b"if (false)") in body
+    assert (b"if (true)" if no_runtime is True else b"if (false)") in body

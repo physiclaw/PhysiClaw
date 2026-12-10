@@ -185,6 +185,7 @@ def test_screenshot_requires_camera_refresh_without_erasing_action_outcome(
     turn, observation_blocks, changes, remaining
 ):
     screenshot = read_observation(observation_blocks(source="screenshot"))
+    assert screenshot is not None
     turn = replace(
         turn,
         observation=screenshot,
@@ -200,6 +201,7 @@ def test_screenshot_requires_camera_refresh_without_erasing_action_outcome(
     assert result.request("screenshot") is None
 
     camera = read_observation(observation_blocks())
+    assert camera is not None
     refreshed = projection(
         replace(
             turn,

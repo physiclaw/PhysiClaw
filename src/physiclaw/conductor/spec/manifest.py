@@ -1,5 +1,7 @@
 """Validate the top-level keys and metadata of a parsed pack manifest."""
 
+from collections.abc import Mapping
+
 from physiclaw.common import pack_format
 from physiclaw.conductor.spec import specfile
 from physiclaw.macros.model import APP_ROOT, REF_KINDS
@@ -13,7 +15,9 @@ _PACK_TOP_KEYS = frozenset(
 )
 
 
-def check_manifest_keys(data: dict, app: str, error_cls: type[ValueError]) -> None:
+def check_manifest_keys(
+    data: Mapping[str, object], app: str, error_cls: type[ValueError]
+) -> None:
     """The manifest's top: only the known sections, the header first,
     never a `playbooks:` list."""
     if "playbooks" in data:
@@ -35,7 +39,7 @@ def check_manifest_keys(data: dict, app: str, error_cls: type[ValueError]) -> No
 
 
 def check_manifest_meta(
-    doc: dict, app: str, folder: str, error_cls: type[ValueError]
+    doc: Mapping[str, object], app: str, folder: str, error_cls: type[ValueError]
 ) -> None:
     """The manifest's meta, every field optional: `app` (which app this
     pack automates) must equal the directory it loads from when present

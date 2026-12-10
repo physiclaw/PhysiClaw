@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import socket
 import subprocess
+import time
 from unittest.mock import MagicMock
 
 import pytest
@@ -22,7 +23,7 @@ def test_trust_proxy_env_is_true_on_darwin() -> None:
 
 
 def test_ensure_camera_permission_calls_imagesnap(mocker) -> None:
-    spy = mocker.patch.object(darwin.subprocess, "run")
+    spy = mocker.patch.object(subprocess, "run")
 
     darwin.ensure_camera_permission()
 
@@ -32,14 +33,14 @@ def test_ensure_camera_permission_calls_imagesnap(mocker) -> None:
 
 
 def test_ensure_camera_permission_swallows_missing_imagesnap(mocker) -> None:
-    mocker.patch.object(darwin.subprocess, "run", side_effect=FileNotFoundError)
+    mocker.patch.object(subprocess, "run", side_effect=FileNotFoundError)
 
     darwin.ensure_camera_permission()
 
 
 def test_ensure_camera_permission_swallows_timeout(mocker) -> None:
     mocker.patch.object(
-        darwin.subprocess,
+        subprocess,
         "run",
         side_effect=subprocess.TimeoutExpired(cmd="imagesnap", timeout=5),
     )
@@ -48,7 +49,7 @@ def test_ensure_camera_permission_swallows_timeout(mocker) -> None:
 
 
 def test_regression_camera_permission_probe_tolerates_execution_denied(mocker) -> None:
-    run = mocker.patch.object(darwin.subprocess, "run", side_effect=PermissionError)
+    run = mocker.patch.object(subprocess, "run", side_effect=PermissionError)
 
     darwin.ensure_camera_permission()
 
@@ -59,7 +60,7 @@ def test_regression_camera_permission_probe_tolerates_execution_denied(mocker) -
     "error", [PermissionError(), UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad")]
 )
 def test_regression_hostname_falls_back_after_scutil_failure(error, mocker) -> None:
-    mocker.patch.object(darwin.subprocess, "run", side_effect=error)
+    mocker.patch.object(subprocess, "run", side_effect=error)
     mocker.patch.object(socket, "gethostname", return_value="rig.local")
 
     hostname = darwin.local_hostname()
@@ -69,21 +70,21 @@ def test_regression_hostname_falls_back_after_scutil_failure(error, mocker) -> N
 
 def test_local_hostname_returns_scutil_value_when_present(mocker) -> None:
     fake = MagicMock(returncode=0, stdout="My-Mac\n")
-    mocker.patch.object(darwin.subprocess, "run", return_value=fake)
+    mocker.patch.object(subprocess, "run", return_value=fake)
 
     assert darwin.local_hostname() == "My-Mac"
 
 
 def test_local_hostname_falls_back_to_socket_when_scutil_empty(mocker) -> None:
     fake = MagicMock(returncode=0, stdout="\n")
-    mocker.patch.object(darwin.subprocess, "run", return_value=fake)
+    mocker.patch.object(subprocess, "run", return_value=fake)
     mocker.patch.object(socket, "gethostname", return_value="fallback-name")
 
     assert darwin.local_hostname() == "fallback-name"
 
 
 def test_local_hostname_falls_back_when_scutil_missing(mocker) -> None:
-    mocker.patch.object(darwin.subprocess, "run", side_effect=FileNotFoundError)
+    mocker.patch.object(subprocess, "run", side_effect=FileNotFoundError)
     mocker.patch.object(socket, "gethostname", return_value="other.example")
 
     # Strips DNS suffix.
@@ -92,7 +93,7 @@ def test_local_hostname_falls_back_when_scutil_missing(mocker) -> None:
 
 def test_local_hostname_falls_back_when_scutil_times_out(mocker) -> None:
     mocker.patch.object(
-        darwin.subprocess,
+        subprocess,
         "run",
         side_effect=subprocess.TimeoutExpired(cmd="scutil", timeout=1),
     )
@@ -103,7 +104,7 @@ def test_local_hostname_falls_back_when_scutil_times_out(mocker) -> None:
 
 def test_local_hostname_returns_none_when_socket_raises(mocker) -> None:
     fake = MagicMock(returncode=1, stdout="")
-    mocker.patch.object(darwin.subprocess, "run", return_value=fake)
+    mocker.patch.object(subprocess, "run", return_value=fake)
     mocker.patch.object(socket, "gethostname", side_effect=OSError)
 
     assert darwin.local_hostname() is None
@@ -111,7 +112,7 @@ def test_local_hostname_returns_none_when_socket_raises(mocker) -> None:
 
 def test_local_hostname_returns_none_when_socket_returns_empty(mocker) -> None:
     fake = MagicMock(returncode=1, stdout="")
-    mocker.patch.object(darwin.subprocess, "run", return_value=fake)
+    mocker.patch.object(subprocess, "run", return_value=fake)
     mocker.patch.object(socket, "gethostname", return_value="")
 
     assert darwin.local_hostname() is None
@@ -121,7 +122,7 @@ def test_local_hostname_returns_none_when_socket_returns_empty(mocker) -> None:
 
 
 def test_open_camera_aim_app_runs_open_photo_booth(mocker) -> None:
-    spy = mocker.patch.object(darwin.subprocess, "run")
+    spy = mocker.patch.object(subprocess, "run")
 
     darwin.open_camera_aim_app()
 
@@ -130,8 +131,8 @@ def test_open_camera_aim_app_runs_open_photo_booth(mocker) -> None:
 
 
 def test_quit_camera_aim_app_runs_osascript_and_settles(mocker) -> None:
-    run_spy = mocker.patch.object(darwin.subprocess, "run")
-    sleep_spy = mocker.patch.object(darwin.time, "sleep")
+    run_spy = mocker.patch.object(subprocess, "run")
+    sleep_spy = mocker.patch.object(time, "sleep")
 
     darwin.quit_camera_aim_app()
 
@@ -143,7 +144,7 @@ def test_quit_camera_aim_app_runs_osascript_and_settles(mocker) -> None:
 
 
 def test_open_image_files_runs_open_with_paths(mocker) -> None:
-    spy = mocker.patch.object(darwin.subprocess, "run")
+    spy = mocker.patch.object(subprocess, "run")
 
     darwin.open_image_files(["/tmp/a.jpg", "/tmp/b.jpg"])
 
@@ -152,7 +153,7 @@ def test_open_image_files_runs_open_with_paths(mocker) -> None:
 
 
 def test_open_image_files_noop_on_empty_list(mocker) -> None:
-    spy = mocker.patch.object(darwin.subprocess, "run")
+    spy = mocker.patch.object(subprocess, "run")
 
     darwin.open_image_files([])
 
@@ -459,14 +460,12 @@ def test_regression_apply_invalid_focus_does_not_touch_channel(
 def test_only_the_sole_usb_capture_can_access_uvc(mocker, transports, index, allowed):
     import json
 
-    mocker.patch.object(darwin.subprocess, "run").return_value.stdout = json.dumps(
-        transports
-    )
+    mocker.patch.object(subprocess, "run").return_value.stdout = json.dumps(transports)
     assert darwin.camera_controls_match(index) is allowed
 
 
 def test_uvc_disabled_when_capture_inventory_times_out(mocker):
     mocker.patch.object(
-        darwin.subprocess, "run", side_effect=subprocess.TimeoutExpired("osascript", 3)
+        subprocess, "run", side_effect=subprocess.TimeoutExpired("osascript", 3)
     )
     assert not darwin.camera_controls_match(0)

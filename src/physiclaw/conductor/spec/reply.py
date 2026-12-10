@@ -8,6 +8,7 @@ refusal.
 """
 
 import unicodedata
+from collections.abc import Iterable, Sequence
 from collections.abc import Set as AbstractSet
 from enum import StrEnum
 
@@ -108,7 +109,7 @@ def classify(text: str, yes: AbstractSet[str], no: AbstractSet[str]) -> Answer |
 
 
 def classify_all(
-    messages: list[str], yes: AbstractSet[str], no: AbstractSet[str]
+    messages: Sequence[str], yes: AbstractSet[str], no: AbstractSet[str]
 ) -> Answer | None:
     """Classify only the newest message in screen order. An empty list or unmatched
     newest reply gives None.
@@ -118,7 +119,9 @@ def classify_all(
     return classify(messages[-1], yes, no)
 
 
-def any_deny(messages: list[str], yes: AbstractSet[str], no: AbstractSet[str]) -> bool:
+def any_deny(
+    messages: Iterable[str], yes: AbstractSet[str], no: AbstractSet[str]
+) -> bool:
     """Return whether any message matches a denial, even if a newer message follows it."""
     return any(classify(m, yes, no) is Answer.DENY for m in messages)
 

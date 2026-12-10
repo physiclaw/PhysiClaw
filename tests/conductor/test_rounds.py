@@ -7,13 +7,13 @@ from __future__ import annotations
 import dataclasses
 
 import pytest
-from conductor_fakes import EACH, LEG, write_pack
 
 from physiclaw.conductor.load.pack import load_spec
 from physiclaw.conductor.spec.model import PlaybookError, RunNode
 from physiclaw.conductor.walk import rounds
 from physiclaw.conductor.walk.course import Course, Round
 from physiclaw.conductor.walk.ledger import Ledger
+from tests.conductor.conductor_fakes import EACH, LEG, write_pack
 
 
 def _spec():

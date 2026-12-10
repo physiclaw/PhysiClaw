@@ -6,12 +6,10 @@ import io
 class Console(io.StringIO):
     def __init__(self, encoding="utf-8", *, tty=True):
         super().__init__()
-        self.codec = encoding
+        self.encoding = encoding
         self.tty = tty
 
-    @property
-    def encoding(self):
-        return self.codec
+    encoding = "utf-8"
 
     def isatty(self):
         return self.tty

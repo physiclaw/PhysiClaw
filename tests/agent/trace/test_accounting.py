@@ -7,6 +7,7 @@ import pytest
 from physiclaw.agent.trace.accounting import (
     estimate_cost,
     summarize_usage,
+    token_count,
     usage_rows,
 )
 from physiclaw.contract.dto import Usage, usage_event
@@ -234,6 +235,12 @@ def test_cost_needs_no_rate_for_a_known_zero_and_does_not_infer_chat_zero():
 def test_invalid_or_double_billing_rates_are_rejected_even_with_no_calls(rates):
     with pytest.raises(ValueError, match="rate"):
         estimate_cost([], rates)
+
+
+def test_invalid_usage_fields_do_not_leak_into_counts_or_cost():
+    assert token_count({"input": True}, "input") is None
+    assert token_count({"input": "5"}, "input") is None
+    assert estimate_cost([{"api_kind": []}], {})["missing_calls"] == 1
 
 
 def test_empty_usage_is_empty_not_missing():

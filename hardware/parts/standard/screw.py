@@ -1,4 +1,5 @@
 import math
+from collections.abc import Mapping
 
 from build123d import (
     MM,
@@ -11,6 +12,7 @@ from build123d import (
     Line,
     Location,
     Mode,
+    Part,
     Plane,
     Polyline,
     RadiusArc,
@@ -23,7 +25,7 @@ from build123d import (
     revolve,
 )
 
-from hardware.parts.base import BaseStandardPart
+from hardware.parts.base import BaseStandardPart, BomKey, built_part
 
 # ── Dimension tables (mm) ─────────────────────────────────────────────────────
 # d = nominal Ø, P = coarse pitch.
@@ -116,7 +118,7 @@ pocket_depth_margin = 0.05 * MM
 
 
 # ── Half-profile builders (called inside BuildLine on Plane.XZ; r ≥ 0) ────────
-def _shcs_profile(d, length, dim):
+def _shcs_profile(d: float, length: float, dim: Mapping[str, float]) -> None:
     # Cylindrical shank + cylindrical cap head.
     dk, k = dim["dk"], dim["k"]
     Polyline(
@@ -130,7 +132,7 @@ def _shcs_profile(d, length, dim):
     )
 
 
-def _fhcs_profile(d, length, dim):
+def _fhcs_profile(d: float, length: float, dim: Mapping[str, float]) -> None:
     # FHCS length is OVERALL; head occupies z ∈ [0, k + head_skirt] and the
     # shank fills the rest. Profile bottom-up: shank → cone (z = 0 → k) →
     # rim cylinder of height head_skirt at radius dk/2 → flat top.
@@ -148,7 +150,7 @@ def _fhcs_profile(d, length, dim):
     )
 
 
-def _bhcs_profile(d, length, dim):
+def _bhcs_profile(d: float, length: float, dim: Mapping[str, float]) -> None:
     # Dome = spherical cap of height k spanning radial 0 → dk/2. With the
     # rim skirt added, the dome itself sits in z ∈ [head_skirt, apex_z];
     # geometry is unchanged, just shifted up by head_skirt. Sphere center
@@ -181,7 +183,7 @@ def _bhcs_profile(d, length, dim):
     Line((0, apex_z), (0, -length))
 
 
-def _shoulder_profile(d, length, dim):
+def _shoulder_profile(d: float, length: float, dim: Mapping[str, float]) -> None:
     # Thread (Ø d, len thread_len) → smooth shoulder (Ø shoulder_d, len `length`)
     # → cylindrical head (Ø dk × k). z=0 sits at the underhead seating plane
     # (top of shoulder); thread occupies z ∈ [−length−thread_len, −length].
@@ -223,7 +225,7 @@ class Screw(BaseStandardPart):
         size: str,
         length: float,
         qty: int = 1,
-    ):
+    ) -> None:
         super().__init__(qty=qty)
         if screw_type not in TABLES:
             raise ValueError(
@@ -249,19 +251,19 @@ class Screw(BaseStandardPart):
         safe_size = self.size.replace("/", "-")
         return f"_{self.screw_type}_{safe_size}x{self.length:g}_x{self.qty}"
 
-    def bom_key(self):
+    def bom_key(self) -> BomKey:
         if self.screw_type == "SHOULDER":
             shoulder_d = TABLES[self.screw_type][self.size]["shoulder_d"]
             return ("Screw", self.screw_type, shoulder_d, self.size, self.length)
         return ("Screw", self.screw_type, self.size, self.length)
 
-    def bom_display(self):
+    def bom_display(self) -> str | None:
         if self.screw_type == "SHOULDER":
             shoulder_d = TABLES[self.screw_type][self.size]["shoulder_d"]
             return f"Shoulder Screw {shoulder_d:g}x{self.size}x{self.length:g}"
         return None
 
-    def _build(self):
+    def _build(self) -> Part:
         d = COMMON[self.size]["d"]
         dim = TABLES[self.screw_type][self.size]
         k, s, dk = dim["k"], dim["s"], dim["dk"]
@@ -319,9 +321,10 @@ class Screw(BaseStandardPart):
                 "head",
                 joint_location=Location((0, 0, 0), (90, 0, 0)),
             )
+        part = built_part(p)
 
-        p.part.label = f"Screw_{self.screw_type}_{self.size}x{self.length:g}"
-        return p.part
+        part.label = f"Screw_{self.screw_type}_{self.size}x{self.length:g}"
+        return part
 
 
 if __name__ == "__main__":

@@ -1,10 +1,12 @@
 """Capture camera views and report whether the screen changed after a gesture."""
 
+from __future__ import annotations
+
 import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import TYPE_CHECKING
 
 from physiclaw.common import verdict
 from physiclaw.common.listing import KINDS, LISTING_HEADER, DetectionKinds, ElementKind
@@ -12,6 +14,9 @@ from physiclaw.core.hardware.frame_reader import PublishedFrame
 from physiclaw.core.vision import quality
 from physiclaw.core.vision.change import frames_changed
 from physiclaw.core.vision.util import encode_view_jpeg
+
+if TYPE_CHECKING:
+    import numpy as np
 
 log = logging.getLogger(__name__)
 
@@ -51,13 +56,13 @@ class Grab:
     even if it fails, so exclude either outcome from comparisons.
     """
 
-    frame: Any | None
+    frame: np.ndarray | None
     report: quality.QualityReport | None
     sharp: bool
     retuned: bool
     observed_after: float | None = None
 
-    def comparable_to(self, other: "Grab") -> bool:
+    def comparable_to(self, other: Grab) -> bool:
         """Return whether both frames can support a screen-change comparison."""
         return all(
             grab.frame is not None
@@ -96,12 +101,12 @@ class GestureObserver:
         self,
         park: Callable[[], None],
         grab: Callable[[], PublishedFrame],
-        detect: Callable[[Any, DetectionKinds], tuple[str, Any]],
+        detect: Callable[[np.ndarray, DetectionKinds], tuple[str, np.ndarray]],
         monitor: quality.QualityMonitor | None = None,
         on_quality: Callable[[quality.QualityReport, int], None] | None = None,
         fix_exposure: Callable[[], None] | None = None,
         needs_fix: Callable[[quality.QualityReport], bool] | None = None,
-    ):
+    ) -> None:
         self._park = park
         self._grab = grab  # cropped pixels and their host publication time
         self._detect = detect  # frame -> (element listing, annotated frame)
@@ -112,7 +117,9 @@ class GestureObserver:
         self._fix_exposure = fix_exposure
         self._needs_fix = needs_fix if needs_fix is not None else lambda r: r.blown
 
-    def _fix_exposure_grab(self, source: str, report: quality.QualityReport):
+    def _fix_exposure_grab(
+        self, source: str, report: quality.QualityReport
+    ) -> tuple[PublishedFrame | None, quality.QualityReport, bool]:
         """Attempt an exposure adjustment and capture a replacement frame.
 
         Return the sample, its quality report and whether adjustment was
@@ -242,7 +249,7 @@ class GestureObserver:
             sample.published_at,
         )
 
-    def peek_frame(self):
+    def peek_frame(self) -> Grab:
         """Park and capture a peek while the caller holds the rig lock.
 
         A parking error or failed initial capture propagates to the caller.
@@ -250,7 +257,7 @@ class GestureObserver:
         self._park()
         return self._acquire_frame("peek")
 
-    def grab_screen(self, settle: float = 0.0):
+    def grab_screen(self, settle: float = 0.0) -> Grab:
         """Park and capture a gesture frame while the caller holds the rig lock.
 
         Wait ``settle`` seconds after parking. Return a grab with no frame if
@@ -268,7 +275,9 @@ class GestureObserver:
             log.warning("screen frame grab failed", exc_info=True)
             return Grab(frame=None, report=None, sharp=False, retuned=False)
 
-    def render_view(self, frame, *, detect: DetectionKinds) -> tuple[bytes, str]:
+    def render_view(
+        self, frame: np.ndarray, *, detect: DetectionKinds
+    ) -> tuple[bytes, str]:
         """Return a JPEG and listing, annotating detected elements when requested."""
         listing = LISTING_HEADER
         if detect:
@@ -301,7 +310,9 @@ class GestureObserver:
             return retry, True
         return after, True
 
-    def with_view(self, action, *, detect: DetectionKinds = KINDS) -> GestureResult:
+    def with_view(
+        self, action: Callable[[], str], *, detect: DetectionKinds = KINDS
+    ) -> GestureResult:
         """Run the action under the caller's rig lock and return its text and optional view.
 
         The final capture supplies the image, element listing and comparison
@@ -313,8 +324,9 @@ class GestureObserver:
         after, settled = self._after_action(before)
         changed = None
         jpeg = listing = None
+        warning = None
         if after.frame is not None:
-            if settled and before.comparable_to(after):
+            if settled and before.frame is not None and before.comparable_to(after):
                 try:
                     changed = frames_changed(before.frame, after.frame)
                 except Exception:
@@ -323,13 +335,10 @@ class GestureObserver:
                 jpeg, listing = self.render_view(after.frame, detect=detect)
             except Exception:
                 log.warning("post-gesture view failed", exc_info=True)
-            warning = self.observe_quality(
-                "gesture view",
-                cast(quality.QualityReport, after.report),
-                retuned=after.retuned,
-            )
-        else:
-            warning = None
+            if after.report is not None:
+                warning = self.observe_quality(
+                    "gesture view", after.report, retuned=after.retuned
+                )
         text = verdict.attach(result, changed)
         if warning is not None:
             # Keep warnings in the action text so the listing remains machine-readable.

@@ -27,16 +27,12 @@ from physiclaw.contract.decision import (
 )
 from physiclaw.decision.policy import question_profile
 from physiclaw.provider import make_decision_provider
-from physiclaw.provider.decision import base as decision_base
 from physiclaw.provider.vendors.typesafe.decision import TypeSafeDecisionProvider
+from tests.provider.decision_clock import deadline
 from tests.timing_helpers import wait_for
 
 URL = "https://api.typesafe.ai/v1/systemone"
 SECRET = "fixture-secret-not-a-real-key"
-
-
-def deadline(seconds=5):
-    return decision_base.asyncio.get_running_loop().time() + seconds
 
 
 def answer(choice="a1", *, model="jev-1.14.0"):
@@ -155,7 +151,7 @@ async def test_rounded_target_in_named_question_bundle(
         "answers": {
             name: {
                 "type": "choice",
-                "choice": max(probabilities, key=probabilities.get),
+                "choice": max(probabilities, key=probabilities.__getitem__),
                 "confidence": 0.38,
                 "probabilities": probabilities,
             }
@@ -196,7 +192,9 @@ async def test_complete_image_ocr_icons_multipart(
     assert parts[1].get_content_type() == "image/jpeg"
     frame = image_decision_request.context.frame
     assert parts[1].get_payload(decode=True) == frame.data
-    body = json.loads(parts[0].get_payload(decode=True))
+    payload = parts[0].get_payload(decode=True)
+    assert isinstance(payload, bytes)
+    body = json.loads(payload)
     (image_ref,) = body["assets"]
     assert body["assets"][image_ref] == {"type": "image", "part": "current-frame"}
     assert json.dumps(body["state"]).count(image_ref) == 1
@@ -286,6 +284,7 @@ def test_short_wire_refs_keep_internal_uuids_and_literal_evidence(
         assert len(asset) == 7
         assert body["state"]["current_image"]["image"] == asset
         assert body["state"]["current_image"]["sha256"] == context.frame.sha256
+        assert request.context.frame is not None
         assert request.context.frame.id == full
     else:
         assert "assets" not in body
@@ -411,7 +410,7 @@ async def test_remaining_absolute_deadline_caps_entire_call(
         await asyncio.Event().wait()
 
     respx_mock.post(URL).mock(side_effect=blocked)
-    before = decision_base.asyncio.get_running_loop().time()
+    before = decision_time.now
     call_deadline = before + 0.1
     with pytest.raises(ProviderTransientError, match="timeout"):
         await provider.evaluate(decision_request, deadline=call_deadline)

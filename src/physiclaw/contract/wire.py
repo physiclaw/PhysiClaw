@@ -5,8 +5,8 @@ outside the JSON log.
 """
 
 import json
-from collections.abc import Callable, Iterable
-from typing import Any
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from typing import Any, TypedDict
 
 from physiclaw.contract.dto import ContentBlock, ImageBlock, TextBlock
 
@@ -16,11 +16,13 @@ from physiclaw.contract.dto import ContentBlock, ImageBlock, TextBlock
 PersistImage = Callable[[str, str], str]
 
 
-def content_record(content: str | list[ContentBlock] | None) -> str | list[dict]:
+def content_record(
+    content: str | Sequence[ContentBlock] | None,
+) -> str | list[dict[str, object]]:
     """Encode DTO content for replayable logs, independently of any API adapter."""
     if isinstance(content, str):
         return content
-    parts: list[dict] = []
+    parts: list[dict[str, object]] = []
     for block in content or []:
         if isinstance(block, TextBlock):
             parts.append({"type": "text", "text": block.text})
@@ -38,13 +40,15 @@ def content_record(content: str | list[ContentBlock] | None) -> str | list[dict]
     return parts or ""
 
 
-def scrub_request(body: dict, persist: PersistImage) -> dict:
+def scrub_request(body: Mapping[str, Any], persist: PersistImage) -> dict[str, object]:
     """Scrub images without changing the adapter's native request shape."""
     field = "input" if "input" in body else "messages"
     return {**body, field: scrub_messages(body.get(field, []), persist)}
 
 
-def scrub_messages(messages: list[dict], persist: PersistImage) -> list[dict]:
+def scrub_messages(
+    messages: Iterable[Mapping[str, object]], persist: PersistImage
+) -> list[dict[str, object]]:
     """Copy of `messages` with inline base64 image data replaced by a
     reference `persist` returns. `persist` is asked once per occurrence;
     whether a screen still in context maps to one file or a fresh one
@@ -59,16 +63,16 @@ def scrub_messages(messages: list[dict], persist: PersistImage) -> list[dict]:
       - Anthropic: `{"type": "image", "source": {"type": "base64",
         "media_type": "...", "data": "..."}}`
     """
-    out: list[dict] = []
+    out: list[dict[str, object]] = []
     for m in messages:
         field = "output" if m.get("type") == "function_call_output" else "content"
         c = m.get(field)
-        if not isinstance(c, list):
-            out.append(m)
+        if not isinstance(c, (list, tuple)):
+            out.append(m if isinstance(m, dict) else dict(m))
             continue
-        new_c: list[dict] = []
+        new_c: list[object] = []
         for b in c:
-            if isinstance(b, dict):
+            if isinstance(b, Mapping):
                 new_c.append(scrub_block(b, persist))
             else:
                 new_c.append(b)
@@ -76,11 +80,13 @@ def scrub_messages(messages: list[dict], persist: PersistImage) -> list[dict]:
     return out
 
 
-def scrub_block(b: dict, persist: PersistImage) -> dict:
+def scrub_block(b: Mapping[str, Any], persist: PersistImage) -> dict[str, object]:
     """Scrub one content block; handles OpenAI `image_url`/`input_image`, Anthropic
     `image`, and Anthropic `tool_result` (whose nested `content` may
     itself contain image blocks). Pass-through for everything else
     (text, tool_use, …)."""
+    if not isinstance(b, dict):
+        b = dict(b)
     bt = b.get("type")
     if bt in ("image_url", "input_image"):
         url = (
@@ -115,16 +121,16 @@ def scrub_block(b: dict, persist: PersistImage) -> dict:
         return {**b, "source": scrubbed_src}
     if bt == "tool_result":
         inner = b.get("content")
-        if isinstance(inner, list):
+        if isinstance(inner, (list, tuple)):
             scrubbed_inner = [
-                scrub_block(x, persist) if isinstance(x, dict) else x for x in inner
+                scrub_block(x, persist) if isinstance(x, Mapping) else x for x in inner
             ]
             return {**b, "content": scrubbed_inner}
         return b
     return b
 
 
-def image_ref(block: dict) -> str | None:
+def image_ref(block: Mapping[str, object]) -> str | None:
     """The persisted image path a scrubbed block carries (relative to
     the session dir), for either wire shape — the reader half of
     `scrub_block`. None for any other block, or an unscrubbed data URL."""
@@ -135,7 +141,7 @@ def image_ref(block: dict) -> str | None:
             image
             if bt == "input_image"
             else image.get("url")
-            if isinstance(image, dict)
+            if isinstance(image, Mapping)
             else None
         )
         return (
@@ -145,13 +151,13 @@ def image_ref(block: dict) -> str | None:
         )
     if bt == "image":
         src = block.get("source")
-        if isinstance(src, dict) and src.get("type") == "ref":
+        if isinstance(src, Mapping) and src.get("type") == "ref":
             ref = src.get("ref")
             return ref if isinstance(ref, str) and ref else None
     return None
 
 
-def leaf_blocks(content: Any) -> Iterable[dict]:
+def leaf_blocks(content: object) -> Iterator[dict[str, object]]:
     """A message's content as a flat run of typed blocks, whichever wire
     shape: Responses text becomes `text`, a bare string is one text block,
     and a `tool_result` opens into
@@ -173,7 +179,13 @@ def leaf_blocks(content: Any) -> Iterable[dict]:
             yield block
 
 
-def reply_gist(raw: dict) -> dict[str, Any] | None:
+class ReplyGist(TypedDict):
+    text: str
+    calls: list[dict[str, object]]
+    thinking: str
+
+
+def reply_gist(raw: Mapping[str, Any]) -> ReplyGist | None:
     """What a raw provider reply said, in one shape whichever wire it
     came over: `text`, `calls` ([{name, args}]), `thinking`. None when
     the dict is neither the OpenAI nor the Anthropic shape — the caller

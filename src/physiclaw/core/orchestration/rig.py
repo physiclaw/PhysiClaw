@@ -5,10 +5,14 @@ operation, the gesture API uses it to position the stylus and park it
 between actions.
 """
 
+from __future__ import annotations
+
 import json
 import logging
 import threading
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
+from typing import TYPE_CHECKING
 
 from physiclaw.common import paths
 from physiclaw.common.logger.evidence import OperationRecorder
@@ -19,6 +23,9 @@ from physiclaw.core.hardware.arm import StylusArm
 from physiclaw.core.hardware.camera import NATIVE_CAMERA, Camera, CameraBackend
 from physiclaw.core.hardware.grbl import NATIVE_SERIAL, SerialBackend
 from physiclaw.core.hardware.iphone import SCREENSHOT_TIMEOUT_SECONDS, AssistiveTouch
+
+if TYPE_CHECKING:
+    import numpy as np
 
 log = logging.getLogger(__name__)
 
@@ -54,7 +61,7 @@ class HardwareRig:
         *,
         serial_backend: SerialBackend = NATIVE_SERIAL,
         camera_backend: CameraBackend = NATIVE_CAMERA,
-    ):
+    ) -> None:
         self._serial_backend = serial_backend
         self._camera_backend = camera_backend
         self._arm: StylusArm | None = None
@@ -117,7 +124,7 @@ class HardwareRig:
             and self.calibration.validated
         )
 
-    def status(self) -> dict:
+    def status(self) -> dict[str, object]:
         """Return current hardware and calibration state."""
         steps = self.calibration.summary()
         arm = self._arm
@@ -138,7 +145,7 @@ class HardwareRig:
             "layout_learned": _layout_learned(),
         }
 
-    def require_hardware(self):
+    def require_hardware(self) -> None:
         """Require connected devices, validated mappings and a known arm origin.
 
         Setup uses the home gesture before it marks the rig ready.
@@ -159,11 +166,11 @@ class HardwareRig:
 
     # ─── Concurrency ──────────────────────────────────────────
 
-    def _require_open(self):
+    def _require_open(self) -> None:
         if self._closed:
             raise RuntimeError("Hardware rig has shut down")
 
-    def acquire(self, wait_seconds: float = 0):
+    def acquire(self, wait_seconds: float = 0) -> None:
         """Acquire the hardware lock within ``wait_seconds``, or raise RuntimeError.
 
         The default checks immediately. Interactive tools can wait for a brief
@@ -181,7 +188,7 @@ class HardwareRig:
             self.release()
             raise
 
-    def release(self):
+    def release(self) -> None:
         """Release the hardware lock."""
         self._lock_owner = None
         self._lock.release()
@@ -190,7 +197,7 @@ class HardwareRig:
         """Return whether the calling thread owns the hardware lock."""
         return self._lock_owner == threading.get_ident()
 
-    def assert_locked(self):
+    def assert_locked(self) -> None:
         """Raise RuntimeError if the calling thread does not own the hardware lock."""
         if not self._held_by_this_thread():
             raise RuntimeError(
@@ -199,7 +206,7 @@ class HardwareRig:
             )
 
     @contextmanager
-    def try_locked(self, timeout: float):
+    def try_locked(self, timeout: float) -> Iterator[bool]:
         """Yield whether the caller owns the lock within the timeout.
 
         Teardown can still close devices when the wait expires or is interrupted.
@@ -224,7 +231,7 @@ class HardwareRig:
                 self.release()
 
     @contextmanager
-    def locked(self, wait_seconds: float = 0):
+    def locked(self, wait_seconds: float = 0) -> Iterator[None]:
         """Hold the hardware lock for the block and release it on exit.
 
         Setup and calibration use this before the rig is ready. The caller
@@ -238,7 +245,7 @@ class HardwareRig:
             self.release()
 
     @contextmanager
-    def engaged(self, wait_seconds: float = 0):
+    def engaged(self, wait_seconds: float = 0) -> Iterator[None]:
         """Hold the lock for an operation that needs calibrated hardware.
 
         Recheck the devices after acquiring the lock. Attempt to park before
@@ -265,7 +272,7 @@ class HardwareRig:
 
     # ─── Hardware connection ──────────────────────────────────
 
-    def connect_arm(self):
+    def connect_arm(self) -> None:
         """Detect and connect the GRBL arm, closing any previous connection first.
 
         Apply the screen direction mapping if calibration supplies one. Reconnecting
@@ -308,7 +315,7 @@ class HardwareRig:
             },
         )
 
-    def connect_camera(self, index: int):
+    def connect_camera(self, index: int) -> None:
         """Replace the current camera with the device at the supplied index.
 
         Apply the calibrated rotation if available. A saved lens position is
@@ -381,13 +388,13 @@ class HardwareRig:
         """Whether the GRBL work frame matches `calibration`'s affine."""
         return self._origin_pinned
 
-    def install_arm_calibration(self, pct_to_grbl) -> None:
+    def install_arm_calibration(self, pct_to_grbl: np.ndarray) -> None:
         """Install a measured arm mapping, update movement directions and mark the origin known."""
         self._replace_arm_mapping(pct_to_grbl)
         self._apply_bundle_to_arm()
         self._origin_pinned = True
 
-    def borrow_arm_calibration(self, pct_to_grbl) -> None:
+    def borrow_arm_calibration(self, pct_to_grbl: np.ndarray) -> None:
         """Use a saved arm mapping to start calibration from park.
 
         The caller still needs to restore the origin at park and remove this
@@ -399,7 +406,7 @@ class HardwareRig:
         """Clear the mapping and its origin. Park first if the current mapping is still needed."""
         self._replace_arm_mapping(None)
 
-    def _replace_arm_mapping(self, pct_to_grbl) -> None:
+    def _replace_arm_mapping(self, pct_to_grbl: np.ndarray | None) -> None:
         """Changing the arm mapping invalidates its pin and both end-to-end checks."""
         self.calibration.pct_to_grbl = pct_to_grbl
         self.calibration.validated = False
@@ -407,7 +414,7 @@ class HardwareRig:
         self._origin_pinned = False
         self.unmark_ready()
 
-    def _apply_bundle_to_arm(self, arm: StylusArm | None = None):
+    def _apply_bundle_to_arm(self, arm: StylusArm | None = None) -> None:
         """Propagate cached calibration into the newly-connected arm."""
         arm = self._arm if arm is None else arm
         if arm is None:
@@ -524,7 +531,7 @@ class HardwareRig:
 
     # ─── Primitive movements ─────────────────────────────────
 
-    def park(self):
+    def park(self) -> None:
         """Move the stylus to its off-screen rest position. The caller holds the rig lock.
 
         Skip movement if the arm, its mapping or its calibrated origin is missing.
@@ -547,7 +554,7 @@ class HardwareRig:
         self._arm.rapid_to(*park_xy)
         self._arm.wait_idle()
 
-    def move_to_bbox_center(self, bbox: list[float]):
+    def move_to_bbox_center(self, bbox: Sequence[float]) -> None:
         """Move arm to the center of a bbox [left, top, right, bottom] (0-1).
         Caller must hold the hardware lock."""
         self.assert_locked()
@@ -560,13 +567,13 @@ class HardwareRig:
 
     def swipe_from_bbox(
         self,
-        bbox: list[float],
+        bbox: Sequence[float],
         direction: str,
         dist: float,
         speed: str,
         start_dwell: float = 0.0,
         end_dwell: float = 0.0,
-    ):
+    ) -> None:
         """Swipe from the box center by a fraction of screen width or height.
 
         The caller holds the hardware lock. The two dwell times are in seconds
@@ -583,7 +590,7 @@ class HardwareRig:
 
     # ─── Lifecycle ─────────────────────────────────────────────
 
-    def _park_for_teardown(self):
+    def _park_for_teardown(self) -> None:
         """Park using the calibrated mapping if available.
 
         Without an arm mapping, return to the controller's work origin. The
@@ -596,7 +603,7 @@ class HardwareRig:
         else:
             self._arm.return_to_origin()
 
-    def shutdown(self, lock_timeout: float = 5.0):
+    def shutdown(self, lock_timeout: float = 5.0) -> None:
         """Close the rig and prevent new device connections. Repeated calls do nothing.
 
         Wait up to ``lock_timeout`` seconds for exclusive access. With the lock,
@@ -610,7 +617,7 @@ class HardwareRig:
             self._closed = True
             self.unmark_ready()
 
-        def _safe(action, desc):
+        def _safe(action: Callable[[], object], desc: str) -> bool:
             try:
                 action()
                 return True

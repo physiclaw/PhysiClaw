@@ -9,10 +9,14 @@ import os
 import secrets
 from datetime import datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from physiclaw.common import paths
 from physiclaw.common.image import write_image
 from physiclaw.common.text import write_text
+
+if TYPE_CHECKING:
+    import numpy as np
 
 log = logging.getLogger(__name__)
 
@@ -49,7 +53,7 @@ def save_tool_call(
         log.warning("tool-call dump failed", exc_info=True)
 
 
-def save_snapshot(frame) -> None:
+def save_snapshot(frame: "np.ndarray") -> None:
     if not os.environ.get("PHYSICLAW_SAVE_SNAPSHOTS"):
         return
     _save_frame(paths.snapshots_dir(), frame)
@@ -65,13 +69,13 @@ def save_screenshot(data: bytes) -> None:
         log.warning("screenshot dump failed", exc_info=True)
 
 
-def save_raw_camera(frame) -> None:
+def save_raw_camera(frame: "np.ndarray") -> None:
     if not os.environ.get("PHYSICLAW_SAVE_RAW_CAMERA"):
         return
     _save_frame(paths.raw_camera_dir(), frame)
 
 
-def _save_frame(directory: Path, frame) -> None:
+def _save_frame(directory: Path, frame: "np.ndarray") -> None:
     import cv2
 
     try:

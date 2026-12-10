@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import itertools
 import math
+import time
+from collections.abc import Iterable
 
 import pytest
 
 from physiclaw.core.hardware import focus
-from physiclaw.core.hardware.focus import BLUR_THRESHOLD, CONFIRM_METERS, lock, search
+from physiclaw.core.hardware.focus import CONFIRM_METERS, lock, search
+from physiclaw.core.vision.quality import BLUR_THRESHOLD
 
 SHARP = 400.0  # comfortably above BLUR_THRESHOLD (80)
 SOFT = 30.0  # mid-hunt / dark-screen territory
@@ -17,7 +20,9 @@ SOFT = 30.0  # mid-hunt / dark-screen territory
 class Rig:
     """Fake camera: scripted sharpness reads + a freeze that can refuse."""
 
-    def __init__(self, meters, *, freeze_ok: bool = True) -> None:
+    def __init__(
+        self, meters: Iterable[float | None], *, freeze_ok: bool = True
+    ) -> None:
         self._meters = iter(meters)
         self._freeze_ok = freeze_ok
         self.frozen = False
@@ -180,7 +185,7 @@ def test_regression_focus_exception_restores_autofocus(
             raise error_type("camera disconnected")
         return True
 
-    def meter() -> float:
+    def meter() -> float | None:
         if rig.frozen:
             raise error_type("camera disconnected")
         return rig.meter()
@@ -246,7 +251,7 @@ def test_exhaustive_focus_meter_sequences(freeze_ok):
         if freeze_at is not None and freeze_ok:
             reads += 1
             expected = sharp(sequence[freeze_at + 1])
-        events = []
+        events: list[str] = []
         iterator = iter(sequence)
 
         def meter(events=events, iterator=iterator):
@@ -257,7 +262,10 @@ def test_exhaustive_focus_meter_sequences(freeze_ok):
             events.append("freeze")
             return freeze_ok
 
-        result = lock(meter, freeze, lambda events=events: events.append("unfreeze"))
+        def unfreeze(events=events):
+            events.append("unfreeze")
+
+        result = lock(meter, freeze, unfreeze)
 
         assert result.locked is expected, sequence
         assert events.count("meter") == reads, sequence
@@ -270,7 +278,7 @@ def test_exhaustive_focus_meter_sequences(freeze_ok):
 def test_interruption_at_every_meter_boundary(failure_index, error_type):
     # The first two soft samples postpone freezing until the last possible pair.
     readings = [SOFT, SOFT, SHARP, SHARP, SHARP]
-    events = []
+    events: list[str] = []
 
     def meter():
         index = events.count("meter")
@@ -407,7 +415,7 @@ def test_search_expired_recheck_does_not_reapply_candidate(
     monkeypatch, search_rig, stage
 ):
     now = 0.0
-    monkeypatch.setattr(focus.time, "monotonic", lambda: now)
+    monkeypatch.setattr(time, "monotonic", lambda: now)
 
     def apply(value):
         nonlocal now
@@ -541,7 +549,7 @@ def test_full_range_moves_share_a_fresh_confirmation_window(
     monkeypatch, search_rig, focus_events, confirm_seconds, reserve, expected
 ):
     # Each read takes one second. The sweep takes two, then both moves need five.
-    monkeypatch.setattr(focus.time, "monotonic", lambda: search_rig.meter.call_count)
+    monkeypatch.setattr(time, "monotonic", lambda: search_rig.meter.call_count)
     monkeypatch.setattr(focus, "SEARCH_SECONDS", 3)
     monkeypatch.setattr(focus, "SEARCH_CONFIRM_SECONDS", confirm_seconds)
     monkeypatch.setattr(focus, "SEARCH_CONFIRM_RESERVE_SECONDS", reserve)
@@ -563,9 +571,7 @@ def test_full_range_moves_share_a_fresh_confirmation_window(
 def test_short_sweep_gives_slow_full_range_moves_time_to_settle(
     monkeypatch, search_rig
 ):
-    monkeypatch.setattr(
-        focus.time, "monotonic", lambda: 1.1 * search_rig.meter.call_count
-    )
+    monkeypatch.setattr(time, "monotonic", lambda: 1.1 * search_rig.meter.call_count)
     search_rig.meter.side_effect = [50, 500, 500, 500, 500, 50, 200, 240, 420, 450]
 
     assert (
@@ -595,9 +601,7 @@ def test_wide_range_verifies_completed_pass_within_sample_limit(
 def test_slow_4k_reader_verifies_best_completed_refinement(
     monkeypatch, search_rig, focus_events
 ):
-    monkeypatch.setattr(
-        focus.time, "monotonic", lambda: 1.25 * search_rig.meter.call_count
-    )
+    monkeypatch.setattr(time, "monotonic", lambda: 1.25 * search_rig.meter.call_count)
 
     def meter():
         position = search_rig.apply.call_args.args[0]
@@ -637,7 +641,7 @@ def test_search_does_not_start_meter_after_focus_write_exhausts_budget(
     monkeypatch, search_rig, write
 ):
     now = 0.0
-    monkeypatch.setattr(focus.time, "monotonic", lambda: now)
+    monkeypatch.setattr(time, "monotonic", lambda: now)
 
     def delayed_apply(value):
         nonlocal now
@@ -657,7 +661,7 @@ def test_frame_arriving_at_sweep_deadline_is_not_used_to_judge_sharpness(
     monkeypatch, search_rig, focus_events
 ):
     monkeypatch.setattr(
-        focus.time,
+        time,
         "monotonic",
         lambda: focus.SEARCH_SECONDS * search_rig.meter.call_count,
     )
@@ -693,7 +697,7 @@ def test_search_unusable_bounds_do_not_move_the_lens(search_rig, bounds, focus_e
 )
 def test_search_late_final_frame_is_not_saved(monkeypatch, search_rig, late_read):
     now = 0.0
-    monkeypatch.setattr(focus.time, "monotonic", lambda: now)
+    monkeypatch.setattr(time, "monotonic", lambda: now)
 
     def meter():
         nonlocal now
@@ -709,7 +713,7 @@ def test_search_late_final_frame_is_not_saved(monkeypatch, search_rig, late_read
 
 @pytest.fixture
 def focus_events(mocker, search_rig):
-    events = []
+    events: list[dict[str, object]] = []
 
     def capture(event, **fields):
         frame = f"frame-{search_rig.meter.call_count}"

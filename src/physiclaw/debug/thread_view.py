@@ -9,11 +9,13 @@ from itertools import islice
 
 from physiclaw.common import paths
 from physiclaw.common.bbox import Bbox
+from physiclaw.common.debug_script import USER
 from physiclaw.common.listing import Element, format_elements
+from physiclaw.common.mcp_blocks import McpBlock
 from physiclaw.conductor.spec.conventions import CHANNEL_APP, THREAD_PAGE
 from physiclaw.conductor.spec.pages import PagePrint
 from physiclaw.conductor.spec.reply import INCOMING_LEFT, incoming_box
-from physiclaw.debug.thread import USER, Bubble
+from physiclaw.debug.thread import Bubble
 
 log = logging.getLogger(__name__)
 
@@ -121,14 +123,14 @@ def _line_geometry(line: str, *, from_left: bool) -> tuple[float, float]:
     return cx, half_w
 
 
-def view_blocks(listing: str) -> list[dict]:
+def view_blocks(listing: str) -> list[McpBlock]:
     """Build a peek result with an image first so the listing is read as screen text."""
     return [
-        {"type": "image", "data": TINY_JPEG_B64, "mimeType": "image/jpeg"},
+        {"type": "image", "data": TINY_JPEG_B64, "mime_type": "image/jpeg"},
         {"type": "text", "text": listing},
     ]
 
 
-def gesture_blocks(action_text: str, listing: str) -> list[dict]:
+def gesture_blocks(action_text: str, listing: str) -> list[McpBlock]:
     """Build a gesture result with the supplied action text followed by the screen view."""
     return [{"type": "text", "text": action_text}, *view_blocks(listing)]

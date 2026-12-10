@@ -3,6 +3,7 @@
 from dataclasses import replace
 
 import pytest
+from httpx import AsyncClient
 
 from physiclaw.common import model_ref
 from physiclaw.common.provider_errors import ProviderConfigurationError
@@ -36,6 +37,7 @@ def isolated_registry(monkeypatch):
 def test_vendor_can_have_both_api_services():
     assert provider_capabilities("openai") == {"chat", "decision"}
     assert registry._VENDORS["openai"].chat is OpenAIChatProvider
+    assert registry._VENDORS["openai"].decision is not None
     assert registry._VENDORS["openai"].decision.create is OpenAIDecisionProvider
     assert provider_capabilities("typesafe") == {"decision"}
     assert provider_capabilities("qwen") == {"chat"}
@@ -53,6 +55,7 @@ async def test_same_vendor_and_model_require_explicit_service_selection(monkeypa
         assert decision.api_kind == "decision"
         assert chat.ref == decision.ref == "openai/gpt-6-luna"
         assert chat._client is not decision._client
+        assert isinstance(chat._client, AsyncClient)
         assert (
             chat._client.headers["authorization"]
             == decision._client.headers["authorization"]
@@ -101,6 +104,7 @@ async def test_catalog_factory_uses_vendor_transport_without_inference(
         assert route.call_count == len(respx_mock.calls) == 1
     finally:
         await catalog.aclose()
+    assert isinstance(catalog, BaseChatProvider)
     assert catalog._closed
 
 
@@ -110,7 +114,9 @@ def test_wrong_service_registration_fails_before_client_creation(monkeypatch):
 
     monkeypatch.setattr("httpx.AsyncClient", forbidden)
     wrong = DecisionProviderSpec(
-        OpenAIChatProvider, lambda model: DecisionCapabilities(), CredentialSpec((), "")
+        OpenAIChatProvider,  # type: ignore[arg-type]  # Intentionally register the wrong service kind.
+        lambda model: DecisionCapabilities(),
+        CredentialSpec((), ""),
     )
     with pytest.raises(ProviderConfigurationError, match="only the decision API"):
         register_decision_provider("new", wrong)
@@ -133,11 +139,13 @@ def test_corrupted_slot_cannot_swap_service_at_factory(
 
     monkeypatch.setattr("httpx.AsyncClient", forbidden)
     vendor = registry._VENDORS["openai"]
+    assert vendor.decision is not None
     if kind == "chat":
-        registry._VENDORS["openai"] = replace(vendor, chat=OpenAIDecisionProvider)
+        registry._VENDORS["openai"] = replace(vendor, chat=OpenAIDecisionProvider)  # type: ignore[arg-type]  # Intentionally register the wrong service kind.
     else:
         registry._VENDORS["openai"] = replace(
-            vendor, decision=replace(vendor.decision, create=OpenAIChatProvider)
+            vendor,
+            decision=replace(vendor.decision, create=OpenAIChatProvider),  # type: ignore[arg-type]  # Intentionally register the wrong service kind.
         )
     with pytest.raises(ProviderConfigurationError, match=f"only the {kind} API"):
         factory("openai", *model_args)
@@ -159,6 +167,7 @@ def test_one_vendor_cannot_silently_use_another_vendors_adapter(
 
     monkeypatch.setattr("httpx.AsyncClient", forbidden)
     vendor = registry._VENDORS["openai"]
+    assert vendor.decision is not None
     if kind == "chat":
         registry._VENDORS["openai"] = replace(vendor, chat=adapter)
     else:
@@ -174,6 +183,7 @@ def test_adding_decision_service_preserves_chat_and_credentials():
         PROVIDER_ID = "qwen"
 
     chat = registry._VENDORS["qwen"].chat
+    assert chat is not None
     spec = DecisionProviderSpec(
         QwenDecisionProvider,
         lambda model: DecisionCapabilities(),

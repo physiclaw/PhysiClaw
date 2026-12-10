@@ -43,7 +43,7 @@ def fake_mcp() -> FakeMcp:
 def async_request():
     """Factory: build a Starlette-shaped fake request with optional JSON body."""
 
-    def _make(json_obj: dict | None = None) -> SimpleNamespace:
+    def _make(json_obj: object = None) -> SimpleNamespace:
         async def _json():
             return json_obj or {}
 

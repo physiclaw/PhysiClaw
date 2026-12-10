@@ -9,18 +9,23 @@ failure modes — the real detection and fitting code runs throughout.
 
 from __future__ import annotations
 
+import time
 from unittest.mock import MagicMock, PropertyMock
 
 import cv2
 import numpy as np
 import pytest
 
+from physiclaw.common.config import CONFIG
 from physiclaw.core.bridge.calib import CalibrationState
 from physiclaw.core.calibration import camera_map as camera_map_mod
 from physiclaw.core.calibration._common import PreconditionError, grid_positions
 from physiclaw.core.calibration.transforms import ViewportShift
 from physiclaw.core.geometry.screen import screen_corners
+from physiclaw.core.hardware import exposure
+from physiclaw.core.hardware.camera import Camera
 from physiclaw.core.vision.preprocess import rectify_phone_screen
+from physiclaw.core.vision.quality import assess
 from tests.core.calibration.conftest import make_cal as _make_cal
 
 
@@ -40,7 +45,7 @@ def _grid_dot_image(rows=5, cols=3, w=600, h=900) -> np.ndarray:
 
 
 def test_compute_camera_mapping_succeeds(mocker) -> None:
-    mocker.patch.object(camera_map_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     cam = MagicMock()
     cam.focus_lockable = False
     cam.raw_frame.return_value = _grid_dot_image()
@@ -55,7 +60,7 @@ def test_compute_camera_mapping_succeeds(mocker) -> None:
 
 
 def test_compute_camera_mapping_camera_dead(mocker) -> None:
-    mocker.patch.object(camera_map_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     cam = MagicMock()
     cam.focus_lockable = False
     cam.raw_frame.return_value = None
@@ -66,7 +71,7 @@ def test_compute_camera_mapping_camera_dead(mocker) -> None:
 
 
 def test_compute_camera_mapping_retries_then_fails(mocker) -> None:
-    mocker.patch.object(camera_map_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     cam = MagicMock()
     cam.focus_lockable = False
     blank = np.zeros((600, 900, 3), dtype=np.uint8)
@@ -78,7 +83,7 @@ def test_compute_camera_mapping_retries_then_fails(mocker) -> None:
 
 
 def test_compute_camera_mapping_applies_rotation(mocker) -> None:
-    mocker.patch.object(camera_map_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     cam = MagicMock()
     cam.focus_lockable = False
     # The camera returns a frame that is canonical only AFTER the configured
@@ -89,7 +94,7 @@ def test_compute_camera_mapping_applies_rotation(mocker) -> None:
     cam.raw_frame.return_value = cv2.rotate(canonical, cv2.ROTATE_90_COUNTERCLOCKWISE)
     cal = _make_cal()
 
-    rotate_spy = mocker.spy(camera_map_mod.cv2, "rotate")
+    rotate_spy = mocker.spy(cv2, "rotate")
 
     pct_to_cam, _, _ = camera_map_mod.compute_camera_mapping(
         cam, cal, rotation=cv2.ROTATE_90_CLOCKWISE
@@ -111,7 +116,7 @@ def test_compute_camera_mapping_masks_off_screen_reflection(mocker) -> None:
     # The corner frame bounds the screen; the grid frame carries the 15 dots
     # plus a stray red reflection outside that boundary. The mask drops the
     # reflection so the fit still sees a clean grid and succeeds.
-    mocker.patch.object(camera_map_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     w, h = 600, 900
     corners_frame = np.zeros((h, w, 3), dtype=np.uint8)
     for cx, cy in [(60, 90), (540, 90), (540, 810), (60, 810)]:
@@ -136,7 +141,7 @@ def test_compute_camera_mapping_rejects_mis_corresponded_grid(mocker) -> None:
     # 15 dots are present but one is displaced into another row, so the fit can
     # never line up. The quality gate must reject it rather than return a
     # silently-wrong mapping.
-    mocker.patch.object(camera_map_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     w, h = 600, 900
     frame = np.zeros((h, w, 3), dtype=np.uint8)
     positions = [
@@ -157,7 +162,7 @@ def test_compute_camera_mapping_rejects_mis_corresponded_grid(mocker) -> None:
 
 
 def test_compute_camera_mapping_uses_viewport_shift(mocker) -> None:
-    mocker.patch.object(camera_map_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     cam = MagicMock()
     cam.focus_lockable = False
     cam.raw_frame.return_value = _grid_dot_image()
@@ -179,7 +184,7 @@ def test_compute_camera_mapping_uses_viewport_shift(mocker) -> None:
 def test_compute_camera_mapping_requires_viewport_shift(mocker) -> None:
     """Same precondition as the arm fit — Mapping B must land in the
     canonical screenshot 0-1 space, never raw viewport 0-1."""
-    mocker.patch.object(camera_map_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     cal = _make_cal(viewport_shift=None)
 
     with pytest.raises(RuntimeError, match="Viewport shift not measured"):
@@ -187,7 +192,7 @@ def test_compute_camera_mapping_requires_viewport_shift(mocker) -> None:
 
 
 def test_visible_dot_grid_cannot_certify_a_clipped_phone_screen(mocker) -> None:
-    mocker.patch.object(camera_map_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     frame = _grid_dot_image()[:, 60:].copy()
     cam = MagicMock(focus_lockable=False)
     cam.raw_frame.return_value = frame
@@ -200,7 +205,7 @@ def test_visible_dot_grid_cannot_certify_a_clipped_phone_screen(mocker) -> None:
     "tilt", [0.04, 0.30], ids=["mild-perspective", "steep-perspective"]
 )
 def test_perspective_fit_must_still_rectify_screen_edges(mocker, tilt) -> None:
-    mocker.patch.object(camera_map_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     cal = _real_cal()
 
     def camera_pixel(x, y):
@@ -237,7 +242,7 @@ def test_camera_mapping_rejects_offscreen_grid_before_capture():
 
 
 def test_calibrated_viewport_rectifies_to_screenshot_coordinates(mocker) -> None:
-    mocker.patch.object(camera_map_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     cal = CalibrationState()
     cal.screen_dimension = {"viewport_width": 370, "viewport_height": 700}
     shift = ViewportShift(30, 140, 3, 1170, 2532)
@@ -504,7 +509,7 @@ def test_unavailable_focus_records_skip_and_fallback(mocker, lockable, bounds, r
 def test_compute_camera_mapping_pins_during_the_focus_phase(mocker) -> None:
     # The pin must run while the dedicated checkerboard page is up, with
     # the grid phase following for dot detection (see hardware/focus.py).
-    mocker.patch.object(camera_map_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     cam = MagicMock()
     cam.raw_frame.return_value = _grid_dot_image()
     cal = _make_cal()
@@ -520,7 +525,7 @@ def test_compute_camera_mapping_pins_during_the_focus_phase(mocker) -> None:
 
 
 def test_compute_camera_mapping_returns_pinned_focus(mocker) -> None:
-    mocker.patch.object(camera_map_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     cam = MagicMock()
     cam.focus_lockable = False
     cam.raw_frame.return_value = _grid_dot_image()
@@ -532,7 +537,7 @@ def test_compute_camera_mapping_returns_pinned_focus(mocker) -> None:
     assert cam_focus == 42.0
 
 
-class _PhaseCamera:
+class _PhaseCamera(Camera):
     """Device boundary fake: real images/focus metering, no native hardware."""
 
     focus_lockable = True
@@ -556,7 +561,7 @@ class _PhaseCamera:
         self.applied = False
         self.unlocks = 0
 
-    def raw_frame(self):
+    def raw_frame(self, *, next_timeout: float | None = None):
         return self.frames[self.cal.phase]
 
     def wait_frames(self, *args, **kwargs):
@@ -611,7 +616,7 @@ class _WashedGridCamera(_PhaseCamera):
 def test_mapping_recovers_washed_out_grid_without_changing_verified_focus(
     mocker, rotation
 ):
-    mocker.patch.object(camera_map_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     cal = _real_cal()
     cam = _WashedGridCamera(cal, rotation=rotation)
 
@@ -621,11 +626,11 @@ def test_mapping_recovers_washed_out_grid_without_changing_verified_focus(
     assert size == (600, 900)
     assert focus == 42
     assert cam.applied and cam.frozen
-    assert cam.manual_exposures == [camera_map_mod.CONFIG.camera.exposure]
+    assert cam.manual_exposures == [CONFIG.camera.exposure]
 
 
 def test_mapping_rescales_corner_fence_for_focus_grid_and_exposure(mocker):
-    mocker.patch.object(camera_map_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     cal = _real_cal()
     cam = _WashedGridCamera(cal)
     cam.frames["corners"] = _corner_frame([(60, 90), (540, 90), (540, 810), (60, 810)])
@@ -657,12 +662,13 @@ def test_detect_screen_region_returns_polygon_in_rotated_camera_pixels():
         _corner_frame(positions), cv2.ROTATE_90_CLOCKWISE
     )
     polygon = camera_map_mod._detect_screen_region(cam, cv2.ROTATE_90_COUNTERCLOCKWISE)
+    assert polygon is not None
     np.testing.assert_allclose(polygon.mean(axis=0), [300, 450], atol=0.01)
 
 
 @pytest.mark.parametrize("phase", ["focus", "grid"])
 def test_mapping_rejects_aspect_change_even_without_corner_fence(mocker, phase):
-    mocker.patch.object(camera_map_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     cal = _real_cal()
     cam = _PhaseCamera(cal)
     cam.frames[phase] = np.zeros((600, 900, 3), np.uint8)
@@ -676,7 +682,7 @@ def test_mapping_rejects_aspect_change_even_without_corner_fence(mocker, phase):
 def test_grid_checks_recovered_exposure_even_after_earlier_missing_frames(
     mocker, missing_frames
 ):
-    mocker.patch.object(camera_map_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     cal = _real_cal()
     cam = _WashedGridCamera(cal)
     original_read = cam.raw_frame
@@ -697,13 +703,13 @@ def test_grid_checks_recovered_exposure_even_after_earlier_missing_frames(
     assert np.allclose(mapping, np.eye(3), atol=1e-6)
     assert size == (600, 900) and focus == 42
     assert cam.applied and cam.frozen
-    assert cam.manual_exposures == [camera_map_mod.CONFIG.camera.exposure]
+    assert cam.manual_exposures == [CONFIG.camera.exposure]
 
 
 def test_grid_exposure_recovery_remains_available_after_an_incomplete_good_frame(
     mocker,
 ):
-    mocker.patch.object(camera_map_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     cal = _real_cal()
     cam = _WashedGridCamera(cal)
     incomplete = cam.recovered.copy()
@@ -725,31 +731,31 @@ def test_grid_exposure_recovery_remains_available_after_an_incomplete_good_frame
 
     assert np.allclose(mapping, np.eye(3), atol=1e-6)
     assert size == (600, 900) and focus == 42
-    assert cam.manual_exposures == [camera_map_mod.CONFIG.camera.exposure]
+    assert cam.manual_exposures == [CONFIG.camera.exposure]
 
 
 def test_grid_exposure_recovery_handles_clipping_despite_sharp_bezel_texture(mocker):
-    mocker.patch.object(camera_map_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     cal = _real_cal()
     cam = _WashedGridCamera(cal)
     cam.frames["grid"][:, :60] = _sharp_frame(w=60) // 2
-    quality = camera_map_mod.assess(cam.frames["grid"])
+    quality = assess(cam.frames["grid"])
     assert not quality.blown
-    assert quality.clip_pct > camera_map_mod.exposure.TUNE_CLIP_PCT
+    assert quality.clip_pct > exposure.TUNE_CLIP_PCT
 
     mapping, size, focus = camera_map_mod.compute_camera_mapping(cam, cal, -1)
 
     assert np.allclose(mapping, np.eye(3), atol=1e-6)
     assert size == (600, 900) and focus == 42
-    assert cam.manual_exposures == [camera_map_mod.CONFIG.camera.exposure]
+    assert cam.manual_exposures == [CONFIG.camera.exposure]
 
 
 @pytest.mark.parametrize("prefer_auto", [False, True])
 def test_grid_exposure_recovery_is_bounded_when_driver_ignores_writes(
     mocker, prefer_auto
 ):
-    mocker.patch.object(camera_map_mod.time, "sleep")
-    mocker.patch.object(camera_map_mod.CONFIG.camera, "auto_exposure", prefer_auto)
+    mocker.patch.object(time, "sleep")
+    mocker.patch.object(CONFIG.camera, "auto_exposure", prefer_auto)
     cal = _real_cal()
     cam = _WashedGridCamera(cal, honors_exposure_writes=False)
     recovery = mocker.spy(camera_map_mod, "_recover_grid_exposure")
@@ -758,7 +764,7 @@ def test_grid_exposure_recovery_is_bounded_when_driver_ignores_writes(
     with pytest.raises(RuntimeError, match="15-dot grid"):
         camera_map_mod.compute_camera_mapping(cam, cal, -1)
 
-    assert 1 <= len(cam.manual_exposures) <= camera_map_mod.exposure.MAX_STEPS
+    assert 1 <= len(cam.manual_exposures) <= exposure.MAX_STEPS
     assert recovery.call_count == 1
     assert detection.call_count == 5
     if prefer_auto:
@@ -772,7 +778,7 @@ def test_grid_exposure_recovery_is_bounded_when_driver_ignores_writes(
 def test_recovered_exposure_still_requires_a_complete_grid_passing_the_fit_gate(
     mocker, displaced
 ):
-    mocker.patch.object(camera_map_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     cal = _real_cal()
     cam = _WashedGridCamera(cal)
     cv2.circle(cam.recovered, (150, 180), 11, (215, 215, 215), -1)
@@ -782,7 +788,7 @@ def test_recovered_exposure_still_requires_a_complete_grid_passing_the_fit_gate(
     with pytest.raises(RuntimeError, match="clean 15-dot grid passing the fit gate"):
         camera_map_mod.compute_camera_mapping(cam, cal, -1)
 
-    assert cam.manual_exposures == [camera_map_mod.CONFIG.camera.exposure]
+    assert cam.manual_exposures == [CONFIG.camera.exposure]
     assert not cam.applied and not cam.frozen
 
 
@@ -790,8 +796,8 @@ def test_recovered_exposure_still_requires_a_complete_grid_passing_the_fit_gate(
 def test_grid_exposure_write_failure_restores_mode_and_releases_focus(
     mocker, prefer_auto
 ):
-    mocker.patch.object(camera_map_mod.time, "sleep")
-    mocker.patch.object(camera_map_mod.CONFIG.camera, "auto_exposure", prefer_auto)
+    mocker.patch.object(time, "sleep")
+    mocker.patch.object(CONFIG.camera, "auto_exposure", prefer_auto)
     cal = _real_cal()
     cam = _WashedGridCamera(cal)
     mocker.patch.object(
@@ -826,7 +832,7 @@ def _corner_frame(positions):
 def test_regression_partial_corners_do_not_clip_complete_grid(
     mocker, positions
 ) -> None:
-    mocker.patch.object(camera_map_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     cal = _real_cal()
     cam = _PhaseCamera(cal, corners=_corner_frame(positions))
 
@@ -839,7 +845,7 @@ def test_regression_partial_corners_do_not_clip_complete_grid(
 
 
 def test_regression_expanded_focus_crop_clamps_negative_bounds(mocker) -> None:
-    mocker.patch.object(camera_map_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     mocker.patch.object(
         camera_map_mod,
         "detect_screen_corners",
@@ -863,7 +869,7 @@ def test_regression_expanded_focus_crop_clamps_negative_bounds(mocker) -> None:
     ],
 )
 def test_camera_mapping_ignores_degenerate_four_corner_fence(mocker, positions) -> None:
-    mocker.patch.object(camera_map_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     mocker.patch.object(camera_map_mod, "detect_screen_corners", return_value=positions)
     cal = _real_cal()
     cam = _PhaseCamera(cal)
@@ -878,7 +884,7 @@ def test_camera_mapping_ignores_degenerate_four_corner_fence(mocker, positions) 
 def test_focus_crop_outside_frame_fails_mapping_without_opencv_assertion(
     mocker,
 ) -> None:
-    mocker.patch.object(camera_map_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     mocker.patch.object(
         camera_map_mod,
         "detect_screen_corners",
@@ -916,7 +922,7 @@ def _fail_camera_stage(mocker, cam, stage, failure):
     "failure", [OSError("device failed"), KeyboardInterrupt("cancelled")]
 )
 def test_regression_mapping_failures_restore_autofocus(mocker, stage, failure) -> None:
-    mocker.patch.object(camera_map_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     cal = _real_cal()
     cam = _PhaseCamera(cal)
     _fail_camera_stage(mocker, cam, stage, failure)
@@ -930,7 +936,7 @@ def test_regression_mapping_failures_restore_autofocus(mocker, stage, failure) -
 
 
 def test_regression_exhausted_grid_fit_releases_successful_focus_pin(mocker) -> None:
-    mocker.patch.object(camera_map_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     cal = _real_cal()
     cam = _PhaseCamera(cal, grid=np.zeros((900, 600, 3), np.uint8))
 
@@ -943,7 +949,7 @@ def test_regression_exhausted_grid_fit_releases_successful_focus_pin(mocker) -> 
 
 @pytest.mark.parametrize("stage", ["verification", "grid"])
 def test_mapping_does_not_save_focus_lost_during_reconnect(mocker, stage):
-    mocker.patch.object(camera_map_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     cal = _real_cal()
     cam = _PhaseCamera(cal)
     read = cam.raw_frame
@@ -968,7 +974,7 @@ def test_mapping_does_not_save_focus_lost_during_reconnect(mocker, stage):
 
 
 def test_mapping_cleanup_failure_preserves_original_exception(mocker) -> None:
-    mocker.patch.object(camera_map_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     cal = _real_cal()
     cam = _PhaseCamera(cal)
     mocker.patch.object(cam, "apply_focus", side_effect=KeyboardInterrupt("original"))
@@ -983,7 +989,7 @@ def test_mapping_cleanup_failure_preserves_original_exception(mocker) -> None:
 
 
 def test_mapping_cleanup_does_not_depend_on_current_focus_capability(mocker):
-    mocker.patch.object(camera_map_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     cal = _real_cal()
     cam = _PhaseCamera(cal)
     mocker.patch.object(cam, "apply_focus", side_effect=KeyboardInterrupt("original"))
@@ -1004,7 +1010,7 @@ def test_mapping_cleanup_does_not_depend_on_current_focus_capability(mocker):
 
 @pytest.mark.parametrize("stage", ["corners", "focus"])
 def test_mapping_failure_before_focus_step_releases_previous_pin(mocker, stage):
-    mocker.patch.object(camera_map_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     cal = _real_cal()
     cam = _PhaseCamera(cal)
     cam.frozen = cam.applied = True
@@ -1033,10 +1039,8 @@ def test_mapping_failure_before_focus_step_releases_previous_pin(mocker, stage):
     ],
 )
 def test_camera_mapping_rejects_unusable_fit_and_releases_lens(mocker, mapping) -> None:
-    mocker.patch.object(camera_map_mod.time, "sleep")
-    mocker.patch.object(
-        camera_map_mod.cv2, "findHomography", return_value=(mapping, np.ones((15, 1)))
-    )
+    mocker.patch.object(time, "sleep")
+    mocker.patch.object(cv2, "findHomography", return_value=(mapping, np.ones((15, 1))))
     cal = _real_cal()
     cam = _PhaseCamera(cal)
 
@@ -1056,11 +1060,11 @@ def _compressed_grid():
 
 
 def test_camera_mapping_rejects_singular_fit_despite_small_residual(mocker) -> None:
-    mocker.patch.object(camera_map_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     # A nearly edge-on grid can have small residual even if the native fit
     # collapses one axis completely. Such a mapping cannot be inverted.
     mocker.patch.object(
-        camera_map_mod.cv2,
+        cv2,
         "findHomography",
         return_value=(np.diag([1.0, 0.0, 1.0]), np.ones((15, 1))),
     )
@@ -1112,7 +1116,7 @@ def test_perspective_render_tracks_normalized_targets_after_resolution_change():
 
 @pytest.mark.parametrize("offset, accepted", [(0.02, True), (0.06, False)])
 def test_single_outlier_must_still_meet_reprojection_limit(mocker, offset, accepted):
-    mocker.patch.object(camera_map_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     cal = _real_cal()
     screen = np.array(list(grid_positions(cal)))
     camera = 0.2 + 0.55 * screen / (1 + 0.035 * screen[:, 1:])

@@ -8,12 +8,14 @@ integration checks.
 
 from __future__ import annotations
 
+import ctypes as C
 import threading
 from unittest.mock import MagicMock
 
 import pytest
 
 from physiclaw.port.backends import uvc
+from tests.support.assertions import present
 
 
 def test_regression_partial_framework_load_does_not_cache_success(mocker) -> None:
@@ -21,7 +23,7 @@ def test_regression_partial_framework_load_does_not_cache_success(mocker) -> Non
     mocker.patch.object(uvc, "_cf", None)
     iokit = MagicMock()
     load = mocker.patch.object(
-        uvc.C,
+        C,
         "CDLL",
         side_effect=[iokit, OSError("missing CF"), iokit, OSError("missing CF")],
     )
@@ -93,11 +95,13 @@ def test_terminal_close_releases_once_and_rejects_late_requests(usb_bus, open_er
     assert usb_bus.requests == requests
 
 
-def test_terminal_close_waits_for_inflight_control_request(usb_bus):
+def test_terminal_close_waits_for_inflight_control_request(usb_bus, monkeypatch):
     from tests.timing_helpers import WAIT_TIMEOUT, ObservedLock
 
     channel = uvc.camera_terminal()
-    channel._lock = ObservedLock(channel._lock)
+    assert channel is not None
+    lock = ObservedLock(channel._lock)
+    monkeypatch.setattr(channel, "_lock", lock)
     entered, resume = threading.Event(), threading.Event()
     closed = threading.Event()
     result = []
@@ -111,7 +115,7 @@ def test_terminal_close_waits_for_inflight_control_request(usb_bus):
 
     callback = uvc._CTRL(control)
     usb_bus.interface.contents.contents.ControlRequest = callback
-    reader = threading.Thread(target=lambda: result.append(channel.set_auto()))
+    reader = threading.Thread(target=lambda: result.append(present(channel).set_auto()))
 
     def close():
         channel.close()
@@ -122,7 +126,7 @@ def test_terminal_close_waits_for_inflight_control_request(usb_bus):
     try:
         assert entered.wait(WAIT_TIMEOUT)
         closer.start()
-        assert channel._lock.contended.wait(WAIT_TIMEOUT)
+        assert lock.contended.wait(WAIT_TIMEOUT)
         assert not closed.is_set()
         assert "interface.Release" not in usb_bus.calls
     finally:
@@ -186,7 +190,7 @@ def test_regression_invalid_focus_position_preserves_autofocus(
     position, mocker
 ) -> None:
     call = mocker.patch.object(uvc, "_call", return_value=0)
-    channel = uvc.CameraTerminal("intf")
+    channel = uvc.CameraTerminal(mocker.Mock())
     call.reset_mock()
 
     ok = channel.apply_focus(position)
@@ -258,14 +262,14 @@ def _bare_terminal(monkeypatch, **attrs) -> uvc.CameraTerminal:
     """CameraTerminal without the IOKit-touching __init__, with `attrs`
     set on the instance. The shared base for every framing test."""
     monkeypatch.setattr(uvc.CameraTerminal, "__init__", lambda self, intf: None)
-    channel = uvc.CameraTerminal(None)
+    channel = object.__new__(uvc.CameraTerminal)
     channel._lock = threading.Lock()
     for name, value in attrs.items():
         setattr(channel, name, value)
     return channel
 
 
-def _terminal_with_recorder(monkeypatch, results: dict[tuple, int]):
+def _terminal_with_recorder(monkeypatch, results: dict[tuple[int, int, int], int]):
     """Build an CameraTerminal whose _request is replaced by a recorder.
 
     `results` maps (direction, request, selector) to an int the fake
@@ -283,7 +287,7 @@ def _terminal_with_recorder(monkeypatch, results: dict[tuple, int]):
         data[:] = results[key].to_bytes(len(data), "little")
         return True
 
-    channel._request = request
+    monkeypatch.setattr(channel, "_request", request)
     return channel, sent
 
 
@@ -360,7 +364,7 @@ def _channel_with_device(monkeypatch, terminals: dict[int, dict[int, int]]):
         # Mirrors the real _request: partial transfer = failure.
         return done == len(data)
 
-    channel._request = request
+    monkeypatch.setattr(channel, "_request", request)
     return channel
 
 

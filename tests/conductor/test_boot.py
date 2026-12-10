@@ -7,7 +7,16 @@ phone by shape, since it has no text to anchor)."""
 from __future__ import annotations
 
 import pytest
-from conductor_fakes import (
+
+from physiclaw.common import gesture_vocab, paths
+from physiclaw.common.listing import LISTING_HEADER
+from physiclaw.conductor.bench import runs
+from physiclaw.conductor.drive import setup
+from physiclaw.conductor.micro.decision import SCROLL_UP, MicroOutcome, MicroRequest
+from physiclaw.conductor.walk.program import Program
+from physiclaw.conductor.walk.walklog import Outcome
+from physiclaw.contract.dto import AssistantMessage
+from tests.conductor.conductor_fakes import (
     CHANNEL_OPEN,
     ELSEWHERE,
     FLOW,
@@ -17,17 +26,10 @@ from conductor_fakes import (
     write_channel,
     write_pack,
 )
-from conductor_fakes import feed as _feed
-from conductor_fakes import finish as _finish
-from conductor_fakes import history as _history
-
-from physiclaw.common import gesture_vocab, paths
-from physiclaw.common.listing import LISTING_HEADER
-from physiclaw.conductor.bench import runs
-from physiclaw.conductor.drive import setup
-from physiclaw.conductor.micro.decision import SCROLL_UP, MicroOutcome, MicroRequest
-from physiclaw.conductor.walk.program import Program
-from physiclaw.conductor.walk.walklog import Outcome
+from tests.conductor.conductor_fakes import feed as _feed
+from tests.conductor.conductor_fakes import finish as _finish
+from tests.conductor.conductor_fakes import history as _history
+from tests.support.assertions import expect_type
 
 THREAD = thread_screen(("买牛奶", 0.25, 0.4))
 # y=0.93: where an iPhone actually prints the hint — the bottom band, not
@@ -70,6 +72,7 @@ def test_already_on_the_thread_asks_straight_away() -> None:
     h = _history()
 
     peek = o.advance(h)
+    assert isinstance(peek, AssistantMessage)
     assert peek.tool_names() == ["note", "peek"]
     _feed(h, peek, THREAD)
 
@@ -92,6 +95,7 @@ def test_unknown_screen_opens_the_thread_then_asks() -> None:
     _feed(h, o.advance(h), ELSEWHERE)
     opening = o.advance(h)
 
+    assert isinstance(opening, AssistantMessage)
     assert opening.tool_names() == ["note", gesture_vocab.RUN_MACRO]
     assert opening.tool_calls[1].arguments == {"name": "channel/open"}
     assert "(elsewhere)" in opening.tool_calls[0].arguments["summary"]
@@ -107,13 +111,16 @@ def test_locked_screen_unlocks_then_continues() -> None:
     _feed(h, o.advance(h), LOCKED)
     unlock = o.advance(h)
 
+    assert isinstance(unlock, AssistantMessage)
     assert unlock.tool_names() == ["note", gesture_vocab.UNLOCK_PHONE]
     assert "(locked)" in unlock.tool_calls[0].arguments["summary"]
 
     # Unlocked onto some app screen → the thread still does not read,
     # so its `elsewhere` hand opens it.
     _feed(h, unlock, ELSEWHERE)
-    assert o.advance(h).tool_calls[1].arguments == {"name": "channel/open"}
+    assert expect_type(o.advance(h), AssistantMessage).tool_calls[1].arguments == {
+        "name": "channel/open"
+    }
 
 
 def test_unlock_landing_on_the_thread_skips_the_open_macro() -> None:
@@ -133,7 +140,7 @@ def test_unlock_landing_on_the_thread_skips_the_open_macro() -> None:
         c.name == gesture_vocab.RUN_MACRO
         for m in h
         if getattr(m, "tool_calls", None)
-        for c in m.tool_calls
+        for c in expect_type(m, AssistantMessage).tool_calls
     )
 
 
@@ -150,6 +157,7 @@ def test_a_clock_only_screen_unlocks_without_a_declared_anchor() -> None:
     _feed(h, o.advance(h), COVER)
     step = o.advance(h)
 
+    assert isinstance(step, AssistantMessage)
     assert step.tool_calls[1].name == gesture_vocab.UNLOCK_PHONE
 
 
@@ -214,6 +222,7 @@ def test_recover_attempts_are_bounded_by_the_declared_limit() -> None:
 
     for _ in range(4):
         step = o.advance(h)
+        assert isinstance(step, AssistantMessage)
         assert step.tool_calls[1].arguments == {"name": "channel/open"}
         _feed(h, step, ELSEWHERE)  # never lands on the thread
 
@@ -225,7 +234,9 @@ def test_recover_attempts_are_bounded_by_the_declared_limit() -> None:
 def test_a_missing_result_ends_the_boot() -> None:
     o = _boot()
     h = _history()
-    h.append(o.advance(h))  # the turn, but never its result
+    turn = o.advance(h)
+    assert isinstance(turn, AssistantMessage)
+    h.append(turn)  # the turn, but never its result
 
     summary = _finish(o, h, o.advance(h))
     assert "never arrived" in summary
@@ -248,6 +259,7 @@ def test_scroll_up_swipes_the_thread_and_reasks_merged() -> None:
     assert isinstance(o.advance(h), MicroRequest)
 
     swipe = o.resolve(SCROLL)
+    assert isinstance(swipe, AssistantMessage)
     assert swipe is not None and swipe.tool_names() == ["note", "swipe"]
     assert swipe.tool_calls[1].arguments["direction"] == "down"
     assert o.outcome is None  # not spent — the re-ask is coming

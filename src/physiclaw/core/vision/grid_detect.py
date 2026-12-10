@@ -205,7 +205,7 @@ def _is_clockwise_rgbm_cluster(
 
 def detect_bridge_corners(
     frame: np.ndarray, max_cluster_span: float | None = None
-) -> dict | None:
+) -> dict[str, tuple[float, float]] | None:
     """Return the four color centers of the first intact bridge marker, or None.
 
     Each screen corner repeats the same clockwise pattern of red, green,

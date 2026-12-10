@@ -50,9 +50,19 @@ def error(
     return Check(label, message, "ERROR", details, action)
 
 
-def _style(text: str, **styles) -> str:
+def _style(
+    text: str,
+    *,
+    dim: bool | None = None,
+    bold: bool | None = None,
+    fg: str | None = None,
+) -> str:
     text = stdout_text(text)
-    return typer.style(text, **styles) if color_enabled(sys.stdout) else text
+    return (
+        typer.style(text, dim=dim, bold=bold, fg=fg)
+        if color_enabled(sys.stdout)
+        else text
+    )
 
 
 def _lines(text: str, indent: str = "  ", *, dim: bool = False) -> None:

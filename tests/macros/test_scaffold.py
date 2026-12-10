@@ -11,10 +11,12 @@ from physiclaw.macros.model import (
     MAX_WAIT_SECONDS,
     Macro,
     OrClause,
+    TextClause,
 )
 from physiclaw.macros.parse import parse_macro
 from physiclaw.macros.scaffold import README_CONTENT, render_init
-from physiclaw.macros.steps import Step
+from physiclaw.macros.steps import Step, WaitStep
+from tests.support.assertions import expect_type
 
 # The scaffold's steps by position: dock icon → settle → thread →
 # clipboard → focus → long-press → paste. Unnamed on purpose (the
@@ -97,8 +99,11 @@ def test_render_init_focus_step_skips_when_keyboard_already_up() -> None:
     # every alternative region-scoped to the keyboard band so the word
     # cannot match inside a chat bubble.
     assert isinstance(clause, OrClause)
-    assert all(c.within is not None for c in clause.children)
-    assert {c.text for c in clause.children} == {"space", "空格"}
+    assert all(expect_type(c, TextClause).within is not None for c in clause.children)
+    assert {expect_type(c, TextClause).text for c in clause.children} == {
+        "space",
+        "空格",
+    }
 
 
 def test_render_init_thread_step_skips_when_already_in_the_chat() -> None:
@@ -109,6 +114,7 @@ def test_render_init_thread_step_skips_when_already_in_the_chat() -> None:
     thread = _steps(spec)[THREAD]
 
     assert thread.skip_when is not None
+    assert isinstance(thread.skip_when, TextClause)
     assert thread.skip_when.text == "your-user-name"
     assert thread.skip_when.within is not None  # scoped to the title bar
 
@@ -124,11 +130,14 @@ def test_render_init_waits_for_the_launch_on_a_settle_step() -> None:
 
     assert opener.guard is None
     assert settle.tool == "wait"
+    assert isinstance(settle, WaitStep)
     assert settle.seconds >= 1
     assert settle.guard is None  # the check is a postcondition, not a gate
     assert settle.expect is not None
     assert isinstance(settle.expect, OrClause)
-    assert all(c.within is not None for c in settle.expect.children)
+    assert all(
+        expect_type(c, TextClause).within is not None for c in settle.expect.children
+    )
     assert settle.hint
 
 
@@ -140,12 +149,15 @@ def test_render_init_settle_guard_accepts_both_landing_states() -> None:
     spec = parse_macro(render_init("my-macro"), "my-macro")
 
     settle, thread = _steps(spec)[SETTLE], _steps(spec)[THREAD]
+    assert isinstance(settle, WaitStep)
     assert settle.expect is not None
 
-    accepted = {c.text for c in settle.expect.children}
+    assert isinstance(settle.expect, OrClause)
+    accepted = {expect_type(c, TextClause).text for c in settle.expect.children}
 
     assert {"WeChat", "Weixin"} <= accepted  # landed on the chat list
     assert thread.skip_when is not None
+    assert isinstance(thread.skip_when, TextClause)
     assert thread.skip_when.text in accepted  # landed inside the chat
 
 
@@ -159,8 +171,10 @@ def test_render_init_guards_the_fixed_row_tap_and_the_paste() -> None:
     paste_guard = _steps(spec)[PASTE].guard
 
     assert row_guard is not None
+    assert isinstance(row_guard.require, TextClause)
     assert row_guard.require.within is not None
     assert paste_guard is not None
+    assert isinstance(paste_guard.require, TextClause)
     assert paste_guard.require.within is not None  # region-scoped bubble
 
 

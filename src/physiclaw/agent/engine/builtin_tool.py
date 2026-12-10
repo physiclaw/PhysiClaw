@@ -8,7 +8,7 @@ determines which tools the model can request.
 import asyncio
 import logging
 import os
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -30,7 +30,9 @@ from physiclaw.agent.engine.session import Session
 from physiclaw.agent.runtime.sentinel import IDLE, STATUSES
 from physiclaw.common import gesture_vocab, runtime_state
 from physiclaw.common.config import CONFIG, MACRO_FAILURE_ENV_VAR
+from physiclaw.common.mcp_blocks import McpBlock
 from physiclaw.common.text import clip
+from physiclaw.contract.dto import ToolArguments, ToolSchema
 from physiclaw.macros import runner as macro_runner
 from physiclaw.macros.model import Macro
 from physiclaw.macros.runlog import run_dir
@@ -40,10 +42,12 @@ log = logging.getLogger(__name__)
 # A handler returns either plain text, or raw MCP-style blocks (run_macro's
 # step log + final view) — dispatch routes a block list through the same
 # verdict/observer path as an MCP result.
-Handler = Callable[[Session, dict], Awaitable[str | list[dict]]]
+type Handler = Callable[[Session, ToolArguments], Awaitable[str | list[McpBlock]]]
 
 
-def _maybe_halt_on_macro_failure(name: str, result) -> None:
+def _maybe_halt_on_macro_failure(
+    name: str, result: macro_runner.MacroRunResult
+) -> None:
     """Log the aborted macro and request server shutdown when enabled for this run.
 
     A failed request is logged. The handler does not wait for shutdown or check
@@ -77,7 +81,7 @@ class LocalTool:
 # ---------- handlers ----------
 
 
-async def _handle_note(session: Session, args: dict) -> str:
+async def _handle_note(session: Session, args: ToolArguments) -> str:
     # The summary already lives in the call history. Only the scratchpad
     # needs a separate session update to survive compaction.
     summary = (args.get("summary") or "").strip()
@@ -88,7 +92,7 @@ async def _handle_note(session: Session, args: dict) -> str:
     return msg
 
 
-async def _handle_update_progress(session: Session, args: dict) -> str:
+async def _handle_update_progress(session: Session, args: ToolArguments) -> str:
     previous = session.plan.current_step()
     previous_steps = [step.content for step in session.plan.steps]
     session.plan.update(**args)
@@ -123,14 +127,14 @@ async def _handle_update_progress(session: Session, args: dict) -> str:
     return "progress updated"
 
 
-async def _handle_append_log(_session: Session, args: dict) -> str:
+async def _handle_append_log(_session: Session, args: ToolArguments) -> str:
     if not args["entry"].strip():
         raise ValueError("entry must not be blank")
     memory.append_log(args["entry"])
     return "log appended"
 
 
-async def _handle_save_memory(session: Session, args: dict) -> str:
+async def _handle_save_memory(session: Session, args: ToolArguments) -> str:
     text = args["text"].strip()
     if not text:
         raise ValueError("text must not be blank")
@@ -139,7 +143,7 @@ async def _handle_save_memory(session: Session, args: dict) -> str:
     return memory.render_result(f"saved: {text!r}")
 
 
-async def _handle_create_job(session: Session, args: dict) -> str:
+async def _handle_create_job(session: Session, args: ToolArguments) -> str:
     jobs.create_job(
         id=args["id"],
         description=args["description"],
@@ -151,7 +155,7 @@ async def _handle_create_job(session: Session, args: dict) -> str:
     return f"scheduled job {args['id']!r}"
 
 
-async def _handle_get_job(_session: Session, args: dict) -> str:
+async def _handle_get_job(_session: Session, args: ToolArguments) -> str:
     job = jobs.get_job(args["id"])
     return (
         f"## {job.id}\n"
@@ -167,24 +171,24 @@ async def _handle_get_job(_session: Session, args: dict) -> str:
     )
 
 
-async def _handle_read_memory(_session: Session, _args: dict) -> str:
+async def _handle_read_memory(_session: Session, _args: ToolArguments) -> str:
     out = memory.load_persistent()
     return out if out else "(memory.md is empty)"
 
 
-async def _handle_read_logs(_session: Session, args: dict) -> str:
+async def _handle_read_logs(_session: Session, args: ToolArguments) -> str:
     n = args.get("entries", memory.DEFAULT_LOG_ENTRIES)
     out = memory.load_recent_entries(n)
     return out if out else "(no log entries found)"
 
 
-async def _handle_update_memory(session: Session, args: dict) -> str:
+async def _handle_update_memory(session: Session, args: ToolArguments) -> str:
     memory.update_fact(args["old"], args["new"])
     session.saved_memory = True  # satisfies the pre-close memory-cue gate
     return memory.render_result("memory.md updated")
 
 
-async def _handle_list_jobs(_session: Session, args: dict) -> str:
+async def _handle_list_jobs(_session: Session, args: ToolArguments) -> str:
     want = (args.get("status") or "all").lower()
     rows = load_jobs()
     if want != "all":
@@ -201,19 +205,19 @@ async def _handle_list_jobs(_session: Session, args: dict) -> str:
     return "\n".join(lines)
 
 
-async def _handle_finish_job(_session: Session, args: dict) -> str:
+async def _handle_finish_job(_session: Session, args: ToolArguments) -> str:
     # finish_job composes the reply — a periodic done/fail RE-ARMS the
     # job, and the agent must see that in the tool result.
     return jobs.finish_job(id=args["id"], status=args["status"], recap=args["recap"])
 
 
-async def _handle_wait(_session: Session, args: dict) -> str:
+async def _handle_wait(_session: Session, args: ToolArguments) -> str:
     seconds = args["seconds"]
     await asyncio.sleep(seconds)
     return f"waited {seconds}s — `peek` now to see what changed."
 
 
-async def _handle_end_session(session: Session, args: dict) -> str:
+async def _handle_end_session(session: Session, args: ToolArguments) -> str:
     status = args["status"]
     if status not in STATUSES:
         raise ValueError(f"status must be one of {sorted(STATUSES)}, got {status!r}")
@@ -222,7 +226,7 @@ async def _handle_end_session(session: Session, args: dict) -> str:
     return f"session closing: {status}"
 
 
-async def _handle_add_pitfall(session: Session, args: dict) -> str:
+async def _handle_add_pitfall(session: Session, args: ToolArguments) -> str:
     # Prepend up to 3 traps (append-only), then mark the session so the pre-close
     # gate lets `end_session` through and the post-session curator runs. Setting
     # the flag even on a no-op is intentional — re-forcing an empty add is
@@ -232,7 +236,7 @@ async def _handle_add_pitfall(session: Session, args: dict) -> str:
     return f"{res['added']} pitfall(s) added — {res['total']} total"
 
 
-async def _handle_report_screen_layout(session: Session, args: dict) -> str:
+async def _handle_report_screen_layout(session: Session, args: ToolArguments) -> str:
     was_complete = layout.is_learned()
     result = layout.record(
         args.get("page", ""),
@@ -252,16 +256,16 @@ async def _handle_report_screen_layout(session: Session, args: dict) -> str:
     return result
 
 
-def _handle_skill_factory(skill_registry: dict[str, skill.Skill]) -> Handler:
-    async def _handle(_session: Session, args: dict) -> str:
+def _handle_skill_factory(skill_registry: Mapping[str, skill.Skill]) -> Handler:
+    async def _handle(_session: Session, args: ToolArguments) -> str:
         return skill.dispatch(skill_registry, args)
 
     return _handle
 
 
 def _handle_run_macro_factory(
-    macro_registry: dict[str, Macro],
-    pack_macros: dict[str, Macro] | None = None,
+    macro_registry: Mapping[str, Macro],
+    pack_macros: Mapping[str, Macro] | None = None,
 ) -> Handler:
     """Build a handler for user macros and the active plugin's private macros.
 
@@ -272,7 +276,7 @@ def _handle_run_macro_factory(
     """
     hidden = pack_macros or {}
 
-    async def _handle(session: Session, args: dict) -> str | list[dict]:
+    async def _handle(session: Session, args: ToolArguments) -> str | list[McpBlock]:
         # Local import: mcp_tool pulls the mcp SDK; keep it off the module's
         # import path so offline assembly (`physiclaw prompt`) stays light.
         from physiclaw.agent.engine.mcp_tool import get_mcp
@@ -753,7 +757,7 @@ _SKILL_SCHEMA = {
 }
 
 
-def schemas(registry: dict[str, LocalTool]) -> list[dict]:
+def schemas(registry: Mapping[str, LocalTool]) -> list[ToolSchema]:
     """Return MCP-style tool descriptions and input schemas in registry order."""
     return [
         {
@@ -766,9 +770,9 @@ def schemas(registry: dict[str, LocalTool]) -> list[dict]:
 
 
 def build_registry(
-    skill_registry: dict[str, skill.Skill],
-    macro_registry: dict[str, Macro] | None = None,
-    pack_macros: dict[str, Macro] | None = None,
+    skill_registry: Mapping[str, skill.Skill],
+    macro_registry: Mapping[str, Macro] | None = None,
+    pack_macros: Mapping[str, Macro] | None = None,
 ) -> dict[str, LocalTool]:
     """Return the local handlers available for this session, keyed by tool name.
 

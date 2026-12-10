@@ -2,8 +2,10 @@
 
 import hashlib
 import io
+import time
 import zipfile
 from dataclasses import replace
+from email.message import Message
 from http.client import IncompleteRead
 from unittest.mock import Mock
 from urllib.error import HTTPError
@@ -13,11 +15,11 @@ import pytest
 from scripts import check_site_assets as assets
 
 
-class Downloads:
+class Downloads(assets.Downloads):
     """The HTTP boundary: supplied JSON responses and downloaded bytes only."""
 
     def __init__(self, directory):
-        self.directory = directory
+        super().__init__(directory, timeout=1)
         self.responses = {}
         self.files = {}
 
@@ -133,22 +135,25 @@ def test_empty_exception_message_cannot_pass_verification(tmp_path, monkeypatch,
 def test_download_protocol_errors_retry_with_clean_partial_files(
     tmp_path, monkeypatch, error, recovers
 ):
-    sleeps = []
-    responses = []
+    sleeps: list[float] = []
+
+    class DownloadResponse(io.BytesIO):
+        status = 200
+        headers = {"Content-Length": "8"}
+
+    responses: list[DownloadResponse] = []
     directory = tmp_path / "downloads"
     directory.mkdir()
 
     def open_response(*args, **kwargs):
-        response = io.BytesIO(b"complete")
-        response.status = 200
-        response.headers = {"Content-Length": "8"}
+        response = DownloadResponse(b"complete")
         if not recovers or not responses:
-            response.read = Mock(side_effect=[b"partial", error])
+            monkeypatch.setattr(response, "read", Mock(side_effect=[b"partial", error]))
         responses.append(response)
         return response
 
     monkeypatch.setattr(assets, "build_opener", lambda *_: Mock(open=open_response))
-    monkeypatch.setattr(assets.time, "sleep", sleeps.append)
+    monkeypatch.setattr(time, "sleep", sleeps.append)
     downloads = assets.Downloads(directory, 30)
     url = "https://example.test/file.zip"
     if recovers:
@@ -175,10 +180,10 @@ def test_download_http_errors_have_bounded_retries(
     directory = tmp_path / "downloads"
     directory.mkdir()
     opener = Mock()
-    opener.open.side_effect = HTTPError(url, status, "failed", {}, None)
+    opener.open.side_effect = HTTPError(url, status, "failed", Message(), None)
     sleep = Mock()
     monkeypatch.setattr(assets, "build_opener", lambda *_: opener)
-    monkeypatch.setattr(assets.time, "sleep", sleep)
+    monkeypatch.setattr(time, "sleep", sleep)
 
     with pytest.raises(HTTPError):
         assets.Downloads(directory, 30).get(url)

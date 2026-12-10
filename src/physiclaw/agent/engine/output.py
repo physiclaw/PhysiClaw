@@ -7,9 +7,10 @@ this catalog, and validation itself never executes a tool.
 
 import hashlib
 import json
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass
+from itertools import chain
 from typing import cast
 from uuid import uuid4
 
@@ -20,7 +21,7 @@ from physiclaw.agent.engine.validator import (
 )
 from physiclaw.common import gesture_vocab as gv
 from physiclaw.contract.decision import DecisionValue, decision_json, freeze_mapping
-from physiclaw.contract.dto import AssistantMessage, FinishReason, ToolCall
+from physiclaw.contract.dto import AssistantMessage, FinishReason, ToolCall, ToolSchema
 from physiclaw.contract.structured import OutputSpec
 from physiclaw.contract.turn import TurnOutput
 
@@ -56,7 +57,7 @@ _TYPES = frozenset(
 )
 
 
-def _check_schema(schema: dict | bool) -> None:
+def _check_schema(schema: object) -> None:
     """Fail closed on constraints our validator cannot enforce."""
     if isinstance(schema, bool):
         return
@@ -94,12 +95,16 @@ class ActionCatalog:
 
     @classmethod
     def compile(
-        cls, mcp_tools: list[dict], local_tools: list[dict], *, max_scratchpad: int
+        cls,
+        mcp_tools: Iterable[ToolSchema],
+        local_tools: Iterable[ToolSchema],
+        *,
+        max_scratchpad: int,
     ) -> "ActionCatalog":
         if type(max_scratchpad) is not int or max_scratchpad < 0:
             raise ValueError("scratchpad limit must be a nonnegative integer")
-        tools: dict[str, dict] = {}
-        for tool in [*mcp_tools, *local_tools]:
+        tools: dict[str, ToolSchema] = {}
+        for tool in chain(mcp_tools, local_tools):
             name = tool.get("name")
             if not isinstance(name, str) or not name:
                 raise ValueError("action name must be nonempty text")
@@ -108,7 +113,8 @@ class ActionCatalog:
             schema = tool.get("input_schema")
             if not isinstance(schema, dict) or schema.get("type", "object") != "object":
                 raise ValueError("action input schema must describe an object")
-            tools[name] = deepcopy(tool)
+            # Only sequence is rewritten before the catalog freezes every schema.
+            tools[name] = deepcopy(tool) if name == gv.SEQUENCE else tool
         if not tools:
             raise ValueError("action catalog must not be empty")
         # Sequence uses scalar press/clipboard arguments, not ordinary tool args.
@@ -150,12 +156,37 @@ class ActionCatalog:
             _check_schema(tool["input_schema"])
         return cls(tuple(freeze_mapping(t) for t in tools.values()), max_scratchpad)
 
-    @property
-    def tools(self) -> list[dict]:
-        return [cast(dict, decision_json(tool)) for tool in self._tools]
+    @classmethod
+    def from_recorded_schema(cls, schema: object) -> "ActionCatalog":
+        """Rebuild the action catalog and reject schemas that no longer round-trip."""
+        if not isinstance(schema, dict):
+            raise ValueError("invalid recorded output schema")
+        properties = schema["properties"]
+        tools: list[ToolSchema] = []
+        for branch in properties["action"]["oneOf"]:
+            ((name, arguments),) = branch["properties"].items()
+            arguments = dict(arguments)
+            tools.append(
+                {
+                    "name": name,
+                    "description": arguments.pop("description", ""),
+                    "input_schema": arguments,
+                }
+            )
+        catalog = cls.compile(
+            tools, [], max_scratchpad=properties["scratchpad"]["maxLength"]
+        )
+        if catalog.schema != schema:
+            raise ValueError("recorded output schema no longer matches the decoder")
+        return catalog
 
     @property
-    def schema(self) -> dict:
+    def tools(self) -> list[ToolSchema]:
+        # Freezing and thawing the validated tools preserves each schema's keys.
+        return cast(list[ToolSchema], decision_json(self._tools))
+
+    @property
+    def schema(self) -> dict[str, DecisionValue]:
         return {
             "type": "object",
             "properties": {
@@ -216,16 +247,16 @@ class ActionCatalog:
 
     def lower(self, value: TurnOutput) -> AssistantMessage:
         # Revalidate even manually constructed DTOs at the conversion boundary.
+        action = decision_json(value.action)
         checked = self.decode(
             {
                 "summary": value.summary,
                 "scratchpad": value.scratchpad,
-                "action": decision_json(value.action),
+                "action": action,
             }
         )
-        action = decision_json(checked.action)
-        assert isinstance(action, dict)
         name, arguments = next(iter(action.items()))
+        assert isinstance(arguments, dict)
         note = {"summary": checked.summary}
         if checked.scratchpad is not None:
             note["scratchpad"] = checked.scratchpad

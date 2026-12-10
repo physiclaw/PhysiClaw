@@ -4,8 +4,6 @@ The adapter preserves reasoning content for continuations and omits explicit cac
 markers.
 """
 
-from typing import Any
-
 from physiclaw.contract.dto import Thinking
 from physiclaw.contract.structured import OutputSpec
 from physiclaw.provider.chat.history import NO_CACHE_MARKERS
@@ -20,8 +18,8 @@ class DeepSeekChatProvider(OpenAICompatibleProvider):
     REPLAY_REASONING_CONTENT = True
 
     def _tool_params(
-        self, spec: OutputSpec | None, *, thinking: Thinking | None
-    ) -> dict:
+        self, spec: OutputSpec[object] | None, *, thinking: Thinking | None
+    ) -> dict[str, object]:
         # Thinking is on by default; it rejects required/named tool choice.
         if spec is not None and thinking == "off":
             return {
@@ -32,7 +30,7 @@ class DeepSeekChatProvider(OpenAICompatibleProvider):
             }
         return super()._tool_params(spec, thinking=thinking)
 
-    def thinking_params(self, thinking: Thinking) -> dict[str, Any]:
+    def thinking_params(self, thinking: Thinking) -> dict[str, object]:
         if thinking == "off":
             return {"thinking": {"type": "disabled"}}
         effort = {"low": "low", "medium": "high", "high": "max"}

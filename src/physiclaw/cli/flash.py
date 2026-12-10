@@ -249,6 +249,7 @@ def flash(
         typer.echo(info("Dry run — download and preview only; no board required."))
     typer.echo()
     if dry_run:
+        dev = None
         steps = 2
         if port:
             typer.echo(info(f"Preview port: {port} (not checked)"))
@@ -270,7 +271,7 @@ def flash(
             ok(f"Firmware: FluidNC {version}" if version else "Firmware bundle ready.")
         )
 
-        if dry_run:
+        if dev is None:
             typer.echo()
             typer.echo(section("[2/2] Preview — would flash these images:"))
             typer.echo(info(f"{'Image':<18} {'Address':>10}"))

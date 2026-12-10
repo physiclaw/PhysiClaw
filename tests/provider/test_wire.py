@@ -59,7 +59,7 @@ def test_tool_to_wire_missing_or_empty_input_schema_defaults_to_empty_object(
 ) -> None:
     # `tool.get("input_schema") or default` — both None and {} are falsy
     # and trigger the default.
-    tool: dict = {"name": "x", "description": ""}
+    tool: dict[str, object] = {"name": "x", "description": ""}
     if missing is not None:
         tool["input_schema"] = missing
 
@@ -100,6 +100,7 @@ def test_assistant_to_wire_includes_tool_calls_array() -> None:
 
     assert wire["role"] == "assistant"
     assert wire["content"] == "thinking…"
+    assert isinstance(wire["tool_calls"], list)
     assert len(wire["tool_calls"]) == 2
     assert wire["tool_calls"][0] == {
         "id": "call_1",
@@ -121,6 +122,7 @@ def test_assistant_to_wire_tool_arguments_round_trip_via_json() -> None:
 
     wire = assistant_to_wire(asst)
 
+    assert isinstance(wire["tool_calls"], list)
     assert json.loads(wire["tool_calls"][0]["function"]["arguments"]) == args
 
 
@@ -136,6 +138,7 @@ def test_assistant_to_wire_tool_arguments_use_ensure_ascii_false() -> None:
 
     wire = assistant_to_wire(asst)
 
+    assert isinstance(wire["tool_calls"], list)
     assert "你好" in wire["tool_calls"][0]["function"]["arguments"]
 
 
@@ -197,6 +200,7 @@ def test_user_content_to_openai_mixed_text_and_image_preserves_order() -> None:
         ]
     )
 
+    assert isinstance(parts, list)
     assert [p["type"] for p in parts] == ["text", "image_url", "text"]
 
 
@@ -247,7 +251,7 @@ def test_user_content_to_openai_empty_list_returns_empty_string() -> None:
     )
 )
 def test_assistant_to_wire_tool_arguments_json_round_trip_property(
-    args: dict,
+    args: dict[str, object],
 ) -> None:
     asst = AssistantMessage(
         content="",
@@ -256,6 +260,7 @@ def test_assistant_to_wire_tool_arguments_json_round_trip_property(
     )
 
     wire = assistant_to_wire(asst)
+    assert isinstance(wire["tool_calls"], list)
     parsed = json.loads(wire["tool_calls"][0]["function"]["arguments"])
 
     assert parsed == args

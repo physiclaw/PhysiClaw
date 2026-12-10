@@ -39,8 +39,10 @@ import re
 from collections import Counter
 from pathlib import Path
 
-from physiclaw.macros.model import Macro
+from physiclaw.macros.model import Macro, OrClause, TextClause
 from physiclaw.macros.parse import parse_macro
+from physiclaw.macros.steps import WaitStep
+from tests.support.assertions import expect_type, present
 
 REPO = Path(__file__).resolve().parents[1]
 DOCS = REPO / "docs"
@@ -252,7 +254,7 @@ def test_macro_examples_are_valid_macros() -> None:
         for block in blocks:
             # Read the name from the block rather than hardcoding it: each
             # page demonstrates the messenger its own readers use.
-            stem = re.search(r"^name:\s*(\S+)", block, re.M).group(1)
+            stem = present(re.search(r"^name:\s*(\S+)", block, re.M)).group(1)
             spec = parse_macro(block, stem)  # raises MacroError
             _assert_settle_guard_matches_the_skip(spec, page.relative_to(REPO))
 
@@ -268,10 +270,13 @@ def _assert_settle_guard_matches_the_skip(spec: Macro, rel: Path) -> None:
     by name, so the check holds whichever app a translation demonstrates."""
     settle_at = next(i for i, s in enumerate(spec.steps) if getattr(s, "expect", None))
     settle, thread = spec.steps[settle_at], spec.steps[settle_at + 1]
+    assert isinstance(settle, WaitStep)
     assert settle.expect is not None
-    accepted = {c.text for c in settle.expect.children}
+    assert isinstance(settle.expect, OrClause)
+    accepted = {expect_type(c, TextClause).text for c in settle.expect.children}
 
     assert thread.skip_when is not None
+    assert isinstance(thread.skip_when, TextClause)
     assert thread.skip_when.text in accepted, (
         f"{rel}: step {settle.name} accepts {sorted(accepted)}, which excludes "
         f"the {thread.skip_when.text!r} state step {thread.name} skips on"
@@ -300,7 +305,7 @@ def test_playbook_examples_are_valid_packs(physiclaw_home: Path) -> None:
         )
         # Each page demonstrates the store its own readers use, so the
         # pack name comes from the manifest rather than being hardcoded.
-        app = re.search(r"^app:\s*(\S+)", files["APP.yml"], re.M).group(1)
+        app = present(re.search(r"^app:\s*(\S+)", files["APP.yml"], re.M)).group(1)
         root = physiclaw_home / "playbooks" / app
         for name, body in files.items():
             (root / name).parent.mkdir(parents=True, exist_ok=True)

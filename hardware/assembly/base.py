@@ -33,7 +33,7 @@ ASSEMBLED_CAM0 = NAMED_VIEW_TAGS["ASSEMBLED_CAM0"]
 ASSEMBLED_CAM1 = NAMED_VIEW_TAGS["ASSEMBLED_CAM1"]
 
 
-class BaseAssembly(BasePart):
+class BaseAssembly(BasePart[Compound]):
     """Build an assembled or exploded model and project its declared camera views.
 
     STEP filenames identify the procedure and variant. SVG filenames also
@@ -56,7 +56,7 @@ class BaseAssembly(BasePart):
     ghost_line_weight: float = 0.4
     ghost_line_type: LineType = LineType.PHANTOM
 
-    def __init__(self, *, exploded: bool = False):
+    def __init__(self, *, exploded: bool = False) -> None:
         super().__init__()
         self.exploded = exploded
 
@@ -64,7 +64,7 @@ class BaseAssembly(BasePart):
         """Identify the assembly variant in its STEP filename."""
         return variant_suffix(self.exploded)
 
-    def bom_key(self):
+    def bom_key(self) -> None:
         return None  # assemblies are structural; their parts register themselves
 
     def svg_path(self, index: int | None = None) -> Path:
@@ -180,7 +180,7 @@ class BaseAssembly(BasePart):
         render_checkpoint.clear(checkpoint)
 
 
-def _split_solid_ghost(assembly):
+def _split_solid_ghost(assembly: Compound) -> tuple[Compound, Compound | None]:
     """Return the solid geometry and optional ghost geometry for projection.
 
     Each reserved label may occur at most once among the top-level children.

@@ -26,7 +26,7 @@ class ClipboardSyncState:
     # An old failure should not shorten the first wait of a later session.
     MISS_DECAY_SECONDS = 600.0
 
-    def __init__(self, now: Callable[[], float] = time.monotonic):
+    def __init__(self, now: Callable[[], float] = time.monotonic) -> None:
         self._now = now
         self._misses = 0
         self._miss_at = 0.0  # clock reading of the last miss

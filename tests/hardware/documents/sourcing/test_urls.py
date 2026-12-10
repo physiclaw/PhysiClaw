@@ -9,17 +9,30 @@ import random
 import re
 import subprocess
 import sys
+import webbrowser
 from collections import Counter
 from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from html.parser import HTMLParser
+from inspect import unwrap
+from pathlib import Path
 
 import pytest
 
 from hardware.documents import BuildError
-from hardware.documents.sourcing import urls
+from hardware.documents.bom.loader import load_bom_rows
+from hardware.documents.sourcing import VENDOR_FILES, load_sourcing_data, urls
+from hardware.documents.sourcing.links import (
+    clean_supplier_url,
+    extract_urls,
+    platform_for,
+)
+from hardware.documents.sourcing.loader import index_vendor_entries, load_optional_tools
+from hardware.documents.sourcing.types import OptionalTool
+from hardware.log_style import _fit_line
+from hardware.port import terminal
 from hardware.scheme import REPO_ROOT
 from physiclaw.common.terminal import ANSI_RE
 from tests.terminal_helpers import terminal_process
@@ -171,7 +184,7 @@ def test_collects_notes_nested_details_accessories_and_optional_tools():
         },
         {"part_id": "p1", "note": "Ditto"},
     ]
-    tools = [
+    tools: list[OptionalTool] = [
         {
             "name": {"en": "Key", "zh": "扳手"},
             "spec": "11 mm",
@@ -213,7 +226,7 @@ def test_link_extraction_handles_localization_bare_links_and_url_punctuation():
             "mailto:a@example.com",
         ],
     }
-    assert set(urls.extract_urls(data, "en")) == {
+    assert set(extract_urls(data, "en")) == {
         "https://example.com/a?x=1&y=2",
         "https://example.com/item(foo)",
         "https://example.com/guide",
@@ -291,6 +304,7 @@ def test_reordering_changes_priority_without_erasing_verification():
     ]
     original = urls.collect_candidates(rows, {"zh": authored})
     state = checked_state(original)
+    assert isinstance(authored[0], dict)
     authored[0]["suppliers"].reverse()
     changed = urls.collect_candidates(list(reversed(rows)), {"zh": authored})
     assert all(
@@ -302,7 +316,7 @@ def test_reordering_changes_priority_without_erasing_verification():
 def test_initial_sweep_reaches_bottom_rows_and_third_vendors(tmp_path):
     candidates = inventory()
     state = urls.load_state(tmp_path / "history.json")
-    seen = set()
+    seen: set[str] = set()
     for round_index in range(8):
         now = NOW + timedelta(seconds=round_index)
         selected = urls.select_round(candidates, state, now)
@@ -329,8 +343,8 @@ def test_rolling_rounds_are_complete_and_independent(tmp_path, smaller_pool):
         platform: {item.url for item in candidates if item.platform == platform}
         for platform in urls.PLATFORMS
     }
-    seen = {platform: set() for platform in urls.PLATFORMS}
-    completed = Counter()
+    seen: dict[str, set[str]] = {platform: set() for platform in urls.PLATFORMS}
+    completed: Counter[str] = Counter()
     for index in range(6):
         now = NOW + timedelta(hours=index)
         selected = urls.select_round(candidates, state, now, rng=random.Random(index))
@@ -415,7 +429,9 @@ def test_rolling_counts_with_irregular_runs_and_catalog_changes(tmp_path):
     rng = random.Random(2026)
     candidates = inventory(5)
     state = urls.load_state(tmp_path / "checks.json")
-    events = []  # Independent, unpruned log of actual recommendations.
+    events: list[
+        tuple[str, str, datetime]
+    ] = []  # Independent, unpruned log of actual recommendations.
     now = NOW
     for turn in range(160):
         now += rng.choice(
@@ -512,7 +528,7 @@ def test_repeated_sweeps_cover_every_url_with_stopped_or_reversing_clock(
     # Start after the initial sweep, where the old scheduler could repeat only
     # the same six URLs forever when all timestamps matched the current clock.
     for sweep in range(3):
-        seen = set()
+        seen: set[str] = set()
         for round_index in range(bound):
             now = NOW + step * (sweep * bound + round_index)
             selected = urls.select_round(candidates, state, now)
@@ -526,11 +542,14 @@ def test_repeated_sweeps_cover_every_url_with_stopped_or_reversing_clock(
 
 
 def test_real_inventory_is_complete_and_rolling_rounds_reach_every_url(tmp_path):
-    rows = urls.load_bom_rows()
+    rows = load_bom_rows()
     vendors = {
-        lang: urls.load_sourcing_data(path) for lang, path in urls.VENDOR_FILES.items()
+        lang: list(
+            index_vendor_entries(load_sourcing_data(path), source=str(path)).values()
+        )
+        for lang, path in VENDOR_FILES.items()
     }
-    candidates = urls.collect_candidates(rows, vendors, urls.load_optional_tools())
+    candidates = urls.collect_candidates(rows, vendors, load_optional_tools())
     expected = set()
 
     class GuideLinks(HTMLParser):
@@ -538,8 +557,8 @@ def test_real_inventory_is_complete_and_rolling_rounds_reach_every_url(tmp_path)
             attrs = dict(attrs)
             if tag == "a" and "report-link" not in attrs.get("class", "").split():
                 href = attrs.get("href", "")
-                if urls.platform_for(href) in urls.PLATFORMS:
-                    expected.add(urls.clean_supplier_url(href))
+                if platform_for(href) in urls.PLATFORMS:
+                    expected.add(clean_supplier_url(href))
 
     # Independently audit the actual rendered guides, including notes, ordering
     # dialogs and tools, rather than checking just the supplier JSON columns.
@@ -550,14 +569,14 @@ def test_real_inventory_is_complete_and_rolling_rounds_reach_every_url(tmp_path)
     assert expected <= {item.url for item in candidates}
     all_urls = {item.url for item in candidates}
     counts = Counter(item.platform for item in candidates)
-    state = {"version": 1, "round_index": 0, "checks": {}}
+    state: urls.ReviewHistory = {"version": 1, "round_index": 0, "checks": {}}
     path = tmp_path / "checks.json"
     runs_per_sweep = max((count + 2) // 3 for count in counts.values())
     # Audit three full rounds against the catalog, with persisted progress and
     # individual recommendations aging out between rounds 31 days apart.
     for window in range(3):
         started = NOW + timedelta(days=31 * window)
-        seen = {platform: set() for platform in counts}
+        seen: dict[str, set[str]] = {platform: set() for platform in counts}
         for index in range(runs_per_sweep):
             now = started + timedelta(minutes=index)
             selected = urls.select_round(candidates, state, now)
@@ -647,7 +666,7 @@ def test_output_failure_does_not_advance_history(tmp_path, monkeypatch, failure)
             patch.setattr(urls, "print_round", fail)
         else:
             patch.setattr(sys, "stdout", Output())
-        assert urls.main.__wrapped__(["--state", str(path)]) == 1
+        assert unwrap(urls.main)(["--state", str(path)]) == 1
     assert path.read_bytes() == before
 
 
@@ -660,7 +679,7 @@ def test_failed_atomic_save_preserves_history(tmp_path, monkeypatch):
     def fail(*args):
         raise OSError("write unavailable")
 
-    monkeypatch.setattr(urls.Path, "replace", fail)
+    monkeypatch.setattr(Path, "replace", fail)
     with pytest.raises(OSError, match="write unavailable"):
         urls.save_state(path, {"version": 1, "round_index": 1, "checks": {}})
     assert path.read_bytes() == before
@@ -684,7 +703,7 @@ def test_round_display_respects_stream_encoding(
     )
     candidate.usages = [usage]
     original = deepcopy(candidate)
-    state = {"version": 1, "round_index": 0, "checks": {}}
+    state: urls.ReviewHistory = {"version": 1, "round_index": 0, "checks": {}}
     path = tmp_path / "记录.json"
     data = io.BytesIO()
     with io.TextIOWrapper(data, encoding=encoding, errors="strict") as stream:
@@ -715,7 +734,7 @@ def test_round_display_respects_stream_encoding(
         assert lines[1].startswith(
             usage.part_id.encode(encoding, "backslashreplace").decode(encoding)
         )
-        assert urls._fit_line(lines[1], 59) == lines[1]
+        assert _fit_line(lines[1], 59) == lines[1]
     assert candidate == original
     assert state == {"version": 1, "round_index": 0, "checks": {}}
 
@@ -732,7 +751,7 @@ def test_cli_error_respects_stderr_encoding(monkeypatch, encoding):
     with io.TextIOWrapper(data, encoding=encoding, errors="strict") as stream:
         with monkeypatch.context() as patch:
             patch.setattr(sys, "stderr", stream)
-            assert urls.main.__wrapped__([]) == 1
+            assert unwrap(urls.main)([]) == 1
             stream.flush()
         rendered = data.getvalue().decode(encoding)
     assert rendered.splitlines() == [
@@ -746,10 +765,10 @@ def test_key_prompt_respects_ascii_terminal(monkeypatch):
             return True
 
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
-    monkeypatch.setattr(urls.terminal, "key_input", nullcontext)
-    monkeypatch.setattr(urls.terminal, "read_key", lambda: "q")
+    monkeypatch.setattr(terminal, "key_input", nullcontext)
+    monkeypatch.setattr(terminal, "read_key", lambda: "q")
     monkeypatch.setattr(
-        urls.webbrowser, "open", lambda *a, **kw: pytest.fail("Opened after quit")
+        webbrowser, "open", lambda *a, **kw: pytest.fail("Opened after quit")
     )
     monkeypatch.setenv("COLUMNS", "100")
     data = io.BytesIO()
@@ -901,7 +920,7 @@ sys.exit(result)
     ],
 )
 def test_platform_grouping_uses_real_domain_boundaries(url, platform):
-    assert urls.platform_for(url) == platform
+    assert platform_for(url) == platform
 
 
 @pytest.mark.parametrize("encoding", ["cp1252", "gbk", "utf-8"])
@@ -942,7 +961,7 @@ def test_real_make_target_automatically_records_marketplaces_and_rotates(
     assert "\033[" not in result.stdout
     state = json.loads(state_path.read_text(encoding="utf-8"))
     assert len(state["checks"]) == 6
-    assert all(urls.platform_for(url) in urls.PLATFORMS for url in state["checks"])
+    assert all(platform_for(url) in urls.PLATFORMS for url in state["checks"])
     assert "--checked" not in result.stdout
     assert "any key" not in result.stdout
     assert sum(line.startswith("https://") for line in result.stdout.splitlines()) == 6

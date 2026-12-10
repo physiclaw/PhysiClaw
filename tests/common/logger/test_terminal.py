@@ -11,13 +11,14 @@ from contextvars import Context
 import pytest
 
 from physiclaw.common import log_style
-from physiclaw.common.logger import logger as logger_mod
+from physiclaw.common.log_style import TaggedFormatter as _TaggedFormatter
 from physiclaw.common.logger.context import (
     bind_log_context,
     record_fields,
     reset_log_context,
 )
-from physiclaw.common.logger.logger import _TaggedFormatter, logged, setup_logging
+from physiclaw.common.logger.logger import logged, setup_logging
+from physiclaw.common.logger.structured import ANSI_RE as _ANSI_RE
 from physiclaw.common.logger.structured import JsonLogFormatter
 from tests.timing_helpers import wait_for
 
@@ -34,7 +35,7 @@ def output_logs(tmp_path, monkeypatch):
     console = io.StringIO()
 
     def configure(level=logging.INFO):
-        monkeypatch.setattr(logger_mod.sys, "stderr", console)
+        monkeypatch.setattr(sys, "stderr", console)
         setup_logging("runtime", level, file_dir=tmp_path, file_level=logging.DEBUG)
         return console, tmp_path
 
@@ -101,10 +102,10 @@ async def test_camera_advice_reaches_setup_and_diagnostics_only(
     rig.cam.raw_frame.return_value = frame
 
     response = await handler.handle_calibrate_camera_frame(
-        stream_request(b""), rig, mocker.MagicMock()
+        mocker.Mock(stream=stream_request(b"").stream), rig, mocker.MagicMock()
     )
 
-    body = json.loads(response.body)
+    body = json.loads(bytes(response.body))
     assert response.status_code == 200
     assert body["status"] == "ok"
     assert body["setup_ok"] is False
@@ -282,7 +283,7 @@ def test_terminal_columns_align_for_all_severities(level):
     )
     plain = _TaggedFormatter("physiclaw", False).format(record)
     colored = _TaggedFormatter("physiclaw", True).format(record)
-    assert logger_mod._ANSI_RE.sub("", colored) == plain
+    assert _ANSI_RE.sub("", colored) == plain
     first, second = plain.splitlines()
     assert second == " " * first.index("first") + "second"
     assert first.index("[physiclaw]") == len("00:00:00 INFO  ")
@@ -456,7 +457,7 @@ def test_unknown_log_format_falls_back_with_an_actionable_warning(
 def test_log_context_default_cannot_be_mutated_across_fresh_contexts():
     default = Context().run(log_style._CONTEXT.get)
     with pytest.raises(TypeError, match="item assignment"):
-        default["session_id"] = "leaked"
+        default["session_id"] = "leaked"  # type: ignore[index]  # Verify the default mapping is immutable.
 
     record = logging.LogRecord(
         "physiclaw.test", logging.INFO, "test.py", 1, "hi", (), None

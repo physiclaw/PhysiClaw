@@ -17,6 +17,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from physiclaw.agent import layout
 from physiclaw.agent.engine import stuck
 from physiclaw.agent.engine.stuck import BLOCK_AT, WARN_AT, StuckGuard
 
@@ -146,7 +147,7 @@ def test_non_gesture_tools_ignored(tool: str) -> None:
 def test_learned_keyboard_keys_exempt(mocker) -> None:
     backspace = [0.864, 0.804, 0.986, 0.856]
     mocker.patch.object(
-        stuck.layout,
+        layout,
         "repeatable_key_boxes",
         return_value=[backspace],
     )
@@ -165,6 +166,7 @@ def test_nav_miss_warns_then_blocks() -> None:
     g = _guard()
     warnings = [g.record("go_back", {}, False) for _ in range(WARN_AT)]
     assert warnings[:-1] == [None, None]
+    assert warnings[-1] is not None
     assert "go_back" in warnings[-1]
     assert "CONVENTION § Stuck" in warnings[-1]
 
@@ -359,7 +361,7 @@ def test_pingpong_exempt_keyboard_keys_never_tracked(mocker) -> None:
     key_a = [0.100, 0.800, 0.160, 0.860]
     key_b = [0.300, 0.800, 0.360, 0.860]
     mocker.patch.object(
-        stuck.layout,
+        layout,
         "repeatable_key_boxes",
         return_value=[key_a, key_b],
     )
@@ -420,6 +422,7 @@ def test_error_repeat_warns_then_blocks() -> None:
     g = _guard()
     warnings = [g.record_error("tap", {"bbox": BOX}) for _ in range(WARN_AT)]
     assert warnings[:-1] == [None, None]
+    assert warnings[-1] is not None
     assert "failed" in warnings[-1]
 
     for _ in range(BLOCK_AT - 1 - WARN_AT):
@@ -534,7 +537,7 @@ def test_orbit_exempt_keys_never_tracked(mocker) -> None:
     ret = [0.749, 0.864, 0.987, 0.916]
     space = [0.256, 0.865, 0.742, 0.916]
     mocker.patch.object(
-        stuck.layout,
+        layout,
         "repeatable_key_boxes",
         return_value=[backspace, ret, space],
     )
@@ -584,11 +587,11 @@ def test_standalone_changed_press_still_resets_target() -> None:
 
 @pytest.fixture
 def public_guard(mocker) -> StuckGuard:
-    mocker.patch.object(stuck.layout, "repeatable_key_boxes", return_value=[])
+    mocker.patch.object(layout, "repeatable_key_boxes", return_value=[])
     return StuckGuard()
 
 
-def _batch(*steps: tuple[str, object]) -> dict:
+def _batch(*steps: tuple[str, object]) -> dict[str, object]:
     return {"actions": [{"tool_name": name, "arg": arg} for name, arg in steps]}
 
 
@@ -683,7 +686,7 @@ def test_regression_repeatable_key_batches_are_exempt_everywhere(
     mocker, failed, changed
 ):
     mocker.patch.object(
-        stuck.layout, "repeatable_key_boxes", return_value=[_BACKSPACE, _SPACE]
+        layout, "repeatable_key_boxes", return_value=[_BACKSPACE, _SPACE]
     )
     guard = StuckGuard()
     batches = [
@@ -699,7 +702,7 @@ def test_regression_repeatable_key_batches_are_exempt_everywhere(
 
 def test_mixed_key_batches_cannot_hide_repeated_nonexempt_errors(mocker):
     mocker.patch.object(
-        stuck.layout, "repeatable_key_boxes", return_value=[_BACKSPACE, _SPACE]
+        layout, "repeatable_key_boxes", return_value=[_BACKSPACE, _SPACE]
     )
     guard = StuckGuard()
     old = _batch(("tap", _BACKSPACE), ("tap", BOX_A))

@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import fields
@@ -11,9 +12,11 @@ from pathlib import Path
 
 import pytest
 from freezegun import freeze_time
-from symlink_helpers import symlink_to
 
 from physiclaw.common import config, model_ref
+from physiclaw.provider.client.base import BaseAPIProvider
+from tests.support.assertions import present
+from tests.symlink_helpers import symlink_to
 from tests.timing_helpers import PROCESS_TIMEOUT
 
 
@@ -49,12 +52,14 @@ def test_full_file_preserves_all_credentials_and_custom_providers(
 
     provider_id = key_field.removesuffix("_api_key")
     vendor = registry._VENDORS[provider_id]
-    adapter = vendor.chat or vendor.decision.create
-    for env_var in adapter.credentials().env_vars:
+    adapter = vendor.chat or present(vendor.decision).create
+    assert isinstance(adapter, type) and issubclass(adapter, BaseAPIProvider)
+    credentials = adapter.credentials()
+    for env_var in credentials.env_vars:
         monkeypatch.delenv(env_var, raising=False)
     monkeypatch.delenv(model_ref.MODEL_ENV_VAR, raising=False)
     if env_override:
-        monkeypatch.setenv(adapter.credentials().env_vars[0], "synthetic-env-key")
+        monkeypatch.setenv(credentials.env_vars[0], "synthetic-env-key")
         monkeypatch.setenv(model_ref.MODEL_ENV_VAR, "openai/env-model")
 
     cfg = config.Config()
@@ -82,9 +87,7 @@ def test_full_file_preserves_all_credentials_and_custom_providers(
         "synthetic-env-key" if env_override else getattr(cfg.provider, key_field)
     )
     assert (
-        model_ref.resolve_provider_key(
-            adapter.credentials().env_vars, adapter.credentials().config_key
-        )[0]
+        model_ref.resolve_provider_key(credentials.env_vars, credentials.config_key)[0]
         == expected_key
     )
     assert adapter._resolved_base_url() == "https://proxy.example.test/v1"
@@ -292,7 +295,7 @@ def test_rotation_keeps_latest_snapshots_when_backup_mtimes_tie(
         os.utime(backup, ns=(1_700_000_000_000_000_000,) * 2)
         return backup
 
-    mocker.patch.object(config.tempfile, "mkstemp", side_effect=create_backup)
+    mocker.patch.object(tempfile, "mkstemp", side_effect=create_backup)
     mocker.patch.object(config, "_backup_config", side_effect=coarse_backup)
     originals = []
     with freeze_time("2026-10-26 15:30:45") as clock:
@@ -390,6 +393,7 @@ print('done', flush=True)
                     text=True,
                 )
                 processes.append(process)
+                assert process.stdout is not None
                 assert (
                     reader.submit(process.stdout.readline)
                     .result(timeout=PROCESS_TIMEOUT)

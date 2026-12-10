@@ -21,6 +21,7 @@ from physiclaw.common import paths, runtime_state
 from physiclaw.port import processes
 from physiclaw.port.backends import posix, windows
 from physiclaw.port.locks import exclusive_file_lock
+from tests.support.assertions import present
 
 
 def test_write_creates_file_with_required_fields(physiclaw_home: Path) -> None:
@@ -50,9 +51,9 @@ def test_standalone_service_identity_is_removed_on_main_server_start():
     runtime_state.write(
         "127.0.0.1", 8048, no_runtime=True, service="test-assistive-touch"
     )
-    assert runtime_state.read_live()["service"] == "test-assistive-touch"
+    assert present(runtime_state.read_live())["service"] == "test-assistive-touch"
     runtime_state.write("127.0.0.1", 8048)
-    assert "service" not in runtime_state.read_live()
+    assert "service" not in present(runtime_state.read_live())
 
 
 def test_write_records_model_ref_and_source_when_supplied(
@@ -264,7 +265,7 @@ def test_read_live_returns_none_when_pid_lookup_raises_oserror(
 
 def test_request_shutdown_only_addresses_the_published_launch(mocker) -> None:
     mocker.patch.object(processes, "_native", posix)
-    kill = mocker.patch.object(runtime_state.os, "kill")
+    kill = mocker.patch.object(os, "kill")
     runtime_state.write("localhost", 8048)
     live = runtime_state.read_live()
 
@@ -320,7 +321,7 @@ def test_shutdown_marker_is_removed_on_service_exit(mocker):
 
 def test_request_shutdown_without_a_live_server_is_false(mocker) -> None:
     mocker.patch.object(runtime_state, "read_live", return_value=None)
-    kill = mocker.patch.object(runtime_state.os, "kill")
+    kill = mocker.patch.object(os, "kill")
 
     assert runtime_state.request_shutdown() is False
     kill.assert_not_called()
@@ -331,7 +332,7 @@ def test_regression_runtime_state_non_object_is_ignored(state, mocker) -> None:
     path = paths.runtime_state_file()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(state), encoding="utf-8")
-    kill = mocker.patch.object(runtime_state.os, "kill")
+    kill = mocker.patch.object(os, "kill")
 
     live = runtime_state.read_live()
     runtime_state.clear()
@@ -348,7 +349,7 @@ def test_regression_shutdown_rejects_non_process_pids(pid, mocker) -> None:
     path.write_text(
         json.dumps({"pid": pid, "host": "localhost", "port": 8048}), encoding="utf-8"
     )
-    kill = mocker.patch.object(runtime_state.os, "kill")
+    kill = mocker.patch.object(os, "kill")
 
     sent = runtime_state.request_shutdown()
 
@@ -374,7 +375,7 @@ def test_read_live_rejects_malformed_server_address(field, value, mocker) -> Non
     path = paths.runtime_state_file()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(state), encoding="utf-8")
-    kill = mocker.patch.object(runtime_state.os, "kill")
+    kill = mocker.patch.object(os, "kill")
 
     live = runtime_state.read_live()
 
@@ -385,7 +386,7 @@ def test_read_live_rejects_malformed_server_address(field, value, mocker) -> Non
 def test_read_live_treats_os_pid_overflow_as_invalid(mocker) -> None:
     runtime_state.write("localhost", 8048)
     mocker.patch.object(processes, "_native", posix)
-    mocker.patch.object(runtime_state.os, "kill", side_effect=OverflowError)
+    mocker.patch.object(os, "kill", side_effect=OverflowError)
 
     live = runtime_state.read_live()
 
@@ -406,7 +407,7 @@ def test_read_live_ignores_damaged_state_bytes(payload, mocker) -> None:
     path = paths.runtime_state_file()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(payload)
-    kill = mocker.patch.object(runtime_state.os, "kill")
+    kill = mocker.patch.object(os, "kill")
 
     live = runtime_state.read_live()
 
@@ -417,7 +418,7 @@ def test_read_live_ignores_damaged_state_bytes(payload, mocker) -> None:
 def test_request_shutdown_failed_write_returns_false(mocker) -> None:
     runtime_state.write("localhost", 8048)
     mocker.patch.object(processes, "_native", posix)
-    mocker.patch.object(runtime_state.os, "kill")
+    mocker.patch.object(os, "kill")
     mocker.patch.object(Path, "touch", side_effect=PermissionError)
 
     sent = runtime_state.request_shutdown()
@@ -437,7 +438,7 @@ def test_read_live_windows_queries_process_without_signaling(
     kernel.OpenProcess.return_value = 1234
     kernel.WaitForSingleObject.return_value = wait_status
     mocker.patch.object(ctypes, "WinDLL", return_value=kernel, create=True)
-    kill = mocker.patch.object(runtime_state.os, "kill")
+    kill = mocker.patch.object(os, "kill")
 
     live = runtime_state.read_live()
 
@@ -462,7 +463,7 @@ def test_read_live_windows_distinguishes_access_denied_from_missing(
     kernel.OpenProcess.return_value = 0
     mocker.patch.object(ctypes, "WinDLL", return_value=kernel, create=True)
     mocker.patch.object(ctypes, "get_last_error", return_value=error, create=True)
-    kill = mocker.patch.object(runtime_state.os, "kill")
+    kill = mocker.patch.object(os, "kill")
 
     live = runtime_state.read_live()
 
@@ -480,7 +481,7 @@ def test_request_shutdown_windows_does_not_terminate_process(mocker) -> None:
     kernel.OpenProcess.return_value = 1234
     kernel.WaitForSingleObject.return_value = 0x102
     mocker.patch.object(ctypes, "WinDLL", return_value=kernel, create=True)
-    kill = mocker.patch.object(runtime_state.os, "kill")
+    kill = mocker.patch.object(os, "kill")
 
     sent = runtime_state.request_shutdown()
 
@@ -494,6 +495,7 @@ def test_write_external_mode_survives_live_state_read(mocker):
     runtime_state.write("127.0.0.1", 8048, no_runtime=True)
     state = runtime_state.read_live()
 
+    assert state is not None
     assert state["no_runtime"] is True
     assert state["model_ref"] is None
 
@@ -505,5 +507,6 @@ def test_write_startup_model_error_survives_live_state_read(mocker):
     runtime_state.write("127.0.0.1", 8048, model_error=failure)
     state = runtime_state.read_live()
 
+    assert state is not None
     assert state["model_error"] == failure
     assert state["model_ref"] is None

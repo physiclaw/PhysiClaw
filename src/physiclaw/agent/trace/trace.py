@@ -5,6 +5,7 @@ import json
 import logging
 import time
 from collections import Counter, defaultdict
+from collections.abc import Mapping
 from hashlib import sha256
 from pathlib import Path
 from typing import Any, TextIO
@@ -27,6 +28,8 @@ from physiclaw.common.logger import (
     iso_now,
     write_json_atomic,
 )
+from physiclaw.common.logger.session_artifacts import SessionSummary
+from physiclaw.common.text import event_count
 from physiclaw.contract.dto import USAGE_BUCKETS, USAGE_CALL_TURN, ImageBlock, TextBlock
 
 log = logging.getLogger(__name__)
@@ -41,7 +44,7 @@ class Trace:
     `close()` writes summary.json, aggregate stats and the task outcome.
     """
 
-    def __init__(self, session_id: str, images: "store.Images"):
+    def __init__(self, session_id: str, images: "store.Images") -> None:
         self.session_id = session_id
         d = store._session_dir(session_id)
         d.mkdir(parents=True, exist_ok=True)
@@ -59,7 +62,7 @@ class Trace:
         self._notes = self._open_notes(d / "notes.md")
         self._summary = _Summary(session_id)
         self._closed = False
-        self._primary_model: str | None = None
+        self._primary_model: object = None
         # First line of every session: the environment it ran in —
         # crash-safe (flushed now), so even a killed session is
         # self-describing.
@@ -96,7 +99,7 @@ class Trace:
             log.debug("notes.md open failed", exc_info=True)
             return None
 
-    def write(self, event: dict[str, Any]) -> bool:
+    def write(self, event: dict[str, object]) -> bool:
         """Record diagnostics; acknowledge the event and all attached images.
 
         Persistence failures leave the live summary and ordinary caller running.
@@ -127,14 +130,14 @@ class Trace:
                     event, include_model=event.get("model") != self._primary_model
                 ),
                 model_ref=event.get("model"),
-                input_tokens=int(event.get("input") or 0),
-                output_tokens=int(event.get("output") or 0),
+                input_tokens=event_count(event.get("input")),
+                output_tokens=event_count(event.get("output")),
                 duration_ms=event.get("elapsed_ms"),
             )
         log.info("%s", summarize_event(event), extra=fields)
         return persisted
 
-    def _append_note(self, event: dict[str, Any]) -> None:
+    def _append_note(self, event: Mapping[str, object]) -> None:
         """Append a `note` tool_result's summary to notes.md — the
         session's story in the agent's own words, one line per turn.
         Fail-open; newlines in a summary are flattened to keep one line
@@ -145,7 +148,10 @@ class Trace:
             or event.get("name") != "note"
         ):
             return
-        summary = (event.get("arguments") or {}).get("summary")
+        arguments = event.get("arguments")
+        if not isinstance(arguments, Mapping):
+            return
+        summary = arguments.get("summary")
         if not summary:
             return
         turn = event.get("turn")
@@ -214,7 +220,7 @@ class Trace:
             finally:
                 self._sidecars.close()
 
-    def _write_event(self, event: dict[str, Any]) -> bool:
+    def _write_event(self, event: Mapping[str, object]) -> bool:
         """Append the structured event to events.jsonl. A `tool_result`'s
         blocks become what the runtime saw: its text whole and its
         frames written to `images/` now — a walk's turns send no
@@ -261,7 +267,7 @@ class Trace:
             return False
         return persisted
 
-    def _view(self, content: Any, turn: int) -> tuple[str, list[str], bool]:
+    def _view(self, content: object, turn: int) -> tuple[str, list[str], bool]:
         """A result's text whole, and its frames' session-relative paths
         (filed on first sight). `content` is the `ToolResultMessage`
         shape: a bare string, or the engine's content blocks."""
@@ -331,7 +337,9 @@ WARNING_EVENTS = frozenset(WARNING_WORDS)
 assert _CORRECTIVE_EVENTS | _STUCK_EVENTS | frozenset(_BLOCKED_KEYS) <= WARNING_EVENTS
 
 
-def fold_usage(by_model: dict[str, Counter[str]], event: dict[str, Any]) -> None:
+def fold_usage(
+    by_model: Mapping[str, Counter[str]], event: Mapping[str, object]
+) -> None:
     """Fold one chat `usage` event into the session summary's model counters.
 
     Offline chat and native-decision accounting lives in `accounting.py`.
@@ -341,7 +349,7 @@ def fold_usage(by_model: dict[str, Counter[str]], event: dict[str, Any]) -> None
     if event.get("error"):
         per["failed"] += 1
     for key in USAGE_BUCKETS:
-        per[key] += int(event.get(key) or 0)
+        per[key] += event_count(event.get(key))
 
 
 class _Summary:
@@ -351,13 +359,13 @@ class _Summary:
     turns; provider `usage` events count chat calls, timing and tokens.
     Native decision attempts and timing remain separate."""
 
-    def __init__(self, sid: str):
+    def __init__(self, sid: str) -> None:
         self.sid = sid
         self.started_at = iso_now()
         self._start_mono = time.monotonic()
         self.model_ref = ""
         self.prompt_hash = ""
-        self.triggers: list[dict] = []
+        self.triggers: list[dict[str, object]] = []
         self.sentinel: str | None = None
         self.recap = ""
         self.crashed = False
@@ -373,16 +381,16 @@ class _Summary:
         self.verdicts: Counter[str] = Counter()
         # Every walk's terminal moment, in order (the boot's hand-on, then
         # the playbook's end) — the session's playbook story in the summary.
-        self.walks: list[dict[str, Any]] = []
+        self.walks: list[dict[str, object]] = []
         # Chat buckets and call counts per model, including scoped playbook
         # calls. Native decision usage stays in its own attempt events.
         self.by_model: defaultdict[str, Counter[str]] = defaultdict(Counter)
         self.tool_calls: Counter[str] = Counter()
         self.errors: Counter[str] = Counter()
         self.stuck_events = 0
-        self.env: dict[str, Any] = {}
+        self.env: dict[str, object] = {}
 
-    def observe(self, event: dict[str, Any]) -> None:
+    def observe(self, event: Mapping[str, Any]) -> None:
         name = event.get("event", "")
         turn = event.get("turn")
         if isinstance(turn, int) and turn > self.max_turn:
@@ -409,7 +417,7 @@ class _Summary:
             # Native decision accounting stays in its own attempt event,
             # including unknown counts; never fold it as chat usage.
             self.decision_calls += 1
-            self.decision_time_ms += int(event.get("elapsed_ms") or 0)
+            self.decision_time_ms += event_count(event.get("elapsed_ms"))
         elif name == "walk":
             self.walks.append(
                 {k: v for k, v in event.items() if k not in ("event", "t")}
@@ -420,10 +428,10 @@ class _Summary:
             fold_usage(self.by_model, event)
             if event.get("call") == USAGE_CALL_TURN:
                 self.provider_calls += 1
-                self.provider_time_ms += int(event.get("elapsed_ms") or 0)
+                self.provider_time_ms += event_count(event.get("elapsed_ms"))
         elif name == "tool_result":
             self.tool_calls[event.get("name") or "?"] += 1
-            self.tool_time_ms += int(event.get("elapsed_ms") or 0)
+            self.tool_time_ms += event_count(event.get("elapsed_ms"))
             if "changed" in event:
                 # Three buckets, deliberately: absent (text tool) is not
                 # counted at all — null means "camera couldn't decide",
@@ -445,7 +453,7 @@ class _Summary:
             self.errors["unknown_tool"] += 1
         elif name == "tool_error":
             self.errors["tool_errors"] += 1
-            self.tool_time_ms += int(event.get("elapsed_ms") or 0)
+            self.tool_time_ms += event_count(event.get("elapsed_ms"))
         elif name == "provider_failed":
             self.errors["provider_failures"] += 1
         elif name == "done":
@@ -461,7 +469,7 @@ class _Summary:
     def _total(self, bucket: str) -> int:
         return sum(c[bucket] for c in self.by_model.values())
 
-    def finalize(self, *, images: int) -> dict[str, Any]:
+    def finalize(self, *, images: int) -> SessionSummary:
         return build_summary(
             sid=self.sid,
             started_at=self.started_at,

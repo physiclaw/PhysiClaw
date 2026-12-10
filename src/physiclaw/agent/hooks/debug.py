@@ -8,6 +8,7 @@ pending. A task-specific wake is discarded if its task can no longer be verified
 import json
 import logging
 import os
+from pathlib import Path
 from uuid import uuid4
 
 from physiclaw.agent.runtime.hook import Trigger, register
@@ -20,7 +21,7 @@ from physiclaw.port.locks import FileLockBusy, exclusive_file_lock
 log = logging.getLogger(__name__)
 
 
-def wake_path():
+def wake_path() -> Path:
     return paths.debug_wake_file()
 
 

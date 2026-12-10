@@ -24,6 +24,7 @@ from physiclaw.core.geometry import (
     SQUARE_CSS_Y,
     ViewportShift,
 )
+from physiclaw.core.geometry.screen import ScreenDimensions
 from physiclaw.core.vision.colors import ORANGE_HSV_RANGE, hsv_mask
 from physiclaw.core.vision.preprocess import to_hsv
 
@@ -56,7 +57,7 @@ def _cache_viewport(data: bytes) -> None:
 
 
 def _decode_screenshot_square(
-    data: bytes, dimension: dict | None = None
+    data: bytes, dimension: ScreenDimensions | None = None
 ) -> tuple[np.ndarray, tuple[int, int, int, int]]:
     """Decode screenshot bytes and locate the orange pre-cal square.
 
@@ -115,7 +116,9 @@ def _decode_screenshot_square(
 
 
 def _square_matches_screen(
-    size: tuple[int, int], square: tuple[int, int, int, int], dimension: dict
+    size: tuple[int, int],
+    square: tuple[int, int, int, int],
+    dimension: ScreenDimensions,
 ) -> bool:
     """Compare the square's measured CSS scale with the current device."""
     width, height = dimension["width"], dimension["height"]
@@ -171,9 +174,12 @@ def measure_viewport_shift(
     log.info("  Goal: compute viewport CSS → screenshot pixel transform")
 
     dim = cal.screen_dimension
-    if not dim or any(
-        dim.get(k, 0) <= 0
-        for k in ("width", "height", "viewport_width", "viewport_height")
+    if (
+        not dim
+        or dim.get("width", 0) <= 0
+        or dim.get("height", 0) <= 0
+        or dim.get("viewport_width", 0) <= 0
+        or dim.get("viewport_height", 0) <= 0
     ):
         raise RuntimeError(
             "Screen dimension not received from phone page. "

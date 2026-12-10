@@ -43,7 +43,7 @@ from build123d import (
     sweep,
 )
 
-from hardware.parts.base import BaseStandardPart
+from hardware.parts.base import BaseStandardPart, BomKey, built_part
 
 # ── Neck ──────────────────────────────────────────────────────────────────────
 default_od = 10 * MM  # solid neck outer diameter
@@ -99,7 +99,7 @@ def _male_end(od: float) -> Part:
         # Chamfer the stud tip (highest circular edge).
         tip = p.edges().filter_by(GeomType.CIRCLE).group_by(Axis.Z)[-1]
         chamfer(tip, end_chamfer)
-    return p.part
+    return built_part(p)
 
 
 def _female_end(od: float) -> Part:
@@ -119,7 +119,7 @@ def _female_end(od: float) -> Part:
         # Chamfer the outer-face edges (collar rim + socket mouth).
         mouth = p.edges().filter_by(GeomType.CIRCLE).group_by(Axis.Z)[-1]
         chamfer(mouth, end_chamfer)
-    return p.part
+    return built_part(p)
 
 
 class Gooseneck(BaseStandardPart):
@@ -127,14 +127,14 @@ class Gooseneck(BaseStandardPart):
 
     def __init__(
         self,
-        point1=default_point1,
-        direction1=default_direction1,
-        point2=default_point2,
-        direction2=default_direction2,
+        point1: tuple[float, float, float] = default_point1,
+        direction1: tuple[float, float, float] = default_direction1,
+        point2: tuple[float, float, float] = default_point2,
+        direction2: tuple[float, float, float] = default_direction2,
         od: float = default_od,
-        tangent_scalars=(1.0, 1.0),
+        tangent_scalars: tuple[float, float] = (1.0, 1.0),
         qty: int = 1,
-    ):
+    ) -> None:
         super().__init__(qty=qty)
         self.point1 = point1
         self.direction1 = direction1
@@ -143,7 +143,7 @@ class Gooseneck(BaseStandardPart):
         self.od = od
         self.tangent_scalars = tangent_scalars
 
-    def _spline(self):
+    def _spline(self) -> Spline:
         """The routing spine as a standalone edge (drives length + sweep)."""
         return Spline(
             self.point1,
@@ -162,14 +162,14 @@ class Gooseneck(BaseStandardPart):
     def name_suffix(self) -> str:
         return f"_OD{self.od:g}_{round(self.neck_length)}mm_x{self.qty}"
 
-    def bom_key(self):
+    def bom_key(self) -> BomKey:
         # Purchased by neck diameter + length; the thread spec is fixed (1/4-20).
         return ("Gooseneck", self.od, round(self.neck_length))
 
     def bom_display(self) -> str:
         return f"Gooseneck Ø{self.od:g} × {round(self.neck_length)} mm, 1/4-20 M/F"
 
-    def geom_key(self):
+    def geom_key(self) -> tuple[object, ...]:
         return (
             "Gooseneck",
             self.point1,
@@ -180,7 +180,7 @@ class Gooseneck(BaseStandardPart):
             self.tangent_scalars,
         )
 
-    def _build(self):
+    def _build(self) -> Compound:
         spine = self._spline()
 
         # Solid neck: sweep a full circle (no bore) along the spine.
@@ -189,7 +189,7 @@ class Gooseneck(BaseStandardPart):
             with BuildSketch(start_plane):
                 Circle(radius=self.od / 2)
             sweep(path=spine)
-        neck_part = neck.part
+        neck_part = built_part(neck)
         neck_part.color = COL_NECK
         neck_part.label = "neck"
 

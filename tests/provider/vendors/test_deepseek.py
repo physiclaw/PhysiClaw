@@ -104,4 +104,5 @@ def test_reasoning_metadata_is_not_replayed_by_other_models():
 
     request = provider.build_request([message], [])
 
+    assert isinstance(request["messages"], list)
     assert "reasoning_content" not in request["messages"][0]

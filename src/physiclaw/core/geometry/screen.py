@@ -9,6 +9,7 @@ same positions without importing each other.
 """
 
 import dataclasses
+from typing import TypedDict
 
 import numpy as np
 
@@ -16,6 +17,16 @@ from physiclaw.core.geometry.homography import scaled_homography, validate_homog
 
 # Homogeneous columns (x, y, 1), clockwise from the top left.
 _SCREEN_CORNERS = np.array([[0, 1, 1, 0], [0, 0, 1, 1], [1, 1, 1, 1]])
+
+
+class ScreenDimensions(TypedDict, total=False):
+    """Older calibration bundles may contain only a subset of the measurements."""
+
+    width: float
+    height: float
+    viewport_width: float
+    viewport_height: float
+    dpr: float
 
 
 def screen_corners(pct_to_cam: np.ndarray) -> np.ndarray:
@@ -27,7 +38,8 @@ def screen_corners(pct_to_cam: np.ndarray) -> np.ndarray:
     # signs, depth reaches zero somewhere inside and projection is undefined.
     if not (np.all(depth > 0) or np.all(depth < 0)):
         raise ValueError("Projective horizon crosses the phone screen")
-    return corners[:2] / depth
+    projected: np.ndarray = corners[:2] / depth
+    return projected
 
 
 def screen_in_camera_frame(pct_to_cam: np.ndarray) -> bool:

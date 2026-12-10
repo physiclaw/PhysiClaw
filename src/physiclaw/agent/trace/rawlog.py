@@ -2,11 +2,13 @@
 
 import json
 import logging
+from collections.abc import Iterable, Mapping
 from dataclasses import asdict, fields
-from typing import Any, Literal
+from typing import Literal
 
 from physiclaw.agent.trace import store
 from physiclaw.common.logger import iso_now
+from physiclaw.common.text import json_mapping_default
 from physiclaw.contract import wire
 from physiclaw.contract.dto import MicroRecord, UsageCall
 from physiclaw.contract.plugin import TurnProducer
@@ -22,7 +24,7 @@ class RawLog:
     `close()` on session end.
     """
 
-    def __init__(self, session_id: str, images: "store.Images"):
+    def __init__(self, session_id: str, images: "store.Images") -> None:
         d = store._session_dir(session_id)
         # The session's frame store, the trace's too: a frame filed at
         # its tool result is what a request's scrub references.
@@ -44,7 +46,7 @@ class RawLog:
         provider: str,
         model: str,
         prompt_hash: str,
-        output_schema: dict,
+        output_schema: Mapping[str, object],
     ) -> None:
         # The logical output schema is session-stable. Actual provider wire
         # formats are recorded separately by write_native_request.
@@ -57,7 +59,11 @@ class RawLog:
         )
 
     def write_request(
-        self, turn: int, messages: list[dict], *, call: UsageCall | None = None
+        self,
+        turn: int,
+        messages: Iterable[Mapping[str, object]],
+        *,
+        call: UsageCall | None = None,
     ) -> None:
         # Inline frames become session-relative paths: the file the
         # frame's own tool result filed, or one filed now under this turn.
@@ -71,7 +77,7 @@ class RawLog:
     def write_native_request(
         self,
         turn: int,
-        body: dict,
+        body: Mapping[str, object],
         *,
         attempt: int = 1,
         schema_id: str | None = None,
@@ -102,7 +108,7 @@ class RawLog:
     def write_response(
         self,
         turn: int,
-        raw: dict[str, Any],
+        raw: dict[str, object],
         *,
         elapsed_ms: int,
         call: UsageCall | None = None,
@@ -138,14 +144,14 @@ class RawLog:
         if not self._f.closed:
             self._f.close()
 
-    def _emit(self, kind: str, **data: Any) -> None:
+    def _emit(self, kind: str, **data: object) -> None:
         """Fail-open like the sibling sinks (`Trace._write_event`,
         the image store): a full disk or an unserializable payload
         costs the wire record, never the session."""
         obj = {"t": iso_now(), "kind": kind, **data}
         try:
             # JSON escapes retain even unpaired surrogates from model text.
-            self._f.write(json.dumps(obj) + "\n")
+            self._f.write(json.dumps(obj, default=json_mapping_default) + "\n")
             self._f.flush()
         except (OSError, TypeError, ValueError):
             log.warning("model.jsonl write failed", exc_info=True)

@@ -1,10 +1,11 @@
-import json
 import os
 
 import pytest
 
 from hardware import buildlog
 from hardware.documents import BuildError, pdf
+from tests.support.assertions import expect_type
+from tests.support.buildlog import read_events
 from tests.timing_helpers import WAIT_TIMEOUT
 
 
@@ -59,22 +60,21 @@ def test_failed_pdf_render_is_not_reported_as_completed_task(
         pytest.raises(BuildError, match="PDF render failed"),
     ):
         builder.build(["en"], tmp_path / "out", pdf=True, **kwargs)
-    events = [
-        json.loads(line) for line in log.path.read_text(encoding="utf-8").splitlines()
-    ]
+    events = read_events(log.path)
     pdf_events = [event for event in events if event.get("item") == "Render PDF [en]"]
     assert [event["event"] for event in pdf_events] == ["task_started", "task_failed"]
 
 
-@pytest.mark.skipif(
-    os.name == "nt",
-    reason="POSIX FIFO/browser fixture; native tree cleanup covered by test_process",
-)
 def test_pdf_cleanup_kills_helpers_after_browser_leader_exits(tmp_path):
-    import os
+    import sys
+
+    if sys.platform == "win32":
+        pytest.skip(
+            "POSIX FIFO/browser fixture; native tree cleanup covered by test_process"
+        )
+
     import select
     import signal
-    import sys
 
     marker = tmp_path / "helper.pid"
     ready = tmp_path / "ready"
@@ -113,16 +113,11 @@ def test_pdf_cleanup_kills_helpers_after_browser_leader_exits(tmp_path):
         # systems that briefly retain an orphan's PID as a zombie.
         assert select.select([reader], [], [], WAIT_TIMEOUT)[0] == [reader]
         assert os.read(reader, 100) == b""
-        events = [
-            json.loads(line)
-            for line in log.path.read_text(encoding="utf-8").splitlines()
-        ]
-        assert (
-            "Browser diagnostics"
-            in next(event for event in events if event["event"] == "pdf_diagnostics")[
-                "message"
-            ]
+        events = read_events(log.path)
+        diagnostics = next(
+            event for event in events if event["event"] == "pdf_diagnostics"
         )
+        assert "Browser diagnostics" in expect_type(diagnostics["message"], str)
     finally:
         os.close(reader)
         if marker.exists():

@@ -10,6 +10,7 @@ before the stuck guard records a result.
 """
 
 import logging
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -49,7 +50,7 @@ class Rejection:
     corrective: str
     event: str
     log_msg: str
-    extra: dict = field(default_factory=dict)
+    extra: dict[str, object] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -86,7 +87,7 @@ class TurnGate:
         self,
         session: "Session",
         asst: AssistantMessage,
-        called: list[str],
+        called: Collection[str],
         *,
         turn: int,
         compaction_imminent: bool,
@@ -155,7 +156,15 @@ class CompactionCheckpoint(TurnGate):
     def __init__(self) -> None:
         self._retried = False
 
-    def check(self, session, asst, called, *, turn, compaction_imminent):
+    def check(
+        self,
+        session: "Session",
+        asst: AssistantMessage,
+        called: Collection[str],
+        *,
+        turn: int,
+        compaction_imminent: bool,
+    ) -> Rejection | None:
         if not compaction_imminent or self._retried or "end_session" in called:
             return None
         note_args = next(
@@ -208,7 +217,15 @@ class StuckReflection(TurnGate):
         self._urgent = urgent
         self._rejected_step: str | None = None
 
-    def check(self, session, asst, called, *, turn, compaction_imminent):
+    def check(
+        self,
+        session: "Session",
+        asst: AssistantMessage,
+        called: Collection[str],
+        *,
+        turn: int,
+        compaction_imminent: bool,
+    ) -> Rejection | None:
         p = session.plan
         if p.step_turns < self._urgent:
             return None
@@ -243,7 +260,15 @@ class PitfallCheckpoint(TurnGate):
     def __init__(self) -> None:
         self._retried = False
 
-    def check(self, session, asst, called, *, turn, compaction_imminent):
+    def check(
+        self,
+        session: "Session",
+        asst: AssistantMessage,
+        called: Collection[str],
+        *,
+        turn: int,
+        compaction_imminent: bool,
+    ) -> Rejection | None:
         if "end_session" not in called or session.added_pitfalls or self._retried:
             return None
         end_status = next(
@@ -286,7 +311,7 @@ class MemoryCueCheckpoint(TurnGate):
         self._enabled = enabled
         self._retried = False
 
-    def observe_turn(self, session, asst) -> None:
+    def observe_turn(self, session: "Session", asst: AssistantMessage) -> None:
         if not (self._enabled and len(session.memory_cues) < self.MAX_CUES):
             return
         for snip in memory.scan_cues(_cue_text(asst)):
@@ -294,7 +319,15 @@ class MemoryCueCheckpoint(TurnGate):
                 session.memory_cues.append(snip)
         del session.memory_cues[self.MAX_CUES :]
 
-    def check(self, session, asst, called, *, turn, compaction_imminent):
+    def check(
+        self,
+        session: "Session",
+        asst: AssistantMessage,
+        called: Collection[str],
+        *,
+        turn: int,
+        compaction_imminent: bool,
+    ) -> Rejection | None:
         if (
             "end_session" not in called
             or not session.memory_cues
@@ -357,7 +390,7 @@ class PlanGate(DispatchGuard):
     # to draft the plan, not to fix its arguments.
     PRE_VALIDATION = True
 
-    def __init__(self, *, layout_incomplete: bool, required_after: int):
+    def __init__(self, *, layout_incomplete: bool, required_after: int) -> None:
         self._layout_incomplete = layout_incomplete
         self._required_after = required_after
 
@@ -368,7 +401,7 @@ class PlanGate(DispatchGuard):
             and not session.plan.is_drafted()
         )
 
-    def check(self, session, call, *, turn):
+    def check(self, session: "Session", call: ToolCall, *, turn: int) -> Block | None:
         if call.name in PLAN_GATE_EXEMPT or not self.overdue(session):
             return None
         return Block(
@@ -395,7 +428,7 @@ class LayoutLint(DispatchGuard):
     (a raising tap one turn, the wrong long_press the next). Fail-open on
     any internal error."""
 
-    def check(self, session, call, *, turn):
+    def check(self, session: "Session", call: ToolCall, *, turn: int) -> Block | None:
         if call.name not in (SEQUENCE, "long_press"):
             return None
         try:
@@ -424,7 +457,7 @@ class BurnedMacro(DispatchGuard):
     Input errors and aborts before the first gesture remain retryable.
     """
 
-    def check(self, session, call, *, turn):
+    def check(self, session: "Session", call: ToolCall, *, turn: int) -> Block | None:
         if call.name != RUN_MACRO:
             return None
         name = (call.arguments.get("name") or "").strip()
@@ -448,7 +481,7 @@ class StuckBlock(DispatchGuard):
     Models can ignore warnings; they can't ignore an action that doesn't
     execute."""
 
-    def check(self, session, call, *, turn):
+    def check(self, session: "Session", call: ToolCall, *, turn: int) -> Block | None:
         blocked = session.guard.should_block(call.name, call.arguments)
         if blocked is None:
             return None
@@ -475,7 +508,9 @@ class KeyboardBelief(ResultObserver):
     action leaves its state unknown.
     """
 
-    def observe(self, session, call, *, changed, failed):
+    def observe(
+        self, session: "Session", call: ToolCall, *, changed: bool | None, failed: bool
+    ) -> Advisory | None:
         if failed:
             if call.name in _SCREEN_TOOLS:
                 session.kb.state = "unknown"
@@ -489,7 +524,9 @@ class StuckRecorder(ResultObserver):
     loop-detection threshold.
     """
 
-    def observe(self, session, call, *, changed, failed):
+    def observe(
+        self, session: "Session", call: ToolCall, *, changed: bool | None, failed: bool
+    ) -> Advisory | None:
         if failed:
             warning = session.guard.record_error(call.name, call.arguments)
         else:

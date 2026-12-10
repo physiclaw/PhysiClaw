@@ -11,9 +11,10 @@ import cv2
 import numpy as np
 import pytest
 
-from physiclaw.core.hardware import camera as camera_mod
+from physiclaw import port as platform
 from physiclaw.core.hardware.camera import Camera
 from physiclaw.core.hardware.device import DeviceNotFound
+from physiclaw.core.hardware.frame_reader import FrameReader
 from physiclaw.port.backends import linux
 
 
@@ -61,8 +62,8 @@ def test_thousand_focus_transitions_with_driver_failures(monkeypatch, seed):
             state[key] = float(value)
             return True
 
-    monkeypatch.setattr(camera_mod.cv2, "VideoCapture", Capture)
-    monkeypatch.setattr(camera_mod.FrameReader, "start", lambda self: None)
+    monkeypatch.setattr(cv2, "VideoCapture", Capture)
+    monkeypatch.setattr(FrameReader, "start", lambda self: None)
     for name in (
         "camera_backend",
         "camera_lock_focus",
@@ -73,7 +74,7 @@ def test_thousand_focus_transitions_with_driver_failures(monkeypatch, seed):
         "camera_set_auto_exposure",
         "camera_set_manual_exposure",
     ):
-        monkeypatch.setattr(camera_mod.platform, name, getattr(linux, name))
+        monkeypatch.setattr(platform, name, getattr(linux, name))
     # Expected session state is independent of the capture's driver properties.
     expected_pin = None
     cam = Camera(0)
@@ -141,14 +142,14 @@ def test_thousand_focus_transitions_with_driver_failures(monkeypatch, seed):
     assert all(cap.released for cap in captures)
     assert not cam.focus_pinned
     writes_at_close = len(writes)
-    for method, args in [
-        (cam.apply_focus, (321,)),
-        (cam.unlock_focus, ()),
-        (cam.lock_focus, ()),
-        (cam.read_focus, ()),
-    ]:
+    for method in (
+        lambda: cam.apply_focus(321),
+        cam.unlock_focus,
+        cam.lock_focus,
+        cam.read_focus,
+    ):
         with pytest.raises(DeviceNotFound):
-            method(*args)
+            method()
     cam._reopen()
     cam.close()
     assert len(writes) == writes_at_close

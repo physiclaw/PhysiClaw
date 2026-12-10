@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import textwrap
+from collections.abc import Sequence
 from types import SimpleNamespace
 
 import pytest
@@ -95,7 +96,9 @@ def world(tmp_path, monkeypatch):
     )
 
 
-def write_bom(content, vendors, rows: list[dict], extrusions=EXTRUSION_ROWS) -> None:
+def write_bom(
+    content, vendors, rows: Sequence[object], extrusions=EXTRUSION_ROWS
+) -> None:
     """A BOM page of ``rows`` plus the extrusion rows (the real ones unless
     a test hands in altered ones), and a vendor file that joins to every one
     of them."""
@@ -107,7 +110,7 @@ def write_bom(content, vendors, rows: list[dict], extrusions=EXTRUSION_ROWS) -> 
         "desc": "",
     }
     rows = [
-        defaults | row if isinstance(row, dict) else row for row in rows + extrusions
+        defaults | row if isinstance(row, dict) else row for row in [*rows, *extrusions]
     ]
     (content / "11_bom.json").write_text(
         json.dumps([{"type": "bom", "page": "bom", "rows_source": "bom"}]),

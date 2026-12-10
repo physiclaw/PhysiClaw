@@ -7,6 +7,7 @@ detection. Returned boxes use pixel coordinates in the supplied image.
 
 import dataclasses
 import logging
+from collections.abc import Iterable
 from pathlib import Path
 
 import cv2
@@ -34,7 +35,7 @@ class Element:
 class IconDetector:
     """Detect interactable UI elements using OmniParser V2 icon detect."""
 
-    def __init__(self, model_path: Path = MODEL_PATH):
+    def __init__(self, model_path: Path = MODEL_PATH) -> None:
         if not model_path.exists():
             raise FileNotFoundError(
                 f"Model not found at {model_path}\n"
@@ -105,7 +106,7 @@ class IconDetector:
         return elements
 
 
-def annotate(frame: np.ndarray, elements: list[Element]) -> np.ndarray:
+def annotate(frame: np.ndarray, elements: Iterable[Element]) -> np.ndarray:
     """Draw numbered bounding boxes on a frame. Returns a copy."""
     out = frame.copy()
     for i, e in enumerate(elements, 1):

@@ -1,21 +1,24 @@
 """Load the assembly manual's authored pages in chapter order."""
 
 import json
+from collections.abc import Iterable
 from pathlib import Path
+from typing import cast
 
 from hardware.documents import BuildError
 from hardware.documents.bom.loader import load_bom_rows
 from hardware.documents.dimensions import resolve_dimensions
 from hardware.documents.manual.schema import validate_page, validate_page_links
 from hardware.documents.manual.style_checks import inline_style_unit_errors
+from hardware.documents.manual.types import Page
 
 CONTENT_DIR = Path(__file__).resolve().parent / "content"
 
 
-def load_chapter(path: Path) -> list[dict]:
+def load_chapter(path: Path) -> list[Page]:
     """Load a chapter, resolve purchasing rows, and validate its schema and styles."""
 
-    def object_pairs(pairs: list[tuple[str, object]]) -> dict:
+    def object_pairs(pairs: Iterable[tuple[str, object]]) -> dict[str, object]:
         result = {}
         for key, value in pairs:
             if key in result:
@@ -58,10 +61,10 @@ def load_chapter(path: Path) -> list[dict]:
     errors = [f"{path.name}: {error}" for error in inline_style_unit_errors(chapter)]
     if errors:
         raise BuildError("\n".join(errors))
-    return chapter
+    return cast(list[Page], chapter)
 
 
-def load_pages() -> list[dict]:
+def load_pages() -> list[Page]:
     """Load validated chapters in filename order and check page references."""
     chapters = {
         path.name: load_chapter(path) for path in sorted(CONTENT_DIR.glob("*.json"))

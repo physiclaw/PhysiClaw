@@ -6,7 +6,13 @@ model can review earlier approaches. Snapshot count and rendered text are capped
 by `CONFIG.engine`; these observations do not verify that a lesson is reusable.
 """
 
+from collections.abc import Sequence
+from typing import TYPE_CHECKING
+
 from physiclaw.common.config import CONFIG
+
+if TYPE_CHECKING:
+    from physiclaw.agent.engine.session import Session
 
 # Per-entry framing charged against the render budget (the `[tNN] <kind>\n`
 # header line) so `_select` accounts for framing, not just the payload text.
@@ -14,7 +20,11 @@ _MARKER_OVERHEAD = 16
 
 
 def record(
-    session, turn: int, *, plan_updated: bool = False, scratchpad_written: bool = False
+    session: "Session",
+    turn: int,
+    *,
+    plan_updated: bool = False,
+    scratchpad_written: bool = False,
 ) -> None:
     """Snapshot the plan + scratchpad onto the session's turn-tagged logs.
     `turn` is stored 0-based, matching the engine trace and rendered `[tN]`. Each
@@ -43,13 +53,15 @@ def record(
         del session.scratchpad_log[:-cap]
 
 
-def _select(entries: list, budget: int, max_count: int) -> tuple[list, int]:
+def _select(
+    entries: Sequence[tuple[int, str, str]], budget: int, max_count: int
+) -> tuple[list[tuple[int, str, str]], int]:
     """Walk entries newest-first (pass ascending) and accumulate WHOLE entries
     until adding the next would exceed EITHER the char `budget` or `max_count`
     — then stop. Always keep at least the newest, and never trim an entry's
     text: the edge (oldest kept) entry is included in full or not at all. Text
     is the LAST tuple element. Returns (kept_newest_first, elided_count)."""
-    kept: list = []
+    kept: list[tuple[int, str, str]] = []
     used = 0
     for entry in reversed(entries):
         cost = len(entry[-1]) + _MARKER_OVERHEAD
@@ -60,7 +72,9 @@ def _select(entries: list, budget: int, max_count: int) -> tuple[list, int]:
     return kept, len(entries) - len(kept)
 
 
-def render(session, budget: int | None = None, max_count: int | None = None) -> str:
+def render(
+    session: "Session", budget: int | None = None, max_count: int | None = None
+) -> str:
     """A turn-marked `<session-trajectory>` block for the reflect corrective, or
     "" when nothing was logged. Plan re-plans and scratchpad writes are merged
     into ONE timeline sorted `[t0]..[tN]` (oldest→newest), each entry labelled by

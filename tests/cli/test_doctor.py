@@ -17,6 +17,7 @@ import json
 import logging
 import re
 import urllib.error
+from email.message import Message
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -453,7 +454,7 @@ def test_skills_lines_unparseable_provenance(mocker, tmp_path: Path) -> None:
 def _patch_doctor_environment(
     mocker,
     *,
-    server_status: dict | None = None,
+    server_status: dict[str, object] | None = None,
     model_exists: bool = False,
     bundle_exists: bool = False,
     live_ref: str | None = None,
@@ -463,7 +464,7 @@ def _patch_doctor_environment(
     mocker.patch.object(doctor_mod.paths, "ensure_dirs")
     cp = MagicMock(spec=Path)
     cp.exists.return_value = True
-    cp.__str__ = lambda s: "/fake/config.toml"
+    mocker.patch.object(cp, "__str__", return_value="/fake/config.toml")
     mocker.patch("physiclaw.common.config.config_path", return_value=cp)
     # doctor re-parses the file for freshness; the fake path has no body.
     mocker.patch("physiclaw.common.config.load")
@@ -471,12 +472,12 @@ def _patch_doctor_environment(
     onnx = MagicMock(spec=Path)
     onnx.exists.return_value = model_exists
     onnx.stat.return_value = MagicMock(st_size=1024 * 1024)
-    onnx.__str__ = lambda s: "/fake/model.onnx"
+    mocker.patch.object(onnx, "__str__", return_value="/fake/model.onnx")
     mocker.patch.object(doctor_mod.paths, "omniparser_onnx", return_value=onnx)
 
     bundle = MagicMock(spec=Path)
     bundle.exists.return_value = bundle_exists
-    bundle.__str__ = lambda s: "/fake/bundle.json"
+    mocker.patch.object(bundle, "__str__", return_value="/fake/bundle.json")
     mocker.patch.object(doctor_mod.paths, "calibration_bundle", return_value=bundle)
 
     fake_state = MagicMock()
@@ -1368,7 +1369,7 @@ def test_regression_doctor_invalid_live_model_ref_is_reported(doctor_io, ref):
 def test_regression_doctor_bridge_http_error_body_is_closed(doctor_io):
     body = io.BytesIO(b"unavailable")
     doctor_io.bridge.side_effect = urllib.error.HTTPError(
-        "http://localhost", 503, "unavailable", None, body
+        "http://localhost", 503, "unavailable", Message(), body
     )
 
     result = runner.invoke(app, ["--deep"])

@@ -57,6 +57,13 @@ def test_parse_step_long_press(validator: GestureValidator) -> None:
     assert validator.parse_step("long_press", BBOX) == LongPress(BBOX)
 
 
+@pytest.mark.parametrize("tool", ["tap", "double_tap", "long_press", "swipe"])
+@pytest.mark.parametrize("box", [BBOX, tuple(BBOX)])
+def test_sequence_keeps_the_validated_box(validator, tool, box) -> None:
+    arg = {"bbox": box, "direction": "up"} if tool == "swipe" else box
+    assert validator.parse_step(tool, arg).bbox is box
+
+
 def test_parse_step_swipe_applies_defaults(validator: GestureValidator) -> None:
     out = validator.parse_step("swipe", {"bbox": BBOX, "direction": "up"})
 

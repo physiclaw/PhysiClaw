@@ -3,21 +3,31 @@
 import csv
 import math
 from collections import defaultdict
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from html import escape
+from itertools import chain
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
 from pcb.tools import routing_zh
-from pcb.tools.board_data import ref_key
+from pcb.tools.board_data import CappedDrill, ref_key
 from pcb.tools.board_routes import board_routes, pad_id, trace_connections
 from pcb.tools.inspection_views import (
     SVG,
+    Box,
+    Line,
     board_bounds,
     board_edges,
     draw,
     stroke_boxes,
 )
 from pcb.tools.kicad_board import (
+    Board,
+    Footprint,
+    Pad,
+    Point,
+    SExpr,
     children,
     fabrication_shapes,
     read_kicad,
@@ -35,21 +45,25 @@ BOM_PRIORITY = {
 VIA_RAILS = {"V3V3": "3.3 V", "V12": "12 V"}
 
 
-def fmt(v):
+def fmt(v: float) -> str:
     return f"{v:.4f}".rstrip("0").rstrip(".") or "0"
 
 
-def coords(point):
+def coords(point: Iterable[float]) -> str:
     return " ".join(map(fmt, point))
 
 
-def rect(parent, x, y, w, h, **attrs):
+def rect(
+    parent: ET.Element, x: float, y: float, w: float, h: float, **attrs: object
+) -> ET.Element:
     return draw(
         parent, "rect", x=fmt(x), y=fmt(y), width=fmt(w), height=fmt(h), **attrs
     )
 
 
-def pad_rect(parent, pad, size, radius, **attrs):
+def pad_rect(
+    parent: ET.Element, pad: Pad, size: Point, radius: float, **attrs: object
+) -> ET.Element:
     w, h = size
     return rect(
         parent,
@@ -63,7 +77,7 @@ def pad_rect(parent, pad, size, radius, **attrs):
     )
 
 
-def fab_line_contours(lines):
+def fab_line_contours(lines: Iterable[Line]) -> Iterator[list[Point]]:
     """Walk the faces of a fabrication outline, even when strokes meet at a corner."""
     neighbors = defaultdict(set)
     for a, b in lines:
@@ -88,12 +102,12 @@ def fab_line_contours(lines):
             yield contour
 
 
-def contour_area(points):
-    edges = zip(points, points[1:] + points[:1], strict=True)
+def contour_area(points: Sequence[Sequence[float]]) -> float:
+    edges = zip(points, chain(points[1:], points[:1]), strict=True)
     return abs(sum(x * v - y * u for (x, y), (u, v) in edges)) / 2
 
 
-def draw_component_center(group, fp, family):
+def draw_component_center(group: ET.Element, fp: Footprint, family: str) -> None:
     if family not in COMPONENT_KINDS or len(fp.pads) != 2:
         return
     first, second = fp.pads
@@ -109,7 +123,13 @@ def draw_component_center(group, fp, family):
     )
 
 
-def package_art(node, fp, group, fills, component):
+def package_art(
+    node: SExpr,
+    fp: Footprint,
+    group: ET.Element,
+    fills: ET.Element,
+    component: str | None,
+) -> list[Box]:
     """Use actual fabrication outlines, including rotated, off-centre connectors."""
     side = fp.layer[0]
     art = draw(
@@ -118,14 +138,16 @@ def package_art(node, fp, group, fills, component):
         **{"class": "body-art"},
         transform=f"translate({coords(fp.xy)}) rotate({fmt(-fp.angle)})",
     )
-    strokes = []
-    lines, contours = [], []
+    strokes: list[Box] = []
+    lines: list[Line] = []
+    contours: list[Sequence[Sequence[float]]] = []
     for item, points in fabrication_shapes(node, side + ".Fab"):
         kind = str(item[0])
         if kind == "fp_line":
             a, b = points
             draw(art, "path", d=f"M{coords(a)}L{coords(b)}")
-            lines.append((tuple(a), tuple(b)))
+            (ax, ay), (bx, by) = a, b
+            lines.append(((ax, ay), (bx, by)))
         elif kind == "fp_rect":
             a, b = points[0], points[2]
             rect(
@@ -144,8 +166,8 @@ def package_art(node, fp, group, fills, component):
 
         if kind != "fp_line":
             contours.append(points)
-        corners = [rotate(x, y, fp.angle) for x, y in points]
-        board_points = [(fp.xy[0] + u, fp.xy[1] + v) for u, v in corners]
+        corners = (rotate(x, y, fp.angle) for x, y in points)
+        board_points = ((fp.xy[0] + u, fp.xy[1] + v) for u, v in corners)
         strokes.extend(stroke_boxes(board_points, 0.14))
     if component is None:
         return strokes
@@ -166,7 +188,9 @@ def package_art(node, fp, group, fills, component):
     return strokes
 
 
-def footprint_pads(group, pads, capped_drills):
+def footprint_pads(
+    group: ET.Element, pads: Sequence[Pad], capped_drills: AbstractSet[CappedDrill]
+) -> list[Box]:
     """Draw copper lands with their drill features on top."""
     boxes = []
     copper = [
@@ -207,7 +231,9 @@ def footprint_pads(group, pads, capped_drills):
     return boxes
 
 
-def routing_art(board, parts, capped_drills):
+def routing_art(
+    board: Board, parts: Mapping[str, str], capped_drills: AbstractSet[CappedDrill]
+) -> ET.Element:
     edges = board_edges(board)
     x, y, w, h = board_bounds(edges)
     art = ET.Element(
@@ -363,7 +389,15 @@ def routing_art(board, parts, capped_drills):
     return art
 
 
-def routing_ruler(axis, origin, length, view_origin, view_length, *, zh=False):
+def routing_ruler(
+    axis: str,
+    origin: float,
+    length: float,
+    view_origin: float,
+    view_length: float,
+    *,
+    zh: bool = False,
+) -> str:
     """Align ticks to the board viewBox, with tick heights and labels in CSS pixels."""
     along, across = ("x", "y") if axis == "x" else ("y", "x")
     svg = ET.Element(
@@ -377,7 +411,7 @@ def routing_ruler(axis, origin, length, view_origin, view_length, *, zh=False):
         },
     )
 
-    def position(mm):
+    def position(mm: float) -> str:
         return f"{fmt(100 * (origin + mm - view_origin) / view_length)}%"
 
     # The baseline faces the board. Longer ticks mark each 5 mm and 10 mm.
@@ -415,7 +449,7 @@ def routing_ruler(axis, origin, length, view_origin, view_length, *, zh=False):
     return ET.tostring(svg, encoding="unicode")
 
 
-def schematic_html(schematic, folder, parts):
+def schematic_html(schematic: Path, folder: Path, parts: Mapping[str, str]) -> str:
     sheets = {}
     for path in folder.glob("*.svg"):
         art = ET.parse(path).getroot()
@@ -473,12 +507,14 @@ def schematic_html(schematic, folder, parts):
     )
 
 
-def bom_sort_key(row):
+def bom_sort_key(row: Mapping[str, str]) -> tuple[int, str, int]:
     prefix, number = ref_key(row["Designators"].partition(",")[0])
     return BOM_PRIORITY.get(prefix, len(BOM_PRIORITY)), prefix, number
 
 
-def bom_html(rows, fitted_count, *, zh=False):
+def bom_html(
+    rows: Sequence[Mapping[str, str]], fitted_count: int, *, zh: bool = False
+) -> str:
     if zh:
         headings = ("元器件", "位号", "数量", "型号与封装", "嘉立创")
         summary = f"共 {fitted_count} 个元器件 · {len(rows)} 种物料"
@@ -535,7 +571,13 @@ def bom_html(rows, fitted_count, *, zh=False):
     )
 
 
-def write_board_pages(output, board, schematic, plots, capped_drills):
+def write_board_pages(
+    output: Path,
+    board: Board,
+    schematic: Path,
+    plots: Path,
+    capped_drills: AbstractSet[CappedDrill],
+) -> None:
     ET.register_namespace("", SVG[1:-1])
     with (output / "assembly/purchase.csv").open(
         encoding="utf-8", newline=""
@@ -551,7 +593,15 @@ def write_board_pages(output, board, schematic, plots, capped_drills):
     css = (UI / "explorer.css").read_text(encoding="utf-8")
     fullscreen = (UI / "fullscreen.js").read_text(encoding="utf-8")
 
-    def write_page(view, title, content, script, *, extra_css="", zh=False):
+    def write_page(
+        view: str,
+        title: str,
+        content: str,
+        script: str,
+        *,
+        extra_css: str = "",
+        zh: bool = False,
+    ) -> None:
         html = template.format(
             lang="zh-CN" if zh else "en",
             docs="文档" if zh else "Docs",
@@ -576,7 +626,7 @@ def write_board_pages(output, board, schematic, plots, capped_drills):
 
     x, y, width, height = board_bounds(board_edges(board))
     art = routing_art(board, parts, capped_drills)
-    vx, vy, vw, vh = map(float, art.get("viewBox").split())
+    vx, vy, vw, vh = map(float, art.attrib["viewBox"].split())
     rail_keys = "".join(
         f'<span><i class="via-key" data-net="{net}"></i>{voltage}</span>'
         for net, voltage in VIA_RAILS.items()
@@ -592,10 +642,10 @@ def write_board_pages(output, board, schematic, plots, capped_drills):
                 "顶层俯视图，顶层与底层走线叠加显示。选择过孔或走线可高亮显示其连接。",
             )
             for via in art.findall('.//*[@class="via"]'):
-                net = via.get("data-net")
+                net = via.attrib["data-net"]
                 via.set("aria-label", f"{VIA_RAILS.get(net, net)} 过孔")
             for hit in art.findall('.//*[@class="part-hit"]'):
-                ref = hit.get("id")
+                ref = hit.attrib["id"]
                 name = parts.get(ref, "Test point")
                 hit.set("aria-label", f"{ref}，{routing_zh.COMPONENTS.get(name, name)}")
         component_keys = "".join(

@@ -13,6 +13,7 @@ from hypothesis import strategies as st
 from physiclaw.core.bridge import BridgeState
 from physiclaw.core.calibration.transforms import ViewportShift
 from physiclaw.core.hardware.iphone import AssistiveTouch
+from tests.support.assertions import present
 
 
 def _shift(
@@ -73,7 +74,7 @@ def test_compute_at_screen_pos_radius_axes() -> None:
 
     at.compute_at_screen_pos(s)
 
-    rx, ry = at.at_radius_screen
+    rx, ry = present(at.at_radius_screen)
     assert rx == pytest.approx(28 * 3.0 / 1170)
     assert ry == pytest.approx(28 * 3.0 / 2532)
 
@@ -96,7 +97,7 @@ def test_overlaps_at_returns_false_when_unset() -> None:
 def test_overlaps_at_center_inside_ellipse() -> None:
     at = AssistiveTouch()
     at.compute_at_screen_pos(_shift())
-    ax, ay = at.at_screen
+    ax, ay = present(at.at_screen)
 
     assert at.overlaps_at(ax, ay) is True
 
@@ -111,8 +112,8 @@ def test_overlaps_at_far_point_outside() -> None:
 def test_overlaps_at_just_outside_radius() -> None:
     at = AssistiveTouch()
     at.compute_at_screen_pos(_shift())
-    ax, ay = at.at_screen
-    rx, _ry = at.at_radius_screen
+    ax, ay = present(at.at_screen)
+    rx, _ry = present(at.at_radius_screen)
 
     # Outside the ellipse along x.
     assert at.overlaps_at(ax + rx * 1.01, ay) is False
@@ -165,7 +166,7 @@ def test_swipe_crosses_at_unset_returns_false() -> None:
 def test_swipe_crosses_at_segment_through_button() -> None:
     at = AssistiveTouch()
     at.compute_at_screen_pos(_shift())
-    ax, ay = at.at_screen
+    ax, ay = present(at.at_screen)
 
     # Vertical swipe straight through the button's column and row span.
     assert at.swipe_crosses_at(ax, ay + 0.3, ax, ay - 0.3) is True
@@ -178,7 +179,7 @@ def test_swipe_crosses_at_bounded_travel_short_of_button() -> None:
     # short — the old row-band test wrongly blocked this (regression).
     at = AssistiveTouch()
     at.compute_at_screen_pos(_shift())
-    ax, ay = at.at_screen
+    ax, ay = present(at.at_screen)
 
     assert at.swipe_crosses_at(ax + 0.6, ay, ax + 0.3, ay) is False
 
@@ -186,7 +187,7 @@ def test_swipe_crosses_at_bounded_travel_short_of_button() -> None:
 def test_swipe_crosses_at_endpoint_reaching_button() -> None:
     at = AssistiveTouch()
     at.compute_at_screen_pos(_shift())
-    ax, ay = at.at_screen
+    ax, ay = present(at.at_screen)
 
     # Travel long enough that the endpoint lands inside the button.
     assert at.swipe_crosses_at(ax + 0.4, ay, ax, ay) is True
@@ -195,7 +196,7 @@ def test_swipe_crosses_at_endpoint_reaching_button() -> None:
 def test_swipe_crosses_at_moving_away_in_same_band() -> None:
     at = AssistiveTouch()
     at.compute_at_screen_pos(_shift())
-    ax, ay = at.at_screen
+    ax, ay = present(at.at_screen)
 
     # Same row, moving AWAY from the button.
     assert at.swipe_crosses_at(ax + 0.2, ay, ax + 0.6, ay) is False
@@ -204,7 +205,7 @@ def test_swipe_crosses_at_moving_away_in_same_band() -> None:
 def test_swipe_crosses_at_zero_length_segment_uses_point_test() -> None:
     at = AssistiveTouch()
     at.compute_at_screen_pos(_shift())
-    ax, ay = at.at_screen
+    ax, ay = present(at.at_screen)
 
     assert at.swipe_crosses_at(ax, ay, ax, ay) is True
     assert at.swipe_crosses_at(ax + 0.5, ay, ax + 0.5, ay) is False
@@ -239,7 +240,7 @@ def test_move_to_at_calls_rapid_to_with_grbl_coordinates() -> None:
             [0.0, 0.0, 1.0],
         ]
     )
-    sx, sy = at.at_screen
+    sx, sy = present(at.at_screen)
     expected_x = 10.0 * sx + 1.0
     expected_y = 20.0 * sy + 2.0
 

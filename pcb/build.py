@@ -13,9 +13,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Iterable, Mapping
+from collections.abc import Set as AbstractSet
 from pathlib import Path
 from platform import python_version
 from time import perf_counter
+from typing import Protocol
 from urllib.request import urlopen
 from xml.etree import ElementTree as ET
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -25,6 +28,7 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from pcb.tools.board_data import (
+    CappedDrill,
     assembly,
     check_paste,
     geometry,
@@ -53,6 +57,11 @@ from pcb.tools.inspection_views import (
 from pcb.tools.kicad_board import Board
 from pcb.tools.kicad_cli import find_cli, kicad_environment
 
+
+class Run(Protocol):
+    def __call__(self, *args: str | Path, capture: bool = False) -> str | None: ...
+
+
 ROOT = Path(__file__).resolve().parent
 OUTPUT = ROOT / "output"
 BOARD = "PCW-MC-01"
@@ -74,7 +83,7 @@ GERBERS = {
 }
 
 
-def styled(label, colour):
+def styled(label: str, colour: str) -> str:
     if (
         sys.stdout.isatty()
         and "NO_COLOR" not in os.environ
@@ -84,11 +93,13 @@ def styled(label, colour):
     return label
 
 
-def stage(number, description):
+def stage(number: int, description: str) -> None:
     print(f"{styled(f'[{number}/5]', '36')} {description}", flush=True)
 
 
-def check_design(run, editor, check, report, source, *options):
+def check_design(
+    run: Run, editor: str, check: str, report: Path, source: Path, *options: str
+) -> None:
     try:
         run(
             editor,
@@ -124,12 +135,12 @@ def check_design(run, editor, check, report, source, *options):
         raise
 
 
-def digest(path):
+def digest(path: Path) -> str:
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def prepare_render_models(cad_source, work):
+def prepare_render_models(cad_source: Path, work: Path) -> None:
     """Cache verified models for the KiCad editor and the temporary board copy."""
     library = json.loads(
         (cad_source / "libraries/sources.json").read_text(encoding="utf-8")
@@ -142,7 +153,7 @@ def prepare_render_models(cad_source, work):
     incoming = work / "new-models"
     incoming.mkdir()
 
-    def install_model(model):
+    def install_model(model: Path) -> None:
         shutil.copyfile(model, render_models / model.name)
         # Publish each complete model atomically for the KiCad editor.
         model.replace(cache / model.name)
@@ -194,20 +205,20 @@ def prepare_render_models(cad_source, work):
         install_model(detail)
 
 
-def write_json(path, data):
+def write_json(path: Path, data: object) -> None:
     path.write_text(
         json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
 
 
-def archive(folder, target):
+def archive(folder: Path, target: Path) -> None:
     with ZipFile(target, "w", ZIP_DEFLATED) as output:
         for path in sorted(folder.rglob("*")):
             if path.is_file():
                 output.write(path, path.relative_to(folder))
 
 
-def file_list(folder):
+def file_list(folder: Path) -> dict[str, str]:
     return {
         p.relative_to(folder).as_posix(): digest(p)
         for p in sorted(folder.rglob("*"))
@@ -215,7 +226,7 @@ def file_list(folder):
     }
 
 
-def verify_gerbers(cam):
+def verify_gerbers(cam: Path) -> None:
     require(
         sorted(p.suffix[1:] for p in cam.iterdir()) == sorted(GERBERS),
         "Unexpected Gerber layer set",
@@ -252,7 +263,7 @@ def verify_gerbers(cam):
     )
 
 
-def export_fabrication(pcb, cam, fabrication, run):
+def export_fabrication(pcb: Path, cam: Path, fabrication: Path, run: Run) -> None:
     """Export and check the copper plots, drill files and electrical test netlist."""
     run(
         "pcb",
@@ -291,7 +302,7 @@ def export_fabrication(pcb, cam, fabrication, run):
     run("pcb", "export", "ipcd356", "-o", fabrication / f"{DIST_PREFIX}.d356", pcb)
 
 
-def assembly_drawing(board, work, out, run):
+def assembly_drawing(board: Board, work: Path, out: Path, run: Run) -> None:
     drawing = work / "assembly-drawing.kicad_pcb"
     board.write_assembly_view(drawing, BOARD, board.revision)
     run(
@@ -319,7 +330,7 @@ L3_REGIONS = {
 }
 
 
-def overlay_routes(svg, bottom):
+def overlay_routes(svg: ET.Element, bottom: ET.Element) -> None:
     require(svg.get("viewBox") == bottom.get("viewBox"), "Routing plots are misaligned")
     x, y, width, height = svg.attrib["viewBox"].split()
     bounds = {"x": x, "y": y, "width": width, "height": height}
@@ -345,16 +356,16 @@ def overlay_routes(svg, bottom):
 
 
 def style_copper_plot(
-    path,
-    label,
-    colour,
-    show_pours,
-    revision,
+    path: Path,
+    label: str,
+    colour: str,
+    show_pours: bool,
+    revision: str,
     *,
-    bottom=None,
-    zone_colours=None,
-    outlines=None,
-):
+    bottom: Path | None = None,
+    zone_colours: Mapping[str, str] | None = None,
+    outlines: Path | None = None,
+) -> None:
     svg = ET.parse(path).getroot()
     ET.register_namespace("", SVG[1:-1])
     if bottom is not None:
@@ -370,12 +381,13 @@ def style_copper_plot(
     if bottom is None:
         zones = zone_colours or {}
         for element in svg.iter():
-            ink = zones.get(element.get("d"), colour)
+            path_data = element.get("d")
+            ink = zones.get(path_data, colour) if path_data is not None else colour
             if style := element.get("style"):
                 element.set(
                     "style", style.replace("#000000", ink).replace("#FFFFFF", PAPER)
                 )
-            elif element.get("d") in zones:
+            elif path_data in zones:
                 # KiCad's trace paths inherit their stroke from a group.
                 element.set("stroke", ink)
 
@@ -446,7 +458,9 @@ def style_copper_plot(
     save(svg, path)
 
 
-def plot_board_svg(source, layer, plot, run, *, drills="2"):
+def plot_board_svg(
+    source: Path, layer: str, plot: Path, run: Run, *, drills: str = "2"
+) -> None:
     run(
         "pcb",
         "export",
@@ -465,8 +479,10 @@ def plot_board_svg(source, layer, plot, run, *, drills="2"):
     )
 
 
-def l3_copper_colours(board, work, complete, run):
-    def paths(file):
+def l3_copper_colours(
+    board: Board, work: Path, complete: Path, run: Run
+) -> dict[str, str]:
+    def paths(file: Path) -> set[str]:
         return {p.attrib["d"] for p in ET.parse(file).iter(SVG + "path")}
 
     layer = "In2.Cu"
@@ -490,7 +506,17 @@ def l3_copper_colours(board, work, complete, run):
     return zones
 
 
-def pcb_views(board, pcb, work, out, cam, capped_drills, assy, panel_path, run):
+def pcb_views(
+    board: Board,
+    pcb: Path,
+    work: Path,
+    out: Path,
+    cam: Path,
+    capped_drills: AbstractSet[CappedDrill],
+    assy: Path,
+    panel_path: Path,
+    run: Run,
+) -> None:
     routing = work / "routing-view.kicad_pcb"
     board.write_routing_view(routing)
 
@@ -556,7 +582,7 @@ def pcb_views(board, pcb, work, out, cam, capped_drills, assy, panel_path, run):
     probe_map(out, assy / "probe-points.csv", bounds, fab, board)
 
 
-def render_assembly(pcb, out, run):
+def render_assembly(pcb: Path, out: Path, run: Run) -> None:
     print("      Rendering assembly, top and underside views…", flush=True)
     lighting = (
         "--background",
@@ -597,11 +623,13 @@ def render_assembly(pcb, out, run):
         )
 
 
-def build(work, *, render_3d=True, verbose=False):
+def build(
+    work: Path, *, render_3d: bool = True, verbose: bool = False
+) -> tuple[Path, Path]:
     cli = find_cli()
     env = kicad_environment(cli, work)
 
-    def run(*args, capture=False):
+    def run(*args: str | Path, capture: bool = False) -> str | None:
         result = subprocess.run(
             [cli, *map(str, args)],
             env=env,
@@ -621,7 +649,9 @@ def build(work, *, render_3d=True, verbose=False):
         result.check_returncode()
         return result.stdout
 
-    version = run("version", capture=True).strip()
+    output = run("version", capture=True)
+    assert output is not None
+    version = output.strip()
     major = re.match(r"(\d+)\.", version)
     require(major and int(major[1]) >= 10, "Use KiCad CLI 10 or newer for this board")
     print(f"{styled(BOARD, '1')}  |  KiCad {version}\n", flush=True)
@@ -771,7 +801,7 @@ def build(work, *, render_3d=True, verbose=False):
     return dist, review
 
 
-def publish(work, outputs):
+def publish(work: Path, outputs: Iterable[Path]) -> None:
     # Replace files in place so open output directories need not be renamed.
     lock = OUTPUT / ".publish-lock"
     try:
@@ -785,8 +815,8 @@ def publish(work, outputs):
     try:
         # Keep backups outside work so even a failed rollback survives its cleanup.
         previous = Path(tempfile.mkdtemp(prefix=".previous-", dir=work.parent))
-        incoming = {}
-        existing = set()
+        incoming: dict[Path, Path] = {}
+        existing: set[Path] = set()
         for output in outputs:
             destination = OUTPUT / output.name
             incoming.update(
@@ -813,6 +843,7 @@ def publish(work, outputs):
             changed.append(destination)
     except BaseException as error:
         for destination in reversed(changed):
+            assert previous is not None
             backup = previous / destination.relative_to(OUTPUT)
             try:
                 if backup.exists():
@@ -840,7 +871,7 @@ def publish(work, outputs):
             lock.rmdir()
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verbose", action="store_true", help="show all KiCad output")
     parser.add_argument(

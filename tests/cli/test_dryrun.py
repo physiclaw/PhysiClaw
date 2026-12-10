@@ -74,3 +74,11 @@ def test_interrupt_allows_worker_to_close_its_trace(tmp_path, mocker):
     assert _run_worker(tmp_path, verbose=False) == 130
     assert worker.wait.call_args_list == [call(), call(timeout=20)]
     worker.terminate.assert_not_called()
+
+
+def test_failure_message_preserves_structured_diagnostics(tmp_path):
+    from physiclaw.cli.dryrun import _failure_message
+
+    failure = {"step": 3, "error": "timeout"}
+    (tmp_path / "failure.json").write_text(json.dumps(failure), encoding="utf-8")
+    assert _failure_message(tmp_path, 1) == failure

@@ -5,6 +5,7 @@ formatting happens later.
 """
 
 import datetime as dt
+from collections.abc import Iterable, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 
@@ -26,7 +27,7 @@ from physiclaw.agent.engine.session import Session
 from physiclaw.agent.runtime.hook import Trigger
 from physiclaw.common import gesture_vocab
 from physiclaw.common.config import CONFIG
-from physiclaw.contract.dto import Message, SystemMessage, UserMessage
+from physiclaw.contract.dto import Message, SystemMessage, ToolSchema, UserMessage
 from physiclaw.macros import store as macro_store
 from physiclaw.macros.model import Macro
 
@@ -41,7 +42,7 @@ class PromptBundle:
 
     system_prompt: str
     local_registry: dict[str, LocalTool]
-    local_schemas: list[dict]
+    local_schemas: list[ToolSchema]
     layout_incomplete: bool
     builtin_skill_count: int
     user_skill_count: int
@@ -54,7 +55,7 @@ def build_prompt_bundle(
     provider_id: str,
     pack_macros: dict[str, Macro] | None = None,
     *,
-    mcp_schemas: list[dict],
+    mcp_schemas: Sequence[ToolSchema],
 ) -> PromptBundle:
     """Build the session prompt and handlers from local state and supplied MCP
     schemas.
@@ -152,7 +153,7 @@ def apply_request_tails(
     return out
 
 
-def format_triggers(triggers: list[Trigger], *, cron_ctx: str = "") -> str:
+def format_triggers(triggers: Iterable[Trigger], *, cron_ctx: str = "") -> str:
     """Return a dated wake message with the triggers and details of any jobs that fired."""
     stamp = dt.datetime.now().strftime("%Y-%m-%d %a %H:%M")
     lines = [

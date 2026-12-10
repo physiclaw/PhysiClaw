@@ -14,7 +14,7 @@ from physiclaw.agent.engine import curate, pitfalls
 from physiclaw.agent.trace import RawLog, Trace, viewer
 from physiclaw.agent.trace.store import Images
 from physiclaw.common import paths
-from physiclaw.contract.dto import AssistantMessage, FinishReason
+from physiclaw.contract.dto import AssistantMessage, FinishReason, Message
 
 
 class _FakeProvider:
@@ -22,7 +22,7 @@ class _FakeProvider:
 
     def __init__(self, replies: list[str]) -> None:
         self._replies = list(replies)
-        self.calls: list[list] = []
+        self.calls: list[list[Message]] = []
 
     async def chat(self, history, tools, **kw):
         self.calls.append(history)
@@ -76,7 +76,7 @@ async def test_curate_consolidates_list_through_replace() -> None:
     assert await curate.curate(provider) is True
     assert pitfalls.read() == ["京东: Ai搜索 opens AI chat → use right-side 搜索"]
     # A curate snapshot lands in history.
-    hist = (pitfalls.paths.pitfalls_dir() / "history.jsonl").read_text(encoding="utf-8")
+    hist = (paths.pitfalls_dir() / "history.jsonl").read_text(encoding="utf-8")
     assert '"op": "curate"' in hist
 
 
@@ -102,7 +102,7 @@ async def test_curate_skips_unparseable_without_clobbering() -> None:
 
 
 async def test_regression_curate_unreadable_file_is_nonfatal() -> None:
-    path = pitfalls.paths.pitfalls_dir() / "pitfalls.md"
+    path = paths.pitfalls_dir() / "pitfalls.md"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b"\xff")
     provider = _FakeProvider([])

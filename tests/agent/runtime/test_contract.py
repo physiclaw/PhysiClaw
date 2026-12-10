@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
-from dataclasses import FrozenInstanceError
 
 import pytest
 from freezegun import freeze_time
@@ -22,6 +21,7 @@ from physiclaw.agent.runtime import contract
 from physiclaw.agent.runtime.contract import SessionOutcome
 from physiclaw.agent.runtime.hook import Trigger
 from physiclaw.agent.runtime.sentinel import DONE, IDLE, STUCK, WAIT
+from tests.support.assertions import assert_frozen
 
 _TRIGGERS = [Trigger(description="t", source="phone")]
 
@@ -29,8 +29,7 @@ _TRIGGERS = [Trigger(description="t", source="phone")]
 def test_outcome_is_immutable_after_session_reports_it():
     outcome = SessionOutcome(status=DONE)
 
-    with pytest.raises(FrozenInstanceError):
-        outcome.status = STUCK
+    assert_frozen(outcome, "status", STUCK)
 
 
 @pytest.mark.parametrize(

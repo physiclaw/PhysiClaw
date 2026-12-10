@@ -23,7 +23,9 @@ class BE10MotorA(BaseAssembly):
     camera = FRONT
     views = [EXPLODED_CAM0]
 
-    def __init__(self, *, exploded=False, illustrate_clamp=False):
+    def __init__(
+        self, *, exploded: bool = False, illustrate_clamp: bool = False
+    ) -> None:
         super().__init__(exploded=exploded)
         # BELT_10 opens the folds in its exploded view. BELT_20 can request
         # the same spacing while keeping this entire assembly seated.

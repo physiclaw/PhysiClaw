@@ -10,6 +10,7 @@ import pytest
 from physiclaw.common.text import (
     append_line,
     append_text,
+    event_count,
     iter_jsonl,
     json_span,
     load_json,
@@ -17,6 +18,18 @@ from physiclaw.common.text import (
     write_text,
     write_text_atomic,
 )
+
+
+def test_event_count_preserves_integer_coercion() -> None:
+    class Count:
+        def __int__(self) -> int:
+            return 7
+
+    assert event_count(Count()) == 7
+    assert event_count(b"3") == 3
+    assert event_count(None) == 0
+    with pytest.raises(TypeError):
+        event_count(object())
 
 
 def test_write_then_read_roundtrips_utf8(tmp_path: Path) -> None:

@@ -19,7 +19,7 @@ def _tree(path: Path) -> ast.Module:
 
 
 def _imports(path: Path) -> set[str]:
-    modules = set()
+    modules: set[str] = set()
     source_root = ROOT / "src" if path.is_relative_to(ROOT / "src") else ROOT
     package = ".".join(path.parent.relative_to(source_root).parts)
     for node in ast.walk(_tree(path)):

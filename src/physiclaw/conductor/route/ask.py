@@ -2,6 +2,8 @@
 resume actions.
 """
 
+from collections.abc import Mapping
+
 from physiclaw.conductor.route.fields import (
     entry_message,
     limit_int,
@@ -31,7 +33,7 @@ from physiclaw.macros.model import (
 )
 
 
-def reply_words(entry: dict, key: str, where: str) -> list[str]:
+def reply_words(entry: Mapping[str, object], key: str, where: str) -> list[str]:
     """An ask's `yes:` / `no:` — the whole-message replies it reads, a
     non-empty list of distinct strings, stored in `reply.normalize`
     space so every reader compares without re-normalizing."""
@@ -116,7 +118,7 @@ def parse_ask(scope: Scope, line: Line) -> AskNode:
     )
 
 
-def _ask_wait(entry: dict, where: str) -> tuple[int, int]:
+def _ask_wait(entry: Mapping[str, object], where: str) -> tuple[int, int]:
     """An ask's patience — `wait:` seconds between reply polls and
     `rounds:` silent polls before the session suspends; both optional,
     defaults visible in the scaffold; bounded by the engine's single-sleep

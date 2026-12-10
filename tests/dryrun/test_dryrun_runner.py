@@ -8,6 +8,7 @@ import sys
 import tomllib
 from collections import Counter
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import httpx
 import pytest
@@ -20,11 +21,12 @@ from physiclaw.common import paths
 from physiclaw.dryrun import HOST, PHONE_ACTIONS, DryRunError, runner
 from physiclaw.dryrun import __main__ as worker
 from physiclaw.dryrun.scenario import ModelStub, Phone
+from tests.support.sessions import session_summary
 
 
 async def test_notification_follows_the_watch_baseline():
     phone = Phone()
-    watch_state = {"reason": "ema initialized"}
+    watch_state: dict[str, object] = {"reason": "ema initialized"}
 
     async def watch(_request):
         return JSONResponse(watch_state)
@@ -60,15 +62,11 @@ async def test_notification_follows_the_watch_baseline():
     ],
 )
 def test_session_must_prove_the_workflow(summary_override, screen, expected):
-    summary = {
-        "errors": {},
-        "outcome": {"sentinel": "DONE", "crashed": False},
-        "triggers": [{"source": "phone"}],
-        "turns": len(PHONE_ACTIONS),
-        "provider_calls": len(PHONE_ACTIONS),
-        "tool_calls": {**Counter(PHONE_ACTIONS), "note": len(PHONE_ACTIONS)},
-        **summary_override,
-    }
+    summary = session_summary()
+    summary["triggers"] = [{"source": "phone"}]
+    summary["turns"] = summary["provider_calls"] = len(PHONE_ACTIONS)
+    summary["tool_calls"] = {**Counter(PHONE_ACTIONS), "note": len(PHONE_ACTIONS)}
+    summary.update(summary_override)
     phone = Phone()
     phone.screen = screen
     phone.lamp_screen = "done"
@@ -86,7 +84,7 @@ async def test_startup_failure_stops_runtime_before_control_server(
 ):
     events = []
     runtime_stopped = asyncio.Event()
-    listener = SimpleNamespace(getsockname=lambda: (HOST, 8471))
+    listener = Mock(getsockname=lambda: (HOST, 8471))
 
     async def serve(server, *, sockets):
         assert sockets == [listener]

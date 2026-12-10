@@ -7,7 +7,9 @@ Box validation lives in ``physiclaw.common.bbox`` and keypad detection in
 import json
 import logging
 import tempfile
+from collections.abc import Iterable, Mapping
 from pathlib import Path
+from typing import TypedDict
 
 import cv2
 import numpy as np
@@ -16,6 +18,7 @@ from physiclaw.common.bbox import bbox_on_screen as bbox_on_screen
 from physiclaw.common.bbox import validate_bbox as validate_bbox
 from physiclaw.common.config import CONFIG
 from physiclaw.common.image import checked_image_size, write_image
+from physiclaw.common.text import json_mapping_default
 from physiclaw.core.vision.keypad import NUMPAD_MIN_DIGITS as NUMPAD_MIN_DIGITS
 from physiclaw.core.vision.keypad import find_numpad_digit as find_numpad_digit
 from physiclaw.core.vision.preprocess import grayscale, resize_to_max_edge
@@ -49,7 +52,16 @@ def decode_image(data: bytes) -> np.ndarray:
     return frame
 
 
-def check_phone_in_frame(frame: np.ndarray) -> dict:
+class FrameCheck(TypedDict):
+    ok: bool
+    issues: list[str]
+    phone_region: list[int]
+    image_size: list[int]
+    aspect_ratio: float
+    coverage: float
+
+
+def check_phone_in_frame(frame: np.ndarray) -> FrameCheck:
     """Measure phone coverage, shape and alignment in one overhead frame.
 
     Return the measurements and any setup issues. Raise RuntimeError if no
@@ -154,7 +166,10 @@ def normalized_bbox(
     return [left / width, top / height, right / width, bottom / height]
 
 
-def compact_json(items: list[dict]) -> str:
-    """Pretty-print a list of dicts with one item per line (for file output)."""
-    lines = [json.dumps(item, ensure_ascii=False) for item in items]
-    return "[\n" + ",\n".join(f"  {line}" for line in lines) + "\n]\n"
+def compact_json(items: Iterable[Mapping[str, object]]) -> str:
+    """Pretty-print mappings as a JSON array with one item per line."""
+    lines = (
+        "  " + json.dumps(item, ensure_ascii=False, default=json_mapping_default)
+        for item in items
+    )
+    return "[\n" + ",\n".join(lines) + "\n]\n"

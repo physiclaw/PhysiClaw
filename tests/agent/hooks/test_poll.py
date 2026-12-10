@@ -72,6 +72,7 @@ async def test_phone_watch_uses_default_reason_when_missing(
 
     out = await phone_watch()
 
+    assert out is not None
     assert out.description == "phone screen changed"
 
 

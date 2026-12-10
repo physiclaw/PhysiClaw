@@ -26,15 +26,19 @@ from physiclaw.contract.turn import (
 )
 from physiclaw.decision import plugin as plugin_mod
 from physiclaw.decision.plugin import DecisionPlugin
+from tests.support.assertions import present
 from tests.timing_helpers import WAIT_TIMEOUT, ManualTimeouts, wait_for
+
+WALL_TIME = 1000.0
+LOOP_TIME = 100.0
 
 
 @pytest.fixture(autouse=True)
 def controlled_time(monkeypatch):
     """Observation age and provider budgets never depend on runner scheduling."""
-    timeouts = ManualTimeouts(now=100.0)
+    timeouts = ManualTimeouts(now=LOOP_TIME)
     monkeypatch.setattr(plugin_mod, "asyncio", timeouts)
-    monkeypatch.setattr(plugin_mod, "time", SimpleNamespace(time=lambda: 1000.0))
+    monkeypatch.setattr(plugin_mod, "time", SimpleNamespace(time=lambda: WALL_TIME))
     return timeouts
 
 
@@ -81,8 +85,8 @@ def scored_answer(request, *, scores=None, selections=None):
 def turn(observation_blocks):
     return TurnInput(
         replace(
-            read_observation(observation_blocks()),
-            observed_after=plugin_mod.time.time(),
+            present(read_observation(observation_blocks())),
+            observed_after=WALL_TIME,
         ),
         None,
         progress=ProgressSnapshot(
@@ -296,9 +300,7 @@ async def test_ineligible_work_never_constructs_provider(
     elif problem == "screenshot":
         turn = replace(turn, observation=replace(turn.observation, source="screenshot"))
     else:
-        metadata = replace(
-            metadata, deadline=plugin_mod.asyncio.get_running_loop().time() - 1
-        )
+        metadata = replace(metadata, deadline=LOOP_TIME - 1)
     assert await shadow.plugin.advance(turn, metadata=metadata) is None
     shadow.factory.assert_not_called()
     assert shadow.events[-1]["evaluation"]["status"] == "skipped"
@@ -474,7 +476,7 @@ async def test_outer_deadline_bounds_a_structural_provider(
         await asyncio.Event().wait()
 
     shadow.provider.evaluate.side_effect = evaluate
-    deadline = plugin_mod.asyncio.get_running_loop().time() + 0.02
+    deadline = LOOP_TIME + 0.02
     await shadow.plugin.advance(turn, metadata=replace(metadata, deadline=deadline))
     await wait_for(shadow.plugin._task)
     assert entered.is_set()
@@ -495,9 +497,7 @@ async def test_late_answer_keeps_known_cost_evidence_but_is_not_interpreted(
             return answer(request)
 
     shadow.provider.evaluate.side_effect = evaluate
-    metadata = replace(
-        metadata, deadline=plugin_mod.asyncio.get_running_loop().time() + 0.02
-    )
+    metadata = replace(metadata, deadline=LOOP_TIME + 0.02)
     await shadow.plugin.advance(turn, metadata=metadata)
     await wait_for(shadow.plugin._task)
     record = calls(shadow)[0]
@@ -774,7 +774,7 @@ async def test_unknown_future_or_old_views_skip_inference(
 ):
     observation = replace(
         turn.observation,
-        observed_after=None if age is None else plugin_mod.time.time() - age,
+        observed_after=None if age is None else WALL_TIME - age,
     )
     assert (
         await scored_provider.plugin.advance(
@@ -815,7 +815,7 @@ async def test_view_expiry_cancels_inference_without_cooling_down_fresh_views(
     monkeypatch.setattr("physiclaw.decision.plugin._MAX_VIEW_AGE_SECONDS", 0.05)
     turn = replace(
         turn,
-        observation=replace(turn.observation, observed_after=plugin_mod.time.time()),
+        observation=replace(turn.observation, observed_after=WALL_TIME),
     )
     cancelled = asyncio.Event()
 
@@ -852,7 +852,7 @@ async def test_early_view_expiry_timer_does_not_impose_provider_cooldown(
     monkeypatch.setattr("physiclaw.decision.plugin._MAX_VIEW_AGE_SECONDS", 1.0)
     turn = replace(
         turn,
-        observation=replace(turn.observation, observed_after=plugin_mod.time.time()),
+        observation=replace(turn.observation, observed_after=WALL_TIME),
     )
 
     async def evaluate(request, **kwargs):
@@ -885,7 +885,7 @@ def after_action(turn, proposal, *, outcome="changed", index=1):
                 id=f"observation-{index}",
                 data=observation.frame.data + str(index).encode(),
             ),
-            observed_after=plugin_mod.time.time(),
+            observed_after=WALL_TIME,
         )
     events = turn.events
     if outcome != "missing":
@@ -1094,7 +1094,7 @@ async def test_active_yields_when_real_trace_cannot_persist_evidence(
     images = Images("decision-write-failure")
     trace = Trace("decision-write-failure", images)
     file = trace._events
-    writes = SimpleNamespace(
+    writes = mocker.Mock(
         write=mocker.Mock(wraps=file.write), flush=mocker.Mock(wraps=file.flush)
     )
     trace._events = writes

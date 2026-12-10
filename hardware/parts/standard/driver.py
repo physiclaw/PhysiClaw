@@ -5,13 +5,14 @@ from build123d import (
     BuildPart,
     BuildSketch,
     Line,
+    Part,
     Plane,
     RadiusArc,
     RegularPolygon,
     sweep,
 )
 
-from hardware.parts.base import BaseStandardPart
+from hardware.parts.base import BaseStandardPart, BomKey, built_part
 
 # ── Dimension tables (mm) ─────────────────────────────────────────────────────
 # Metric L-shape hex driver (Allen key), DIN 911 short-arm series. `s` is the
@@ -34,7 +35,7 @@ class HexDriver(BaseStandardPart):
     cross-section is swept along a path that bends through a circular arc
     so the section stays perpendicular to the wire along its length."""
 
-    def __init__(self, size: str = "2mm", qty: int = 1):
+    def __init__(self, size: str = "2mm", qty: int = 1) -> None:
         super().__init__(qty=qty)
         if size not in HEX_DIMS:
             raise ValueError(
@@ -46,10 +47,10 @@ class HexDriver(BaseStandardPart):
     def name_suffix(self) -> str:
         return f"_{self.size}_x{self.qty}"
 
-    def bom_key(self):
+    def bom_key(self) -> BomKey:
         return ("HexDriver", self.size)
 
-    def _build(self):
+    def _build(self) -> Part:
         dim = HEX_DIMS[self.size]
         s = dim["s"]
         L_short = dim["short_arm"]
@@ -74,8 +75,7 @@ class HexDriver(BaseStandardPart):
                 RegularPolygon(radius=hex_circumradius, side_count=6)
 
             sweep(path=path.line)
-
-        return p.part
+        return built_part(p)
 
 
 if __name__ == "__main__":

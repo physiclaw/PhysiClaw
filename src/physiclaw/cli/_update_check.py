@@ -35,7 +35,7 @@ def _cache_file() -> Path:
     return paths.HOME / "run" / "version-check.json"
 
 
-def _read_cache() -> dict | None:
+def _read_cache() -> dict[str, object] | None:
     p = _cache_file()
     try:
         data = json.loads(read_text(p))
@@ -61,7 +61,9 @@ def _write_cache(latest_version: str) -> None:
         pass  # cache write failure is non-fatal — we'll re-fetch next time
 
 
-def _cache_is_fresh(checked_at: str) -> bool:
+def _cache_is_fresh(checked_at: object) -> bool:
+    if not isinstance(checked_at, str):
+        return False
     try:
         ts = datetime.fromisoformat(checked_at)
     except (TypeError, ValueError):

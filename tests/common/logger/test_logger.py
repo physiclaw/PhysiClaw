@@ -3,18 +3,19 @@
 from __future__ import annotations
 
 import logging
+import sys
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 from freezegun import freeze_time
 
+from physiclaw.common.log_style import TaggedFormatter as _TaggedFormatter
 from physiclaw.common.logger import logger as logger_mod
 from physiclaw.common.logger.logger import (
     LineLogStream,
     _colorize,
     _format_args,
-    _TaggedFormatter,
     logged,
     make_tagged_logger,
     setup_logging,
@@ -27,13 +28,13 @@ def test_colorize_true_when_tty_and_no_color_unset(
 ) -> None:
     monkeypatch.delenv("NO_COLOR", raising=False)
     monkeypatch.setenv("TERM", "xterm-256color")
-    mocker.patch.object(logger_mod.sys.stderr, "isatty", return_value=True)
+    mocker.patch.object(sys.stderr, "isatty", return_value=True)
 
     assert _colorize() is True
 
 
 def test_colorize_false_when_not_tty(mocker) -> None:
-    mocker.patch.object(logger_mod.sys.stderr, "isatty", return_value=False)
+    mocker.patch.object(sys.stderr, "isatty", return_value=False)
 
     assert _colorize() is False
 
@@ -42,7 +43,7 @@ def test_colorize_false_when_no_color_env_set(
     mocker,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    mocker.patch.object(logger_mod.sys.stderr, "isatty", return_value=True)
+    mocker.patch.object(sys.stderr, "isatty", return_value=True)
     monkeypatch.setenv("NO_COLOR", "1")
 
     assert _colorize() is False
@@ -555,6 +556,14 @@ def test_format_args_sequence_summarizes_tool_names() -> None:
     assert "secret text" not in out  # step args stay redacted
 
 
+def test_format_args_sequence_accepts_indexed_steps() -> None:
+    class Steps:
+        def __getitem__(self, index: int) -> dict[str, str]:
+            return [{"tool_name": "tap"}][index]
+
+    assert _format_args("sequence", {"actions": Steps()}) == "1 steps: tap"
+
+
 def test_format_args_sequence_handles_missing_actions() -> None:
     assert "0 steps:" in _format_args("sequence", {})
 
@@ -608,8 +617,8 @@ async def test_logged_announces_the_call_once_without_success_chatter(
     assert out == "ok"
     records = [r for r in caplog.records if "my_tool" in r.getMessage()]
     assert len(records) == 1
-    assert records[0].event == "tool.started"
-    assert records[0].console_message == "Tool: my_tool()"
+    assert vars(records[0])["event"] == "tool.started"
+    assert vars(records[0])["console_message"] == "Tool: my_tool()"
 
 
 @pytest.mark.asyncio

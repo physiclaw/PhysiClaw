@@ -6,8 +6,8 @@ user messages.
 """
 
 import re
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
-from typing import Any
 
 import httpx
 
@@ -19,7 +19,8 @@ from physiclaw.contract.dto import (
     Usage,
 )
 from physiclaw.contract.structured import OutputSpec
-from physiclaw.provider.chat.history import NO_CACHE_MARKERS
+from physiclaw.provider.catalog import model_id
+from physiclaw.provider.chat.history import NO_CACHE_MARKERS, EncodedMessage
 from physiclaw.provider.chat.openai_compat import OpenAICompatibleProvider
 from physiclaw.provider.chat.usage import token_count_or_none
 from physiclaw.provider.chat.wire import (
@@ -68,8 +69,8 @@ class GoogleChatProvider(OpenAICompatibleProvider):
         return delay
 
     def _tool_params(
-        self, spec: OutputSpec | None, *, thinking: Thinking | None
-    ) -> dict:
+        self, spec: OutputSpec[object] | None, *, thinking: Thinking | None
+    ) -> dict[str, object]:
         if spec is not None:
             return {
                 "tool_choice": {
@@ -79,7 +80,7 @@ class GoogleChatProvider(OpenAICompatibleProvider):
             }
         return super()._tool_params(spec, thinking=thinking)
 
-    def thinking_params(self, thinking: Thinking) -> dict[str, Any]:
+    def thinking_params(self, thinking: Thinking) -> dict[str, object]:
         model = self.model
         if model.startswith(("gemini-3", "gemini-4-argon")):
             if thinking == "off":
@@ -114,25 +115,25 @@ class GoogleChatProvider(OpenAICompatibleProvider):
     # prefixes can miss (googleapis/python-genai#2064).
     CACHE_MARKERS = NO_CACHE_MARKERS
 
-    async def list_models(self) -> list[dict]:
+    async def list_models(self) -> list[dict[str, object]]:
         """Strip Gemini's `models/` id prefix so the user-facing form
         is uniform across providers (`gemini-2.5-flash`, not
         `models/gemini-2.5-flash`). The OpenAI shim accepts both forms
         on the chat side, so no re-prefixing is needed when sending."""
         raw = await super().list_models()
-        return [{**m, "id": m.get("id", "").removeprefix("models/")} for m in raw]
+        return [{**m, "id": model_id(m).removeprefix("models/")} for m in raw]
 
     # ---------- request side: shim quirk overrides ----------
 
-    def _encode_message(self, msg: Message) -> dict | list[dict] | None:
+    def _encode_message(self, msg: Message) -> EncodedMessage:
         if isinstance(msg, ToolResultMessage):
             return tool_result_with_user_images(msg)
         if isinstance(msg, AssistantMessage) and msg.tool_calls:
             entry = assistant_to_wire(msg)
-            sig = (msg.vendor_extra.get("google") or {}).get(
-                "thought_signature"
-            ) or _SIG_BYPASS
-            entry["tool_calls"][0]["extra_content"] = {
+            sig = _signature(msg.vendor_extra.get("google")) or _SIG_BYPASS
+            calls = entry["tool_calls"]
+            assert isinstance(calls, list)
+            calls[0]["extra_content"] = {
                 "google": {"thought_signature": sig},
             }
             return entry
@@ -140,7 +141,7 @@ class GoogleChatProvider(OpenAICompatibleProvider):
 
     # ---------- response side: capture signature for next turn ----------
 
-    def _parse_usage(self, raw: dict) -> Usage:
+    def _parse_usage(self, raw: Mapping[str, object]) -> Usage:
         usage = super()._parse_usage(raw)
         counters = raw.get("usage")
         if not isinstance(counters, dict):
@@ -160,15 +161,31 @@ class GoogleChatProvider(OpenAICompatibleProvider):
             reasoning_tokens=max(usage.reasoning_tokens, missing),
         )
 
-    def _parse_response(self, raw: dict) -> AssistantMessage:
+    def _parse_response(self, raw: object) -> AssistantMessage:
         asst = super()._parse_response(raw)
-        sig = _extract_thought_signature(raw)
+        sig = _extract_thought_signature(raw) if isinstance(raw, dict) else None
         if sig:
             asst.vendor_extra.setdefault("google", {})["thought_signature"] = sig
         return asst
 
 
-def _extract_thought_signature(raw: dict) -> str | None:
+def _signature(fields: object) -> str | None:
+    value = fields.get("thought_signature") if isinstance(fields, Mapping) else None
+    return value if isinstance(value, str) and value else None
+
+
+def _extra_signature(item: Mapping[str, object]) -> str | None:
+    extra = item.get("extra_content")
+    return _signature(extra.get("google")) if isinstance(extra, Mapping) else None
+
+
+def _first_mapping(value: object) -> Mapping[str, object] | None:
+    if isinstance(value, Sequence) and value and isinstance(value[0], Mapping):
+        return value[0]
+    return None
+
+
+def _extract_thought_signature(raw: Mapping[str, object]) -> str | None:
     """Locate the thought_signature in a Gemini OpenAI-shim response.
 
     When the response carries tool_calls the signature rides on the
@@ -182,14 +199,13 @@ def _extract_thought_signature(raw: dict) -> str | None:
     under `function`. Costs nothing and saves us from a silent miss
     if the shape changes.
     """
-    msg = (raw.get("choices") or [{}])[0].get("message") or {}
-    tool_calls = msg.get("tool_calls") or []
-    if tool_calls:
-        tc = tool_calls[0]
-        extra = (tc.get("extra_content") or {}).get("google") or {}
-        if sig := extra.get("thought_signature"):
-            return sig
-        if sig := (tc.get("function") or {}).get("thought_signature"):
-            return sig
-    extra = (msg.get("extra_content") or {}).get("google") or {}
-    return extra.get("thought_signature")
+    choice = _first_mapping(raw.get("choices"))
+    msg = choice.get("message") if choice is not None else None
+    if not isinstance(msg, Mapping):
+        return None
+    call = _first_mapping(msg.get("tool_calls")) or {}
+    return (
+        _extra_signature(call)
+        or _signature(call.get("function"))
+        or _extra_signature(msg)
+    )

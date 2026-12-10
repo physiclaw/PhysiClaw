@@ -9,6 +9,7 @@ Repeated presses near one location can only warn on their own. Learned repeatabl
 keys are exempt, and changing the active plan step clears the counts.
 """
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 from physiclaw.agent import layout
@@ -32,7 +33,9 @@ BLOCK_AT = CONFIG.engine.same_target_block
 MATCH_TOLERANCE = 0.02
 
 
-def _press_centers(name: str, arguments: dict) -> list[tuple[float, float]]:
+def _press_centers(
+    name: str, arguments: Mapping[str, object]
+) -> list[tuple[float, float]]:
     """Extract the press-family target centers of a gesture call.
 
     A plain press yields one center; a `sequence` yields one per
@@ -99,7 +102,7 @@ def _hashable(v: object) -> object:
     return v
 
 
-def _trailing_cycles(history: list[tuple]) -> int:
+def _trailing_cycles(history: Sequence[tuple[object, ...]]) -> int:
     """Max count of consecutive repeats of the trailing action cycle,
     for cycle periods 2 and 3. The cycle must contain ≥2 distinct
     signatures (A,A,A… is repetition, not a cycle — pagination and
@@ -133,8 +136,10 @@ class StuckGuard:
     """
 
     _targets: list[_Target] = field(default_factory=list)
-    _history: list[tuple] = field(default_factory=list)  # action signatures
-    _error_counts: dict[tuple, int] = field(default_factory=dict)
+    _history: list[tuple[object, ...]] = field(
+        default_factory=list
+    )  # action signatures
+    _error_counts: dict[tuple[object, ...], int] = field(default_factory=dict)
     # Detector-1 counting for nav gestures — per tool name, since they
     # have no target bbox to key on.
     _nav_misses: dict[str, int] = field(default_factory=dict)
@@ -160,7 +165,7 @@ class StuckGuard:
             self._presses.clear()
             self._orbit_warned.clear()
 
-    def should_block(self, name: str, arguments: dict) -> str | None:
+    def should_block(self, name: str, arguments: Mapping[str, object]) -> str | None:
         """Blocking message if this call would be the BLOCK_AT-th press on
         an exhausted target, the BLOCK_AT-th repeat of an action cycle, or
         the BLOCK_AT-th identical failing call — else None. Blocked calls
@@ -206,7 +211,7 @@ class StuckGuard:
                 )
         return None
 
-    def record_error(self, name: str, arguments: dict) -> str | None:
+    def record_error(self, name: str, arguments: Mapping[str, object]) -> str | None:
         """Feed a FAILED execution back in (MCP raised — e.g. a target
         overlapping the AssistiveTouch button). Identical errors are
         stronger loop evidence than no-ops: the same signature failing
@@ -229,7 +234,9 @@ class StuckGuard:
                 )
         return "\n".join(warnings) if warnings else None
 
-    def record(self, name: str, arguments: dict, changed: bool | None) -> str | None:
+    def record(
+        self, name: str, arguments: Mapping[str, object], changed: bool | None
+    ) -> str | None:
         """Feed a dispatched gesture's screen-change verdict back in.
         Returns tier-1 warning text to append to the tool result when a
         threshold is crossed, else None.
@@ -321,7 +328,7 @@ class StuckGuard:
         )
 
     def _press_centers_counted(
-        self, name: str, arguments: dict
+        self, name: str, arguments: Mapping[str, object]
     ) -> list[tuple[float, float]]:
         if self._exempt is None:
             self._exempt = [
@@ -333,7 +340,9 @@ class StuckGuard:
             if not any(near(c, e, tolerance=MATCH_TOLERANCE) for e in self._exempt)
         ]
 
-    def _signature(self, name: str, arguments: dict) -> tuple | None:
+    def _signature(
+        self, name: str, arguments: Mapping[str, object]
+    ) -> tuple[object, ...] | None:
         """Ping-pong identity of a gesture call, or None for calls that
         neither extend nor break a pattern (views, local tools, exempt
         keyboard keys — typing two letters alternately must not trip)."""

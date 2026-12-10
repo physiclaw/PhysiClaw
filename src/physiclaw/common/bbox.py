@@ -6,7 +6,8 @@ axis.
 """
 
 import math
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
+from typing import cast, overload
 
 Bbox = tuple[float, float, float, float]
 
@@ -19,7 +20,15 @@ BANDS: dict[str, Bbox] = {
 }
 
 
-def validate_bbox[Box](bbox: Box) -> Box:
+@overload
+def validate_bbox[Box: Sequence[float]](bbox: Box) -> Box: ...
+
+
+@overload
+def validate_bbox(bbox: object) -> Sequence[float]: ...
+
+
+def validate_bbox(bbox: object) -> Sequence[float]:
     """Return the original list or tuple, or raise ValueError for an invalid box.
 
     Report the first failure, checking shape, coordinate type, range and
@@ -50,12 +59,12 @@ def bbox_on_screen(bbox: object) -> bool:
         return False
 
 
-def format_bbox(bbox) -> str:
+def format_bbox(bbox: Sequence[float]) -> str:
     """Format the four coordinates to three decimal places in screen-listing order."""
     return "[" + ",".join(f"{float(v):.3f}" for v in bbox) + "]"
 
 
-def parse_box(value) -> Bbox:
+def parse_box(value: object) -> Bbox:
     """Return a validated normalized screen box as a tuple of floats. Invalid boxes
     raise ValueError.
     """
@@ -63,7 +72,7 @@ def parse_box(value) -> Bbox:
     return (left, top, right, bottom)
 
 
-def parse_within(value) -> Bbox:
+def parse_within(value: object) -> Bbox:
     """Return the normalized box for a named screen band or an explicit box. Invalid
     regions raise ValueError.
     """
@@ -76,10 +85,11 @@ def parse_within(value) -> Bbox:
     return parse_box(value)
 
 
-def center_of(bbox) -> tuple[float, float] | None:
+def center_of(bbox: object) -> tuple[float, float] | None:
     """Center of four finite coordinates; None on malformed input."""
     try:
-        left, top, right, bottom = (float(v) for v in bbox)
+        # Iteration also accepts sequences that only implement __getitem__.
+        left, top, right, bottom = (float(v) for v in cast(Iterable[float | str], bbox))
     except (TypeError, ValueError, OverflowError):
         return None
     if not all(math.isfinite(v) for v in (left, top, right, bottom)):

@@ -40,7 +40,7 @@ class CancellationEvent(Event):
 class OwnedProcess:
     """One child and its native tree; cleanup is idempotent."""
 
-    process: subprocess.Popen
+    process: subprocess.Popen[str] | subprocess.Popen[bytes]
     _tree: _ProcessTree
     _stopped: bool = False
 
@@ -55,6 +55,7 @@ class OwnedProcess:
 def owned_process(argv: Sequence[str], **kwargs: Any) -> Iterator[OwnedProcess]:
     """Launch a private child tree, inherit the output lease, and always reap.
 
+    Caller-supplied Popen options determine whether the pipes carry text or bytes.
     Workflow code may stop early to unblock readers; leaving the context also
     closes the owner on normal return, cancellation, or collection failure.
     """
@@ -72,7 +73,7 @@ def owned_process(argv: Sequence[str], **kwargs: Any) -> Iterator[OwnedProcess]:
         yield owner
 
 
-def _reap(process: subprocess.Popen) -> None:
+def _reap(process: subprocess.Popen[str] | subprocess.Popen[bytes]) -> None:
     if process.poll() is None:
         process.kill()
     process.wait()
@@ -110,7 +111,7 @@ def cancel_on_interrupt(cancelled: Event) -> Iterator[None]:
     if path is not None:
         os.environ[_CANCEL_ENV] = str(path)
 
-    def cancel(*_: Any) -> None:
+    def cancel(*_: object) -> None:
         # Event.set holds a non-reentrant lock. A second Ctrl+C must not
         # re-enter it while the first signal is setting cancellation.
         for sig in _native.interrupt_signals():

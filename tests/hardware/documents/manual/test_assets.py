@@ -6,6 +6,7 @@ import base64
 
 import pytest
 
+from hardware.documents import BuildError
 from hardware.documents.manual import assets
 
 
@@ -84,14 +85,12 @@ def test_external_emit_with_missing_render_raises_build_error(svg_pool, tmp_path
     ext = assets.ExternalAssets()
     ext.figure("belt_20_clamp_assembled_cam1.svg")
 
-    with pytest.raises(assets.BuildError, match="belt_20_clamp_assembled_cam1.svg"):
+    with pytest.raises(BuildError, match="belt_20_clamp_assembled_cam1.svg"):
         ext.emit(tmp_path / "out")
 
 
 def test_require_renders_error_names_the_stems_to_rebuild(svg_pool):
-    with pytest.raises(
-        assets.BuildError, match="--stems belt_20_clamp camera_40_frame"
-    ):
+    with pytest.raises(BuildError, match="--stems belt_20_clamp camera_40_frame"):
         assets._require_renders(
             [
                 "camera_40_frame_assembled_cam0_annotated_wiring_connections.svg",

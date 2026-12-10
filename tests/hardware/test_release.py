@@ -10,14 +10,26 @@ import shutil
 import subprocess
 import sys
 import zipfile
+from collections.abc import Callable
 from importlib.metadata import version as package_version
+from inspect import unwrap
 from pathlib import Path
+from typing import Any, TypedDict
 
 import pytest
-from symlink_helpers import symlink_to
 
 from hardware import buildlog, release_bundle, scheme
 from hardware import release as rel
+from hardware.release_bundle import (
+    ASSETS,
+    DOCUMENTS,
+    FRAME_STEP,
+    FRAME_ZIP,
+    MANIFEST,
+    PRINT_ZIP,
+    ReleaseError,
+)
+from tests.symlink_helpers import symlink_to
 
 VERSION = "1.2"
 DOCS_COMMAND = ("make", "docs-deploy", f"HW_VERSION={VERSION}")
@@ -37,9 +49,9 @@ def write_zip(path, members):
 def rewrite_zip_and_rehash(bundle, archive, members):
     path = bundle / archive
     write_zip(path, members)
-    manifest = json.loads((bundle / rel.MANIFEST).read_text(encoding="utf-8"))
+    manifest = json.loads((bundle / MANIFEST).read_text(encoding="utf-8"))
     manifest["artifacts"][archive] = rel.digest(path)
-    (bundle / rel.MANIFEST).write_text(json.dumps(manifest), encoding="utf-8")
+    (bundle / MANIFEST).write_text(json.dumps(manifest), encoding="utf-8")
 
 
 def build_outputs(root):
@@ -55,9 +67,9 @@ def build_outputs(root):
             if pdf:
                 path.with_suffix(".pdf").write_bytes(PDF)
     (root / "step").mkdir()
-    (root / "step" / rel.FRAME_STEP).write_bytes(STEP)
+    (root / "step" / FRAME_STEP).write_bytes(STEP)
     write_zip(
-        root / "print_3d" / rel.PRINT_ZIP,
+        root / "print_3d" / PRINT_ZIP,
         {
             "part_x1.step": STEP,
             "3d_printed_parts_guide.txt": b"part_x1.step  1  Part\n",
@@ -69,7 +81,8 @@ def build_outputs(root):
 @pytest.fixture
 def preparation(tmp_path, monkeypatch):
     monkeypatch.setattr(rel, "RELEASE_DIR", tmp_path / "release")
-    monkeypatch.setattr(rel, "CACHE_DIR", tmp_path / "cache")
+    cache_dir = tmp_path / "cache"
+    monkeypatch.setattr(rel, "CACHE_DIR", cache_dir)
     monkeypatch.setattr(rel, "source_digest", lambda: "source-digest")
     monkeypatch.setattr(rel, "find_browser", lambda: "/fake/chrome")
     monkeypatch.setattr(rel, "render_pdf", lambda *args: True)
@@ -80,8 +93,8 @@ def preparation(tmp_path, monkeypatch):
     def stage(output, *args):
         calls.append((output, args))
         if args[0] == "build":
-            assert (output / ".cache").samefile(rel.CACHE_DIR)
-            assert (output / ".cache").resolve() == rel.CACHE_DIR
+            assert (output / ".cache").samefile(cache_dir)
+            assert (output / ".cache").resolve() == cache_dir
             assert not (output / "step").exists()
             (output / ".cache" / "marker").write_text("retained", encoding="utf-8")
             build_outputs(output)
@@ -111,15 +124,18 @@ def bundle(preparation):
 )
 def test_invalid_version_is_rejected_before_commands(value, monkeypatch):
     monkeypatch.setattr(rel, "run", lambda *a: pytest.fail("must validate first"))
-    with pytest.raises(rel.ReleaseError, match="HW_VERSION"):
+    with pytest.raises(ReleaseError, match="HW_VERSION"):
         rel.tag_for(value)
 
 
-def test_prepare_builds_in_private_tree_and_seals_exact_assets(bundle, preparation):
+def test_prepare_builds_in_private_tree_and_seals_exact_assets(
+    bundle, preparation, tmp_path
+):
     verified, manifest = rel.verify(VERSION)
     assert verified == bundle
     assert manifest["commit"] == COMMIT
-    assert set(manifest["artifacts"]) == rel.ASSETS
+    assert isinstance(manifest["artifacts"], (list, dict))
+    assert set(manifest["artifacts"]) == ASSETS
     assert manifest["toolchain"] == {
         name: package_version(name)
         for name in ("build123d", "cadquery-ocp-novtk", "shapely")
@@ -135,7 +151,7 @@ def test_prepare_builds_in_private_tree_and_seals_exact_assets(bundle, preparati
         ("drawing", "--pdf"),
         ("check",),
     ]
-    assert (rel.CACHE_DIR / "marker").read_text(encoding="utf-8") == "retained"
+    assert (tmp_path / "cache" / "marker").read_text(encoding="utf-8") == "retained"
     count = len(preparation)
     assert rel.prepare(VERSION) == bundle
     assert len(preparation) == count
@@ -189,18 +205,18 @@ def test_prepare_excludes_unrelated_files_but_keeps_referenced_assets(
     monkeypatch.setattr(rel, "_stage", stage_with_extras)
     bundle = rel.prepare(VERSION)
     manual = release_bundle._read_zip(bundle / rel.MANUAL_ZIP)
-    assert set(manual) == rel.DOCUMENTS[rel.MANUAL_ZIP] | assets.keys()
+    assert set(manual) == DOCUMENTS[rel.MANUAL_ZIP] | assets.keys()
     assert all(manual[name] == data for name, data in assets.items())
     assert (
         set(release_bundle._read_zip(bundle / rel.SOURCING_ZIP))
-        == rel.DOCUMENTS[rel.SOURCING_ZIP]
+        == DOCUMENTS[rel.SOURCING_ZIP]
     )
-    assert set(release_bundle._read_zip(bundle / rel.PRINT_ZIP)) == {
+    assert set(release_bundle._read_zip(bundle / PRINT_ZIP)) == {
         "part_x1.step",
         "3d_printed_parts_guide.txt",
         "3d打印零件说明.txt",
     }
-    assert set(release_bundle._read_zip(bundle / rel.FRAME_ZIP)) == {rel.FRAME_STEP}
+    assert set(release_bundle._read_zip(bundle / FRAME_ZIP)) == {FRAME_STEP}
     rel.verify(VERSION)
 
 
@@ -217,14 +233,14 @@ def test_stage_failure_never_leaves_a_publishable_bundle(preparation, monkeypatc
 def test_sources_changed_mid_build_cannot_be_sealed(preparation, monkeypatch):
     values = iter(["before", "after"])
     monkeypatch.setattr(rel, "source_digest", lambda: next(values))
-    with pytest.raises(rel.ReleaseError, match="changed during"):
+    with pytest.raises(ReleaseError, match="changed during"):
         rel.prepare(VERSION)
     assert not (rel.RELEASE_DIR / rel.tag_for(VERSION)).exists()
 
 
 def test_missing_chrome_fails_before_build(preparation, monkeypatch):
     monkeypatch.setattr(rel, "find_browser", lambda: None)
-    with pytest.raises(rel.ReleaseError, match="requires Chrome"):
+    with pytest.raises(ReleaseError, match="requires Chrome"):
         rel.prepare(VERSION)
     assert preparation == []
 
@@ -275,7 +291,7 @@ def test_regression_gate_isolates_test_environment(tmp_path, monkeypatch, probe)
 
 def test_installed_but_unusable_browser_fails_before_build(preparation, monkeypatch):
     monkeypatch.setattr(rel, "render_pdf", lambda *args: False)
-    with pytest.raises(rel.ReleaseError, match="preflight PDF"):
+    with pytest.raises(ReleaseError, match="preflight PDF"):
         rel.prepare(VERSION)
     assert preparation == []
 
@@ -284,7 +300,7 @@ def test_installed_but_unusable_browser_fails_before_build(preparation, monkeypa
     "damage", ["changed", "deleted", "empty", "extra", "symlink", "manifest"]
 )
 def test_bundle_damage_blocks_verification(bundle, damage):
-    asset = bundle / rel.PRINT_ZIP
+    asset = bundle / PRINT_ZIP
     if damage == "changed":
         asset.write_bytes(b"changed")
     elif damage == "deleted":
@@ -295,16 +311,16 @@ def test_bundle_damage_blocks_verification(bundle, damage):
         (bundle / "unexpected.zip").write_bytes(b"extra")
     elif damage == "symlink":
         asset.unlink()
-        symlink_to(asset, bundle / rel.FRAME_ZIP)
+        symlink_to(asset, bundle / FRAME_ZIP)
     else:
-        (bundle / rel.MANIFEST).write_text("[]", encoding="utf-8")
-    with pytest.raises(rel.ReleaseError):
+        (bundle / MANIFEST).write_text("[]", encoding="utf-8")
+    with pytest.raises(ReleaseError):
         rel.prepare(VERSION)
 
 
 def test_stale_source_bundle_is_rejected(bundle, monkeypatch):
     monkeypatch.setattr(rel, "source_digest", lambda: "different")
-    with pytest.raises(rel.ReleaseError, match="different sources"):
+    with pytest.raises(ReleaseError, match="different sources"):
         rel.prepare(VERSION)
 
 
@@ -313,7 +329,7 @@ def test_manifest_cannot_bless_broken_offline_document(bundle):
     name = f"manual/{rel.MANUALS['en']}"
     members[name] = b'<html><img src="assets/missing.svg"></html>'
     rewrite_zip_and_rehash(bundle, rel.MANUAL_ZIP, members)
-    with pytest.raises(rel.ReleaseError, match="Missing or unsafe"):
+    with pytest.raises(ReleaseError, match="Missing or unsafe"):
         rel.verify(VERSION)
 
 
@@ -325,18 +341,18 @@ def test_manifest_cannot_bless_broken_offline_document(bundle):
         (rel.MANUAL_ZIP, "manual/assets/unused.svg", b"<svg/>"),
         (rel.SOURCING_ZIP, "sourcing/visual-review.json", b"{}"),
         (rel.SOURCING_ZIP, "drawing/preview.html", HTML),
-        (rel.PRINT_ZIP, "visual-review.json", b"{}"),
-        (rel.PRINT_ZIP, "nested/part_x1.step", STEP),
-        (rel.PRINT_ZIP, "user_created_x1.step", STEP),
-        (rel.PRINT_ZIP, "stale_part_x99.step", STEP),
-        (rel.FRAME_ZIP, "extra.txt", b"unrelated"),
+        (PRINT_ZIP, "visual-review.json", b"{}"),
+        (PRINT_ZIP, "nested/part_x1.step", STEP),
+        (PRINT_ZIP, "user_created_x1.step", STEP),
+        (PRINT_ZIP, "stale_part_x99.step", STEP),
+        (FRAME_ZIP, "extra.txt", b"unrelated"),
     ],
 )
 def test_manifest_cannot_bless_unexpected_archive_files(bundle, archive, name, data):
     members = release_bundle._read_zip(bundle / archive)
     members[name] = data
     rewrite_zip_and_rehash(bundle, archive, members)
-    with pytest.raises(rel.ReleaseError, match="unexpected|exactly"):
+    with pytest.raises(ReleaseError, match="unexpected|exactly"):
         rel.verify(VERSION)
 
 
@@ -351,11 +367,11 @@ def test_manifest_cannot_bless_unexpected_archive_files(bundle, archive, name, d
     ],
 )
 def test_print_inventory_must_match_bilingual_guides(bundle, guide):
-    members = release_bundle._read_zip(bundle / rel.PRINT_ZIP)
+    members = release_bundle._read_zip(bundle / PRINT_ZIP)
     members["3d_printed_parts_guide.txt"] = guide
-    rewrite_zip_and_rehash(bundle, rel.PRINT_ZIP, members)
+    rewrite_zip_and_rehash(bundle, PRINT_ZIP, members)
 
-    with pytest.raises(rel.ReleaseError, match="guide"):
+    with pytest.raises(ReleaseError, match="guide"):
         rel.verify(VERSION)
 
 
@@ -369,19 +385,19 @@ def test_print_inventory_must_match_bilingual_guides(bundle, guide):
     ],
 )
 def test_truncated_formats_are_rejected(name, data):
-    with pytest.raises(rel.ReleaseError):
+    with pytest.raises(ReleaseError):
         release_bundle._validate_bytes(name, data)
 
 
 def test_archive_traversal_rejected(tmp_path):
     path = tmp_path / "bad.zip"
     write_zip(path, {"../outside.txt": b"bad"})
-    with pytest.raises(rel.ReleaseError, match="Unsafe archive"):
+    with pytest.raises(ReleaseError, match="Unsafe archive"):
         release_bundle._read_zip(path)
 
 
 def draft(bundle, names=None):
-    names = sorted(rel.ASSETS | {rel.MANIFEST}) if names is None else names
+    names = sorted(ASSETS | {MANIFEST}) if names is None else names
     return {
         "id": 42,
         "tag_name": rel.tag_for(VERSION),
@@ -402,10 +418,27 @@ def draft(bundle, names=None):
     }
 
 
+class ReleaseState(TypedDict):
+    branch: str
+    dirty: str
+    head: str
+    remote: str
+    tags: str
+    release: dict[str, Any] | None
+    failure: str | None
+    after_upload: Callable[[], None] | None
+    before_final_check: Callable[[], None] | None
+    remote_checks: int
+    tag_commit: str
+    after_publish: Callable[[], None] | None
+    after_docs: Callable[[], None] | None
+    latest_id: int
+
+
 @pytest.fixture
 def github(bundle, monkeypatch):
     calls = []
-    state = {
+    state: ReleaseState = {
         "branch": "main",
         "dirty": "",
         "head": COMMIT,
@@ -448,6 +481,7 @@ def github(bundle, monkeypatch):
                 if state["failure"] == "publish":
                     raise subprocess.CalledProcessError(1, args)
                 assert "repos/physiclaw/PhysiClaw/releases/42" in args
+                assert state["release"] is not None
                 state["release"]["draft"] = False
                 state["release"]["prerelease"] = False
                 if state["after_publish"]:
@@ -459,6 +493,7 @@ def github(bundle, monkeypatch):
             if args[-1].endswith("/releases/latest"):
                 if state["failure"] == "published-read":
                     raise subprocess.CalledProcessError(1, args)
+                assert state["release"] is not None
                 remote = dict(state["release"], id=state["latest_id"])
                 return json.dumps(remote)
             return json.dumps(state["release"]) if state["release"] else ""
@@ -474,10 +509,14 @@ def github(bundle, monkeypatch):
                 paths = args[4 : args.index("--repo")]
                 assets = draft(bundle, [Path(p).name for p in paths])["assets"]
                 if state["failure"] == "partial-upload":
+                    assert state is not None
+                    assert state["release"] is not None
                     state["release"]["assets"].append(assets[0])
                     raise subprocess.TimeoutExpired(args, 600)
                 if state["failure"] == "missing-asset":
                     assets.pop()
+                assert state is not None
+                assert state["release"] is not None
                 state["release"]["assets"].extend(assets)
                 if state["after_upload"]:
                     state["after_upload"]()
@@ -488,11 +527,15 @@ def github(bundle, monkeypatch):
                 shutil.copyfile(bundle / name, target / name)
                 if state["failure"] == "checksum":
                     (target / name).write_bytes(b"bad upload")
+                assert state is not None
+                assert state["release"] is not None
                 for asset in state["release"]["assets"]:
                     asset["download_count"] = asset.get("download_count", 0) + 1
             return ""
         if args == DOCS_COMMAND:
             assert kwargs["timeout"] == 3600
+            assert state is not None
+            assert state["release"] is not None
             assert state["release"]["draft"] is False
             if state["failure"] == "docs":
                 raise subprocess.CalledProcessError(1, args)
@@ -519,7 +562,7 @@ def github(bundle, monkeypatch):
 def test_preflight_fails_closed(github, field, value):
     state, calls = github
     state[field] = value
-    with pytest.raises((rel.ReleaseError, subprocess.CalledProcessError)):
+    with pytest.raises((ReleaseError, subprocess.CalledProcessError)):
         rel.publish(VERSION)
     assert not any(c[:2] == ("gh", "release") for c in calls)
 
@@ -558,7 +601,7 @@ def test_docs_failure_leaves_published_release_and_gives_specific_retry(github):
     state, calls = github
     state["failure"] = "docs"
     with pytest.raises(
-        rel.ReleaseError,
+        ReleaseError,
         match="published.*Retry verification only: make check-site-assets",
     ):
         rel.publish(VERSION)
@@ -569,7 +612,7 @@ def test_docs_failure_leaves_published_release_and_gives_specific_retry(github):
 @pytest.mark.parametrize("count", [0, 3, 7])
 def test_resume_matching_draft_uploads_only_missing_assets(github, bundle, count):
     state, calls = github
-    names = sorted(rel.ASSETS | {rel.MANIFEST})
+    names = sorted(ASSETS | {MANIFEST})
     state["release"] = draft(bundle, names[:count])
     rel.publish(VERSION)
     assert not any(c[:3] == ("gh", "release", "create") for c in calls)
@@ -622,7 +665,7 @@ def test_conflicting_draft_is_never_modified(github, bundle, damage):
         asset["state"] = "starter"
     else:
         asset["digest"] = "sha256:" + "0" * 64
-    with pytest.raises(rel.ReleaseError):
+    with pytest.raises(ReleaseError):
         rel.publish(VERSION)
     assert not any(c[:2] == ("gh", "release") for c in calls)
 
@@ -633,7 +676,7 @@ def test_conflicting_draft_is_never_modified(github, bundle, damage):
 def test_upload_failure_never_publishes_or_deletes_draft(github, failure):
     state, calls = github
     state["failure"] = failure
-    with pytest.raises((rel.ReleaseError, subprocess.CalledProcessError)):
+    with pytest.raises((ReleaseError, subprocess.CalledProcessError)):
         rel.publish(VERSION)
     assert state["release"] is None or state["release"]["draft"] is True
     assert DOCS_COMMAND not in calls
@@ -650,7 +693,7 @@ def test_download_fallback_only_for_asset_without_server_digest(
     asset["digest"] = None
     state["failure"] = failure
     if failure:
-        with pytest.raises((rel.ReleaseError, subprocess.CalledProcessError)):
+        with pytest.raises((ReleaseError, subprocess.CalledProcessError)):
             rel.publish(VERSION)
         assert state["release"]["draft"] is True
     else:
@@ -673,7 +716,7 @@ def test_changes_during_transfer_block_publication(github, bundle, monkeypatch, 
         elif change == "source":
             monkeypatch.setattr(rel, "source_digest", lambda: "changed")
         elif change == "local-asset":
-            (bundle / rel.FRAME_ZIP).write_bytes(b"changed")
+            (bundle / FRAME_ZIP).write_bytes(b"changed")
         elif change == "draft":
             state["release"]["target_commitish"] = "b" * 40
         else:
@@ -682,7 +725,7 @@ def test_changes_during_transfer_block_publication(github, bundle, monkeypatch, 
     state["before_final_check" if change in {"draft", "asset"} else "after_upload"] = (
         mutate
     )
-    with pytest.raises(rel.ReleaseError):
+    with pytest.raises(ReleaseError):
         rel.publish(VERSION)
     assert not any("PATCH" in c for c in calls)
 
@@ -729,14 +772,13 @@ def test_deploy_cannot_succeed_with_wrong_published_assets_or_tag(github, when, 
             asset = next(
                 a
                 for a in remote["assets"]
-                if a["name"]
-                == (rel.MANIFEST if change == "manifest" else rel.FRAME_ZIP)
+                if a["name"] == (MANIFEST if change == "manifest" else FRAME_ZIP)
             )
             asset["digest"] = "sha256:" + "0" * 64
 
     state[when] = mutate
     # Exercise the actual deploy entry point and its exit status, not just a helper.
-    assert rel.main.__wrapped__(["deploy", "--version", VERSION]) == 1
+    assert unwrap(rel.main)(["deploy", "--version", VERSION]) == 1
     assert (DOCS_COMMAND in calls) == (when == "after_docs")
 
 
@@ -746,13 +788,13 @@ def test_unreadable_published_state_never_reports_success_or_triggers_docs(
 ):
     state, calls = github
     state["failure"] = failure
-    assert rel.main.__wrapped__(["deploy", "--version", VERSION]) == 1
+    assert unwrap(rel.main)(["deploy", "--version", VERSION]) == 1
     assert DOCS_COMMAND not in calls
 
 
 def test_deploy_success_requires_published_assets_tag_and_docs(github):
     state, calls = github
-    assert rel.main.__wrapped__(["deploy", "--version", VERSION]) == 0
+    assert unwrap(rel.main)(["deploy", "--version", VERSION]) == 0
     assert state["release"]["draft"] is False
     assert calls.count(DOCS_COMMAND) == 1
 

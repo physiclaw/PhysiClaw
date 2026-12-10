@@ -38,7 +38,7 @@ from build123d import (
 )
 
 from hardware.parts._fits import DRIVER_ROW_PITCH, HDR_PITCH
-from hardware.parts.base import BaseStandardPart
+from hardware.parts.base import BaseStandardPart, built_part
 
 # ── Carrier PCB ───────────────────────────────────────────────────────────────
 carrier_x = 20.32 * MM  # along the 8-pin rows
@@ -85,7 +85,7 @@ def _carrier() -> Part:
             carrier_th,
             align=(Align.CENTER, Align.CENTER, Align.MIN),
         )
-    return p.part
+    return built_part(p)
 
 
 def _pad() -> Part:
@@ -93,7 +93,7 @@ def _pad() -> Part:
     with BuildPart() as p:
         with Locations(Plane.XY.offset(carrier_th)):
             Box(pad_x, pad_y, pad_h, align=(Align.CENTER, Align.CENTER, Align.MIN))
-    return p.part
+    return built_part(p)
 
 
 def _pins() -> Part:
@@ -109,7 +109,7 @@ def _pins() -> Part:
                     pin_top + pin_protrude,
                     align=(Align.CENTER, Align.CENTER, Align.MAX),
                 )
-    return p.part
+    return built_part(p)
 
 
 def _header_plastic() -> Part:
@@ -122,7 +122,7 @@ def _header_plastic() -> Part:
                 hdr_plastic_h,
                 align=(Align.CENTER, Align.CENTER, Align.MAX),
             )
-    return p.part
+    return built_part(p)
 
 
 def _solder() -> Part:
@@ -136,11 +136,11 @@ def _solder() -> Part:
                     solder_h,
                     align=(Align.CENTER, Align.CENTER, Align.MIN),
                 )
-    return p.part
+    return built_part(p)
 
 
 class Tmc2209(BaseStandardPart):
-    def _build(self):
+    def _build(self) -> Compound:
         parts = [
             ("carrier", _carrier(), COL_PCB),
             ("pad", _pad(), COL_PAD),

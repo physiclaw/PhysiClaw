@@ -36,7 +36,7 @@ class DoStep(Step[DoNode]):
             if blocked is not None:
                 return walk.handover(blocked)
         inputs = fill_args(node.args, walk.ref_values(), f"move {node.id!r}")
-        args: dict = {"name": qualified_macro(walk.app, node.macro)}
+        args: dict[str, object] = {"name": qualified_macro(walk.app, node.macro)}
         if inputs:
             args["inputs"] = inputs
         if node.pays:

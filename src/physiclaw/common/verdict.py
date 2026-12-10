@@ -6,6 +6,9 @@ because even an aborted macro may have changed the screen.
 """
 
 import re
+from collections.abc import Iterable, Mapping, Sequence
+
+from physiclaw.common.mcp_blocks import block_text
 
 # Appended to gesture results as ` | <marker>`. The agent's doctrine
 # (PHYSICLAW § Unchanged screen) explains how to read them, and tests on
@@ -50,21 +53,21 @@ def defang(text: str) -> str:
     return text
 
 
-def action_text(blocks: list[dict]) -> str:
+def action_text(blocks: Sequence[Mapping[str, object]]) -> str:
     """Return the leading action text block, or an empty string when the reply starts
     with a view. Use this text to parse a gesture verdict.
     """
     if not blocks or blocks[0].get("type") != "text":
         return ""  # a view reply composes no action text
-    return blocks[0].get("text") or ""
+    return block_text(blocks[0])
 
 
-def all_text(blocks: list[dict]) -> str:
+def all_text(blocks: Iterable[Mapping[str, object]]) -> str:
     """Join all text blocks from the tool result in their original order."""
-    return "\n".join(b.get("text") or "" for b in blocks if b.get("type") == "text")
+    return "\n".join(block_text(b) for b in blocks if b.get("type") == "text")
 
 
-def screen_text(blocks: list[dict]) -> str:
+def screen_text(blocks: Sequence[Mapping[str, object]]) -> str:
     """Return listing text from the block immediately following the image, or an empty
     string if that block has no text.
 
@@ -79,7 +82,7 @@ def screen_text(blocks: list[dict]) -> str:
     return all_text(blocks[1:])
 
 
-def has_image(blocks: list[dict]) -> bool:
+def has_image(blocks: Iterable[Mapping[str, object]]) -> bool:
     """Return whether the reply contains an image block."""
     return any(b.get("type") == "image" for b in blocks)
 

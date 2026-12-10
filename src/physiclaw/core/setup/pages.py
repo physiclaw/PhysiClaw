@@ -44,10 +44,13 @@ async def handle_setup_page(request: Request) -> HTMLResponse:
     """Serve the wizard driving the same server endpoints as the CLI."""
 
     def render() -> str:
-        state = runtime_state.read_live() or {}
+        state = runtime_state.read_live()
         return render_phone_page_html(
             "setup-hardware.html", request.url.port or 8048
-        ).replace("__NO_RUNTIME__", "true" if state.get("no_runtime") else "false")
+        ).replace(
+            "__NO_RUNTIME__",
+            "true" if state and state.get("no_runtime") is True else "false",
+        )
 
     return HTMLResponse(
         await asyncio.to_thread(render),

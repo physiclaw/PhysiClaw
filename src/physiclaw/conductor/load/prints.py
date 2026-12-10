@@ -4,8 +4,8 @@ matcher.
 
 import json
 import logging
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
 
 from physiclaw.common import paths
 from physiclaw.common.logger import write_json_atomic
@@ -88,7 +88,7 @@ def load_learned(app: str) -> dict[str, LearnedPage]:
         return {}
 
 
-def _learned_anchor(raw: dict[str, Any]) -> LearnedAnchor:
+def _learned_anchor(raw: Mapping[str, object]) -> LearnedAnchor:
     """Validate cached text and geometry before the matcher can use them."""
     text = raw["text"]
     variants = raw.get("variants", [])
@@ -103,7 +103,7 @@ def _learned_anchor(raw: dict[str, Any]) -> LearnedAnchor:
         value = raw[key]
         # The interval check also rejects NaN and infinities. Booleans
         # are JSON flags, not geometry, even though bool subclasses int.
-        if type(value) not in (int, float) or not 0 <= value <= 1:
+        if type(value) is not int and type(value) is not float or not 0 <= value <= 1:
             raise ValueError(f"anchor {key} must be a number between 0 and 1")
         geometry[key] = float(value)
     return LearnedAnchor(text=text, variants=tuple(variants), **geometry)

@@ -14,8 +14,9 @@ successful rehearsal is evidence the path works and resets
 
 import asyncio
 import json
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal, NotRequired, TypedDict, TypeGuard
 
 import typer
 
@@ -300,10 +301,10 @@ def runs_cmd(
                 # fired with (the bbox you edit when a tap lands wrong) and
                 # what the camera saw. Both were already on disk; `args` was
                 # merely never rendered. Own lines, not suffixes to skim.
-                if e.get("args"):
-                    typer.echo(_field("args", _fmt_args(e["args"]), _ARGS_CHARS))
-                if e.get("screen_text"):
-                    typer.echo(_field("screen", e["screen_text"], _SCREEN_CHARS))
+                if args := e.get("args"):
+                    typer.echo(_field("args", _fmt_args(args), _ARGS_CHARS))
+                if screen := e.get("screen_text"):
+                    typer.echo(_field("screen", screen, _SCREEN_CHARS))
             elif e["event"] == "end" and e.get("detail"):
                 reason = e.get("reason") or ("ok" if e["ok"] else "aborted")
                 typer.echo(f"  end: {reason} — {e['detail']}")
@@ -322,7 +323,7 @@ def _field(label: str, value: str, limit: int) -> str:
     return f"{_STEP_INDENT}{label}: {body}"
 
 
-def _fmt_args(args: dict) -> str:
+def _fmt_args(args: Mapping[str, object]) -> str:
     """A step's recorded arguments, rendered to paste straight back into
     the step arguments that produced them — `bbox: [0.12, 0.04, 0.34, 0.1]`,
     not a Python dict repr. JSON per VALUE (not over the whole mapping)
@@ -334,7 +335,44 @@ def _fmt_args(args: dict) -> str:
     )
 
 
-def _collect_runs(*, limit: int | None = None, tail: str = "") -> list[list[dict]]:
+class _RunEvent(TypedDict):
+    run: str
+    macro: str
+    ts: NotRequired[str | None]
+    caller: NotRequired[str | None]
+    start_at: NotRequired[str | None]
+
+
+class _Start(_RunEvent):
+    event: Literal["start"]
+
+
+class _Step(_RunEvent):
+    event: Literal["step"]
+    i: int
+    tool: str
+    outcome: str
+    at: NotRequired[str | None]
+    name: NotRequired[str | None]
+    ms: NotRequired[object]
+    verdict: NotRequired[str | None]
+    detail: NotRequired[str | None]
+    image: NotRequired[str | None]
+    args: NotRequired[dict[str, object] | None]
+    screen_text: NotRequired[str | None]
+
+
+class _End(_RunEvent):
+    event: Literal["end"]
+    ok: bool
+    reason: NotRequired[str | None]
+    detail: NotRequired[str | None]
+
+
+type _Event = _Start | _Step | _End
+
+
+def _collect_runs(*, limit: int | None = None, tail: str = "") -> list[list[_Event]]:
     """Recent runs, newest first — each a list of that run's event lines,
     read from the per-run dirs (`macro-run-<hex6>/events.jsonl`). `tail`
     filters directory names before reading. `limit` counts readable runs,
@@ -355,7 +393,7 @@ def _collect_runs(*, limit: int | None = None, tail: str = "") -> list[list[dict
         return []
     except OSError as e:
         exit_error(f"cannot read macro history: {e}")
-    out: list[list[dict]] = []
+    out: list[list[_Event]] = []
     for d in dirs:
         try:
             events = [
@@ -370,7 +408,7 @@ def _collect_runs(*, limit: int | None = None, tail: str = "") -> list[list[dict
     return out
 
 
-def _valid_event(event: dict, run_id: str) -> bool:
+def _valid_event(event: dict[str, object], run_id: str) -> TypeGuard[_Event]:
     """Validate the fields the history renderer uses, not the whole log schema.
 
     Logging is fail-open: keep useful steps even when the start record is
@@ -398,9 +436,10 @@ def _valid_event(event: dict, run_id: str) -> bool:
         return False
     kind = event.get("event")
     if kind == "step":
+        index = event.get("i")
         return (
-            type(event.get("i")) is int
-            and event["i"] > 0
+            type(index) is int
+            and index > 0
             and isinstance(event.get("tool"), str)
             and bool(event["tool"])
             and isinstance(event.get("outcome"), str)
@@ -420,11 +459,12 @@ def _mtime(d: Path) -> float:
         return 0.0
 
 
-def _run_row(events: list[dict]) -> str:
+def _run_row(events: Sequence[_Event]) -> str:
     first, last = events[0], events[-1]
-    end = last if last.get("event") == "end" else {}
-    reason = (end.get("reason") or "aborted") if end else "incomplete"
-    state = ok("ok") if end.get("ok") else step_fail(reason)
+    if last["event"] == "end":
+        state = ok("ok") if last["ok"] else step_fail(last.get("reason") or "aborted")
+    else:
+        state = step_fail("incomplete")
     steps = sum(1 for e in events if e.get("event") == "step")
     # A start_at run replayed only part of the macro — without this the row
     # reads like a full run that happens to have fewer steps.

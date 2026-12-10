@@ -22,6 +22,7 @@ from physiclaw.agent.trace import (
 from physiclaw.agent.trace.format import brief, note_text
 from physiclaw.common import verdict
 from physiclaw.common.log_style import console_text, format_tool_call
+from physiclaw.common.mcp_blocks import McpBlock
 from physiclaw.contract.content import mcp_blocks_to_content_blocks
 from physiclaw.contract.dto import (
     ContentBlock,
@@ -323,7 +324,7 @@ def _blocks_result(
     run: EngineRun,
     session: Session,
     call: ToolCall,
-    blocks: list[dict],
+    blocks: list[McpBlock],
     turn: int,
     *,
     elapsed_ms: int,
@@ -448,7 +449,7 @@ def _observe_result(
     changed: bool | None,
     failed: bool,
     action_text: str | None = None,
-    result_blocks: list[dict] | None = None,
+    result_blocks: list[McpBlock] | None = None,
 ) -> str | list[ContentBlock]:
     """Run the result observers in declared order; each may append one
     advisory line to the tool-result content (traced under its event)."""

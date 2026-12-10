@@ -77,7 +77,7 @@ def test_required_checks_run_after_test_failures_but_require_setup(native_job):
             'make test-encoding-0 "PY=uv run --locked"',
             'make test-encoding-1 "PY=uv run --locked"',
             "uv run --locked pytest -m slow tests/cli/test_fresh_start.py",
-            "uv run --locked mypy",
+            "make typecheck",
             "uv run --locked python -m hardware check",
             'make hw-build ARGS="--stems fastener_10_BHCS --bom"',
             "uv run --locked coverage combine --keep .test-results",

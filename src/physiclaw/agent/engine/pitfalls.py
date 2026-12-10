@@ -9,6 +9,7 @@ with full snapshots in `history.jsonl`. Disabling leaves stored data intact.
 import datetime as dt
 import json
 import re
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from physiclaw.agent.runtime.sentinel import DONE
@@ -29,7 +30,7 @@ _DOCTRINE = (
 _BULLET_RE = re.compile(r"^\s*-\s+(.*\S)\s*$")
 
 
-def _file():
+def _file() -> Path:
     return paths.pitfalls_dir() / _FILE
 
 
@@ -92,7 +93,7 @@ def _commit(op: str, items: list[str]) -> None:
     write_text_atomic(path, "".join(f"- {x}\n" for x in items))
 
 
-def add(items: list[str]) -> dict:
+def add(items: list[str]) -> dict[str, int]:
     """Prepend up to 3 new pitfalls (newest on top), deduped against the batch
     and the existing list, each clamped. Hard-cut to `max_items` from the
     bottom (oldest) as a backstop — the curator does the real consolidation.
@@ -109,7 +110,7 @@ def add(items: list[str]) -> dict:
     return {"added": min(len(fresh), len(merged)), "total": len(merged)}
 
 
-def replace(items: list[str]) -> dict:
+def replace(items: list[str]) -> dict[str, int]:
     """Curator write path: replace the whole list with `items`, deduped and
     hard-cut to the top `max_items` (drop oldest). No-op guard: an empty result
     never wipes a non-empty list. Returns {total, dropped}."""

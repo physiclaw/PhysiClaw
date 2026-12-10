@@ -8,11 +8,12 @@ from physiclaw.contract.decision import DecisionContext, DecisionElement
 from physiclaw.contract.observation import read_observation
 from physiclaw.decision.guard import blocked_controls
 from physiclaw.decision.policy import question_profile
+from tests.support.assertions import present
 
 
 @pytest.fixture
 def control(observation_blocks):
-    frame = read_observation(observation_blocks()).frame
+    frame = present(read_observation(observation_blocks())).frame
 
     def make(text, *, label_box=None):
         target = DecisionElement(f"{frame.id}:0", (0.4, 0.4, 0.6, 0.5))
@@ -156,7 +157,9 @@ def test_blocked_target_is_absent_while_all_other_targets_remain(
     )
     context = replace(context, ocr=(*context.ocr, search))
     profile = question_profile(context, tools={"tap", "long_press"}).to_dict()
+    assert isinstance(profile["questions"], dict)
     assert set(profile["questions"]) == {"phase", "action_type", "target"}
     assert set(profile["questions"]["target"]["options"]) == {"NONE", "b2"}
     assert profile["questions"]["target"]["options"]["b2"]["target_ref"] == search.ref
+    assert isinstance(profile["blocked_targets"], dict)
     assert profile["blocked_targets"][target.ref]["evidence_ref"] == label.ref

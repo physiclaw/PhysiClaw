@@ -9,9 +9,13 @@ import socket
 import subprocess
 import threading
 import time
-from typing import TextIO
+from typing import TYPE_CHECKING, Literal, TextIO
 
 from physiclaw.port.backends.exposure_units import ticks_from_log2_seconds
+from physiclaw.port.capture import CaptureMutex, CaptureProperties
+
+if TYPE_CHECKING:
+    from physiclaw.port.backends.uvc import CameraTerminal
 
 log = logging.getLogger(__name__)
 
@@ -122,7 +126,7 @@ def open_image_files(paths: list[str]) -> None:
 # Probe result cache: None = not probed yet, False = unavailable this
 # capture, else the live CameraTerminal. Reconnect discards this verdict
 # and its IOKit interface so controls follow the new device instance.
-_uvc_terminal = None
+_uvc_terminal: "CameraTerminal | Literal[False] | None" = None
 _uvc_lock = threading.Lock()
 
 
@@ -173,7 +177,9 @@ def camera_reset_controls() -> None:
             channel.close()
 
 
-def camera_capture_lock(*, timeout_error=TimeoutError):
+def camera_capture_lock(
+    *, timeout_error: type[Exception] = TimeoutError
+) -> CaptureMutex:
     """Retain the existing AVFoundation capture mutex."""
     return threading.Lock()
 
@@ -184,7 +190,7 @@ def camera_focus_search_range(index: int) -> tuple[int, int, int] | None:
     return channel.focus_range() if channel and channel.answers_focus() else None
 
 
-def _camera_terminal():
+def _camera_terminal() -> "CameraTerminal | None":
     global _uvc_terminal
     with _uvc_lock:
         if _uvc_terminal is None:
@@ -227,7 +233,7 @@ def camera_backend() -> int:
     return cv2.CAP_ANY
 
 
-def camera_set_auto_exposure(cap) -> None:
+def camera_set_auto_exposure(cap: CaptureProperties) -> None:
     """Hand exposure back to the camera firmware, via UVC (`cap` unused —
     the control channel is USB, not the capture session; it takes effect
     mid-stream). No-op when the probe found no usable UVC channel —
@@ -239,7 +245,7 @@ def camera_set_auto_exposure(cap) -> None:
         log.warning("UVC: could not set auto-exposure mode")
 
 
-def camera_set_manual_exposure(cap, exposure: int) -> None:
+def camera_set_manual_exposure(cap: CaptureProperties, exposure: int) -> None:
     """Request a fixed exposure in log2 seconds through the camera's USB control channel.
 
     An unavailable channel leaves exposure unchanged. A rejected write is logged.
@@ -261,7 +267,7 @@ def camera_focus_lockable() -> bool:
     return channel is not None and channel.answers_focus()
 
 
-def camera_lock_focus(cap) -> bool:
+def camera_lock_focus(cap: CaptureProperties) -> bool:
     """Freeze autofocus at its current position via UVC (`cap` unused —
     the control channel is USB, it takes effect mid-stream). Returns
     whether the freeze was accepted; the caller verifies by measured
@@ -270,7 +276,7 @@ def camera_lock_focus(cap) -> bool:
     return channel is not None and channel.lock_focus()
 
 
-def camera_unlock_focus(cap) -> bool:
+def camera_unlock_focus(cap: CaptureProperties) -> bool:
     """Hand the lens back to continuous autofocus via UVC."""
     channel = _camera_terminal()
     if channel is None:
@@ -281,7 +287,7 @@ def camera_unlock_focus(cap) -> bool:
     return True
 
 
-def camera_read_focus(cap) -> float | None:
+def camera_read_focus(cap: CaptureProperties) -> float | None:
     """Current absolute focus position via UVC (`cap` unused). None when
     the channel is absent or the readback is unusable; this UVC path
     conservatively treats non-positive readbacks as unusable."""
@@ -292,7 +298,7 @@ def camera_read_focus(cap) -> float | None:
     return float(cur) if cur is not None and cur > 0 else None
 
 
-def camera_apply_focus(cap, value: float) -> bool:
+def camera_apply_focus(cap: CaptureProperties, value: float) -> bool:
     """Drive the lens to a caller-supplied absolute position via UVC
     (`cap` unused)."""
     if not math.isfinite(value) or not 0 <= value <= 0xFFFF:
@@ -318,7 +324,7 @@ def camera_aim_hint() -> str | None:
     return None
 
 
-def opencv_import_hint(_exc: ImportError) -> str | None:
+def opencv_import_hint(exc: ImportError) -> str | None:
     """The macOS OpenCV wheel is self-contained — no system-lib remediation."""
     return None
 

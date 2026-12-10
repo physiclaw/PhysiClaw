@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+from unittest.mock import Mock
 
 import pytest
 import typer
@@ -48,6 +49,8 @@ def isolated_models(monkeypatch, physiclaw_home):
 
 
 class DiscoveryClient:
+    lookup: Mock
+
     def __init__(self):
         self.models = [{"id": "test-model"}]
         self.fetch_error = None

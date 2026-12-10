@@ -8,8 +8,6 @@ Requires network access; GITHUB_TOKEN/GH_TOKEN is optional for API rate limits.
 Unlinked server leftovers require a deployment manifest to enumerate.
 """
 
-from __future__ import annotations
-
 import argparse
 import base64
 import csv
@@ -24,11 +22,13 @@ import tempfile
 import textwrap
 import time
 import zipfile
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, fields, replace
 from html.parser import HTMLParser
-from http.client import HTTPException
+from http.client import HTTPException, HTTPMessage
 from pathlib import Path, PurePosixPath
+from typing import IO, Any, NotRequired, Self, TypedDict, cast
 from urllib.error import HTTPError
 from urllib.parse import quote, unquote, urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -61,10 +61,10 @@ class Inventory:
     files: tuple[Asset, ...]
     expand: tuple[Asset, ...]
     rewrite_downloads: tuple[str, ...]
-    public_repositories: dict[str, str]
+    public_repositories: Mapping[str, str]
     hardware_tag: str = ""
 
-    def for_hardware(self, tag: str) -> Inventory:
+    def for_hardware(self, tag: str) -> Self:
         def resolve(asset: Asset) -> Asset:
             return replace(
                 asset,
@@ -300,38 +300,60 @@ INVENTORY = Inventory(
 )
 
 
-def require(condition, message):
+def require(condition: object, message: str) -> None:
     if not condition:
         raise ValueError(message)
 
 
-def sha(data):
+def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def file_sha(path):
+def file_sha(path: Path) -> str:
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def blob(data):
+def blob(data: bytes) -> str:
     return hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
 
 
 class Redirects(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
+    def redirect_request(
+        self,
+        req: Request,
+        fp: IO[bytes],
+        code: int,
+        msg: str,
+        headers: HTTPMessage,
+        newurl: str,
+    ) -> Request | None:
         redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
         if redirected and urlsplit(req.full_url).netloc != urlsplit(newurl).netloc:
             redirected.remove_header("Authorization")
         return redirected
 
 
+class _ReleaseAsset(TypedDict):
+    name: str
+    browser_download_url: str
+    size: int
+    digest: NotRequired[str | None]
+
+
+class _Release(TypedDict):
+    tag_name: str
+    draft: bool
+    prerelease: bool
+    assets: list[_ReleaseAsset]
+
+
 class Downloads:
-    def __init__(self, directory, timeout):
+    def __init__(self, directory: Path, timeout: float) -> None:
         self.directory = directory
         self.timeout = timeout
 
-    def get(self, url):
+    def get(self, url: str) -> Path:
         url = quote(url, safe="/:?=&%+@")
         path = self.directory / sha(url.encode())
         if path.exists():
@@ -342,7 +364,8 @@ class Downloads:
             headers["Authorization"] = f"Bearer {token}"
         # Each call owns its opener and temporary file, including parallel calls.
         pending = path.with_suffix(".part")
-        for attempt in range(3):
+        attempt = 0
+        while True:
             try:
                 started = time.monotonic()
                 with (
@@ -378,17 +401,23 @@ class Downloads:
                 }
                 if attempt == 2 or not retryable:
                     raise
-                time.sleep(attempt + 1)
+                attempt += 1
+                time.sleep(attempt)
 
-    def json(self, url):
+    def json(self, url: str) -> Any:
+        # The URL selects a GitHub object, a page of releases, or a site manifest.
         return json.loads(self.get(url).read_bytes())
 
 
-def archive_files(source, prefix="", depth=0):
+def archive_files(
+    source: Path | bytes | io.BytesIO, prefix: str = "", depth: int = 0
+) -> dict[str, str]:
     """Exact file names and leaf digests, including recursively nested ZIPs."""
     require(depth < 10, "nested ZIP depth exceeds 10")
     files = {}
     # Older release ZIPs used UTF-8 names without setting the ZIP UTF-8 flag.
+    if isinstance(source, bytes):
+        source = io.BytesIO(source)
     with zipfile.ZipFile(source, metadata_encoding="utf-8") as archive:
         for entry in archive.infolist():
             if entry.is_dir():
@@ -405,32 +434,34 @@ def archive_files(source, prefix="", depth=0):
             if name.lower().endswith(".zip"):
                 data = archive.read(entry)
                 files[key] = sha(data)
-                files.update(archive_files(io.BytesIO(data), key + "!/", depth + 1))
+                files.update(archive_files(data, key + "!/", depth + 1))
             else:
                 with archive.open(entry) as stream:
-                    files[key] = hashlib.file_digest(stream, "sha256").hexdigest()
+                    # ZipFile.open returns a buffered ZipExtFile in read mode.
+                    member = cast(zipfile.ZipExtFile, stream)
+                    files[key] = hashlib.file_digest(member, "sha256").hexdigest()
     require(files, "empty ZIP archive")
     return files
 
 
 class References(HTMLParser):
-    def __init__(self, text):
+    def __init__(self, text: str) -> None:
         super().__init__()
-        self.refs = set()
+        self.refs: set[str] = set()
         self.feed(text)
 
-    def handle_starttag(self, tag, attrs):
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         values = dict(attrs)
         for key in ("href", "src"):
-            if values.get(key):
-                self.refs.add(values[key])
-        for candidate in values.get("srcset", "").split(","):
+            if ref := values.get(key):
+                self.refs.add(ref)
+        for candidate in (values.get("srcset") or "").split(","):
             if parts := candidate.split():
                 self.refs.add(parts[0])
 
 
 class Terminal:
-    def __init__(self, quiet=False, verbose=False):
+    def __init__(self, quiet: bool = False, verbose: bool = False) -> None:
         self.quiet = quiet
         self.verbose = verbose
         self.interactive = sys.stdout.isatty() and os.environ.get("TERM") != "dumb"
@@ -438,33 +469,33 @@ class Terminal:
         self.started = time.monotonic()
         self.passed = self.failed = self.pending = 0
 
-    def __enter__(self):
+    def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, *exc):
+    def __exit__(self, *exc: object) -> None:
         self.clear()
 
-    def style(self, text, color):
+    def style(self, text: str, color: int) -> str:
         return f"\033[{color}m{text}\033[0m" if self.color else text
 
-    def clear(self):
+    def clear(self) -> None:
         if self.pending:
             print("\r" + " " * self.pending + "\r", end="", flush=True)
             self.pending = 0
 
-    def write(self, text=""):
+    def write(self, text: str = "") -> None:
         self.clear()
         print(text, flush=True)
 
-    def section(self, number, title):
+    def section(self, number: int, title: str) -> None:
         if not self.quiet:
             self.write(self.style(f"\n[{number}/6] {title}", 36))
 
-    def note(self, text, verbose=False):
+    def note(self, text: str, verbose: bool = False) -> None:
         if not self.quiet and (not verbose or self.verbose):
             self.write(self.style(f"      {text}", 2))
 
-    def result(self, entry: Asset, row: CheckResult):
+    def result(self, entry: Asset, row: CheckResult) -> None:
         failed = row.status == "FAIL"
         self.failed += failed
         self.passed += not failed
@@ -505,7 +536,7 @@ class Terminal:
             print("\r" + progress, end="", flush=True)
             self.pending = len(progress)
 
-    def summary(self, report=None):
+    def summary(self, report: Path | None = None) -> None:
         minutes, seconds = divmod(round(time.monotonic() - self.started), 60)
         elapsed = (f"{minutes}m " if minutes else "") + f"{seconds}s"
         status = "FAIL" if self.failed else "PASS"
@@ -518,19 +549,24 @@ class Terminal:
 
 class Audit:
     def __init__(
-        self, downloads, inventory: Inventory, workers, quiet=False, terminal=None
-    ):
+        self,
+        downloads: Downloads,
+        inventory: Inventory,
+        workers: int,
+        quiet: bool = False,
+        terminal: Terminal | None = None,
+    ) -> None:
         self.downloads = downloads
         self.inventory = inventory
         self.workers = workers
         self.terminal = terminal or Terminal(quiet=quiet)
         self.rows: list[CheckResult] = []
-        self.release_cache = {}
-        self.release_paths = {}
-        self.trees = {}
+        self.release_cache: dict[str, _Release] = {}
+        self.release_paths: dict[str, Path] = {}
+        self.trees: dict[tuple[str, str], tuple[str, dict[str, str]]] = {}
         self.allowed = {entry.web_url for entry in inventory.files}
 
-    def record(self, entry: Asset, error="", suffix=""):
+    def record(self, entry: Asset, error: str = "", suffix: str = "") -> None:
         row = CheckResult(
             file=entry.file + suffix,
             web_url=entry.web_url,
@@ -544,13 +580,15 @@ class Audit:
         self.rows.append(row)
         self.terminal.result(entry, row)
 
-    def run(self, entry, operation):
+    def run(self, entry: Asset, operation: Callable[[Asset], object]) -> None:
         try:
             operation(entry)
         except Exception as exc:
             self.record(entry, str(exc) or type(exc).__name__)
 
-    def group(self, entries, operation):
+    def group(
+        self, entries: Sequence[Asset], operation: Callable[[Sequence[Asset]], object]
+    ) -> None:
         error = ""
         start = len(self.rows)
         try:
@@ -562,7 +600,7 @@ class Audit:
             if entry.web_url not in recorded:
                 self.record(entry, error or "file was not verified")
 
-    def source_inventory(self):
+    def source_inventory(self) -> None:
         """New tracked public/source assets must be added to the inventory."""
         sources = {
             entry.github_source_url
@@ -595,7 +633,7 @@ class Audit:
                         "new GitHub asset missing from inventory",
                     )
 
-    def check(self, entry):
+    def check(self, entry: Asset) -> None:
         check = entry.check
         if check == "source":
             self.source_file(entry)
@@ -614,7 +652,7 @@ class Audit:
         else:
             raise ValueError(f"unknown inventory check: {check}")
 
-    def tree(self, repo, ref="main"):
+    def tree(self, repo: str, ref: str = "main") -> tuple[str, dict[str, str]]:
         key = repo, ref
         if key not in self.trees:
             commit = self.downloads.json(
@@ -633,17 +671,17 @@ class Audit:
             self.terminal.note(f"Source: {repo}@{commit[:12]}", verbose=True)
         return self.trees[key]
 
-    def release(self, tag):
+    def release(self, tag: str) -> _Release:
         if tag not in self.release_cache:
             self.release_cache[tag] = self.downloads.json(
                 f"{API}/repos/{REPO}/releases/tags/{tag}"
             )
         return self.release_cache[tag]
 
-    def newest_hardware(self, pinned):
+    def newest_hardware(self, pinned: str | None) -> str:
         if pinned:
             return pinned
-        releases = []
+        releases: list[_Release] = []
         page = 1
         while True:
             batch = self.downloads.json(
@@ -667,10 +705,11 @@ class Audit:
         newest = max(
             candidates, key=lambda item: item[0] + (0,) * (width - len(item[0]))
         )[1]
-        self.release_cache[newest["tag_name"]] = newest
-        return newest["tag_name"]
+        tag = newest["tag_name"]
+        self.release_cache[tag] = newest
+        return tag
 
-    def release_file(self, entry):
+    def release_file(self, entry: Asset) -> Path:
         url = entry.release_asset_url
         if url in self.release_paths:
             return self.release_paths[url]
@@ -690,7 +729,14 @@ class Audit:
         self.release_paths[url] = path
         return path
 
-    def compare(self, entry, expected, actual=None, zipped=False, repack=False):
+    def compare(
+        self,
+        entry: Asset,
+        expected: Path | bytes,
+        actual: Path | None = None,
+        zipped: bool = False,
+        repack: bool = False,
+    ) -> None:
         path = actual or self.downloads.get(entry.web_url)
         data = path.read_bytes()
         prefix = data.lstrip()[:15].lower()
@@ -719,7 +765,9 @@ class Audit:
             )
         self.record(entry)
 
-    def compare_members(self, entry, want, have):
+    def compare_members(
+        self, entry: Asset, want: Mapping[str, str], have: Mapping[str, str]
+    ) -> None:
         for name in sorted(want.keys() | have.keys()):
             error = ""
             if name not in have:
@@ -731,12 +779,13 @@ class Audit:
             self.record(entry, error, "!/" + name)
         require(want == have, "ZIP file list/content differs; see member rows")
 
-    def source_file(self, entry):
+    def source_file(self, entry: Asset) -> None:
         match = re.fullmatch(
             r"https://github.com/([^/]+/[^/]+)/blob/([^/]+)/(.+)",
             entry.github_source_url,
         )
-        require(match, "invalid GitHub source URL in inventory")
+        if match is None:
+            raise ValueError("invalid GitHub source URL in inventory")
         repo, ref, name = match.groups()
         commit, tree = self.tree(repo, ref)
         entry = replace(
@@ -750,7 +799,7 @@ class Audit:
         )
         self.record(entry)
 
-    def html(self, entry, expected):
+    def html(self, entry: Asset, expected: bytes) -> None:
         text = expected.decode("utf-8")
         if entry.rewrite_downloads:
             names = "|".join(
@@ -778,7 +827,7 @@ class Audit:
         )
         self.record(entry)
 
-    def member(self, entry):
+    def member(self, entry: Asset) -> None:
         path = self.release_file(entry)
         with zipfile.ZipFile(path, metadata_encoding="utf-8") as archive:
             expected = archive.read(entry.member)
@@ -787,7 +836,7 @@ class Audit:
         else:
             self.compare(entry, expected)
 
-    def expanded_files(self, rule):
+    def expanded_files(self, rule: Asset) -> None:
         with zipfile.ZipFile(
             self.release_file(rule), metadata_encoding="utf-8"
         ) as archive:
@@ -824,10 +873,10 @@ class Audit:
                     except Exception as exc:
                         self.record(entry, str(exc) or type(exc).__name__)
 
-    def source_images(self, rule):
-        recorded = set()
+    def source_images(self, rule: Asset) -> None:
+        recorded: set[str] = set()
 
-        def check_page(page):
+        def check_page(page: Asset) -> None:
             text = self.downloads.get(page.web_url).read_text(encoding="utf-8")
             name = PurePosixPath(rule.file)
             pattern = re.escape(name.stem) + r"\.[\w-]+" + re.escape(name.suffix)
@@ -863,7 +912,7 @@ class Audit:
                 check_page,
             )
 
-    def vision(self, entries):
+    def vision(self, entries: Sequence[Asset]) -> None:
         require(
             [e.part for e in entries] == list(range(len(entries))),
             "vision part list must be contiguous from 00",
@@ -900,7 +949,7 @@ class Audit:
         for entry in entries:
             self.record(entry)
 
-    def skills(self, entries):
+    def skills(self, entries: Sequence[Asset]) -> None:
         by_check = {e.check: e for e in entries}
         pack = by_check["skills"]
         path = self.downloads.get(pack.web_url)
@@ -1004,7 +1053,7 @@ class Audit:
         )
         self.record(latest)
 
-    def gallery(self, rule):
+    def gallery(self, rule: Asset) -> None:
         entries = tuple(
             replace(
                 rule,
@@ -1014,9 +1063,9 @@ class Audit:
             for locale in ("en", "zh")
         )
 
-        def check_pages(entries):
+        def check_pages(entries: Sequence[Asset]) -> None:
             expected = archive_files(self.release_file(entries[0]))
-            recorded = set()
+            recorded: set[str] = set()
             for entry in entries:
                 self.run(
                     entry, lambda page: self.gallery_page(page, expected, recorded)
@@ -1024,7 +1073,9 @@ class Audit:
 
         self.group(entries, check_pages)
 
-    def gallery_page(self, entry, expected, recorded):
+    def gallery_page(
+        self, entry: Asset, expected: Mapping[str, str], recorded: set[str]
+    ) -> None:
         data = self.downloads.get(entry.web_url).read_text(encoding="utf-8")
         refs = References(data).refs
         urls = sorted(
@@ -1076,7 +1127,7 @@ class Audit:
             )
         self.record(entry)
 
-    def linked_inventory(self):
+    def linked_inventory(self) -> None:
         """Check discovered download/manual links against the explicit file list."""
         for entry in self.inventory.files:
             if entry.check != "html":
@@ -1098,7 +1149,7 @@ class Audit:
                 self.record(entry, str(exc) or type(exc).__name__)
 
 
-def main(argv=None):
+def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--report", type=Path, help="write every file/member row as CSV"

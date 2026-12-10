@@ -101,13 +101,13 @@ def _run_worker(home: Path, *, verbose: bool) -> int:
             return 130
 
 
-def _failure_message(home: Path, returncode: int) -> str:
+def _failure_message(home: Path, returncode: int) -> object:
     try:
         return json.loads((home / "failure.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return f"Dryrun worker exited with status {returncode}"
 
 
-def _fail(message: str, home: Path, *, code: int = 1) -> NoReturn:
+def _fail(message: object, home: Path, *, code: int = 1) -> NoReturn:
     typer.echo(f"FAIL  {message}\n      Trace saved to {home}", err=True)
     raise typer.Exit(code)

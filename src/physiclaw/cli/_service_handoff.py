@@ -10,7 +10,7 @@ ASSISTIVE_TOUCH_SERVICE = "test-assistive-touch"
 STOP_TIMEOUT_SECONDS = 30.0
 
 
-def stop_service(live: dict) -> None:
+def stop_service(live: runtime_state.LiveState) -> None:
     """Request shutdown and wait for the service lock to become available.
 
     An already stopped service needs no handoff. If the live service cannot be

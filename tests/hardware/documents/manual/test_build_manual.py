@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sys
 from contextlib import nullcontext
+from inspect import unwrap
 from unittest.mock import Mock
 
 import pytest
@@ -14,6 +15,7 @@ from hardware.documents import BuildError
 from hardware.documents.manual import build as build_manual
 from hardware.documents.manual import pages as manual_pages
 from hardware.documents.manual.assets import InlineAssets
+from hardware.documents.manual.types import Page
 
 
 @pytest.mark.parametrize("browser", ["chrome", "edge"])
@@ -69,7 +71,7 @@ def test_cli_browser_default_and_override(tmp_path, monkeypatch, arguments, brow
         sys, "argv", ["manual", "--pdf", "--out", str(tmp_path), *arguments]
     )
 
-    build_manual.main.__wrapped__()
+    unwrap(build_manual.main)()
 
     builder.assert_called_once_with(
         ["en", "zh"], tmp_path.resolve(), inline=False, pdf=True, browser=browser
@@ -99,7 +101,13 @@ def test_figure_alt_derives_readable_text_from_the_src(src, expected):
 
 
 def test_cover_title_reads_the_cover_pages_localized_title():
-    pages = [{"type": "cover", "title": {"en": "Assembly Manual", "zh": "装配手册"}}]
+    pages: list[Page] = [
+        {
+            "type": "cover",
+            "page": "cover",
+            "title": {"en": "Assembly Manual", "zh": "装配手册"},
+        }
+    ]
 
     title = build_manual.cover_title(pages, build_manual.Ctx("zh", InlineAssets()))
 

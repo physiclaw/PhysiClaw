@@ -10,9 +10,9 @@ from pathlib import PurePosixPath, PureWindowsPath
 
 import pytest
 from rich.console import Console
-from symlink_helpers import symlink_to
 
 from scripts import loc
+from tests.symlink_helpers import symlink_to
 from tests.timing_helpers import PROCESS_TIMEOUT
 
 
@@ -271,7 +271,7 @@ def test_errors_are_readable_on_ascii_stderr(repo, monkeypatch, columns):
     write(repo, "bad-坏.json", b"\xff")
     buffer = io.BytesIO()
     stream = io.TextIOWrapper(buffer, encoding="ascii", write_through=True)
-    monkeypatch.setattr(loc.sys, "stderr", stream)
+    monkeypatch.setattr(sys, "stderr", stream)
     monkeypatch.setattr(loc, "ROOT", repo)
     monkeypatch.setenv("NO_COLOR", "1")
     monkeypatch.setenv("COLUMNS", str(columns))

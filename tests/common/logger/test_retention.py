@@ -1,6 +1,8 @@
 """Retention failures must preserve evidence without stopping healthy cleanup."""
 
 import os
+import shutil
+import time
 from pathlib import Path
 
 import pytest
@@ -64,14 +66,14 @@ def test_session_removal_failure_preserves_evidence_and_cleans_other_sessions(
 ):
     blocked = _old_file(tmp_path / "blocked" / "events.jsonl")
     healthy = _old_file(tmp_path / "healthy" / "events.jsonl")
-    original = retention.shutil.rmtree
+    original = shutil.rmtree
 
     def deny_blocked(path, *args, **kwargs):
         if path == blocked.parent:
             raise PermissionError("session is busy")
         return original(path, *args, **kwargs)
 
-    mocker.patch.object(retention.shutil, "rmtree", side_effect=deny_blocked)
+    mocker.patch.object(shutil, "rmtree", side_effect=deny_blocked)
 
     removed = retention.purge_old_sessions(tmp_path, days=30)
 
@@ -87,7 +89,7 @@ def test_session_retention_uses_newest_file_and_strict_age_boundary(
 ):
     old = _old_file(tmp_path / "session" / "events.jsonl")
     newest = _old_file(old.parent / "screenshots" / "latest.jpg")
-    modified = retention.time.time() - newest_age_days * 86400
+    modified = time.time() - newest_age_days * 86400
     os.utime(newest, (modified, modified))
 
     actual = retention.purge_old_sessions(tmp_path, days=30)

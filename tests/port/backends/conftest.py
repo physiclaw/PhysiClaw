@@ -1,5 +1,6 @@
 """Native-boundary doubles: exercise ctypes dispatch without a USB device."""
 
+import ctypes as C
 from types import SimpleNamespace
 
 import pytest
@@ -22,7 +23,7 @@ class UsbBus:
         self.interface_present = True
         self.calls = []
         self.requests = []
-        self.released_services = []
+        self.released_services: list[int] = []
         self.destroyed_plugins = []
         self.created_plugins = []
         self._iterators = {}
@@ -31,7 +32,7 @@ class UsbBus:
         device = uvc._DeviceVtbl()
         device.Release = uvc._RELEASE(lambda _: self._record("device.Release"))
         device.CreateInterfaceIterator = uvc._ITER(self._interface_iterator)
-        self.device = uvc.C.pointer(uvc.C.pointer(device))
+        self.device = C.pointer(C.pointer(device))
         interface = uvc._IntfVtbl()
         interface.Release = uvc._RELEASE(lambda _: self._record("interface.Release"))
         interface.GetInterfaceNumber = uvc._GET_U8(self._interface_number)
@@ -40,7 +41,7 @@ class UsbBus:
         )
         interface.USBInterfaceClose = uvc._NOARG(lambda _: self._record("close"))
         interface.ControlRequest = uvc._CTRL(self._control)
-        self.interface = uvc.C.pointer(uvc.C.pointer(interface))
+        self.interface = C.pointer(C.pointer(interface))
         self.iokit = SimpleNamespace(
             IOServiceMatching=mocker.Mock(side_effect=lambda cls: cls),
             IOServiceGetMatchingServices=mocker.Mock(
@@ -62,7 +63,7 @@ class UsbBus:
         return 0
 
     def _matching_services(self, port, matching, out):
-        uvc.C.cast(out, uvc.C.POINTER(uvc.C.c_uint32))[0] = 10
+        C.cast(out, C.POINTER(C.c_uint32))[0] = 10
         self._iterators[10] = iter([100] if self.device_present else [])
         return self.registry_error
 
@@ -88,20 +89,20 @@ class UsbBus:
         def query(plugin, interface_id, result):
             if self.query_error:
                 return self.query_error
-            result[0] = uvc.C.cast(target, uvc.C.c_void_p).value
+            result[0] = C.cast(target, C.c_void_p).value
             return 0
 
         table = uvc._DeviceVtbl()
         table.QueryInterface = uvc._QI(query)
-        pointer = uvc.C.pointer(uvc.C.pointer(table))
+        pointer = C.pointer(C.pointer(table))
         self._plugins.append(pointer)
-        address = uvc.C.cast(pointer, uvc.C.c_void_p).value
+        address = C.cast(pointer, C.c_void_p).value
         self.created_plugins.append(address)
-        uvc.C.cast(out, uvc.C.POINTER(uvc.C.c_void_p))[0] = address
+        C.cast(out, C.POINTER(C.c_void_p))[0] = address
         return 0
 
     def _destroy_plugin(self, plugin):
-        self.destroyed_plugins.append(uvc.C.cast(plugin, uvc.C.c_void_p).value)
+        self.destroyed_plugins.append(C.cast(plugin, C.c_void_p).value)
 
     def _control(self, interface, pipe, request):
         req = request.contents
@@ -119,5 +120,5 @@ def usb_bus(mocker):
     bus = UsbBus(mocker)
     mocker.patch.object(uvc, "_iokit", None)
     mocker.patch.object(uvc, "_cf", None)
-    mocker.patch.object(uvc.C, "CDLL", side_effect=[bus.iokit, bus.cf])
+    mocker.patch.object(C, "CDLL", side_effect=[bus.iokit, bus.cf])
     return bus

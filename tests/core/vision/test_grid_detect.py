@@ -19,6 +19,7 @@ from physiclaw.core.vision.grid_detect import (
     screen_polygon,
     sort_dots_to_grid,
 )
+from tests.support.assertions import present
 
 # ---------- detect_red_dots ----------
 
@@ -94,7 +95,14 @@ def test_detect_red_dots_handles_high_hue_red() -> None:
 
 def test_sort_dots_to_grid_orders_row_major() -> None:
     # 3x2 grid scrambled.
-    dots = [(20, 50), (10, 10), (10, 50), (20, 10), (20, 30), (10, 30)]
+    dots: list[tuple[float, float]] = [
+        (20, 50),
+        (10, 10),
+        (10, 50),
+        (20, 10),
+        (20, 30),
+        (10, 30),
+    ]
 
     grid = sort_dots_to_grid(dots, rows=3, cols=2)
 
@@ -240,11 +248,11 @@ def test_detect_orange_dot_with_expected_picks_nearest_not_largest() -> None:
     _draw_dot(frame, 60, 60, _ORANGE_BGR, radius=8)  # nearest to expected
 
     # No hint → largest blob (the reflection).
-    cx, _ = detect_orange_dot(frame)
+    cx, _ = present(detect_orange_dot(frame))
     assert cx > 200
 
     # With the predicted location → the small real dot, not the big reflection.
-    cx, cy = detect_orange_dot(frame, near=(60, 60))
+    cx, cy = present(detect_orange_dot(frame, near=(60, 60)))
     assert 50 < cx < 70 and 50 < cy < 70
 
 
@@ -300,7 +308,7 @@ def test_detect_screen_corners_ignores_single_colour_cluster() -> None:
 
 
 def test_screen_polygon_four_corners_is_quad() -> None:
-    corners = [(80, 80), (520, 80), (520, 320), (80, 320)]
+    corners: list[tuple[float, float]] = [(80, 80), (520, 80), (520, 320), (80, 320)]
     poly = screen_polygon(corners)
     assert poly is not None and len(poly) == 4
 
@@ -317,9 +325,16 @@ def test_screen_polygon_needs_two_corners() -> None:
 
 
 def test_screen_polygon_margin_grows_outward() -> None:
-    corners = [(100, 100), (500, 100), (500, 300), (100, 300)]
+    corners: list[tuple[float, float]] = [
+        (100, 100),
+        (500, 100),
+        (500, 300),
+        (100, 300),
+    ]
     tight = screen_polygon(corners, margin=0)
     grown = screen_polygon(corners, margin=30)
+    assert grown is not None
+    assert tight is not None
     assert grown[:, 0].max() > tight[:, 0].max()
     assert grown[:, 0].min() < tight[:, 0].min()
 
@@ -334,7 +349,9 @@ def test_point_in_polygon_inside_outside_and_none() -> None:
 # ---------- detect_bridge_corners ----------
 
 
-def _swatch(img: np.ndarray, cx: int, cy: int, color_bgr: tuple, half: int = 6) -> None:
+def _swatch(
+    img: np.ndarray, cx: int, cy: int, color_bgr: tuple[int, int, int], half: int = 6
+) -> None:
     img[cy - half : cy + half, cx - half : cx + half] = color_bgr
 
 
@@ -447,7 +464,9 @@ def test_compute_affine_transforms_degenerate_points_raise(points):
         ((100, 140), (140, 100), (140, 140)),
     ],
 )
-def test_detect_bridge_corners_rejects_incompatible_partial_clusters(g, b, m):
+def test_detect_bridge_corners_rejects_incompatible_partial_clusters(
+    g: tuple[int, int], b: tuple[int, int], m: tuple[int, int]
+):
     frame = np.zeros((200, 200, 3), dtype=np.uint8)
     _swatch(frame, 100, 100, (0, 0, 255))
     _swatch(frame, *g, (0, 255, 0))

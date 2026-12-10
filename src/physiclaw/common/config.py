@@ -19,16 +19,20 @@ import os
 import tempfile
 import time
 import tomllib
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, fields
 from datetime import datetime
 from pathlib import Path
-from typing import Any, get_type_hints
+from typing import TYPE_CHECKING, Any, get_type_hints
 
 from physiclaw.common import paths
 from physiclaw.common.text import write_text_atomic
 from physiclaw.port.locks import FileLockBusy, exclusive_file_lock
+
+if TYPE_CHECKING:
+    from _typeshed import DataclassInstance
+    from tomlkit.toml_document import TOMLDocument
 
 
 class ConfigError(ValueError):
@@ -404,7 +408,7 @@ _FREEFORM_SECTIONS: frozenset[str] = frozenset({"providers"})
 _SECTION_TYPES: dict[str, type] = _section_types()
 
 
-def _validate_providers(providers: Any) -> None:
+def _provider_urls(providers: object) -> dict[str, str]:
     """Shape-check the free-form ``[providers]`` section: unknown
     provider ids and extra keys are fine, but each entry must be a
     sub-table (``[providers.<id>]``) and ``base_url`` a string."""
@@ -412,6 +416,7 @@ def _validate_providers(providers: Any) -> None:
         raise ConfigError(
             f"[providers] must be a table, got {type(providers).__name__}"
         )
+    urls: dict[str, str] = {}
     for pid, entry in providers.items():
         if not isinstance(entry, dict):
             raise ConfigError(
@@ -421,7 +426,12 @@ def _validate_providers(providers: Any) -> None:
                 f"  not: {pid} = {entry!r}"
             )
         if "base_url" in entry:
-            _check_scalar_type(f"providers.{pid}", "base_url", str, entry["base_url"])
+            url = _check_scalar_type(
+                f"providers.{pid}", "base_url", str, entry["base_url"]
+            )
+            if isinstance(url, str) and url:
+                urls[pid] = url
+    return urls
 
 
 _FILE_HEADER = """\
@@ -564,7 +574,9 @@ _INT_RANGES: dict[tuple[str, str], tuple[int, int | None]] = {
 }
 
 
-def _check_scalar_type(section: str, key: str, declared: Any, value: Any) -> Any:
+def _check_scalar_type(
+    section: str, key: str, declared: type | None, value: object
+) -> object:
     """Validate one TOML override against the field's declared type — the
     'type mismatch' half of ConfigError's contract. Without it a quoted
     number (`blur_threshold = "80"`) loads silently and crashes mid-session
@@ -633,7 +645,9 @@ def _check_scalar_type(section: str, key: str, declared: Any, value: Any) -> Any
     )
 
 
-def _build_section(name: str, cls: type, overrides: dict[str, Any]) -> Any:
+def _build_section[T: DataclassInstance](
+    name: str, cls: type[T], overrides: Mapping[str, object]
+) -> T:
     known = {f.name for f in fields(cls)}
     extra = set(overrides) - known
     if extra:
@@ -657,7 +671,7 @@ def _read_config(path: Path) -> bytes | None:
         raise ConfigError(f"failed to read {path}: {e}") from e
 
 
-def _parse_config(data: bytes, path: Path) -> dict[str, Any]:
+def _parse_config(data: bytes, path: Path) -> dict[str, object]:
     try:
         return tomllib.loads(data.decode("utf-8"))
     except UnicodeDecodeError as e:
@@ -670,16 +684,16 @@ def _parse_config(data: bytes, path: Path) -> dict[str, Any]:
         raise ConfigError(f"failed to read {path}: {e}") from e
 
 
-def _build_config(raw: dict[str, Any], path: Path) -> Config:
+def _build_config(raw: Mapping[str, object], path: Path) -> Config:
     unknown_sections = set(raw) - set(_SECTION_TYPES) - _FREEFORM_SECTIONS
     if unknown_sections:
         raise ConfigError(
             f"unknown section(s) in {path}: {sorted(unknown_sections)} — "
             f"valid sections: {sorted(_SECTION_TYPES)}"
         )
-    if "providers" in raw:
-        _validate_providers(raw["providers"])
+    providers = _provider_urls(raw.get("providers", {}))
 
+    # Each constructor keyword takes its own section dataclass.
     built: dict[str, Any] = {}
     for key, cls in _SECTION_TYPES.items():
         overrides = raw.get(key, {})
@@ -689,14 +703,7 @@ def _build_config(raw: dict[str, Any], path: Path) -> Config:
             )
         built[key] = _build_section(key, cls, overrides)
 
-    return Config(
-        **built,
-        providers={
-            pid: entry["base_url"]
-            for pid, entry in raw.get("providers", {}).items()
-            if entry.get("base_url")
-        },
-    )
+    return Config(**built, providers=providers)
 
 
 _BACKUP_LIMIT = 5
@@ -726,7 +733,7 @@ def _config_lock(path: Path) -> Iterator[None]:
         ) from e
 
 
-def _config_document(original: bytes, path: Path) -> Any:
+def _config_document(original: bytes, path: Path) -> "TOMLDocument":
     """Validate before editing a comment-preserving TOML document."""
     import tomlkit
 
@@ -813,7 +820,7 @@ def _commit_config(path: Path, original: bytes | None, updated: bytes) -> Config
     return cfg
 
 
-def _toml_scalar(v: Any) -> str:
+def _toml_scalar(v: object) -> str:
     if isinstance(v, bool):
         return "true" if v else "false"
     if isinstance(v, int):
@@ -867,7 +874,7 @@ def write_default(path: Path | None = None) -> Path:
     return path
 
 
-def _edit_override(path: Path, section: str, key: str, value: Any) -> bool:
+def _edit_override(path: Path, section: str, key: str, value: object) -> bool:
     """Set a scalar, or remove it when value is None, in one locked transaction."""
     path = path.resolve()
     with _config_lock(path):
@@ -875,13 +882,15 @@ def _edit_override(path: Path, section: str, key: str, value: Any) -> bool:
         if original is None and value is None:
             return False
         doc = _config_document(original or b"", path)
+        if value is None and section not in doc:
+            return False
+        table = doc.setdefault(section, {})
         if value is None:
-            if section not in doc or key not in doc[section]:
+            if key not in table:
                 return False
-            del doc[section][key]
+            del table[key]
         else:
-            doc.setdefault(section, {})
-            doc[section][key] = value
+            table[key] = value
         text = doc.as_string().removeprefix(_FILE_HEADER)
         if not text.startswith(_OVERRIDES_HEADER):
             text = _OVERRIDES_HEADER + "\n" + text
@@ -890,7 +899,7 @@ def _edit_override(path: Path, section: str, key: str, value: Any) -> bool:
     return True
 
 
-def get(cfg: Config, dotted: str) -> Any:
+def get(cfg: Config, dotted: str) -> object:
     """Walk a dotted path like ``engine.max_turns`` against ``cfg``.
 
     Raises ``ConfigError`` with the list of siblings at the failing level so
@@ -899,7 +908,7 @@ def get(cfg: Config, dotted: str) -> Any:
     parts = dotted.split(".")
     if not parts or not all(parts):
         raise ConfigError(f"empty path: {dotted!r}")
-    cursor: Any = cfg
+    cursor: object = cfg
     for i, part in enumerate(parts):
         if not dataclasses.is_dataclass(cursor):
             walked = ".".join(parts[:i])
@@ -914,7 +923,7 @@ def get(cfg: Config, dotted: str) -> Any:
     return cursor
 
 
-def _coerce(raw: str, current: Any) -> Any:
+def _coerce(raw: str, current: object) -> str | int | float | bool:
     """Cast a CLI string argument to the type of ``current`` (the field default)."""
     if isinstance(current, bool):  # bool before int — bool is an int subclass
         if raw.lower() in ("true", "1", "yes", "on"):

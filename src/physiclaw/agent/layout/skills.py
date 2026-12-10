@@ -3,17 +3,22 @@ instructions.
 """
 
 import re
+from collections.abc import Mapping
 from dataclasses import replace
+from typing import TYPE_CHECKING
 
 from physiclaw.agent.layout import store
 from physiclaw.agent.layout.store import _fmt, is_learned
+
+if TYPE_CHECKING:
+    from physiclaw.agent.engine.skill import Skill
 
 # The built-in skill that drives first-run capture — dropped from the prompt
 # once the layout is learned (its body is only useful during setup).
 SKILL_NAME = "screen-layout"
 
 
-def prune_builtin_skills(skills: dict) -> dict:
+def prune_builtin_skills[T](skills: Mapping[str, T]) -> dict[str, T]:
     """Drop the first-run `screen-layout` skill once the layout is learned —
     after setup its body is dead weight in `## Built-in Skills`. No-op (and a
     fresh dict) while still incomplete, so the skill stays available for
@@ -46,7 +51,7 @@ _SKILL_BOX_TOKENS = {
 _FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
 
 
-def _sub_in_code_blocks(body: str, subs: dict) -> str:
+def _sub_in_code_blocks(body: str, subs: Mapping[str, str]) -> str:
     """Substitute fenced code bodies, preserving prose, info strings and EOLs."""
     fence: str | None = None
     parts = []
@@ -73,7 +78,7 @@ def _sub_in_code_blocks(body: str, subs: dict) -> str:
     return "".join(parts)
 
 
-def fill_builtin_boxes(skills: dict) -> dict:
+def fill_builtin_boxes(skills: Mapping[str, "Skill"]) -> dict[str, "Skill"]:
     """Once the layout is learned, swap the bbox placeholders
     (`{{input-hidden}}`, `{{send}}`, ...) for concrete coordinates INSIDE the
     skill's fenced code template (im's send `sequence`) so the agent runs it

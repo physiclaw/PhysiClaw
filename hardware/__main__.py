@@ -27,6 +27,7 @@ Each subcommand accepts --help. PDF output requires a supported browser.
 import argparse
 import subprocess
 import sys
+from typing import TYPE_CHECKING
 
 from hardware import buildlog
 from hardware.build_lock import locked_main
@@ -36,6 +37,10 @@ from hardware.port.processes import (
     is_interrupted,
     owned_process,
 )
+
+if TYPE_CHECKING:
+    from hardware.parts.base import BasePart, ModelShape
+
 
 # Arguments passed to the Python interpreter for each delegated command.
 _DELEGATED: dict[str, list[str]] = {
@@ -63,7 +68,7 @@ def _parts(argv: list[str]) -> int:
     from hardware.parts.export import export_all
     from hardware.scheme import STEP_DIR
 
-    parts = []
+    parts: list[BasePart[ModelShape]] = []
     if args.standard:
         from hardware.parts.export_standard import ALL_PARTS as standard_parts
 

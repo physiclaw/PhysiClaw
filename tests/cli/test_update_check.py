@@ -18,6 +18,7 @@ import sys
 import urllib.error
 from contextlib import redirect_stdout
 from datetime import UTC, datetime, timedelta, timezone
+from email.message import Message
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -25,6 +26,7 @@ import pytest
 from freezegun import freeze_time
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
+from pytest_mock import MockerFixture
 
 from physiclaw.cli import _update_check as uc
 
@@ -86,7 +88,7 @@ def test_env_disable_inactive_for_other_values(
 
 def test_env_disable_short_circuits_banner(
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.setenv("PHYSICLAW_DISABLE_UPDATE_CHECK", "1")
     # Even if PyPI would say "newer", the env disable wins before any I/O.
@@ -148,6 +150,7 @@ def test_write_then_read_cache_roundtrip(physiclaw_home: Path) -> None:
     assert cache is not None
     assert cache["latest_version"] == "1.2.3"
     # checked_at is ISO-format; parses cleanly.
+    assert isinstance(cache["checked_at"], str)
     assert datetime.fromisoformat(cache["checked_at"]).tzinfo is not None
 
 
@@ -218,6 +221,7 @@ def test_resolve_latest_refetches_when_stale(
     assert uc._resolve_latest() == "0.0.9"
     # Cache has been updated with the new fetch.
     refreshed = uc._read_cache()
+    assert refreshed is not None
     assert refreshed["latest_version"] == "0.0.9"
 
 
@@ -273,14 +277,14 @@ def test_fetch_pypi_version_returns_none_on_unexpected_payload(mocker) -> None:
 
 
 @pytest.fixture
-def banner_env(monkeypatch: pytest.MonkeyPatch, mocker) -> MagicMock:
+def banner_env(monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture) -> MagicMock:
     """Disable env override, force isatty=True, and intercept builtins.print.
 
     Yields the print mock so each test can inspect call args.
     """
     monkeypatch.delenv("PHYSICLAW_DISABLE_UPDATE_CHECK", raising=False)
     mocker.patch.object(sys.stdout, "isatty", return_value=True)
-    return mocker.patch("builtins.print")
+    return mocker.patch("builtins.print", new_callable=MagicMock)
 
 
 def test_banner_prints_when_newer(
@@ -470,7 +474,7 @@ def test_regression_banner_closes_unconsumed_http_error_response(public_banner):
     terminal, fetch = public_banner
     body = io.BytesIO(b"unavailable")
     fetch.side_effect = urllib.error.HTTPError(
-        "https://pypi.org", 503, "unavailable", None, body
+        "https://pypi.org", 503, "unavailable", Message(), body
     )
 
     with redirect_stdout(terminal):

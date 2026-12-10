@@ -1,7 +1,7 @@
 """Read pack manifests and playbook documents for the compiler and installer."""
 
 from pathlib import Path
-from typing import Any
+from typing import TypedDict, TypeGuard
 
 from physiclaw.common import paths
 from physiclaw.common.pack_format import (
@@ -40,7 +40,7 @@ def load_pack_doc(
     *,
     root: Path | None = None,
     values: dict[str, str] | None = None,
-) -> dict | None:
+) -> dict[str, object] | None:
     """`playbooks/<app>/APP.yml`, the manifest, loaded and
     top-checked: a mapping with only the known sections, no unpopulated
     template placeholders — or empty, which is a valid manifest (the
@@ -70,7 +70,7 @@ def load_playbook_docs(
     error_cls: type[ValueError],
     root: Path | None = None,
     values: dict[str, str] | None = None,
-) -> tuple[dict[str, Any], dict[str, str]]:
+) -> tuple[dict[str, object], dict[str, str]]:
     """Return parsed playbook documents and per-file errors keyed by playbook ID.
 
     An entry takes its directory name. Other playbooks beside its PLAYBOOK.yml use
@@ -88,7 +88,7 @@ def load_playbook_docs(
             values = placeholder_values()
         except ValueError as e:
             raise error_cls(str(e)) from e
-    docs: dict[str, Any] = {}
+    docs: dict[str, object] = {}
     errors: dict[str, str] = {}
 
     def read(playbook: str, path: Path, role: str) -> None:
@@ -148,7 +148,25 @@ def load_playbook_docs(
     return docs, errors
 
 
-def read_template_manifest(src: Path) -> dict:
+class TemplateManifest(TypedDict, total=False):
+    app: object
+    description: object
+    # YAML reads unquoted TRUE and FALSE as booleans.
+    placeholders: dict[object, dict[str, object]] | None
+
+
+def _valid_template_manifest(data: dict[object, object]) -> TypeGuard[TemplateManifest]:
+    spec = data.get("placeholders")
+    return spec is None or (
+        isinstance(spec, dict)
+        and all(
+            isinstance(fields, dict) and all(isinstance(key, str) for key in fields)
+            for fields in spec.values()
+        )
+    )
+
+
+def read_template_manifest(src: Path) -> TemplateManifest:
     """A template pack's APP.yml, loaded RAW (its `<<TOKEN>>`s still
     in place) for `playbooks install` — name/description plus the
     `placeholders:` spec map that drives the prompts. {} when absent;
@@ -164,12 +182,9 @@ def read_template_manifest(src: Path) -> dict:
         raise PlaybookError(f"{path}: invalid YAML: {e or type(e).__name__}") from e
     if data is None:
         return {}
-    if not isinstance(data, dict):
-        raise PlaybookError(f"{path} must be a YAML mapping")
-    spec = data.get("placeholders") or {}
-    if not isinstance(spec, dict) or not all(
-        isinstance(v, dict) for v in spec.values()
-    ):
+    if not isinstance(data, dict) or not all(isinstance(key, str) for key in data):
+        raise PlaybookError(f"{path} must be a YAML mapping with string keys")
+    if not _valid_template_manifest(data):
         raise PlaybookError(
             f"{path}: `placeholders` must map TOKEN -> {{description, example}}"
         )

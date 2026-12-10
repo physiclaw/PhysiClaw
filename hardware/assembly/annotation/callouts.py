@@ -8,21 +8,26 @@ files. Part dimensions stay imported beside the recipe that uses them.
 from __future__ import annotations
 
 import math
+from collections.abc import Iterator
 from itertools import pairwise
 
 from build123d import Edge, Location, Vector, Wire
 from shapely import union_all
 from shapely.geometry import LineString, Point, Polygon
+from shapely.geometry.base import BaseGeometry
 
 from hardware.assembly.annotation.geometry import (
+    Projection,
     select_parts,
     visible_routes,
     world_shape,
 )
 from hardware.assembly.annotation.specs import BLUE, GREEN, RED
+from hardware.assembly.annotation.svg import Drawing
+from hardware.assembly.projection import CADShape
 
 
-def _clamp_threading(root, projection, drawing):
+def _clamp_threading(root: CADShape, projection: Projection, drawing: Drawing) -> None:
     from hardware.parts.custom import belt_clamp as clamp
 
     # Illustration offsets keep both lanes inside the slot, clear of the front lip.
@@ -41,7 +46,7 @@ def _clamp_threading(root, projection, drawing):
     ]
     # Quadratic bends keep the route continuous around the post. Sampling in
     # part coordinates lets both camera views share the same smooth path.
-    route = [knots[0]]
+    route: list[tuple[float, ...]] = [knots[0]]
     for before, corner, after in zip(knots, knots[1:], knots[2:], strict=False):
         incoming = math.dist(before, corner)
         outgoing = math.dist(corner, after)
@@ -65,7 +70,9 @@ def _clamp_threading(root, projection, drawing):
 
     for mirror, color in enumerate(colors):
 
-        def project(point, mirror=mirror):
+        def project(
+            point: tuple[float, ...], mirror: int = mirror
+        ) -> tuple[float, float]:
             x, y = point
             return projection.point((clamp.length - x if mirror else x, y, z))
 
@@ -98,7 +105,7 @@ def _clamp_threading(root, projection, drawing):
         drawing.region(ink, color, 1)
 
 
-def _solenoid_wiring(root, projection, drawing):
+def _solenoid_wiring(root: CADShape, projection: Projection, drawing: Drawing) -> None:
     solenoid = select_parts(root, "Solenoid")[0]
     for region, color in zip(
         _lead_regions(solenoid, projection), (BLUE, RED), strict=True
@@ -117,20 +124,20 @@ def _solenoid_wiring(root, projection, drawing):
         )
 
 
-def _belt_tension(root, projection, drawing):
+def _belt_tension(root: CADShape, projection: Projection, drawing: Drawing) -> None:
     from hardware.assembly.belt_routing import motor_path
     from hardware.parts.standard import belt
 
     # The inner vertical runs are the two spans whose tension is adjusted.
     route = belt._expand_wraps(motor_path("A"))
-    start, end = next(
+    start_point, end_point = next(
         (a, b)
         for a, b in pairwise(route)
         if abs(a[2] - b[2]) > 100 and 0.1 < abs(a[0] - b[0]) < 2
     )
-    axis = (Vector(end) - Vector(start)).normalized()
-    start = Vector(start) + axis * belt.idler_pitch_r
-    end = Vector(end) - axis * belt.idler_pitch_r
+    axis = (Vector(end_point) - Vector(start_point)).normalized()
+    start = Vector(start_point) + axis * belt.idler_pitch_r
+    end = Vector(end_point) - axis * belt.idler_pitch_r
     for side in (-1, 1):
         drawing.region(
             Polygon(
@@ -170,7 +177,7 @@ def _belt_tension(root, projection, drawing):
         )
 
 
-def _ground_anchor(solenoid):
+def _ground_anchor(solenoid: CADShape) -> Vector:
     from hardware.parts.standard import solenoid as coil
 
     return (
@@ -181,7 +188,7 @@ def _ground_anchor(solenoid):
     ).position
 
 
-def _mount_wiring(root, projection, drawing):
+def _mount_wiring(root: CADShape, projection: Projection, drawing: Drawing) -> None:
     from hardware.parts.custom import solenoid_mount as mount
     from hardware.parts.standard import solenoid as coil
 
@@ -193,7 +200,7 @@ def _mount_wiring(root, projection, drawing):
         drawing.region(region, color, 0.65)
     location = bracket.global_location
 
-    def place(x, y, z):
+    def place(x: float, y: float, z: float) -> Vector:
         return (location * Location((x, y, z))).position
 
     front = mount.width / 2 - mount.wall_thickness - 0.4
@@ -202,7 +209,7 @@ def _mount_wiring(root, projection, drawing):
     slot_z = mount.thickness / 2 + mount.wall_height - mount.screen_top_slot_from_top
     outlet_y = mount.width / 2 - mount.wall_thickness - mount.keyboard_slot_h / 2
 
-    def upward(entry_x, lane=0, *, ground=False):
+    def upward(entry_x: float, lane: float = 0, *, ground: bool = False) -> list[Edge]:
         # Keep the ground separate from the loose power pair; the routes
         # can pass over the hole pattern without following its edges.
         side = 1 if ground else -1
@@ -314,7 +321,7 @@ def _mount_wiring(root, projection, drawing):
         drawing.region(contact.buffer(0.35), GREEN, 1)
 
 
-def _lead_regions(solenoid, projection):
+def _lead_regions(solenoid: CADShape, projection: Projection) -> Iterator[BaseGeometry]:
     from hardware.parts.standard import solenoid as coil
 
     location = solenoid.global_location
@@ -340,7 +347,7 @@ def _lead_regions(solenoid, projection):
         )
 
 
-def _clamp_pockets(root, projection, drawing):
+def _clamp_pockets(root: CADShape, projection: Projection, drawing: Drawing) -> None:
     from hardware.parts.custom import belt_clamp as clamp
 
     part = select_parts(root, "**/BeltClamp")[0]
@@ -350,7 +357,7 @@ def _clamp_pockets(root, projection, drawing):
     horizontal_y = (
         clamp.thickness - clamp.left_rect1_top_offset - clamp.left_rect1_h / 2
     )
-    rectangles = [
+    rectangles: list[tuple[float, float, float, float]] = [
         (x, horizontal_y, clamp.left_rect1_w, clamp.left_rect1_h)
         for x in (clamp.corner_hole_offset, clamp.width - clamp.corner_hole_offset)
     ]
@@ -390,7 +397,7 @@ def _clamp_pockets(root, projection, drawing):
         )
 
 
-def _frame_bores(root, projection, drawing):
+def _frame_bores(root: CADShape, projection: Projection, drawing: Drawing) -> None:
     from hardware.assembly.procedures.frame_10_extrusion_tnut import (
         EXT_THICKNESS,
         LONG_LENGTH,
@@ -404,7 +411,7 @@ def _frame_bores(root, projection, drawing):
     )
     from hardware.parts.standard.screw import COMMON
 
-    def circle(x, y, z, radius):
+    def circle(x: float, y: float, z: float, radius: float) -> Polygon:
         return Polygon(
             [
                 projection.point(
@@ -456,7 +463,9 @@ CALLOUTS = {
 }
 
 
-def draw_callouts(name: str, *, root, projection, drawing) -> None:
+def draw_callouts(
+    name: str, *, root: CADShape, projection: Projection, drawing: Drawing
+) -> None:
     """Add a named recipe to Drawing, using an already-built visible model.
 
     The supplied projection maps CAD anchors to 2D millimetres. This function

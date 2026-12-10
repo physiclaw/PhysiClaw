@@ -85,7 +85,7 @@ def commands(project, mocker):
                 path.write_bytes(b"package")
         return subprocess.CompletedProcess(command, code, output)
 
-    return mocker.patch.object(release.subprocess, "run", side_effect=run)
+    return mocker.patch.object(subprocess, "run", side_effect=run)
 
 
 def successful_ci(head):
@@ -1258,7 +1258,7 @@ def test_release_tags_checked_commit_if_head_moves(release_remote, mocker):
             git("commit", "--allow-empty", "-m", "concurrent work")
         return run(args, **kwargs)
 
-    mocker.patch.object(release.subprocess, "run", side_effect=move_head)
+    mocker.patch.object(subprocess, "run", side_effect=move_head)
 
     assert release.main(["release-start"]) == 0
     assert git("rev-parse", "HEAD") != head

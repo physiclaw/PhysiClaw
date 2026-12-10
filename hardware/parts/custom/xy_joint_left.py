@@ -13,6 +13,7 @@ from build123d import (
     Hole,
     Locations,
     Mode,
+    Part,
     Plane,
     Polyline,
     Rectangle,
@@ -23,7 +24,7 @@ from build123d import (
 )
 
 from hardware.parts._fits import M3_NORMAL, M4_CLOSE, M4_NUT_T, M4_NUT_W, M5_NORMAL
-from hardware.parts.base import BaseCustomPart
+from hardware.parts.base import BaseCustomPart, built_part
 
 # ── Block dimensions ──────────────────────────────────────────────────────────
 length = 41 * MM
@@ -126,7 +127,7 @@ slant_pocket_face_x = (Vector(extra_hole2_x, extra_hole2_y, 0) - slant_origin).d
 
 
 @functools.cache
-def _build_shape():
+def _build_shape() -> Part:
     """Cached so XyJointRight can mirror the same Part without rebuilding."""
     with BuildPart() as my_part:
         Box(length, width, thickness)
@@ -220,8 +221,7 @@ def _build_shape():
             )
         )
         fillet(pad_vertical_edges, radius=pad_fillet_radius)
-
-    return my_part.part
+    return built_part(my_part)
 
 
 class XyJointLeft(BaseCustomPart):
@@ -232,7 +232,7 @@ class XyJointLeft(BaseCustomPart):
     part mounts on the right Y slider.
     """
 
-    def _build(self):
+    def _build(self) -> Part:
         return _build_shape()
 
 

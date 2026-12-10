@@ -1,11 +1,13 @@
 """A failed state replacement must not corrupt the previous jobs or memories."""
 
+from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 
 import pytest
 
 from physiclaw.agent.engine import job_store, jobs, memory, pitfalls
+from physiclaw.common import paths
 
 
 @pytest.mark.parametrize("operation", ["finish_job", "purge_job", "memory", "pitfalls"])
@@ -13,13 +15,14 @@ from physiclaw.agent.engine import job_store, jobs, memory, pitfalls
 def test_failed_state_replacement_preserves_previous_bytes(
     isolated_job_store, mem_paths, mocker, operation, failure
 ):
+    update: Callable[[], object]
     if operation == "memory":
         memory.save_fact("keep this fact")
         path = memory.MEMORY_FILE
         update = partial(memory.update_fact, "keep this fact", "updated fact")
     elif operation == "pitfalls":
         pitfalls.add(["keep this lesson"])
-        path = pitfalls.paths.pitfalls_dir() / "pitfalls.md"
+        path = paths.pitfalls_dir() / "pitfalls.md"
         update = partial(pitfalls.replace, ["updated lesson"])
     else:
         jobs.create_job(

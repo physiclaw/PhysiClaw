@@ -3,7 +3,6 @@
 import importlib.util
 import runpy
 import sys
-from types import SimpleNamespace
 
 import cv2
 import numpy as np
@@ -26,10 +25,12 @@ def test_image_cli_reads_and_writes_unicode_paths(
     net = mocker.Mock()
     net.forward.return_value = np.zeros((1, 5, 1), dtype=np.float32)
     mocker.patch.object(cv2.dnn, "readNetFromONNX", return_value=net)
-    reader = mocker.Mock(return_value=SimpleNamespace(boxes=None, txts=None))
-    monkeypatch.setitem(
-        sys.modules, "rapidocr", SimpleNamespace(RapidOCR=lambda **kwargs: reader)
-    )
+    if module == "ocr":
+        from rapidocr.utils.output import RapidOCROutput
+
+        mocker.patch(
+            "rapidocr.RapidOCR", return_value=mocker.Mock(return_value=RapidOCROutput())
+        )
     monkeypatch.setattr(sys, "argv", [module, str(source), "--output", str(target)])
 
     spec = importlib.util.find_spec(f"physiclaw.core.vision.{module}")

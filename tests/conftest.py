@@ -19,6 +19,7 @@ import hashlib
 import logging
 import os
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -197,7 +198,7 @@ def scrub_proxy_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-def silenced_log() -> None:
+def silenced_log() -> Iterator[None]:
     """Suppress all `physiclaw.*` logger output for the duration of a test.
 
     Use when a unit test deliberately exercises an error path that emits

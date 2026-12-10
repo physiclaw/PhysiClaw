@@ -15,6 +15,8 @@ import argparse
 import ast
 import math
 import sys
+from collections.abc import Mapping, Sequence
+from collections.abc import Set as AbstractSet
 
 from hardware import buildlog
 from hardware.assembly.annotation.specs import FIGURES
@@ -25,6 +27,7 @@ from hardware.documents.drawing.extrusion_parts import cut_list
 from hardware.documents.manual.assets import HAND_FIGURES
 from hardware.documents.manual.pages import CONTENT_DIR, load_chapter
 from hardware.documents.manual.schema import validate_page_links
+from hardware.documents.manual.types import Page
 from hardware.documents.sourcing import (
     VENDOR_FILES,
     index_vendor_entries,
@@ -47,7 +50,7 @@ _UNDECLARED = object()
 # ── procedures ────────────────────────────────────────────────────────────────
 
 
-def _parse_views(node: ast.expr, where: str, findings: list[str]):
+def _parse_views(node: ast.expr, where: str, findings: list[str]) -> object:
     """Read a views declaration and report malformed tags.
 
     Return the set of declared (variant, camera index) pairs. None means all
@@ -83,7 +86,7 @@ def _parse_views(node: ast.expr, where: str, findings: list[str]):
     return set(views)
 
 
-def check_procedures() -> tuple[list[str], dict[str, set | None]]:
+def check_procedures() -> tuple[list[str], dict[str, set[tuple[str, int]] | None]]:
     """Validate procedures/ and return (findings, declared views by stem).
     A stem mapping to ``None`` renders every camera (permissive downstream)."""
     findings: list[str] = []
@@ -107,16 +110,15 @@ def check_procedures() -> tuple[list[str], dict[str, set | None]]:
             bases = [b.id for b in node.bases if isinstance(b, ast.Name)]
             views: object = _UNDECLARED
             for stmt in node.body:
-                targets = (
-                    stmt.targets
-                    if isinstance(stmt, ast.Assign)
-                    else [stmt.target]
-                    if isinstance(stmt, ast.AnnAssign) and stmt.value is not None
-                    else []
-                )
+                if isinstance(stmt, ast.Assign):
+                    targets, value = stmt.targets, stmt.value
+                elif isinstance(stmt, ast.AnnAssign) and stmt.value is not None:
+                    targets, value = [stmt.target], stmt.value
+                else:
+                    continue
                 if any(isinstance(t, ast.Name) and t.id == "views" for t in targets):
                     views = _parse_views(
-                        stmt.value, f"procedures: {path.name} {node.name}", findings
+                        value, f"procedures: {path.name} {node.name}", findings
                     )
             classes[node.name] = (bases, views)
         modules[path.stem] = classes
@@ -135,7 +137,7 @@ def check_procedures() -> tuple[list[str], dict[str, set | None]]:
                     assembly.add(name)
                     changed = True
 
-    views_by_stem: dict[str, set | None] = {}
+    views_by_stem: dict[str, set[tuple[str, int]] | None] = {}
     for stem, classes in modules.items():
         asm = [n for n in classes if n in assembly]
         if len(asm) != 1:
@@ -159,18 +161,23 @@ def check_procedures() -> tuple[list[str], dict[str, set | None]]:
             seen.add(parent)
             name = parent
             views = modules[class_stem[name]][name][1]
+        assert views is None or isinstance(views, set)
         views_by_stem[stem] = views
     return findings, views_by_stem
 
 
-def _view_declared(views: set | None, variant: str, cam: int) -> bool:
+def _view_declared(
+    views: AbstractSet[tuple[str, int]] | None, variant: str, cam: int
+) -> bool:
     return views is None or (variant, cam) in views
 
 
 # ── generated annotations ─────────────────────────────────────────────────────
 
 
-def check_annotations(views_by_stem):
+def check_annotations(
+    views_by_stem: Mapping[str, AbstractSet[tuple[str, int]] | None],
+) -> tuple[list[str], set[str]]:
     """Validate generated figures against the procedure views, without CAD."""
     findings = []
     generated_figures = set()
@@ -207,11 +214,11 @@ def check_annotations(views_by_stem):
 # ── manual content ────────────────────────────────────────────────────────────
 
 
-def load_content() -> tuple[list[str], dict[str, list]]:
+def load_content() -> tuple[list[str], dict[str, list[Page]]]:
     """Parse every ``content/*.json`` once for both content checks. Returns
     (validation findings, pages keyed by filename)."""
     findings: list[str] = []
-    pages_by_file: dict[str, list] = {}
+    pages_by_file: dict[str, list[Page]] = {}
     for path in sorted(CONTENT_DIR.glob("*.json")):
         try:
             pages_by_file[path.name] = load_chapter(path)
@@ -250,9 +257,9 @@ def _figure_refs(pages: object) -> set[str]:
 
 
 def check_manual(
-    views_by_stem: dict[str, set | None],
-    generated_figures: set[str],
-    pages_by_file: dict[str, list],
+    views_by_stem: Mapping[str, AbstractSet[tuple[str, int]] | None],
+    generated_figures: AbstractSet[str],
+    pages_by_file: Mapping[str, list[Page]],
 ) -> list[str]:
     findings: list[str] = []
     hand = set(HAND_FIGURES)  # SVGs the manual builder writes itself
@@ -292,7 +299,7 @@ def check_manual(
 # ── sourcing ──────────────────────────────────────────────────────────────────
 
 
-def load_purchasing_bom() -> tuple[list[str], list]:
+def load_purchasing_bom() -> tuple[list[str], list[object]]:
     """Check the purchasing list independently of the manual's page structure."""
     try:
         return [], read_bom_rows()
@@ -300,7 +307,7 @@ def load_purchasing_bom() -> tuple[list[str], list]:
         return [f"bom: {exc}"], []
 
 
-def check_sourcing(rows: list) -> list[str]:
+def check_sourcing(rows: Sequence[object]) -> list[str]:
     """Check that each vendor file has one entry per purchasing part ID."""
     findings = [f"sourcing: {finding}" for finding in bom_row_findings(rows)]
     row_set = {
@@ -334,7 +341,7 @@ def check_sourcing(rows: list) -> list[str]:
 # ── extrusions ────────────────────────────────────────────────────────────────
 
 
-def check_extrusions(rows: list) -> list[str]:
+def check_extrusions(rows: Sequence[object]) -> list[str]:
     """Check that both language editions of each extrusion spec match its cut length."""
     try:
         cut_list(

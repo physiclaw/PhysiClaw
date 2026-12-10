@@ -26,7 +26,9 @@ def test_routing_pages(tmp_path, monkeypatch, pcb_board):
     )
     monkeypatch.setattr(board_explorer, "schematic_html", lambda *_: "")
     monkeypatch.setattr(board_explorer, "routing_art", lambda *_: art)
-    board_explorer.write_board_pages(tmp_path, pcb_board, None, None, set())
+    board_explorer.write_board_pages(
+        tmp_path, pcb_board, tmp_path / "schematic", tmp_path / "board", set()
+    )
 
     en = (tmp_path / "pcb-routing.en.html").read_text(encoding="utf-8")
     zh = (tmp_path / "pcb-routing.zh.html").read_text(encoding="utf-8")

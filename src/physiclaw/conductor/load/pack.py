@@ -30,7 +30,8 @@ from physiclaw.conductor.route.resolve import claim_inline, macro_resolver
 from physiclaw.conductor.spec.conventions import CHANNEL_APP, RESERVED_APPS
 from physiclaw.conductor.spec.live import live_gap
 from physiclaw.conductor.spec.match import page_resolver
-from physiclaw.conductor.spec.model import Playbook, PlaybookError, check_name
+from physiclaw.conductor.spec.model import Playbook, check_name
+from physiclaw.conductor.spec.model import PlaybookError as PlaybookError
 from physiclaw.conductor.spec.pack import (
     Files,
     Pack,

@@ -6,8 +6,6 @@ displayed links as checked before opening any of them. In a terminal,
 press a key to open the next link or q or Esc to quit.
 """
 
-from __future__ import annotations
-
 import argparse
 import hashlib
 import json
@@ -16,17 +14,19 @@ import shutil
 import sys
 import tempfile
 import webbrowser
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import NotRequired, TypedDict
 from urllib.parse import urlsplit
 
 from hardware.build_lock import locked_main
 from hardware.documents import BuildError
+from hardware.documents.bom import PurchasingRow
 from hardware.documents.bom.loader import load_bom_rows
-from hardware.documents.common import loc
+from hardware.documents.common import LocalizedText, loc
 from hardware.documents.dimensions import resolve_dimensions
 from hardware.documents.sourcing import VENDOR_FILES, load_sourcing_data
 from hardware.documents.sourcing.links import (
@@ -39,6 +39,7 @@ from hardware.documents.sourcing.loader import (
 )
 from hardware.documents.sourcing.loader import load_optional_tools
 from hardware.documents.sourcing.rows import ditto_walk, supplier_columns, sync_entries
+from hardware.documents.sourcing.types import OptionalTool, Supplier
 from hardware.log_style import _color_enabled, _encode, _fit_line
 from hardware.port import terminal
 from hardware.port.locks import file_lock
@@ -116,16 +117,30 @@ class Candidate:
         return hashlib.sha256(payload.encode()).hexdigest()
 
 
-def collect_candidates(
-    rows: list[dict],
-    vendors: dict[str, list[dict]],
-    optional_tools: list[dict] | None = None,
+class _ToolRow(TypedDict):
+    part_id: str
+    component: LocalizedText
+    spec: LocalizedText
+    qty: NotRequired[str]
+
+
+def collect_candidates[Entry](
+    rows: Sequence[PurchasingRow],
+    vendors: Mapping[str, list[Entry]],
+    optional_tools: Sequence[OptionalTool] | None = None,
 ) -> list[Candidate]:
     by_url: dict[str, Candidate] = {}
     ids = [row["part_id"] for row in rows]
 
     def add_links(
-        value, row, index, lang, *, supplier=None, position=1, source="supplier"
+        value: object,
+        row: PurchasingRow | _ToolRow,
+        index: int,
+        lang: str,
+        *,
+        supplier: Supplier | None = None,
+        position: int = 1,
+        source: str = "supplier",
     ) -> None:
         primary_url = None
         if supplier is not None and source == "supplier":
@@ -134,8 +149,10 @@ def collect_candidates(
             platform = platform_for(url)
             if platform not in PLATFORMS:
                 continue
-            vendor = (
-                supplier if supplier is not None else {"name": urlsplit(url).hostname}
+            vendor: Supplier = (
+                supplier
+                if supplier is not None
+                else {"name": urlsplit(url).hostname or ""}
             )
             link_source = source
             if supplier is not None and source == "supplier" and url != primary_url:
@@ -145,7 +162,7 @@ def collect_candidates(
                 component=loc(row.get("component", ""), lang),
                 spec=loc(row.get("spec", ""), lang),
                 qty=row.get("qty", ""),
-                supplier=loc(vendor.get("name", ""), lang),
+                supplier=loc(vendor.get("name") or "", lang),
                 product=loc(vendor.get("product") or vendor.get("spec") or "", lang),
                 bom_position=index + 1,
                 vendor_position=position,
@@ -186,8 +203,8 @@ def collect_candidates(
             {key for entry in entries for key in entry}
             - {"part_id", "suppliers", "accessories"}
         ):
-            _, resolved = ditto_walk([entry.get(key) for entry in entries], key, ids)
-            for index, (row, value) in enumerate(zip(rows, resolved, strict=True)):
+            _, values = ditto_walk([entry.get(key) for entry in entries], key, ids)
+            for index, (row, value) in enumerate(zip(rows, values, strict=True)):
                 add_links(value, row, index, lang, source=key)
         for index, (row, entry) in enumerate(zip(rows, entries, strict=True)):
             for position, accessory in enumerate(entry.get("accessories", []), 1):
@@ -203,7 +220,7 @@ def collect_candidates(
             add_links(row, row, index, lang, source="bom")
 
         for index, tool in enumerate(optional_tools or []):
-            row = {
+            tool_row: _ToolRow = {
                 "part_id": loc(tool["name"], lang),
                 "component": tool["name"],
                 "spec": tool.get("spec", ""),
@@ -213,7 +230,7 @@ def collect_candidates(
             ):
                 add_links(
                     supplier,
-                    row,
+                    tool_row,
                     index,
                     lang,
                     supplier=supplier,
@@ -221,7 +238,7 @@ def collect_candidates(
                     source="optional",
                 )
             metadata = {key: value for key, value in tool.items() if key != "sources"}
-            add_links(metadata, row, index, lang, source="optional")
+            add_links(metadata, tool_row, index, lang, source="optional")
     return list(by_url.values())
 
 
@@ -232,7 +249,20 @@ def parse_time(value: str) -> datetime:
     return parsed
 
 
-def load_state(path: Path) -> dict:
+class URLCheck(TypedDict):
+    fingerprint: str
+    checked_at: str
+    last_round: int
+    shown_at: list[str]
+
+
+class ReviewHistory(TypedDict):
+    version: int
+    round_index: int
+    checks: dict[str, URLCheck]
+
+
+def load_state(path: Path) -> ReviewHistory:
     if not path.exists():
         return {"version": 1, "round_index": 0, "checks": {}}
     try:
@@ -258,7 +288,7 @@ def load_state(path: Path) -> dict:
         raise BuildError(f"Cannot read URL review history {path}: {exc}") from exc
 
 
-def save_state(path: Path, state: dict) -> None:
+def save_state(path: Path, state: ReviewHistory) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     # A failed/interrupted write must not erase previous verification dates.
     temporary = None
@@ -287,7 +317,7 @@ def history_lock(path: Path) -> Iterator[Path]:
         yield path
 
 
-def last_checked(candidate: Candidate, state: dict) -> datetime | None:
+def last_checked(candidate: Candidate, state: ReviewHistory) -> datetime | None:
     check = state["checks"].get(candidate.url)
     if check is None or check["fingerprint"] != candidate.fingerprint:
         return None
@@ -295,7 +325,7 @@ def last_checked(candidate: Candidate, state: dict) -> datetime | None:
 
 
 def recent_recommendations(
-    check: dict, cutoff: datetime, *, until: datetime | None = None
+    check: URLCheck, cutoff: datetime, *, until: datetime | None = None
 ) -> list[str]:
     timestamps = []
     for timestamp in check["shown_at"]:
@@ -306,8 +336,8 @@ def recent_recommendations(
 
 
 def select_round(
-    candidates: list[Candidate],
-    state: dict,
+    candidates: Sequence[Candidate],
+    state: ReviewHistory,
     now: datetime,
     *,
     rng: random.Random | None = None,
@@ -332,7 +362,7 @@ def select_round(
         for candidate in sorted(candidates, key=lambda item: item.url)
     }
 
-    def priority(candidate: Candidate) -> tuple:
+    def priority(candidate: Candidate) -> tuple[bool, float, int, float, int, int, str]:
         checked = checked_times[candidate.url]
         elapsed_days = max(0, (now - checked).total_seconds()) / 86400 if checked else 1
         score = candidate.importance * elapsed_days
@@ -367,7 +397,9 @@ def select_round(
     return selected
 
 
-def record_round(selected: dict[str, Candidate], state: dict, now: datetime) -> dict:
+def record_round(
+    selected: Mapping[str, Candidate], state: ReviewHistory, now: datetime
+) -> ReviewHistory:
     round_index = state["round_index"] + 1
     timestamp = now.isoformat()
     checks = dict(state["checks"])
@@ -393,8 +425,8 @@ def record_round(selected: dict[str, Candidate], state: dict, now: datetime) -> 
 
 
 def print_round(
-    selected: dict[str, Candidate],
-    state: dict,
+    selected: Mapping[str, Candidate],
+    state: ReviewHistory,
     now: datetime,
     state_path: Path,
     *,
@@ -488,7 +520,7 @@ def print_round(
         print(styled(f"History: {state_path}", "muted"))
 
 
-def open_round(selected: dict[str, Candidate]) -> None:
+def open_round(selected: Mapping[str, Candidate]) -> None:
     """Open one listed URL per keypress when running in a terminal."""
     if not selected or not (sys.stdin.isatty() and sys.stdout.isatty()):
         return

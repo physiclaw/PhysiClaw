@@ -6,21 +6,31 @@ area-filtered centroids. Callers pick the color spec and thresholds;
 the calibrated color tables live in `colors`.
 """
 
+from typing import TypedDict, Unpack, cast, overload
+
 import cv2
 import numpy as np
 
-from physiclaw.core.vision.colors import hsv_mask
+from physiclaw.core.vision.colors import HSVBound, HSVRanges, hsv_mask
 from physiclaw.core.vision.preprocess import to_hsv
 
 
-def _as_ranges(lower, upper):
-    """Normalise a colour spec to a list of ``(lower, upper)`` pairs:
+class _BlobOptions(TypedDict, total=False):
+    min_area: int
+    morph_op: int
+    morph_kernel: tuple[int, int]
+
+
+def _as_ranges(lower: HSVBound | HSVRanges, upper: HSVBound | None) -> HSVRanges:
+    """Normalise a colour spec to a sequence of ``(lower, upper)`` pairs:
     ``(lower, upper)`` → one range; ``upper=None`` → ``lower`` is already a
     list of ranges (e.g. ``red_ranges()``)."""
-    return [(lower, upper)] if upper is not None else list(lower)
+    if upper is None:
+        return cast(HSVRanges, lower)
+    return ((cast(HSVBound, lower), upper),)
 
 
-def contour_centroid(cnt) -> tuple[float, float] | None:
+def contour_centroid(cnt: np.ndarray) -> tuple[float, float] | None:
     """Area-weighted centroid ``(cx, cy)`` of a contour, or ``None`` if it's
     degenerate (zero area)."""
     m = cv2.moments(cnt)
@@ -31,7 +41,7 @@ def contour_centroid(cnt) -> tuple[float, float] | None:
 
 def _hsv_blobs(
     hsv: np.ndarray,
-    ranges,
+    ranges: HSVRanges,
     *,
     min_area: int,
     morph_op: int,
@@ -58,7 +68,7 @@ def _hsv_blobs(
 
 def hsv_blob_centroids(
     hsv: np.ndarray,
-    ranges,
+    ranges: HSVRanges,
     *,
     min_area: int = 50,
     morph_op: int = cv2.MORPH_OPEN,
@@ -79,10 +89,28 @@ def hsv_blob_centroids(
     ]
 
 
+@overload
 def find_all_hsv_blobs(
     frame: np.ndarray,
-    lower,
-    upper=None,
+    lower: HSVBound,
+    upper: HSVBound,
+    **options: Unpack[_BlobOptions],
+) -> list[tuple[float, float]]: ...
+
+
+@overload
+def find_all_hsv_blobs(
+    frame: np.ndarray,
+    lower: HSVRanges,
+    upper: None = None,
+    **options: Unpack[_BlobOptions],
+) -> list[tuple[float, float]]: ...
+
+
+def find_all_hsv_blobs(
+    frame: np.ndarray,
+    lower: HSVBound | HSVRanges,
+    upper: HSVBound | None = None,
     *,
     min_area: int = 50,
     morph_op: int = cv2.MORPH_OPEN,
@@ -104,10 +132,28 @@ def find_all_hsv_blobs(
     )
 
 
+@overload
 def find_largest_hsv_blob(
     frame: np.ndarray,
-    lower,
-    upper=None,
+    lower: HSVBound,
+    upper: HSVBound,
+    **options: Unpack[_BlobOptions],
+) -> tuple[float, float] | None: ...
+
+
+@overload
+def find_largest_hsv_blob(
+    frame: np.ndarray,
+    lower: HSVRanges,
+    upper: None = None,
+    **options: Unpack[_BlobOptions],
+) -> tuple[float, float] | None: ...
+
+
+def find_largest_hsv_blob(
+    frame: np.ndarray,
+    lower: HSVBound | HSVRanges,
+    upper: HSVBound | None = None,
     *,
     min_area: int = 50,
     morph_op: int = cv2.MORPH_OPEN,
@@ -132,7 +178,7 @@ def find_largest_hsv_blob(
 
 def largest_hsv_blob_centroid(
     hsv: np.ndarray,
-    ranges,
+    ranges: HSVRanges,
     *,
     min_area: int,
     morph_op: int,

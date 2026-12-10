@@ -17,12 +17,11 @@ from physiclaw.core.setup.hardware_handlers import (
 from physiclaw.core.setup.pages import handle_setup_page
 
 if TYPE_CHECKING:
-    from mcp.server.mcpserver import MCPServer
-
     from physiclaw.core.orchestration import HardwareRig
+    from physiclaw.core.server.planes import RouteRegistrar
 
 
-def register(mcp: "MCPServer", rig: "HardwareRig", phone: PageState) -> None:
+def register(mcp: "RouteRegistrar", rig: "HardwareRig", phone: PageState) -> None:
     """Register hardware setup routes."""
 
     async def begin_recording() -> None:

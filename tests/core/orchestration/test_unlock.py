@@ -4,6 +4,7 @@ stub perception (no rig / lock / observation bracket needed)."""
 
 from __future__ import annotations
 
+import time
 from unittest.mock import MagicMock
 
 from physiclaw.core.orchestration import gestures, unlock
@@ -22,10 +23,10 @@ def _run(mocker, unlocker, *, bbox, monotonic=None):
     """Run one unlock_phone on ``unlocker`` with sleeps patched out;
     monotonic optionally faked. Returns (result, recorded gestures,
     perception stub)."""
-    mocker.patch.object(unlock.time, "sleep")
+    mocker.patch.object(time, "sleep")
     if monotonic is not None:
-        mocker.patch.object(unlock.time, "monotonic", side_effect=monotonic)
-    recorded: list = []
+        mocker.patch.object(time, "monotonic", side_effect=monotonic)
+    recorded: list[gestures.Gesture] = []
 
     def execute(step):
         recorded.append(step)
@@ -37,11 +38,11 @@ def _run(mocker, unlocker, *, bbox, monotonic=None):
     return result, recorded, per, park
 
 
-def _taps(recorded) -> list:
+def _taps(recorded: list[gestures.Gesture]) -> list[gestures.Tap]:
     return [g for g in recorded if isinstance(g, gestures.Tap)]
 
 
-def _swipes(recorded) -> list:
+def _swipes(recorded: list[gestures.Gesture]) -> list[gestures.Swipe]:
     return [g for g in recorded if isinstance(g, gestures.Swipe)]
 
 

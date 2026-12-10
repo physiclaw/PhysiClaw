@@ -30,12 +30,15 @@ from physiclaw.contract.dto import (
 )
 from physiclaw.contract.turn import TurnMetadata
 from physiclaw.provider.chat.history import EPHEMERAL_CACHE_CONTROL
+from physiclaw.provider.chat.openai_cache import OpenAIPromptCacheMarkers
 from physiclaw.provider.chat.openai_compat import (
     OpenAICacheMarkers,
     OpenAICompatibleProvider,
     _normalize_finish,
     _with_cache_marker,
 )
+from tests.support.assertions import present
+from tests.support.provider_responses import decode_object
 
 # ---------- a concrete subclass for testing ----------
 
@@ -130,6 +133,7 @@ def test_encode_user_message_with_block_list_routed_through_user_content(
 ) -> None:
     out = provider._encode_message(UserMessage(content=[TextBlock(text="hi")]))
 
+    assert isinstance(out, dict)
     assert out["role"] == "user"
     assert out["content"] == [{"type": "text", "text": "hi"}]
 
@@ -169,6 +173,21 @@ def test_encode_unknown_message_subtype_raises_assert_never(
 # ---------- CACHE_MARKERS factory ----------
 
 
+@pytest.mark.parametrize(
+    "markers,key",
+    [
+        (OpenAICacheMarkers(), "cache_control"),
+        (OpenAIPromptCacheMarkers(), "prompt_cache_breakpoint"),
+    ],
+)
+def test_cache_markers_accept_read_only_block_sequences(markers, key):
+    block = {"type": "text", "text": "stable"}
+    entry: dict[str, object] = {"content": (block,)}
+    marked = markers.mark_stub(entry)
+    assert key in marked["content"][0]
+    assert key not in block
+
+
 def test_cache_markers_factory_is_openai_shape() -> None:
     assert isinstance(OpenAICompatibleProvider.CACHE_MARKERS, OpenAICacheMarkers)
 
@@ -176,10 +195,11 @@ def test_cache_markers_factory_is_openai_shape() -> None:
 def test_cache_markers_mark_system_delegates_to_with_cache_marker(
     provider: _TestOpenAI,
 ) -> None:
-    entry = {"role": "system", "content": "sys"}
+    entry: dict[str, object] = {"role": "system", "content": "sys"}
 
     out = provider.CACHE_MARKERS.mark_system(entry)
 
+    assert isinstance(out["content"], list)
     assert out["content"][0]["cache_control"] == EPHEMERAL_CACHE_CONTROL
 
 
@@ -189,7 +209,7 @@ def test_cache_markers_mark_stub_adds_only_cache_control_to_block(
     # Stubs arrive as a one-element text-block list (guaranteed by
     # `_encode_message`); the marker must be additive so marked and
     # unmarked stubs serialize identically apart from the key.
-    entry = {
+    entry: dict[str, object] = {
         "role": "tool",
         "tool_call_id": "t1",
         "content": [{"type": "text", "text": "(superseded peek) stale"}],
@@ -213,7 +233,7 @@ def test_cache_markers_mark_stub_adds_only_cache_control_to_block(
 def test_cache_markers_mark_stub_does_not_mutate_original_entry(
     provider: _TestOpenAI,
 ) -> None:
-    entry = {
+    entry: dict[str, object] = {
         "role": "tool",
         "tool_call_id": "t1",
         "content": [{"type": "text", "text": "stale"}],
@@ -260,6 +280,7 @@ def test_superseded_stub_serializes_byte_identical_marked_vs_unmarked(
     after_move = provider.serialize_history([sys_, s1, s2])[1]  # s1 unmarked
 
     stripped_blocks = []
+    assert isinstance(as_anchor["content"], list)
     for block in as_anchor["content"]:
         block = dict(block)
         block.pop("cache_control", None)
@@ -853,7 +874,7 @@ def test_parse_usage_handles_none_when_passed_a_none_raw(
     provider: _TestOpenAI,
 ) -> None:
     # Defensive: `(raw or {}).get("usage")` — None raw is permitted.
-    assert provider._parse_usage(None) == Usage()
+    assert provider._parse_usage(None) == Usage()  # type: ignore[arg-type]  # Exercise a missing usage block.
 
 
 # Moonshot and DeepSeek can report cache hits at the top level. Prefer the
@@ -1055,8 +1076,10 @@ async def test_structured_continuation_preserves_reasoning(
     from physiclaw.provider.services.registry import provider_class
 
     monkeypatch.setenv(f"{vendor.upper()}_API_KEY", "test")
-    provider = provider_class(vendor)(model=model, base_url="https://fixture.test")
-    spec = OutputSpec("sample", {"type": "object"}, dict)
+    provider = present(provider_class(vendor))(
+        model=model, base_url="https://fixture.test"
+    )
+    spec = OutputSpec("sample", {"type": "object"}, decode_object)
     respx_mock.post("https://fixture.test/chat/completions").respond(
         json={
             "choices": [
@@ -1087,6 +1110,7 @@ async def test_structured_continuation_preserves_reasoning(
     finally:
         await provider.aclose()
 
+    assert isinstance(followup["messages"], list)
     assistant = next(m for m in followup["messages"] if m["role"] == "assistant")
     assert assistant["reasoning_content"] == reasoning
     assert assistant["tool_calls"][0]["id"] == "envelope"
@@ -1174,7 +1198,7 @@ async def test_generate_structured_rejection_retains_reply_and_accounts_once(
     )
 
     result = await provider.generate_structured(
-        [], OutputSpec("sample", {"type": "object"}, dict)
+        [], OutputSpec("sample", {"type": "object"}, decode_object)
     )
 
     assert result.failure.kind == kind
@@ -1212,14 +1236,17 @@ async def test_generate_structured_interleaved_chat_has_no_sticky_options(provid
     route = respx.post("https://api.openai.test/v1/chat/completions").mock(
         return_value=httpx.Response(200, json=body)
     )
-    captured = []
+    captured: list[dict[str, object]] = []
 
     completion = await provider.generate_structured(
-        [], OutputSpec("sample", {"type": "object"}, dict), on_request=captured.append
+        [],
+        OutputSpec("sample", {"type": "object"}, decode_object),
+        on_request=captured.append,
     )
     await provider.chat([completion.reply, ToolResultMessage("envelope", "failed")], [])
 
     assert captured[0] == json.loads(route.calls[0].request.content)
+    assert isinstance(captured[0]["tools"], list)
     assert captured[0]["tools"][0]["function"]["name"] == "submit_turn"
     assert "tools" not in json.loads(route.calls[1].request.content)
     assert (
@@ -1232,4 +1259,4 @@ def test_output_spec_does_not_accept_transport_from_caller():
     from physiclaw.contract.structured import OutputSpec
 
     with pytest.raises(TypeError, match="transport"):
-        OutputSpec("sample", {}, dict, transport="native")
+        OutputSpec("sample", {}, decode_object, transport="native")  # type: ignore[call-arg]  # Verify the removed keyword is rejected.

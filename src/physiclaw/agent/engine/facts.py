@@ -1,12 +1,14 @@
 """Track observed screens and action receipts for the session's turn producers."""
 
 import logging
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
 from physiclaw.common.gesture_vocab import RUN_MACRO
 from physiclaw.common.gesture_vocab import SCREEN_VIEW_TOOLS as SCREEN_CALLS
+from physiclaw.common.mcp_blocks import McpBlock
 from physiclaw.common.verdict import MACRO_OK_META
-from physiclaw.contract.dto import ToolCall
+from physiclaw.contract.dto import ToolCall, ToolSchema
 from physiclaw.contract.observation import Observation, read_observation
 from physiclaw.contract.turn import ActionEvent, ProgressSnapshot, TurnInput
 
@@ -30,7 +32,7 @@ class FactualState:
             self.observation = None
             self.observation_issue = "awaiting_view"
 
-    def observe(self, blocks: list[dict], *, tool: str) -> None:
+    def observe(self, blocks: Sequence[McpBlock], *, tool: str) -> None:
         try:
             observation = read_observation(blocks)
             if observation is None:
@@ -65,7 +67,7 @@ class FactualState:
         changed: bool | None,
         failed: bool,
         result_text: str | None = None,
-        result_blocks: list[dict] | None = None,
+        result_blocks: Sequence[McpBlock] | None = None,
         executed: bool = True,
         notices: tuple[str, ...] = (),
     ) -> None:
@@ -128,7 +130,7 @@ class FactualState:
     def snapshot(
         self,
         *,
-        schemas: dict[str, dict],
+        schemas: Mapping[str, ToolSchema],
         progress: ProgressSnapshot | None = None,
     ) -> TurnInput:
         return TurnInput(

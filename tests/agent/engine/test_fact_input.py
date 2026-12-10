@@ -6,23 +6,13 @@ from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import pytest
-from engine_fakes import (
-    FakeProvider,
-    _arbitration_run,
-    _asst,
-    _llm,
-    _mk_run,
-    _registry,
-    _reply,
-    _schemas,
-    _tc,
-    _turn_metadata,
-)
 from mcp.server.mcpserver import MCPServer
 
-from physiclaw.agent.engine import engine, mcp_tool
+from physiclaw.agent.engine import assemble, engine, mcp_tool
+from physiclaw.agent.engine.builtin_tool import schemas as _schemas
 from physiclaw.agent.engine.dispatch import dispatch
 from physiclaw.agent.engine.facts import FactualState
 from physiclaw.agent.engine.loop import _advance, drive
@@ -34,7 +24,10 @@ from physiclaw.common.listing import KINDS, LISTING_HEADER
 from physiclaw.common.verdict import MACRO_OK_META
 from physiclaw.contract.decision import ActionCandidate
 from physiclaw.contract.dto import (
+    AssistantMessage,
     ImageBlock,
+    Message,
+    TextBlock,
     ToolResultMessage,
     UserMessage,
 )
@@ -43,6 +36,18 @@ from physiclaw.contract.plugin import PluginServices, ProposedTurn
 from physiclaw.core.orchestration import GestureResult, ViewResult
 from physiclaw.core.server import tools as tools_mod
 from physiclaw.decision.plugin import DecisionPlugin
+from tests.agent.engine.engine_fakes import (
+    FakeProvider,
+    _arbitration_run,
+    _asst,
+    _llm,
+    _mk_run,
+    _registry,
+    _reply,
+    _tc,
+    _turn_metadata,
+    mcp_calls,
+)
 
 
 def tap_schema():
@@ -72,7 +77,7 @@ async def test_real_server_client_and_dispatch_preserve_a_single_view(
     action_text = "Tapped | screen: changed"
     if warning is not None:
         action_text += "\n" + warning
-    rig = SimpleNamespace(
+    rig = mocker.Mock(
         enabled_detectors=("text", "icon"),
         peek=mocker.Mock(
             return_value=ViewResult(jpeg, blocks[1]["text"], 123.0, warning)
@@ -88,7 +93,7 @@ async def test_real_server_client_and_dispatch_preserve_a_single_view(
     tools_mod.register(server, rig)
     mocker.patch.object(tools_mod, "save_tool_call")
     client = mcp_tool.McpClient()
-    client._session = server
+    mocker.patch.object(client, "_session", server)
     run = _mk_run(
         mcp=client,
         schema_by_name={
@@ -100,12 +105,14 @@ async def test_real_server_client_and_dispatch_preserve_a_single_view(
 
     first = await dispatch(run, session, _tc("peek", tcid="peek"), 0)
     before = session.facts.observation
+    assert before is not None
     assert before.quality_warning == warning
     assert session.facts.observation_issue == ("unreliable_view" if warning else None)
     tapped = await dispatch(
         run, session, _tc("tap", {"bbox": [0.1, 0.2, 0.3, 0.4]}, tcid="tap"), 1
     )
     after = session.facts.observation
+    assert after is not None
     assert after.quality_warning == warning
     assert session.facts.observation_issue == ("unreliable_view" if warning else None)
 
@@ -131,6 +138,7 @@ async def test_real_server_client_and_dispatch_preserve_a_single_view(
     assert session.facts.events[-1].observation_id == after.id
     rig.tap.assert_called_once_with([0.1, 0.2, 0.3, 0.4])
     screenshot = read_observation(await client.call_tool("screenshot", {}))
+    assert screenshot is not None
     assert screenshot.source == "screenshot"
     assert screenshot.id not in {before.id, after.id}
 
@@ -181,10 +189,11 @@ async def test_runtime_uses_header_only_mcp_views_across_turns(mocker, kinds):
     async with Client(server) as connection:
         client = mcp_tool.McpClient()
         client._session = connection.session
+        assert server.instructions is not None
         run = _mk_run(
             provider,
             session=session,
-            messages=engine.assemble.build_initial_messages([], server.instructions),
+            messages=assemble.build_initial_messages([], server.instructions),
             mcp=client,
             local_registry=local,
             tool_schemas=[*await client.list_tools(), *_schemas(local)],
@@ -197,9 +206,11 @@ async def test_runtime_uses_header_only_mcp_views_across_turns(mocker, kinds):
     assert load_icons.return_value.detect.call_count == (2 if "icon" in kinds else 0)
     assert load_ocr.call_count == (1 if "text" in kinds else 0)
     assert load_ocr.return_value.read.call_count == (2 if "text" in kinds else 0)
+    assert session.facts.observation is not None
     assert session.facts.observation.detect == kinds
     assert session.facts.observation.elements == ()
     # Inspect the request after each action, including the post-tap frame.
+    assert isinstance(run.rlog.write_native_request, Mock)
     requests = run.rlog.write_native_request.call_args_list
     assert len(requests) == 3
     for call, call_id, grab in zip(
@@ -208,6 +219,7 @@ async def test_runtime_uses_header_only_mcp_views_across_turns(mocker, kinds):
         messages = call.args[1]["messages"]
         parts = next(m["content"] for m in messages if m.get("tool_call_id") == call_id)
         urls = [p["image_url"]["url"] for p in parts if p["type"] == "image_url"]
+        assert grab.frame is not None
         expected = base64.b64encode(encode_view_jpeg(grab.frame)).decode()
         assert urls == [f"data:image/jpeg;base64,{expected}"]
         assert any(LISTING_HEADER in p.get("text", "").splitlines() for p in parts)
@@ -257,7 +269,7 @@ async def test_four_pipeline_configurations_preserve_baseline_requests_and_actio
     outcomes = []
     stamp = datetime(2026, 10, 19, 12, 0)
     mocker.patch.object(
-        engine.assemble,
+        assemble,
         "dt",
         SimpleNamespace(datetime=SimpleNamespace(now=lambda: stamp)),
     )
@@ -297,6 +309,7 @@ async def test_four_pipeline_configurations_preserve_baseline_requests_and_actio
             ),
         )
         bindings = []
+        history = None
         if history_enabled:
             history = SimpleNamespace(
                 session_setup=mocker.AsyncMock(return_value=None),
@@ -345,7 +358,7 @@ async def test_four_pipeline_configurations_preserve_baseline_requests_and_actio
             ]
             assert not hasattr(snapshots[-1], "history")
             close.assert_awaited_once()
-        if history_enabled:
+        if history is not None:
             history.advance.assert_awaited()
             assert not hasattr(history.advance.call_args.args[0], "messages")
             history.aclose.assert_awaited_once()
@@ -416,7 +429,8 @@ def test_execution_journal_retains_receipts_and_redacts_context_writes():
     assert facts.events[0].arguments == {}
     assert "LLM reasoning" not in repr(facts.events)
     assert facts.events[0].sequence == 1
-    assert facts.events[-1].arguments["bbox"][0] == 0.1
+    bbox = facts.events[-1].arguments["bbox"]
+    assert isinstance(bbox, tuple) and bbox[0] == 0.1
 
 
 @pytest.mark.parametrize(
@@ -428,6 +442,7 @@ async def test_invalid_fact_proposal_yields_before_dispatch(
     session = Session()
     session.facts.observe(observation_blocks(), tool="peek")
     observation = session.facts.observation
+    assert observation is not None
     action = ActionCandidate(
         "tap",
         "Tap search",
@@ -443,7 +458,7 @@ async def test_invalid_fact_proposal_yields_before_dispatch(
         action = replace(action, arguments={})
     elif bad == "tool":
         action = replace(action, tool="not_a_tool")
-    proposal = ProposedTurn.from_action(
+    proposal: ProposedTurn | AssistantMessage = ProposedTurn.from_action(
         action, "old" if bad == "stale" else observation.id
     )
     if bad == "wrong_return":
@@ -458,12 +473,13 @@ async def test_invalid_fact_proposal_yields_before_dispatch(
 
     result = await _advance(run, session, _turn_metadata())
 
+    assert result is not None
     assert result.binding.id == "physiclaw.llm" and result.message.tool_names() == [
         "note",
         "peek",
     ]
     chat.assert_awaited_once()
-    assert not run.mcp.tool_calls
+    assert not mcp_calls(run)
 
 
 async def test_factual_proposal_is_one_host_bound_call_without_a_fabricated_note(
@@ -472,6 +488,7 @@ async def test_factual_proposal_is_one_host_bound_call_without_a_fabricated_note
     session = Session()
     session.facts.observe(observation_blocks(), tool="peek")
     observed = session.facts.observation
+    assert observed is not None
     proposal = ProposedTurn.from_action(
         ActionCandidate(
             "option-a",
@@ -483,20 +500,22 @@ async def test_factual_proposal_is_one_host_bound_call_without_a_fabricated_note
         observed.id,
     )
     probe = SimpleNamespace(advance=mocker.AsyncMock(return_value=proposal))
+    chat = mocker.AsyncMock()
     run = _arbitration_run(
-        mocker.AsyncMock(),
+        chat,
         plugins=(PluginBinding("decision", probe, "Decision"),),
     )
     run.schema_by_name = {"tap": tap_schema()}
 
     result = await _advance(run, session, _turn_metadata())
 
+    assert result is not None
     assert result.binding.id == "decision"
     assert result.message.tool_names() == ["tap"]
     assert result.message.content == ""
     assert result.message.tool_calls[0].id.startswith("call_")
     assert result.message.tool_calls[0].id != "option-a"
-    run.plugins[-1].plugin.provider.respond.assert_not_awaited()
+    chat.assert_not_awaited()
 
 
 async def test_fact_plugin_mutation_and_exception_preserve_llm_fallback(
@@ -522,7 +541,9 @@ async def test_fact_plugin_mutation_and_exception_preserve_llm_fallback(
 
     result = await _advance(run, session, _turn_metadata())
 
+    assert result is not None
     assert result.message.tool_names() == ["note", "peek"]
+    assert session.facts.observation is not None
     assert session.facts.observation.icons[0].label == ""
     assert not hasattr(seen[0], "history")
     chat.assert_awaited_once()
@@ -544,6 +565,7 @@ async def test_transport_retry_does_not_repeat_fact_arbitration(mocker):
 
     result = await _advance(run, Session(), _turn_metadata())
 
+    assert result is not None
     assert result.message.tool_names() == ["note", "peek"]
     plugin.advance.assert_awaited_once()
     assert chat.await_count == 2
@@ -569,6 +591,7 @@ async def test_fact_action_uses_common_guards_and_remains_visible_to_llm(
     session = Session()
     session.facts.observe(observation_blocks(), tool="peek")
     observation = session.facts.observation
+    assert observation is not None
     proposal = ProposedTurn.from_action(
         ActionCandidate(
             "option",
@@ -585,7 +608,7 @@ async def test_fact_action_uses_common_guards_and_remains_visible_to_llm(
     )
     provider = FakeProvider([closing])
     registry = _registry()
-    history = []
+    history: list[Message] = []
     run = _mk_run(
         provider,
         local_registry=registry,
@@ -610,10 +633,13 @@ async def test_fact_action_uses_common_guards_and_remains_visible_to_llm(
     assert session.sentinel_status == DONE and session.model_turns == 1
     assert session.active_plugin is None
     guard.assert_any_call("tap", {"bbox": [0.1, 0.2, 0.3, 0.4]})
-    assert run.mcp.tool_calls == (
+    assert mcp_calls(run) == (
         [] if blocked else [("tap", {"bbox": [0.1, 0.2, 0.3, 0.4]})]
     )
     assert isinstance(history[0], UserMessage)
+    assert isinstance(history[0].content, list)
+    assert isinstance(history[0].content[0], TextBlock)
+    assert isinstance(history[0].content[1], TextBlock)
     assert (
         history[0].content[0].text
         == f"Observed another producer's tap; executed={not blocked}; error={blocked}."
@@ -636,6 +662,7 @@ async def test_factual_view_precedes_llm_image_resizing(observation_blocks, mock
 
     result = await dispatch(run, session, _tc("peek"), 0)
 
+    assert session.facts.observation is not None
     assert (
         session.facts.observation.frame.width,
         session.facts.observation.frame.height,
@@ -720,13 +747,14 @@ async def test_partial_sequence_result_is_not_reduced_to_transport_success(
     event = session.facts.events[-1]
     assert not event.is_error and event.changed is True
     assert event.result_text == action
+    assert session.facts.observation is not None
     assert event.observation_id == session.facts.observation.id
 
 
 async def test_result_observer_failure_records_one_actual_attempt(
     observation_blocks, mocker
 ):
-    observer = SimpleNamespace(
+    observer = mocker.Mock(
         observe=mocker.Mock(side_effect=[RuntimeError("observer failed"), None])
     )
     run = _mk_run(
@@ -741,10 +769,12 @@ async def test_result_observer_failure_records_one_actual_attempt(
     result = await dispatch(run, session, _tc("peek"), 0)
 
     assert not result.is_error
+    assert isinstance(run.mcp.call_tool, AsyncMock)
     run.mcp.call_tool.assert_awaited_once()
     observer.observe.assert_called_once()
     assert len(session.facts.events) == 1
     assert not session.facts.events[0].is_error
+    assert session.facts.observation is not None
     assert session.facts.events[0].observation_id == session.facts.observation.id
     assert "observer failed" not in (session.facts.events[0].result_text or "")
 

@@ -23,9 +23,9 @@ from build123d import (
     offset,
 )
 
-from hardware.parts.base import BaseStandardPart
+from hardware.parts.base import BaseStandardPart, BomKey, built_part
 from hardware.parts.standard.mgn9h_spec import rail_hole_pitch as rail_hole_pitch
-from hardware.parts.standard.mgn9h_spec import rail_hole_xs
+from hardware.parts.standard.mgn9h_spec import rail_hole_xs as rail_hole_xs
 
 # ── Rail parameters (HIWIN MGN9H spec, G99TE25-2602) ──────────────────────────
 rail_width = 9 * MM  # W_R
@@ -122,7 +122,7 @@ class MGN9H(BaseStandardPart):
         rail_length: float = 150 * MM,
         slider_position: float = slider_position,
         qty: int = 1,
-    ):
+    ) -> None:
         super().__init__(qty=qty)
         self.rail_length = rail_length
         self.slider_position = slider_position
@@ -130,14 +130,14 @@ class MGN9H(BaseStandardPart):
     def name_suffix(self) -> str:
         return f"_{int(self.rail_length)}mm_x{self.qty}"
 
-    def bom_key(self):
+    def bom_key(self) -> BomKey:
         return ("MGN9H", int(self.rail_length))
 
-    def geom_key(self):
+    def geom_key(self) -> tuple[object, ...]:
         # slider_position affects shape but is irrelevant to BOM aggregation
         return ("MGN9H", self.rail_length, self.slider_position)
 
-    def _build(self):
+    def _build(self) -> Compound:
         rail_plane = Plane.YZ.offset(-self.rail_length / 2)
         # Slider compound shifted so its center sits at self.slider_position along the rail.
         slider_center_x = (
@@ -182,6 +182,7 @@ class MGN9H(BaseStandardPart):
                 and abs(e.center().Z - rail_height) < 0.01
             ]
             chamfer(cbore_edges, length=rail_cbore_chamfer)
+        rail_part = built_part(rail_p)
 
         # Slider — main body bracketed by tailer (-X) and header (+X) caps.
         main_center_x = slider_center_x  # symmetric compound
@@ -296,8 +297,9 @@ class MGN9H(BaseStandardPart):
                     with Locations((slot_center_x, y, port_z)):
                         Box(slot_depth, boss_dia, slot_width, mode=Mode.SUBTRACT)
                         Box(slot_depth, slot_width, boss_dia, mode=Mode.SUBTRACT)
+        slider_part = built_part(slider_p)
 
-        return Compound(label="MGN9H", children=[rail_p.part, slider_p.part])
+        return Compound(label="MGN9H", children=[rail_part, slider_part])
 
 
 if __name__ == "__main__":

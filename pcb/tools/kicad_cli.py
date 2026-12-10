@@ -7,7 +7,7 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 
-def find_cli():
+def find_cli() -> str:
     cli = os.environ.get("KICAD_CLI") or shutil.which("kicad-cli")
     if not cli:
         default_paths = {
@@ -25,7 +25,7 @@ def find_cli():
     return cli
 
 
-def kicad_environment(cli, work):
+def kicad_environment(cli: str, work: Path) -> dict[str, str]:
     env = os.environ.copy()
     if platform.system() != "Darwin":
         return env

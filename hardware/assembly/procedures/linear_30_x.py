@@ -14,7 +14,7 @@ from hardware.assembly.procedures.frame_10_extrusion_tnut import (
     SHORT_LENGTH,
 )
 from hardware.assembly.projection import FRONT_LEFT_HIGH, Camera
-from hardware.assembly.travel_ranges import X_BEAM_LENGTH
+from hardware.assembly.travel_ranges import X_BEAM_LENGTH as X_BEAM_LENGTH
 from hardware.parts.custom.xy_joint_left import (
     big_csk_dx_from_extra2,
     csk_hole_from_left,

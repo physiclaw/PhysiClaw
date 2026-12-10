@@ -8,6 +8,7 @@ from build123d import (
     BuildSketch,
     Circle,
     Mode,
+    Part,
     Plane,
     Polyline,
     RegularPolygon,
@@ -17,7 +18,7 @@ from build123d import (
     revolve,
 )
 
-from hardware.parts.base import BaseStandardPart
+from hardware.parts.base import BaseStandardPart, BomKey, built_part
 
 # ── Dimension tables (mm) ─────────────────────────────────────────────────────
 # Hex nut: ISO 4032 / DIN 934 regular pattern, nominal dims.
@@ -71,7 +72,7 @@ class Nut(BaseStandardPart):
     on the flats — only the corners get clipped, and the top face is the
     inscribed circle."""
 
-    def __init__(self, shape: str, size: str, qty: int = 1):
+    def __init__(self, shape: str, size: str, qty: int = 1) -> None:
         super().__init__(qty=qty)
         if shape not in SPECS:
             raise ValueError(f"Nut shape must be one of {sorted(SPECS)}; got {shape!r}")
@@ -92,10 +93,10 @@ class Nut(BaseStandardPart):
         safe_size = self.size.replace("/", "-")
         return f"_{self.shape}_{safe_size}_x{self.qty}"
 
-    def bom_key(self):
+    def bom_key(self) -> BomKey:
         return ("Nut", self.shape, self.size)
 
-    def _build(self):
+    def _build(self) -> Part:
         af = self.af
         m = self.thickness
 
@@ -143,8 +144,7 @@ class Nut(BaseStandardPart):
             with BuildSketch(Plane.XY.offset(-0.5 * MM)):
                 Circle(self.bore / 2)
             extrude(amount=m + 1 * MM, mode=Mode.SUBTRACT)
-
-        return p.part
+        return built_part(p)
 
 
 if __name__ == "__main__":

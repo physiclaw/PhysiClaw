@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import html
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -38,6 +39,7 @@ from hardware import buildlog
 from hardware.build_lock import locked_main
 from hardware.documents import BuildError
 from hardware.documents.assets import icon
+from hardware.documents.bom import PurchasingRow
 from hardware.documents.bom.loader import load_bom_rows
 from hardware.documents.common import (
     HTML_LANG,
@@ -67,6 +69,12 @@ from hardware.documents.sourcing.rows import (
     ditto_walk,
     supplier_columns,
     sync_entries,
+)
+from hardware.documents.sourcing.types import (
+    GuideDetails,
+    OptionalTool,
+    Supplier,
+    VendorEntry,
 )
 from hardware.scheme import OUTPUT_DIR as _OUTPUT_ROOT
 
@@ -165,7 +173,7 @@ def _inquiry_button(
     )
 
 
-def _report_link(supplier: dict, lang: str, item: str, source: str = "") -> str:
+def _report_link(supplier: Supplier, lang: str, item: str, source: str = "") -> str:
     """Return a link to an editable issue draft with this supplier's details."""
     name = loc(supplier.get("name") or "", lang)
     if not supplier.get("url") or not name or name == "—":
@@ -203,7 +211,7 @@ def _report_link(supplier: dict, lang: str, item: str, source: str = "") -> str:
 
 
 def render_supplier_offer(
-    supplier: dict, lang: str, *, item: str = "", source: str = ""
+    supplier: Supplier, lang: str, *, item: str = "", source: str = ""
 ) -> str:
     """Shared supplier name/link and product spec for required and optional items."""
     name = html.escape(loc(supplier.get("name") or "", lang))
@@ -221,11 +229,16 @@ def render_supplier_offer(
 
 
 def render_supplier_cell(
-    supplier: dict | None, lang: str, span: int, guide_id: str = "", *, item: str = ""
+    supplier: Supplier | None,
+    lang: str,
+    span: int,
+    guide_id: str = "",
+    *,
+    item: str = "",
 ) -> str:
     """One supplier cell: the shop name (linked to its url) over its product spec."""
     name = loc(supplier.get("name") or "", lang) if supplier else ""
-    if not name:
+    if supplier is None or not name:
         return f'<td class="offer pending"{_span_attr(span)}>{ui("pending", lang)}</td>'
     if name == "—":
         return f'<td class="offer na"{_span_attr(span)}>—</td>'
@@ -243,7 +256,7 @@ def render_supplier_cell(
     )
 
 
-def render_supplier_guide_body(details: dict, lang: str) -> str:
+def render_supplier_guide_body(details: GuideDetails, lang: str) -> str:
     """Render structured ordering details, escaping data and preserving inline prose."""
     body = f"<h3>{html.escape(loc(details['heading'], lang))}</h3>\n"
     if details.get("instructions"):
@@ -287,7 +300,7 @@ def render_supplier_guide_body(details: dict, lang: str) -> str:
     )
 
 
-def render_supplier_guides(entries: list[dict], lang: str) -> str:
+def render_supplier_guides(entries: Sequence[VendorEntry], lang: str) -> str:
     """Keep long supplier instructions outside the BOM table and its checklist."""
     guides = []
     for idx, entry in enumerate(entries):
@@ -316,7 +329,9 @@ def render_supplier_guides(entries: list[dict], lang: str) -> str:
     return "".join(guides)
 
 
-def render_accessories(accessories: list[dict], lang: str, *, item: str = "") -> str:
+def render_accessories(
+    accessories: Iterable[Supplier], lang: str, *, item: str = ""
+) -> str:
     """Variant-specific purchases within a part's note; never checklist rows."""
     offers = []
     for accessory in accessories:
@@ -334,7 +349,7 @@ def render_accessories(accessories: list[dict], lang: str, *, item: str = "") ->
     return f'<div class="note-accessory">{"".join(offers)}</div>'
 
 
-def render_optional_tools(tools: list[dict], lang: str) -> str:
+def render_optional_tools(tools: Sequence[OptionalTool], lang: str) -> str:
     """Use the sourcing table's cells and supplier renderer, with one supplier column."""
     if not tools:
         return ""
@@ -372,7 +387,9 @@ def render_optional_tools(tools: list[dict], lang: str) -> str:
     )
 
 
-def render_table(rows: list[dict], entries: list[dict], lang: str) -> str:
+def render_table(
+    rows: Sequence[PurchasingRow], entries: Sequence[VendorEntry], lang: str
+) -> str:
     """Render the shared purchasing rows and their matching vendor entries.
 
     Consecutive rows can share supplier, reference-price, or note cells.
@@ -478,7 +495,9 @@ def render_table(rows: list[dict], entries: list[dict], lang: str) -> str:
 PAGE_JS = (ASSETS_DIR / "checklist.js").read_text(encoding="utf-8")
 
 
-def render_document(rows: list[dict], entries: list[dict], css: str, lang: str) -> str:
+def render_document(
+    rows: Sequence[PurchasingRow], entries: list[VendorEntry], css: str, lang: str
+) -> str:
     entries = resolve_dimensions(entries, source=str(VENDOR_FILES[lang]))
     optional_tools = load_optional_tools(OPTIONAL_TOOLS_FILE)
     # The checklist line sits left-aligned just above the table: the tally
@@ -524,7 +543,7 @@ def render_document(rows: list[dict], entries: list[dict], css: str, lang: str) 
 # --------------------------------------------------------------------------- #
 # Build
 # --------------------------------------------------------------------------- #
-def build(langs: list[str], out_dir: Path, scaffold: bool) -> list[Path]:
+def build(langs: Iterable[str], out_dir: Path, scaffold: bool) -> list[Path]:
     rows = load_bom_rows()
     css = STYLES_CSS.read_text(encoding="utf-8")
     out_dir.mkdir(parents=True, exist_ok=True)

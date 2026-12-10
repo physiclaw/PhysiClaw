@@ -10,19 +10,19 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from unittest.mock import AsyncMock
 
 import pytest
-from conductor_fakes import make_screen, write_pack
 from typer.testing import CliRunner
 
 from physiclaw.cli import app
 from physiclaw.common.text import read_text
 from physiclaw.debug import stepping
+from tests.conductor.conductor_fakes import HOME, StepMcp, write_pack
 from tests.timing_helpers import PROCESS_TIMEOUT
 
 runner = CliRunner()
 
-HOME = make_screen(("Files", 0.5, 0.1)).text
 
 FLOW = """\
 description: two moves
@@ -42,26 +42,11 @@ route:
 """
 
 
-class _FakeMcp:
-    def __init__(self, *a, **kw):
-        self.calls: list[tuple[str, dict]] = []
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *exc):
-        return False
-
-    async def call_tool(self, name, args=None):
-        self.calls.append((name, args or {}))
-        return [{"type": "image", "data": "x"}, {"type": "text", "text": HOME}]
-
-
 @pytest.fixture
 def stepped_pack(mocker):
     write_pack(playbooks={"flow": FLOW}, macros=("open-app", "add-cart"))
-    mocker.patch("physiclaw.agent.engine.mcp_tool.McpClient", _FakeMcp)
-    mocker.patch(
+    mocker.patch("physiclaw.agent.engine.mcp_tool.McpClient", StepMcp)
+    return mocker.patch(
         "physiclaw.macros.runner.run_and_record",
         new=mocker.AsyncMock(
             return_value=mocker.Mock(
@@ -92,9 +77,8 @@ def test_step_runs_one_node_and_stores_the_position(stepped_pack) -> None:
 
 
 @pytest.mark.slow
-def test_competing_cli_cannot_repeat_macro_at_saved_cursor(stepped_pack):
-    from physiclaw.macros import runner as macro_runner
-
+def test_competing_cli_cannot_repeat_macro_at_saved_cursor(stepped_pack: AsyncMock):
+    run_macro = stepped_pack
     assert _step("-i", "keyword=milk").exit_code == 0
     replies = []
     child = """
@@ -117,15 +101,15 @@ raise SystemExit(result.exit_code)
                 check=False,
             )
         )
-        return macro_runner.run_and_record.return_value
+        return run_macro.return_value
 
-    macro_runner.run_and_record.reset_mock()
-    macro_runner.run_and_record.side_effect = run_competitor
+    run_macro.reset_mock()
+    run_macro.side_effect = run_competitor
 
     owner = _step()
 
     assert owner.exit_code == 0, owner.output
-    macro_runner.run_and_record.assert_awaited_once()
+    run_macro.assert_awaited_once()
     (reply,) = replies
     assert reply.returncode == 1, reply.stderr
     assert "stepper is busy" in reply.stdout

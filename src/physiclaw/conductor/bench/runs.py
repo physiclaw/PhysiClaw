@@ -4,9 +4,10 @@ the model.
 
 import logging
 from collections import Counter
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TypedDict, cast
 
 from physiclaw.common import paths
 from physiclaw.common.text import iter_jsonl
@@ -15,13 +16,30 @@ from physiclaw.conductor.walk.walklog import ESCALATION_OUTCOMES, Outcome, runs_
 log = logging.getLogger(__name__)
 
 
-def load() -> list[dict]:
+class RunRow(TypedDict, total=False):
+    micros: int | None
+    rescues: int | None
+    outcome: str | None
+    # Other fields are read from the journal without validation.
+    ts: object
+    app: object
+    playbook: object
+    node: object
+    idx: object
+    nodes: object
+    values: object
+    paid_by_currency: object
+    reason: object
+    session: object
+
+
+def load() -> list[RunRow]:
     """Every valid run, oldest first. Missing file → []; malformed JSON,
     counters, and outcome types are skipped (fail-open, like macro stats)."""
     return list(_valid_rows(iter_jsonl(runs_file())))
 
 
-def _valid_rows(rows: Iterable[dict]) -> Iterator[dict]:
+def _valid_rows(rows: Iterable[Mapping[str, object]]) -> Iterator[RunRow]:
     """Reject damaged counters/outcomes before any history consumer uses them."""
     for row in rows:
         counters = (row.get("micros"), row.get("rescues"))
@@ -33,7 +51,7 @@ def _valid_rows(rows: Iterable[dict]) -> Iterator[dict]:
         ):
             log.warning("invalid run record skipped: %r", row)
             continue
-        yield row
+        yield cast(RunRow, row if isinstance(row, dict) else dict(row))
 
 
 @dataclass
@@ -50,15 +68,15 @@ class WalkStats:
     rescues: int = 0
     # Handover counts per node id ("?" for a row with none), plus the
     # latest reason seen there — the example the stats line quotes.
-    handover_nodes: Counter = field(default_factory=Counter)
-    last_reason: dict = field(default_factory=dict)
+    handover_nodes: Counter[str] = field(default_factory=Counter)
+    last_reason: dict[str, str] = field(default_factory=dict)
 
     @property
     def escalation_rate(self) -> float:
         """`ESCALATION_OUTCOMES` over all runs — the KPI."""
         if not self.runs:
             return 0.0
-        return sum(getattr(self, o) for o in ESCALATION_OUTCOMES) / self.runs
+        return sum(int(getattr(self, o)) for o in ESCALATION_OUTCOMES) / self.runs
 
     def hot_nodes(self, top: int = 3) -> list[tuple[str, int, str]]:
         """The most-escalated nodes: (node, count, latest reason)."""
@@ -68,7 +86,7 @@ class WalkStats:
         ]
 
 
-def summarize(rows: list[dict]) -> dict[str, WalkStats]:
+def summarize(rows: Iterable[Mapping[str, object]]) -> dict[str, WalkStats]:
     """Fold run rows into per-playbook stats, keyed ``app/playbook``.
     Unknown outcome spellings (a future field, a hand-edit) count into
     `runs` only — the KPI never silently reclassifies them."""
@@ -109,14 +127,16 @@ class EscalationSite:
     sessions: tuple[str, ...]  # recent session ids to mine, oldest first
 
 
-def escalation_sites(rows: list[dict], top: int = 3) -> list[EscalationSite]:
+def escalation_sites(
+    rows: Iterable[Mapping[str, object]], top: int = 3
+) -> list[EscalationSite]:
     """The hottest escalation sites across all playbooks, most-escalated
     first — every one is authoring work the author can now see (a page
     that keeps missing, a popup no hand clears, a macro whose
     rehearsal drifted)."""
-    counts: Counter = Counter()
-    latest: dict = {}
-    sessions: dict = {}
+    counts: Counter[tuple[str, str, str]] = Counter()
+    latest: dict[tuple[str, str, str], str] = {}
+    sessions: dict[tuple[str, str, str], list[str]] = {}
     for r in _valid_rows(rows):
         if r.get("outcome") not in ESCALATION_OUTCOMES:
             continue
@@ -145,7 +165,7 @@ def escalation_sites(rows: list[dict], top: int = 3) -> list[EscalationSite]:
     return out
 
 
-def session_dirs(rows: list[dict]) -> list[Path]:
+def session_dirs(rows: Iterable[Mapping[str, object]]) -> list[Path]:
     """The session directories the runs name, those still on disk —
     sorted, each once."""
     sessions_dir = paths.sessions_dir()

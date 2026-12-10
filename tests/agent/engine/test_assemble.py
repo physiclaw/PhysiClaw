@@ -22,7 +22,7 @@ from physiclaw.agent.engine.assemble import (
 from physiclaw.agent.engine.session import Session
 from physiclaw.agent.runtime.hook import Trigger
 from physiclaw.common import config, paths
-from physiclaw.contract.dto import SystemMessage, UserMessage
+from physiclaw.contract.dto import Message, SystemMessage, ToolSchema, UserMessage
 
 MACRO = """kind: macro
 schema: 1
@@ -92,7 +92,10 @@ def test_build_initial_messages_pins_compaction_slots_and_fired_job_context(
 @pytest.mark.parametrize("keep", [0, 3])
 def test_apply_request_tails_orders_scratchpad_plan_checkpoint_and_layout(keep):
     session = Session(scratchpad="current notes")
-    messages = [SystemMessage(content="cached"), UserMessage(content="wake")]
+    messages: list[Message] = [
+        SystemMessage(content="cached"),
+        UserMessage(content="wake"),
+    ]
 
     request = apply_request_tails(
         messages, session, layout_incomplete=True, compaction_keep=keep
@@ -110,7 +113,7 @@ def test_apply_request_tails_orders_scratchpad_plan_checkpoint_and_layout(keep):
 @given(content=st.text(max_size=200))
 def test_apply_request_tails_preserves_history_and_replaces_volatile_state(content):
     session = Session(scratchpad=content)
-    messages = [UserMessage(content="cached history")]
+    messages: list[Message] = [UserMessage(content="cached history")]
 
     first = apply_request_tails(messages, session, layout_incomplete=False)
     session.scratchpad = "next turn"
@@ -230,7 +233,7 @@ def test_format_triggers_omits_cron_section_when_blank() -> None:
 def test_turn_output_catalog_drives_index_and_suppresses_free_text_reasoning(
     provider_id, index
 ):
-    tools = [
+    tools: list[ToolSchema] = [
         {
             "name": "live_only",
             "description": "Inspect live state.",
@@ -256,7 +259,7 @@ def test_turn_output_catalog_drives_index_and_suppresses_free_text_reasoning(
 
 def test_turn_output_assembly_requires_captured_schemas():
     with pytest.raises(TypeError, match="mcp_schemas"):
-        build_prompt_bundle("deepseek")
+        build_prompt_bundle("deepseek")  # type: ignore[call-arg]  # Exercise the missing required argument.
 
 
 def test_turn_output_catalog_rejects_private_macro_even_when_public_macro_exists(
@@ -287,7 +290,9 @@ def test_turn_output_catalog_rejects_private_macro_even_when_public_macro_exists
 def test_turn_output_hidden_local_handler_shadows_remote_catalog_entry(
     private_macro_pack,
 ):
-    remote = [{"name": "run_macro", "input_schema": {"type": "object"}}]
+    remote: list[ToolSchema] = [
+        {"name": "run_macro", "input_schema": {"type": "object"}}
+    ]
 
     bundle = build_prompt_bundle(
         "deepseek",

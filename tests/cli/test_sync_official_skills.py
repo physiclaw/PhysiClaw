@@ -26,10 +26,13 @@ import logging
 import os
 import sys
 import threading
+import time
 import urllib.error
 import zipfile
+from email.message import Message
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Literal, Self
 
 import pytest
 import typer
@@ -64,10 +67,10 @@ class _FakeResp:
         self._data = data
         self._pos = 0
 
-    def __enter__(self) -> _FakeResp:
+    def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, *_a: object) -> bool:
+    def __exit__(self, *_a: object) -> Literal[False]:
         return False
 
     def getheader(self, _name: str) -> str | None:
@@ -89,7 +92,7 @@ def _make_http_get(routes: dict[str, bytes], calls: list[str] | None = None):
             calls.append(url)
         if url in routes:
             return _FakeResp(routes[url])
-        raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+        raise urllib.error.HTTPError(url, 404, "Not Found", Message(), None)
 
     return _get
 
@@ -692,7 +695,7 @@ def _fail_replace(mocker, official, step, error, *, failures=None):
 
 def _windows_permission_error(code):
     error = PermissionError("native rename blocked")
-    error.winerror = code
+    vars(error)["winerror"] = code
     return error
 
 
@@ -706,7 +709,7 @@ def windows_rename(mocker):
 def _interrupt_target_backoff(mocker, attempts):
     # Other real renames may encounter native contention too. Keep their
     # backoff, and interrupt only once after the injected operation failed.
-    native_sleep = windows.time.sleep
+    native_sleep = time.sleep
     pending = True
 
     def sleep(seconds):
@@ -953,7 +956,7 @@ def test_regression_http_errors_close_response_body(
 
     def get(request, **kwargs):
         if request == url:
-            raise urllib.error.HTTPError(url, code, "fixture", {}, body)
+            raise urllib.error.HTTPError(url, code, "fixture", Message(), body)
         return http_get(request, **kwargs)
 
     mocker.patch.object(osk, "http_get", side_effect=get)
@@ -1190,7 +1193,7 @@ def test_malformed_source_json_uses_latest_commit(official_home, mocker):
 def test_dry_run_current_pack_does_not_write_or_download(
     official_home, installed, mocker, capsys, force, expected
 ):
-    calls = []
+    calls: list[str] = []
     _patch_net(mocker, _routes("old", ["old"]), calls)
 
     osk.sync(dry_run=True, force=force)

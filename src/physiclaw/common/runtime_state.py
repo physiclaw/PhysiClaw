@@ -11,7 +11,9 @@ import os
 import re
 import time
 import uuid
+from collections.abc import Mapping
 from pathlib import Path
+from typing import NotRequired, TypedDict, cast
 
 from physiclaw.common import paths
 from physiclaw.common.text import read_text, write_text_atomic
@@ -20,6 +22,22 @@ from physiclaw.port.locks import FileLockBusy, exclusive_file_lock
 
 log = logging.getLogger(__name__)
 _instance_id: str | None = None
+
+
+class LiveState(TypedDict):
+    """Server identity and address validated by read_live."""
+
+    pid: int
+    instance_id: str
+    host: str
+    port: int
+    # Optional metadata comes from disk and is not part of the identity check.
+    service: NotRequired[object]
+    no_runtime: NotRequired[object]
+    model_ref: NotRequired[object]
+    model_source: NotRequired[object]
+    model_error: NotRequired[object]
+    started_at: NotRequired[object]
 
 
 def _stop_path(instance_id: str) -> Path:
@@ -75,7 +93,7 @@ def write(
     _instance_id = instance_id
 
 
-def _read_state(path: Path) -> dict | None:
+def _read_state(path: Path) -> dict[str, object] | None:
     try:
         state = json.loads(read_text(path))
     except (OSError, ValueError):
@@ -103,7 +121,7 @@ def clear() -> None:
         pass
 
 
-def read_live() -> dict | None:
+def read_live() -> LiveState | None:
     """Return the recorded server state if its process is still alive.
 
     Returns ``None`` for missing/malformed state or a stale pid.
@@ -126,20 +144,21 @@ def read_live() -> dict | None:
         return None
     if not 1 <= port <= 65535 or not _pid_alive(pid):
         return None
+    live = cast(LiveState, state)
     if pid == os.getpid() and instance_id == _instance_id:
-        return state
+        return live
     # The service holds this lock for its entire lifetime.
     try:
         with exclusive_file_lock(paths.runtime_lock_file()):
             return None
     except FileLockBusy:
-        return state
+        return live
     except OSError:
         log.warning("Cannot verify the running service lock", exc_info=True)
         return None
 
 
-def request_shutdown(expected: dict | None = None) -> bool:
+def request_shutdown(expected: Mapping[str, object] | None = None) -> bool:
     """Return whether a shutdown marker was written for the current service launch.
 
     If expected is supplied, the live record must still match it. A successful

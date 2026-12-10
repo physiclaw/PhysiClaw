@@ -17,11 +17,11 @@ import secrets
 import threading
 import time
 import traceback
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from physiclaw.common import paths
 from physiclaw.common.config import CONFIG
@@ -32,13 +32,20 @@ from physiclaw.common.logger import (
     reset_log_context,
 )
 from physiclaw.common.logger.context import record_fields
-from physiclaw.common.logger.evidence import current_evidence, evidence_scope
+from physiclaw.common.logger.evidence import (
+    OperationRecorder,
+    current_evidence,
+    evidence_scope,
+)
 from physiclaw.common.logger.retention import purge_old_sessions
 from physiclaw.common.logger.session_artifacts import write_json_atomic
 from physiclaw.common.text import append_text
 from physiclaw.core.calibration._common import PreconditionError
 from physiclaw.core.hardware.device import DeviceNotFound
 from physiclaw.core.setup.errors import ManualPositionRequired
+
+if TYPE_CHECKING:
+    import numpy as np
 
 log = logging.getLogger(__name__)
 
@@ -148,7 +155,7 @@ def _dependency_versions() -> dict[str, str | None]:
     return versions
 
 
-def _result_failed(result: Any) -> bool:
+def _result_failed(result: object) -> bool:
     """A setup step may report failure without raising an exception."""
     return isinstance(result, dict) and (
         result.get("status") == "error"
@@ -166,11 +173,15 @@ def _failure_status(error: BaseException) -> str:
     return "interrupted"
 
 
-def _json_value(value: Any) -> Any:
+def _json_object(value: Mapping[str, object]) -> dict[str, object]:
+    return {str(k): _json_value(v) for k, v in value.items()}
+
+
+def _json_value(value: object) -> object:
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         return _json_value(dataclasses.asdict(value))
-    if isinstance(value, dict):
-        return {str(k): _json_value(v) for k, v in value.items()}
+    if isinstance(value, Mapping):
+        return _json_object(value)
     if isinstance(value, (list, tuple)):
         return [_json_value(v) for v in value]
     if isinstance(value, float) and not math.isfinite(value):
@@ -195,8 +206,10 @@ class _SetupLogs(logging.Handler):
     def handle(self, record: logging.LogRecord) -> bool:
         # emit serializes with the journal lock. A second handler lock would
         # invert that order when a disk error logs while holding the journal.
-        if self.filter(record):
-            self.emit(record)
+        filtered = self.filter(record)
+        if not filtered:
+            return False
+        self.emit(filtered if isinstance(filtered, logging.LogRecord) else record)
         return True
 
     def emit(self, record: logging.LogRecord) -> None:
@@ -229,10 +242,11 @@ class _SetupLogs(logging.Handler):
                 )
 
     def _emit(self, record: logging.LogRecord, attempt: "SetupAttempt | None") -> None:
-        fields: dict[str, Any] = {
+        message = record.getMessage()
+        fields: dict[str, object] = {
             "level": record.levelname.lower(),
             "logger": record.name,
-            "message": record.getMessage(),
+            "message": message,
             "source_event": getattr(record, "event", None),
             "source_fields": record_fields(record),
             "device_id": getattr(record, "device_id", None),
@@ -250,17 +264,17 @@ class _SetupLogs(logging.Handler):
         # Journal and summary must retain the same values, even if a caller
         # later mutates structured fields. Reject unrecordable fields before
         # retaining them: one cyclic extra must not poison every later summary.
-        fields = _json_value(fields)
+        fields = _json_object(fields)
         if attempt is not None:
             if record.levelno >= logging.WARNING:
                 attempt.warnings += 1
                 if len(attempt.warning_messages) < 20:
-                    attempt.warning_messages.append(fields["message"])
-            attempt.event("diagnostic.log", **fields)
+                    attempt.warning_messages.append(message)
+            attempt.event("diagnostic.log", summarize=False, **fields)
         else:
             # Reader/phone HTTP tasks outlive individual request contexts.
             # Preserve them at run scope; don't pretend to know their step.
-            seq = self.run.emit("diagnostic.log", scope="background", **fields)
+            seq = self.run.emit("diagnostic.log", None, scope="background", **fields)
             if record.levelno >= logging.WARNING:
                 self.run.background_warnings += 1
                 if len(self.run.background_warning_messages) < 20:
@@ -283,11 +297,13 @@ class SetupAttempt:
         self.latest_input_path: str | None = None
         self.warnings = 0
         self.warning_messages: list[str] = []
-        self.diagnostics: list[dict] = []
-        self.result: Any = None
-        self.futures: list[Future] = []
+        self.diagnostics: list[dict[str, object]] = []
+        self.result: object = None
+        self.futures: list[Future[None]] = []
 
-    def event(self, event: str, *, summarize: bool = False, **fields: Any) -> dict:
+    def event(
+        self, event: str, *, summarize: bool = False, **fields: object
+    ) -> dict[str, object]:
         fields.setdefault("frame_id", self.latest_frame)
         fields.setdefault("input_artifact_id", self.latest_input)
         fields.update(
@@ -311,7 +327,7 @@ class SetupAttempt:
     def recording_failure(self, exc: Exception) -> None:
         self.run.recording_failure(exc)
 
-    def frame(self, frame: Any, **fields: Any) -> None:
+    def frame(self, frame: "np.ndarray | None", **fields: Any) -> None:
         self.latest_frame = secrets.token_hex(8)
         self.latest_input = self.latest_frame
         self.latest_input_path = None
@@ -320,7 +336,7 @@ class SetupAttempt:
             return
         self._submit(self.latest_frame, frame, "camera", ".png", **fields)
 
-    def upload(self, data: bytes, **fields: Any) -> None:
+    def upload(self, data: bytes, **fields: object) -> None:
         artifact_id = secrets.token_hex(8)
         self.latest_input = artifact_id
         self.latest_input_path = None
@@ -333,7 +349,12 @@ class SetupAttempt:
         self._submit(artifact_id, data, "phone_screenshot", suffix, **fields)
 
     def _submit(
-        self, artifact_id: str, value: Any, kind: str, suffix: str, **fields: Any
+        self,
+        artifact_id: str,
+        value: "np.ndarray | bytes",
+        kind: str,
+        suffix: str,
+        **fields: Any,
     ) -> None:
         run = self.run
         if not run.slots.acquire(blocking=False):
@@ -360,7 +381,7 @@ class SetupAttempt:
             try:
                 import cv2
 
-                if kind == "camera":
+                if not isinstance(value, bytes):
                     ok, encoded = cv2.imencode(".png", value)
                     if not ok:
                         raise OSError("PNG encoder returned no image")
@@ -417,12 +438,16 @@ class SetupAttempt:
 
         try:
             if kind == "camera":
+                if isinstance(value, bytes):
+                    raise TypeError("Camera frames must contain decoded pixels")
                 # Reserve capacity before copying, but freeze pixels before
                 # returning to the detector. Encode/write in the worker.
                 value = value.copy()
                 captured.update(
                     shape=list(value.shape), dtype=str(value.dtype), color_space="BGR"
                 )
+            elif not isinstance(value, bytes):
+                raise TypeError("Phone screenshots must contain encoded bytes")
             self.event("artifact.queued", **captured)
             self.futures.append(run.writer.submit(save))
         except Exception as exc:
@@ -440,7 +465,7 @@ class SetupRecorder:
     # An exhausted image budget marks the recording incomplete and leaves capture running.
     MAX_IMAGE_BYTES = 512 * 1024 * 1024
 
-    def __init__(self, snapshot: Callable[[], dict]) -> None:
+    def __init__(self, snapshot: Callable[[], Mapping[str, object]]) -> None:
         self.snapshot = snapshot
         self.lock = threading.RLock()
         self.directory: Path | None = None
@@ -450,14 +475,14 @@ class SetupRecorder:
         self.image_bytes = 0
         self.sequence = 0
         self.attempts: dict[str, int] = {}
-        self.steps: dict[str, dict] = {}
+        self.steps: dict[str, dict[str, object]] = {}
         self.active = 0
         self.completion_requested = False
         self.stopped = False
         self.handler: _SetupLogs | None = None
-        self.recording_errors: list[dict] = []
+        self.recording_errors: list[dict[str, str]] = []
         self.background_warnings = 0
-        self.background_warning_messages: list[dict] = []
+        self.background_warning_messages: list[dict[str, object]] = []
         self.slots = threading.BoundedSemaphore(8)
         self.writer = ThreadPoolExecutor(
             max_workers=1, thread_name_prefix="setup-images"
@@ -528,7 +553,7 @@ class SetupRecorder:
                 self._write_summary("in_progress")
 
     def emit(
-        self, event: str, relative: Path | None = None, **fields: Any
+        self, event: str, relative: Path | None = None, **fields: object
     ) -> int | None:
         with self.lock:
             if self.directory is None:
@@ -558,9 +583,9 @@ class SetupRecorder:
                 self.recording_failure(exc)
                 return None
 
-    def _state(self) -> dict:
+    def _state(self) -> dict[str, object]:
         try:
-            return _json_value(self.snapshot())
+            return _json_object(self.snapshot())
         except Exception as exc:
             self.recording_failure(exc)
             return {"snapshot_error": str(exc)}
@@ -584,9 +609,9 @@ class SetupRecorder:
                         in ("failed", "blocked", "waiting_for_input", "interrupted")
                         or entry.get("warnings")
                         or entry.get("issues")
-                        or any(
-                            d.get("status") == "failed"
-                            for d in entry.get("diagnostics", [])
+                        or (
+                            isinstance(diagnostics := entry.get("diagnostics"), list)
+                            and any(d.get("status") == "failed" for d in diagnostics)
                         )
                     ],
                     "recording_complete": self.incomplete == 0,
@@ -601,7 +626,7 @@ class SetupRecorder:
             self.recording_failure(exc)
 
     def _update_attempt(
-        self, attempt: SetupAttempt, entry: dict, **details: Any
+        self, attempt: SetupAttempt, entry: dict[str, object], **details: object
     ) -> None:
         """Publish the attempt and latest-step index under the caller's lock."""
         if self.directory is not None:
@@ -626,32 +651,37 @@ class SetupRecorder:
 
     @contextmanager
     def operation(
-        self, step: str, parameters: dict | None = None
+        self, step: str, parameters: dict[str, object] | None = None
     ) -> Iterator[SetupAttempt | None]:
         """Record one attempt, including its result, images and final hardware state."""
         with self.lock:
-            stopped = self.stopped
-            if not stopped:
+            if self.stopped:
+                number = None
+            else:
                 if self.closed and not self.active:
                     self._start()
                 number = self.attempts.get(step, 0) + 1
                 self.attempts[step] = number
                 self.active += 1
-        if stopped:
+        if number is None:
             yield None
             return
         attempt = SetupAttempt(self, step, number)
         token = bind_log_context(setup_run_id=self.run_id, step=step, attempt=number)
         started = time.monotonic()
         status = "failed"
-        failure: dict = {}
+        failure: dict[str, object] = {}
         with evidence_scope(attempt):
             try:
                 attempt.event(
                     "step.started", parameters=parameters or {}, state=self._state()
                 )
                 with self.lock:
-                    entry = {"attempt": number, "status": "running", **attempt.paths}
+                    entry: dict[str, object] = {
+                        "attempt": number,
+                        "status": "running",
+                        **attempt.paths,
+                    }
                     self._update_attempt(attempt, entry, parameters=parameters or {})
                     self._write_summary("in_progress")
                 yield attempt
@@ -667,7 +697,8 @@ class SetupRecorder:
                 attempt.event(
                     "step.exception",
                     status=status,
-                    **failure,
+                    exception_type=failure["exception_type"],
+                    message=failure["message"],
                     traceback=traceback.format_exc(),
                 )
                 raise
@@ -684,9 +715,9 @@ class SetupRecorder:
         attempt: SetupAttempt,
         step: str,
         number: int,
-        parameters: dict | None,
+        parameters: dict[str, object] | None,
         status: str,
-        failure: dict,
+        failure: dict[str, object],
         started: float,
     ) -> None:
         # Measure the completed step separately from the wait for pending image writes.
@@ -706,7 +737,7 @@ class SetupRecorder:
         with self.lock:
             outcome = self._json_details({"result": attempt.result, **failure})
             result = outcome.get("result")
-            entry = {
+            entry: dict[str, object] = {
                 "attempt": number,
                 "status": status,
                 "warnings": attempt.warnings,
@@ -730,7 +761,7 @@ class SetupRecorder:
             if (
                 step == "finish.ready"
                 and status == "succeeded"
-                and isinstance(attempt.result, dict)
+                and isinstance(attempt.result, Mapping)
                 and attempt.result.get("ready") is True
             ):
                 self.completion_requested = True
@@ -767,9 +798,9 @@ class SetupRecorder:
             logging.getLogger().removeHandler(self.handler)
             self.handler.close()
 
-    def _json_details(self, details: dict) -> dict:
+    def _json_details(self, details: Mapping[str, object]) -> dict[str, object]:
         try:
-            return _json_value(details)
+            return _json_object(details)
         except Exception as exc:
             self.recording_failure(exc)
             return {"serialization_error": str(exc)}
@@ -785,11 +816,15 @@ class SetupRecorder:
         self.writer.shutdown(wait=False)
 
 
-def run_setup_step(
-    rig: Any, step: str, call: Callable[[], Any], *, parameters: dict | None = None
-) -> Any:
+def run_setup_step[T](
+    rig: object,
+    step: str,
+    call: Callable[[], T],
+    *,
+    parameters: dict[str, object] | None = None,
+) -> T:
     """Record the step around its worker call so recording continues if the HTTP client leaves."""
-    recorder = getattr(rig, "setup_recording", None)
+    recorder: OperationRecorder | None = getattr(rig, "setup_recording", None)
     if recorder is None:
         return call()
     with recorder.operation(step, parameters) as attempt:
@@ -799,7 +834,9 @@ def run_setup_step(
         return result
 
 
-def record_rejection(rig: Any, step: str, message: str, http_status: int = 400) -> None:
+def record_rejection(
+    rig: object, step: str, message: str, http_status: int = 400
+) -> None:
     """Record a rejected setup request and its HTTP status as a failed step."""
     run_setup_step(
         rig,

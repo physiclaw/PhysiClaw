@@ -1,3 +1,5 @@
+from collections.abc import Sequence
+
 from build123d import (
     MM,
     Axis,
@@ -6,13 +8,16 @@ from build123d import (
     BuildSketch,
     Circle,
     Cylinder,
+    Edge,
     LinearJoint,
     Location,
     Locations,
     Mode,
+    Part,
     Plane,
     Polyline,
     Rectangle,
+    Sketch,
     extrude,
     fillet,
     insert,
@@ -20,35 +25,47 @@ from build123d import (
     mirror,
 )
 
-from hardware.parts.base import BaseStandardPart
+from hardware.parts.base import BaseStandardPart, BomKey, built_part
 
 # Every number — the cell outline, the 2040 channel and counterbores, the
 # 1020 profile and end holes — lives in extrusion_spec (standard-library
 # only) so the sourcing drawing reads the same values without build123d.
 # The geometry reads these; the assembly procedures import them from here.
 from hardware.parts.standard.extrusion_spec import (
-    CB_LABELS,
+    CB_LABELS as CB_LABELS,
+)
+from hardware.parts.standard.extrusion_spec import (
     bore_diameter,
-    cb_end_offset,
     cb_head_d,
-    cb_head_depth,
     cb_shaft_d,
     cell_offset,
     corner_fillet,
     default_length,
     end_hole_d,
-    end_hole_offset,
     half_vertices_1020,
-    half_x_1020,
     hole_1020_d,
     hole_1020_x_inset,
     hole_1020_y_inset,
-    leg,
     rib_fillet,
     slot_h,
     slot_lip_under_y,
     slot_w,
     wedge_vertices,
+)
+from hardware.parts.standard.extrusion_spec import (
+    cb_end_offset as cb_end_offset,
+)
+from hardware.parts.standard.extrusion_spec import (
+    cb_head_depth as cb_head_depth,
+)
+from hardware.parts.standard.extrusion_spec import (
+    end_hole_offset as end_hole_offset,
+)
+from hardware.parts.standard.extrusion_spec import (
+    half_x_1020 as half_x_1020,
+)
+from hardware.parts.standard.extrusion_spec import (
+    leg as leg,
 )
 
 # Mirror plane through the hypotenuse (line y = x in the XY plane), extending
@@ -56,7 +73,7 @@ from hardware.parts.standard.extrusion_spec import (
 hypotenuse_plane = Plane(origin=(0, 0, 0), x_dir=(1, 1, 0), z_dir=(1, -1, 0))
 
 
-def _cell_face():
+def _cell_face() -> Sketch:
     """One full 2020 cross-section face — 1/8 wedge mirrored across the
     hypotenuse, then across YZ and XZ, into the 4-way symmetric profile.
     Bore is NOT subtracted here so the caller can place cells freely."""
@@ -67,21 +84,23 @@ def _cell_face():
         mirror(about=hypotenuse_plane)
         mirror(about=Plane.YZ)
         mirror(about=Plane.XZ)
-    return sk.sketch
+    sketch = sk.sketch
+    assert isinstance(sketch, Sketch)
+    return sketch
 
 
-def _near(a, b):
+def _near(a: float, b: float) -> bool:
     return abs(abs(a) - b) < 0.1
 
 
-def _outer_corner_edges(z_edges, half_x):
+def _outer_corner_edges(z_edges: Sequence[Edge], half_x: float) -> list[Edge]:
     """Z-parallel edges at (±half_x, ±leg) — the 4 true outer corners."""
     return [
         e for e in z_edges if _near(e.center().X, half_x) and _near(e.center().Y, leg)
     ]
 
 
-def _rib_edges(z_edges, cell_offsets):
+def _rib_edges(z_edges: Sequence[Edge], cell_offsets: Sequence[float]) -> list[Edge]:
     """For each cell centered at X = ox, the 8 rib edges where the slot
     cut meets the diagonal rib, at local (±rx, ±ry) and (±ry, ±rx) with
     (rx, ry) = wedge_vertices[2]."""
@@ -97,21 +116,21 @@ def _rib_edges(z_edges, cell_offsets):
 
 
 class Extrusion2020(BaseStandardPart):
-    def __init__(self, length: float = default_length, qty: int = 1):
+    def __init__(self, length: float = default_length, qty: int = 1) -> None:
         super().__init__(qty=qty)
         self.length = length
 
     def name_suffix(self) -> str:
         return f"_2020_{int(self.length)}mm_x{self.qty}"
 
-    def bom_key(self):
+    def bom_key(self) -> BomKey:
         return ("Extrusion2020", int(self.length))
 
     def geom_key(self) -> tuple[str, float]:
         # BOM labels use whole millimeters; geometry retains the full dimension.
         return ("Extrusion2020", self.length)
 
-    def _build(self):
+    def _build(self) -> Part:
         face = _cell_face()
         with BuildPart() as p:
             with BuildSketch():
@@ -122,9 +141,10 @@ class Extrusion2020(BaseStandardPart):
             z_edges = p.edges().filter_by(Axis.Z)
             fillet(_outer_corner_edges(z_edges, leg), radius=corner_fillet)
             fillet(_rib_edges(z_edges, (0,)), radius=rib_fillet)
+        part = built_part(p)
 
-        p.part.label = f"Extrusion2020_{int(self.length)}mm"
-        return p.part
+        part.label = f"Extrusion2020_{int(self.length)}mm"
+        return part
 
 
 class Extrusion2040(BaseStandardPart):
@@ -137,7 +157,7 @@ class Extrusion2040(BaseStandardPart):
         length: float = default_length,
         qty: int = 1,
         cb: bool = False,
-    ):
+    ) -> None:
         super().__init__(qty=qty)
         self.length = length
         self.cb = cb
@@ -146,13 +166,13 @@ class Extrusion2040(BaseStandardPart):
         cb = "_cb" if self.cb else ""
         return f"_2040_{int(self.length)}mm{cb}_x{self.qty}"
 
-    def bom_key(self):
+    def bom_key(self) -> BomKey:
         return ("Extrusion2040", int(self.length), "cb" if self.cb else "plain")
 
     def geom_key(self) -> tuple[str, float, bool]:
         return ("Extrusion2040", self.length, self.cb)
 
-    def _build(self):
+    def _build(self) -> Part:
         face = _cell_face()
         cell_centers = ((-cell_offset, 0), (cell_offset, 0))
         with BuildPart() as p:
@@ -227,10 +247,11 @@ class Extrusion2040(BaseStandardPart):
                 ),
                 linear_range=(0, self.length),
             )
+        part = built_part(p)
 
         cb = "_cb" if self.cb else ""
-        p.part.label = f"Extrusion2040_{int(self.length)}mm{cb}"
-        return p.part
+        part.label = f"Extrusion2040_{int(self.length)}mm{cb}"
+        return part
 
 
 class Extrusion1020(BaseStandardPart):
@@ -246,7 +267,7 @@ class Extrusion1020(BaseStandardPart):
         length: float = default_length,
         qty: int = 1,
         hole: bool = False,
-    ):
+    ) -> None:
         super().__init__(qty=qty)
         self.length = length
         self.hole = hole
@@ -255,13 +276,13 @@ class Extrusion1020(BaseStandardPart):
         h = "_h" if self.hole else ""
         return f"_1020_{int(self.length)}mm{h}_x{self.qty}"
 
-    def bom_key(self):
+    def bom_key(self) -> BomKey:
         return ("Extrusion1020", int(self.length), "hole" if self.hole else "plain")
 
     def geom_key(self) -> tuple[str, float, bool]:
         return ("Extrusion1020", self.length, self.hole)
 
-    def _build(self):
+    def _build(self) -> Part:
         with BuildPart() as p:
             with BuildSketch():
                 with BuildLine():
@@ -299,9 +320,10 @@ class Extrusion1020(BaseStandardPart):
                 for z in (end_hole_offset, self.length - end_hole_offset):
                     with Locations(Location((0, half_x_1020 / 2, z), (90, 0, 0))):
                         Cylinder(end_hole_d / 2, hole_h, mode=Mode.SUBTRACT)
+        part = built_part(p)
 
-        p.part.label = f"Extrusion1020_{int(self.length)}mm"
-        return p.part
+        part.label = f"Extrusion1020_{int(self.length)}mm"
+        return part
 
 
 if __name__ == "__main__":

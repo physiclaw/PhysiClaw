@@ -1,7 +1,9 @@
 """Same-frame screen evidence and deeply immutable factual plugin contracts."""
 
 import base64
-from dataclasses import FrozenInstanceError, fields
+from collections.abc import Mapping
+from dataclasses import fields
+from types import MappingProxyType
 
 import pytest
 
@@ -14,12 +16,14 @@ from physiclaw.contract.observation import (
 )
 from physiclaw.contract.plugin import ProposedTurn
 from physiclaw.contract.turn import ActionEvent, TurnInput
+from tests.support.assertions import assert_frozen, present
 
 
 def test_image_and_canonical_elements_share_one_observation(observation_blocks):
     blocks = observation_blocks()
     observed = read_observation(blocks)
 
+    assert observed is not None
     assert observed.frame.width == 80 and observed.frame.height == 120
     assert (
         observed.id == observed.frame.id == blocks[0]["_meta"][OBSERVATION_META]["id"]
@@ -74,14 +78,29 @@ def test_observed_after_preserves_lower_bound_without_claiming_capture_time(
     blocks = observation_blocks()
     blocks[0]["_meta"][OBSERVATION_META]["observed_after"] = 123.5
     observation = read_observation(blocks)
+    assert observation is not None
     assert observation.observed_after == 123.5
     assert observation.captured_at is None
+
+
+def test_observation_rejects_non_mapping_metadata(observation_blocks):
+    image, listing = observation_blocks()
+    image["_meta"][OBSERVATION_META] = "invalid"
+    with pytest.raises(ValueError, match="invalid observation metadata"):
+        read_observation([image, listing])
+
+
+def test_observation_accepts_read_only_metadata(observation_blocks):
+    image, listing = observation_blocks()
+    metadata = image["_meta"][OBSERVATION_META]
+    image["_meta"][OBSERVATION_META] = MappingProxyType(metadata)
+    assert present(read_observation((image, listing))).id == metadata["id"]
 
 
 def test_older_view_metadata_without_quality_warning_is_supported(observation_blocks):
     blocks = observation_blocks()
     del blocks[0]["_meta"][OBSERVATION_META]["quality_warning"]
-    assert read_observation(blocks).quality_warning is None
+    assert present(read_observation(blocks)).quality_warning is None
 
 
 def test_detector_selection_is_required(observation_blocks):
@@ -163,6 +182,9 @@ def test_missing_evidence_is_unknown_and_multiple_images_are_ambiguous(
     bare = [{k: v for k, v in blocks[0].items() if k != "_meta"}, blocks[1]]
     assert read_observation(bare) is None
     assert read_observation([]) is None
+    assert read_observation([{}]) is None  # type: ignore[list-item]  # Exercise malformed runtime input.
+    with pytest.raises(ValueError, match="listing is missing"):
+        read_observation([blocks[0], {"text": "untagged"}])  # type: ignore[list-item]  # Exercise malformed runtime input.
     with pytest.raises(ValueError, match="ambiguous"):
         read_observation([*blocks, blocks[0]])
     with pytest.raises(ValueError, match="missing"):
@@ -173,23 +195,30 @@ def test_snapshot_copies_nested_inputs_and_exposes_no_chat_context(observation_b
     observation = read_observation(observation_blocks())
     schema = {"tap": {"properties": {"bbox": {"type": "array"}}}}
     arguments = {"bbox": [0.1, 0.2, 0.3, 0.4]}
+    assert observation is not None
     event = ActionEvent(
         1, 0, "call", "tap", arguments, False, True, observation.id, "Tapped"
     )
     events = [event]
-    facts = TurnInput(observation, None, events, schema)
+    facts = TurnInput(observation, None, events, schema)  # type: ignore[arg-type]  # Pass mutable input to verify defensive copying.
     schema["tap"]["properties"].clear()
     arguments["bbox"][0] = 0.9
     events.clear()
 
-    assert facts.tools["tap"]["properties"]["bbox"]["type"] == "array"
-    assert facts.events[0].arguments["bbox"][0] == 0.1
+    tap = facts.tools["tap"]
+    assert isinstance(tap, Mapping)
+    properties = tap["properties"]
+    assert isinstance(properties, Mapping)
+    box_schema = properties["bbox"]
+    assert isinstance(box_schema, Mapping)
+    assert box_schema["type"] == "array"
+    bbox = facts.events[0].arguments["bbox"]
+    assert isinstance(bbox, tuple) and bbox[0] == 0.1
     with pytest.raises(TypeError):
-        facts.tools["tap"]["properties"]["other"] = {}
-    with pytest.raises(FrozenInstanceError):
-        facts.observation.frame.width = 1
-    with pytest.raises(FrozenInstanceError):
-        facts.observation.elements[0].label = "other"
+        properties["other"] = {}  # type: ignore[index]  # Verify runtime immutability.
+    assert facts.observation is not None
+    assert_frozen(facts.observation.frame, "width", 1)
+    assert_frozen(facts.observation.elements[0], "label", "other")
     assert not {f.name for f in fields(facts)} & {
         "history",
         "messages",
@@ -224,10 +253,10 @@ def test_action_proposal_keeps_optional_expiry():
 
 def test_factual_input_rejects_mutable_or_chat_shaped_nested_values():
     with pytest.raises(ValueError, match="text or unknown"):
-        ActionEvent(1, 0, "call", "tap", {}, False, None, None, {"mutable": []})
+        ActionEvent(1, 0, "call", "tap", {}, False, None, None, {"mutable": []})  # type: ignore[arg-type]  # Exercise malformed runtime input.
     with pytest.raises(ValueError, match="ActionEvent"):
-        TurnInput(None, "not_observed", events=({"history": []},))
+        TurnInput(None, "not_observed", events=({"history": []},))  # type: ignore[arg-type]  # Exercise malformed runtime input.
     with pytest.raises(ValueError, match="Observation"):
-        TurnInput({"frame": []}, None)
+        TurnInput({"frame": []}, None)  # type: ignore[arg-type]  # Exercise malformed runtime input.
     with pytest.raises(ValueError, match="reference"):
         ProposedTurn.from_action(ActionCandidate("tap", "Tap", "tap"), "")

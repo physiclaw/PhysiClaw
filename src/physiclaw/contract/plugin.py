@@ -53,7 +53,7 @@ class EventSink(Protocol):
     may ignore the acknowledgement; consumers requiring evidence must check it.
     """
 
-    def write(self, event: dict) -> bool: ...
+    def write(self, event: dict[str, object]) -> bool: ...
 
 
 class WireSink(Protocol):
@@ -152,13 +152,13 @@ class ProposedTurn:
         if action.tool is None:
             raise ValueError("a proposal must contain an executable action")
         call_id = f"call_{uuid4().hex}"
-        arguments = decision_json(action.arguments)
-        assert isinstance(arguments, dict)
         return cls(
             message=AssistantMessage(
                 content="",
                 finish_reason=FinishReason.TOOL_CALLS,
-                tool_calls=[ToolCall(call_id, action.tool, arguments)],
+                tool_calls=[
+                    ToolCall(call_id, action.tool, decision_json(action.arguments))
+                ],
             ),
             observation_id=observation_id,
             targets={call_id: action.target_ref}

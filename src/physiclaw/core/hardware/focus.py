@@ -80,7 +80,7 @@ def search(
         )
         return None
     run = _FocusSearch(bounds, meter, apply)
-    error: dict = {}
+    error: dict[str, str] = {}
     selected = None
     try:
         best = run.sweep()
@@ -100,7 +100,7 @@ def search(
         reason = "exception" if isinstance(exc, Exception) else "interrupted"
         raise
     finally:
-        rollback: dict = {"requested": selected is None}
+        rollback: dict[str, bool | str] = {"requested": selected is None}
         if selected is None:
             try:
                 unfreeze()
@@ -141,7 +141,7 @@ class _FocusSearch:
         bounds: tuple[int, int, int],
         meter: Callable[[], float | None],
         apply: Callable[[float], bool],
-    ):
+    ) -> None:
         self.low, high, self.step = bounds
         self.last = (high - self.low) // self.step
         self.meter = meter
@@ -149,12 +149,12 @@ class _FocusSearch:
         self.started = time.monotonic()
         self.sweep_deadline = self.started + SEARCH_SECONDS
         self.scores: dict[int, float] = {}
-        self.observations: dict[int, dict] = {}
-        self.peak_sample: dict | None = None
-        self.worst_sample: dict | None = None
-        self.last_sample: dict | None = None
-        self.verification_samples: list[dict] = []
-        self.response_samples: list[dict] = []
+        self.observations: dict[int, dict[str, object]] = {}
+        self.peak_sample: dict[str, object] | None = None
+        self.worst_sample: dict[str, object] | None = None
+        self.last_sample: dict[str, object] | None = None
+        self.verification_samples: list[dict[str, object]] = []
+        self.response_samples: list[dict[str, object]] = []
         self.samples = 0
         self.reads = 0
         self.search_pass = 0
@@ -167,7 +167,7 @@ class _FocusSearch:
             raise _FocusRejected("driver_rejected_focus")
         return self.position
 
-    def _read(self, deadline: float) -> tuple[float, dict]:
+    def _read(self, deadline: float) -> tuple[float, dict[str, object]]:
         """Return a sharpness reading and its evidence. Keep failed readings for diagnostics."""
         if time.monotonic() >= deadline:
             raise _FocusRejected("deadline_exceeded")
@@ -253,7 +253,7 @@ class _FocusSearch:
         accept: Callable[[float], bool],
         *,
         consecutive: int,
-        checks: list[dict],
+        checks: list[dict[str, object]],
         failure: str,
     ) -> None:
         agreed = 0
@@ -274,7 +274,7 @@ class _FocusSearch:
                 return
         raise _FocusRejected(failure)
 
-    def verify(self, best: int, thresholds: dict, deadline: float) -> float:
+    def verify(self, best: int, thresholds: dict[str, float], deadline: float) -> float:
         """Reapply the best position and verify sharpness within the confirmation deadline."""
         peak = self.scores[best]
         if peak < BLUR_THRESHOLD:
@@ -345,9 +345,11 @@ def lock(
             break
         prev = cur
     else:
+        if prev is None:
+            return LockResult(False, "no frame — no focus lock attempted")
         return LockResult(
             False,
-            f"scene did not stay sharp (last {cur:.0f}, threshold "
+            f"scene did not stay sharp (last {prev:.0f}, threshold "
             f"{BLUR_THRESHOLD:.0f}) — no converged focus to freeze",
         )
     locked = False

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import pytest
 
+from physiclaw.agent import layout
 from physiclaw.agent.hooks import first_run
 from physiclaw.agent.runtime.hook import Trigger, check_hooks
 
@@ -20,7 +21,7 @@ def _reset_fired(monkeypatch):
 
 
 def test_fires_once_when_layout_not_learned(monkeypatch) -> None:
-    monkeypatch.setattr(first_run.layout, "is_learned", lambda: False)
+    monkeypatch.setattr(layout, "is_learned", lambda: False)
 
     first = first_run.first_run_layout()
     second = first_run.first_run_layout()
@@ -32,15 +33,15 @@ def test_fires_once_when_layout_not_learned(monkeypatch) -> None:
 
 
 def test_silent_when_layout_already_learned(monkeypatch) -> None:
-    monkeypatch.setattr(first_run.layout, "is_learned", lambda: True)
+    monkeypatch.setattr(layout, "is_learned", lambda: True)
 
     assert first_run.first_run_layout() is None
 
 
 def test_a_learned_tick_does_not_consume_the_one_setup_wake(monkeypatch):
-    monkeypatch.setattr(first_run.layout, "is_learned", lambda: True)
+    monkeypatch.setattr(layout, "is_learned", lambda: True)
     learned_tick = first_run.first_run_layout()
-    monkeypatch.setattr(first_run.layout, "is_learned", lambda: False)
+    monkeypatch.setattr(layout, "is_learned", lambda: False)
 
     reset_tick = first_run.first_run_layout()
     following_tick = first_run.first_run_layout()

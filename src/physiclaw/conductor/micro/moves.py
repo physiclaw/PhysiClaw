@@ -3,7 +3,7 @@ comparisons.
 """
 
 import json
-from typing import Any
+from collections.abc import Mapping
 
 from physiclaw.common.bbox import format_bbox
 from physiclaw.conductor.micro.decision import (
@@ -26,15 +26,16 @@ from physiclaw.conductor.spec.calls import (
     TOOL_SCROLL,
     TOOL_TAP,
 )
+from physiclaw.contract.dto import ToolArguments
 
 
-def reply_args(obj: dict) -> dict[str, Any]:
+def reply_args(obj: Mapping[str, object]) -> ToolArguments:
     """Return a copy of the reply's argument mapping, or an empty dict if it has none."""
     args = obj.get(ARGS)
     return dict(args) if isinstance(args, dict) else {}
 
 
-def describe_move(action: str, args: dict) -> str:
+def describe_move(action: str, args: Mapping[str, object]) -> str:
     """Format an action and its arguments for a log entry or replay report."""
     if action == TOOL_TAP:
         at = args.get(AT)
@@ -49,7 +50,7 @@ def describe_move(action: str, args: dict) -> str:
     return action
 
 
-def move_key(action: str, args: dict) -> tuple:
+def move_key(action: str, args: Mapping[str, object]) -> tuple[object, ...]:
     """Return the action and locating arguments used to compare replayed decisions.
 
     Free-form labels and completion text do not affect agreement.
@@ -58,11 +59,11 @@ def move_key(action: str, args: dict) -> tuple:
     return (action, *(_hashable(args.get(k)) for k in locating))
 
 
-def _hashable(value: Any) -> Any:
+def _hashable(value: object) -> object:
     return tuple(value) if isinstance(value, list) else value
 
 
-def move_of(outcome: MicroOutcome) -> tuple[str, dict[str, Any]]:
+def move_of(outcome: MicroOutcome) -> tuple[str, dict[str, object]]:
     """An agent outcome as the tool call it was: (action, args) — the
     inverse of `_act_outcome`, so a replayed turn and a journal line
     spell the move the model made, not the walk's routing arm."""

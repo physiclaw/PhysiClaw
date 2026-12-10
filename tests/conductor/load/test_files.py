@@ -3,10 +3,10 @@
 from pathlib import Path
 
 import pytest
-from symlink_helpers import symlink_to
 
 from physiclaw.conductor.load import pack, scaffold
 from physiclaw.conductor.spec.model import PlaybookError
+from tests.symlink_helpers import symlink_to
 
 
 @pytest.fixture

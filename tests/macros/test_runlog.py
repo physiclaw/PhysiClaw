@@ -7,16 +7,20 @@ from __future__ import annotations
 import json
 import re
 from datetime import timedelta
+from typing import Any
 
 from freezegun import freeze_time
 
 from physiclaw.common import paths
+from physiclaw.common.config import CONFIG
+from physiclaw.common.logger.retention import purge_old_sessions
+from physiclaw.common.mcp_blocks import McpImage
 from physiclaw.macros import runlog
 
-IMAGE = {"type": "image", "mime_type": "image/jpeg", "data": "aGk="}
+IMAGE: McpImage = {"type": "image", "mime_type": "image/jpeg", "data": "aGk="}
 
 
-def _lines(rl: runlog.RunLogger) -> list[dict]:
+def _lines(rl: runlog.RunLogger) -> list[dict[str, Any]]:
     return [
         json.loads(line)
         for line in (rl.dir / "events.jsonl").read_text(encoding="utf-8").splitlines()
@@ -50,7 +54,7 @@ def test_logger_creates_the_run_dir_with_images() -> None:
 @freeze_time(timedelta(days=1))
 def test_zero_day_retention_keeps_current_run_and_images(monkeypatch):
     monkeypatch.setattr(runlog, "_purged", False)
-    monkeypatch.setattr(runlog.CONFIG.retention, "trace_days", 0)
+    monkeypatch.setattr(CONFIG.retention, "trace_days", 0)
     old = runlog.run_dir("previous")
     old.mkdir(parents=True)
 
@@ -228,7 +232,7 @@ def test_every_step_has_a_fate_recorded(tmp_path) -> None:
 
 @freeze_time(timedelta(days=1))
 def test_zero_day_sweep_protects_another_writer_until_it_finishes(monkeypatch):
-    monkeypatch.setattr(runlog.CONFIG.retention, "trace_days", 0)
+    monkeypatch.setattr(CONFIG.retention, "trace_days", 0)
     first = runlog.RunLogger("live", "engine")
     first.start({})
     monkeypatch.setattr(runlog, "_purged", False)
@@ -236,7 +240,7 @@ def test_zero_day_sweep_protects_another_writer_until_it_finishes(monkeypatch):
     first.step(1, "tap", "open", "ok", view=[IMAGE])
     first.end(ok=True)
     assert [line["event"] for line in _lines(first)] == ["start", "step", "end"]
-    runlog.purge_old_sessions(paths.macros_log_dir(), days=0)
+    purge_old_sessions(paths.macros_log_dir(), days=0)
     assert not first.dir.exists()
     assert second.dir.is_dir()
     second.close()

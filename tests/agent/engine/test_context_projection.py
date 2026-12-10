@@ -45,6 +45,7 @@ def test_repeated_scratchpad_is_projected_without_losing_history_or_pairing():
     request = assemble.apply_request_tails(original, session, layout_incomplete=False)
 
     assert request[0] is original[0]  # First copy is still available.
+    assert isinstance(request[3], AssistantMessage)
     assert "scratchpad" not in request[3].tool_calls[0].arguments
     assert request[6] is original[6]  # New facts survive.
     assert original[3].tool_calls[0].arguments["scratchpad"] == "item A: 20"
@@ -101,6 +102,7 @@ def test_collapsing_history_keeps_the_first_surviving_scratchpad_copy():
     )
     session = Session(scratchpad="Keep these exact facts")
     before = assemble.apply_request_tails(history, session, layout_incomplete=False)
+    assert isinstance(before[8], AssistantMessage)
     assert "scratchpad" not in before[8].tool_calls[0].arguments
     assert compact.collapse_old_turns(
         history,
@@ -108,7 +110,9 @@ def test_collapsing_history_keeps_the_first_surviving_scratchpad_copy():
         collapsed_once=False,
     )
     after = assemble.apply_request_tails(history, session, layout_incomplete=False)
+    assert isinstance(after[5], AssistantMessage)
     assert after[5].tool_calls[0].arguments["scratchpad"] == "Keep these exact facts"
+    assert isinstance(after[8], AssistantMessage)
     assert "scratchpad" not in after[8].tool_calls[0].arguments
     assert history[8].tool_calls[0].arguments["scratchpad"] == "Keep these exact facts"
     assert UserMessage("<scratchpad>\nKeep these exact facts\n</scratchpad>") in after

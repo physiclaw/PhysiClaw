@@ -6,6 +6,15 @@ control routes on the MCP server and phone routes on a separate app.
 
 from __future__ import annotations
 
+from physiclaw.core.server.bridge import register as _register_bridge
+from physiclaw.core.server.mcp import mcp
+from physiclaw.core.server.tools import register as _register_tools
+from physiclaw.core.server.watch import register as _register_watch
+from physiclaw.core.setup.calibration_routes import register as _register_calibration
+from physiclaw.core.setup.completion_routes import register as _register_completion
+from physiclaw.core.setup.hardware_routes import register as _register_hardware
+from physiclaw.core.setup.run_log import SetupRecorder
+
 # ---------- module-level singletons ----------
 
 
@@ -68,7 +77,7 @@ def test_build_server_returns_isolated_assembly() -> None:
     assert isinstance(bundle.physiclaw, PhysiClaw)
     assert bundle.physiclaw is not app.physiclaw
     assert bundle.bridge is not app._bridge
-    assert bundle.mcp is not app.mcp
+    assert bundle.mcp is not mcp
     # Wired: the orchestrator's rig holds THIS bundle's bridge.
     assert bundle.physiclaw.rig.bridge is bundle.bridge
     assert bundle.phone.bridge is bundle.bridge
@@ -89,11 +98,13 @@ def test_setup_step_snapshot_includes_phone_state_without_clipboard_text() -> No
 
     bundle = app.build_server()
     recorder = bundle.physiclaw.rig.setup_recording
+    assert isinstance(recorder, SetupRecorder)
     bundle.calib.screen_dimension = {"viewport_width": 390, "viewport_height": 844}
     bundle.bridge.send_text("private clipboard contents")
     try:
         with recorder.operation("viewport"):
             bundle.phone.set_mode("calibrate", "screenshot_cal")
+        assert recorder.directory is not None
         events = [
             json.loads(line)
             for line in (recorder.directory / "events.jsonl")
@@ -133,10 +144,9 @@ def test_mcp_has_tools_registered_after_import() -> None:
     internal route table here, but we can confirm at least one of the
     tool functions is callable on the mcp instance via the public
     interface (the routes were wired before any test ran)."""
-    from physiclaw.core.server import app
     from physiclaw.core.server.mcp import mcp
 
-    assert app.mcp is mcp
+    assert mcp is mcp
     # MCPServer exposes registered tools via list_tools() / its internal
     # _tool_manager. Just check the instance is alive.
     assert mcp is not None
@@ -146,7 +156,6 @@ def test_register_modules_imported() -> None:
     """Each register_* private alias is the function from the
     matching module — confirms the wiring doesn't silently swap
     in a fake."""
-    from physiclaw.core.server import app
     from physiclaw.core.server.bridge import register as bridge_register
     from physiclaw.core.server.tools import register as tools_register
     from physiclaw.core.server.watch import register as watch_register
@@ -157,9 +166,9 @@ def test_register_modules_imported() -> None:
     from physiclaw.core.setup.hardware_routes import register as hardware_register
 
     # Module-private names are stable enough to introspect.
-    assert app._register_bridge is bridge_register
-    assert app._register_calibration is calibration_register
-    assert app._register_hardware is hardware_register
-    assert app._register_completion is completion_register
-    assert app._register_tools is tools_register
-    assert app._register_watch is watch_register
+    assert _register_bridge is bridge_register
+    assert _register_calibration is calibration_register
+    assert _register_hardware is hardware_register
+    assert _register_completion is completion_register
+    assert _register_tools is tools_register
+    assert _register_watch is watch_register

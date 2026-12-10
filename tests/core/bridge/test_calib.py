@@ -36,6 +36,7 @@ from physiclaw.core.geometry import (
     ViewportShift,
 )
 from physiclaw.core.hardware.iphone import AssistiveTouch
+from tests.support.assertions import expect_type
 
 # ---------- class-level constants ----------
 
@@ -396,6 +397,7 @@ def test_get_state_serves_the_centered_nonce_x_to_the_page() -> None:
 
     state = cs.get_state()
 
+    assert isinstance(state["nonce"], dict)
     assert state["nonce"]["x"] == cs.nonce_x() == 135
 
 
@@ -462,7 +464,10 @@ def test_nonce_state_owns_input_bits():
 
     bits[:] = [1, 0]
 
-    assert cal.get_state()["nonce"]["colors"] == [[NONCE_DARK] * 3, [NONCE_LIGHT] * 3]
+    assert expect_type(cal.get_state(), dict)["nonce"]["colors"] == [
+        [NONCE_DARK] * 3,
+        [NONCE_LIGHT] * 3,
+    ]
 
 
 def test_returned_dimensions_cannot_mutate_calibration():
@@ -470,9 +475,12 @@ def test_returned_dimensions_cannot_mutate_calibration():
     cal.screen_dimension = {"viewport_width": 200, "viewport_height": 400}
     state = cal.get_state()
 
+    assert isinstance(state["screen_dimension"], dict)
     state["screen_dimension"]["viewport_width"] = 1
 
-    assert cal.get_state()["screen_dimension"]["viewport_width"] == 200
+    assert (
+        expect_type(cal.get_state(), dict)["screen_dimension"]["viewport_width"] == 200
+    )
 
 
 def test_repeated_phase_keeps_upload_cutoff_but_retires_previous_target_id():

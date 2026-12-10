@@ -8,6 +8,7 @@ periodic one.
 import datetime as dt
 import logging
 import re
+from collections.abc import Iterable
 
 from physiclaw.agent.engine.job_schedule import (
     min_fire_gap,
@@ -62,7 +63,7 @@ def _is_auto_wait(job: Job) -> bool:
     )
 
 
-def fired_job_ids(triggers: list[Trigger]) -> list[str]:
+def fired_job_ids(triggers: Iterable[Trigger]) -> list[str]:
     """Return the job IDs announced by cron triggers, in trigger order."""
     ids: list[str] = []
     for t in triggers:
@@ -72,7 +73,7 @@ def fired_job_ids(triggers: list[Trigger]) -> list[str]:
     return ids
 
 
-def format_fired(triggers: list[Trigger]) -> str:
+def format_fired(triggers: Iterable[Trigger]) -> str:
     """Return fired-job details for the wake message, or an empty string if none can
     be read.
     """

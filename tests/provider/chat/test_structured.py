@@ -9,6 +9,7 @@ from hypothesis import strategies as st
 from physiclaw.contract.dto import AssistantMessage, FinishReason, ToolCall
 from physiclaw.contract.structured import OutputSpec
 from physiclaw.provider.chat.structured import decode_completion, strict_json
+from tests.support.provider_responses import decode_object
 
 
 @pytest.mark.parametrize(
@@ -46,8 +47,9 @@ def test_strict_json_roundtrip(value):
 def test_decode_completion_requires_one_named_envelope(calls):
     reply = AssistantMessage("", calls, FinishReason.TOOL_CALLS)
 
-    result = decode_completion(reply, OutputSpec("sample", {}, dict))
+    result = decode_completion(reply, OutputSpec("sample", {}, decode_object))
 
+    assert result.failure is not None
     assert result.failure.kind == "format"
     assert result.reply is reply
 
@@ -64,7 +66,7 @@ def test_decode_completion_native_shape(content, calls, expected):
     reply = AssistantMessage(content, calls, FinishReason.STOP)
 
     result = decode_completion(
-        reply, OutputSpec("sample", {}, dict), transport="native"
+        reply, OutputSpec("sample", {}, decode_object), transport="native"
     )
 
     assert (result.failure.kind if result.failure else None) == expected
@@ -96,8 +98,9 @@ def test_decode_completion_preserves_typed_rejection(
 ):
     reply = AssistantMessage("", [], finish, refused=refused, decode_error=error)
 
-    result = decode_completion(reply, OutputSpec("sample", {}, dict))
+    result = decode_completion(reply, OutputSpec("sample", {}, decode_object))
 
+    assert result.failure is not None
     assert result.failure.kind == kind
     assert result.failure.message == message
     assert result.value is None
@@ -109,7 +112,7 @@ def test_decode_completion_success_keeps_original_reply_and_value():
         "", [ToolCall("envelope", "submit_turn", {"x": True})], FinishReason.TOOL_CALLS
     )
 
-    result = decode_completion(reply, OutputSpec("sample", {}, dict))
+    result = decode_completion(reply, OutputSpec("sample", {}, decode_object))
 
     assert result.reply is reply
     assert result.failure is None
@@ -125,10 +128,11 @@ def test_failed_generation_cannot_be_accepted_even_with_valid_output(transport):
     )
 
     result = decode_completion(
-        reply, OutputSpec("sample", {}, dict), transport=transport
+        reply, OutputSpec("sample", {}, decode_object), transport=transport
     )
 
     assert result.value is None
+    assert result.failure is not None
     assert result.failure.message == "Provider generation failed"
     assert result.reply is reply
 
@@ -155,9 +159,10 @@ def test_decode_completion_diagnostic_identifies_required_correction(
     reply = AssistantMessage("{}", calls, FinishReason.STOP)
 
     result = decode_completion(
-        reply, OutputSpec("sample", {}, dict), transport=transport
+        reply, OutputSpec("sample", {}, decode_object), transport=transport
     )
 
+    assert result.failure is not None
     assert result.failure.message == expected
 
 

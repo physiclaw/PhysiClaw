@@ -4,11 +4,11 @@ Model IDs pass through unchanged; discovery supplies the live chat catalog.
 Opaque reasoning stays in this provider's metadata for tool continuations.
 """
 
-from collections.abc import Callable
+from collections.abc import Iterable, Mapping, Sequence
 from copy import deepcopy
-from typing import Any
 
 from physiclaw.common.provider_errors import ProviderConfigurationError
+from physiclaw.contract.chat import RequestObserver, ToolSchemas
 from physiclaw.contract.dto import (
     AssistantMessage,
     Message,
@@ -18,7 +18,12 @@ from physiclaw.contract.dto import (
 from physiclaw.contract.structured import OutputSpec
 from physiclaw.contract.turn import TurnMetadata
 from physiclaw.provider.catalog import cache as discovery
-from physiclaw.provider.chat.history import NO_CACHE_MARKERS, CacheMarkers
+from physiclaw.provider.catalog import model_id
+from physiclaw.provider.chat.history import (
+    NO_CACHE_MARKERS,
+    CacheMarkers,
+    EncodedMessage,
+)
 from physiclaw.provider.chat.openai_cache import (
     OpenAIPromptCacheMarkers,
     supports_explicit_cache,
@@ -28,13 +33,18 @@ from physiclaw.provider.chat.openai_compat import (
     OpenAICompatibleProvider,
 )
 from physiclaw.provider.chat.schema import strict_output_schema
+from physiclaw.provider.chat.wire import FunctionTool
+
+
+def _index_models(models: Iterable[dict[str, object]]) -> dict[str, dict[str, object]]:
+    return {model_id(model): model for model in models}
 
 
 class OpenRouterChatProvider(OpenAICompatibleProvider):
     PROVIDER_ID = "openrouter"
     BASE_URL = "https://openrouter.ai/api/v1"
     CACHE_MARKERS = NO_CACHE_MARKERS
-    _catalog: dict[str, dict] | None = None
+    _catalog: dict[str, dict[str, object]] | None = None
     _catalog_fetched = False
 
     def _select_cache_markers(self) -> CacheMarkers:
@@ -56,11 +66,11 @@ class OpenRouterChatProvider(OpenAICompatibleProvider):
         )
 
     def validate_output_spec(
-        self, output_spec: OutputSpec, *, thinking: Thinking | None = None
+        self, output_spec: OutputSpec[object], *, thinking: Thinking | None = None
     ) -> None:
         super().validate_output_spec(output_spec, thinking=thinking)
         if self._catalog is None:
-            self._catalog = {m["id"]: m for m in discovery.load(self.PROVIDER_ID)}
+            self._catalog = _index_models(discovery.load(self.PROVIDER_ID))
         supported = self._supported_parameters()
         if supported is not None and "tools" not in supported:
             raise ProviderConfigurationError(
@@ -68,27 +78,27 @@ class OpenRouterChatProvider(OpenAICompatibleProvider):
             )
         self._output_tool(output_spec)
 
-    def _output_tool(self, spec: OutputSpec) -> dict:
+    def _output_tool(self, spec: OutputSpec[object]) -> FunctionTool:
         tool = super()._output_tool(spec)
         supported = self._supported_parameters() or []
         if "structured_outputs" in supported:
-            tool["function"]["parameters"] = strict_output_schema(
-                tool["function"]["parameters"]
-            )
+            parameters = tool["function"]["parameters"]
+            assert isinstance(parameters, dict)
+            tool["function"]["parameters"] = strict_output_schema(parameters)
             tool["function"]["strict"] = True
         return tool
 
     def _tool_params(
-        self, spec: OutputSpec | None, *, thinking: Thinking | None
-    ) -> dict:
+        self, spec: OutputSpec[object] | None, *, thinking: Thinking | None
+    ) -> dict[str, object]:
         params = super()._tool_params(spec, thinking=thinking)
         supported = self._supported_parameters() or []
         if spec is not None and "parallel_tool_calls" in supported:
             params["parallel_tool_calls"] = False
         return params
 
-    def _request_params(self, *, metadata: TurnMetadata | None) -> dict[str, Any]:
-        params: dict[str, Any] = {"provider": {"require_parameters": True}}
+    def _request_params(self, *, metadata: TurnMetadata | None) -> dict[str, object]:
+        params: dict[str, object] = {"provider": {"require_parameters": True}}
         if metadata is not None:
             params["session_id"] = metadata.session_id
         if self.model.startswith("anthropic/"):
@@ -97,7 +107,7 @@ class OpenRouterChatProvider(OpenAICompatibleProvider):
             params["prompt_cache_options"] = {"mode": "explicit"}
         return params
 
-    def thinking_params(self, thinking: Thinking) -> dict[str, Any]:
+    def thinking_params(self, thinking: Thinking) -> dict[str, object]:
         model = (self._catalog or {}).get(self.model, {})
         supported = self._supported_parameters()
         if supported is not None and not {
@@ -105,36 +115,35 @@ class OpenRouterChatProvider(OpenAICompatibleProvider):
             "reasoning_effort",
         }.intersection(supported):
             return {}
+        if thinking != "off":
+            return {"reasoning": {"effort": thinking}}
         reasoning = model.get("reasoning") or {}
-        if thinking == "off" and reasoning.get("mandatory"):
+        assert isinstance(reasoning, Mapping)
+        if reasoning.get("mandatory"):
             # "Off" means the model's supported floor, as for native Gemini.
             efforts = reasoning.get("supported_efforts") or ["low"]
             floor = next(
                 (e for e in ("minimal", "low", "medium", "high") if e in efforts), "low"
             )
             return {"reasoning": {"effort": floor}}
-        return {
-            "reasoning": {"enabled": False}
-            if thinking == "off"
-            else {"effort": thinking}
-        }
+        return {"reasoning": {"enabled": False}}
 
     async def _chat(
         self,
-        history: list[Message],
-        tools: list[dict],
+        history: Sequence[Message],
+        tools: ToolSchemas,
         *,
         metadata: TurnMetadata | None = None,
         thinking: Thinking | None = None,
-        output_spec: OutputSpec | None = None,
-        on_request: Callable[[dict], None] | None = None,
+        output_spec: OutputSpec[object] | None = None,
+        on_request: RequestObserver | None = None,
     ) -> AssistantMessage:
         if (
             thinking is not None
             and not self._catalog_fetched
             and self.model not in (self._catalog or {})
         ):
-            cached = {m["id"]: m for m in discovery.load(self.PROVIDER_ID)}
+            cached = _index_models(discovery.load(self.PROVIDER_ID))
             if self.model in cached:
                 self._catalog = cached
             else:
@@ -148,21 +157,22 @@ class OpenRouterChatProvider(OpenAICompatibleProvider):
             on_request=on_request,
         )
 
-    async def list_models(self) -> list[dict]:
+    async def list_models(self) -> list[dict[str, object]]:
         models = await super().list_models()
         models = [
             model
             for model in models
-            if isinstance(model.get("architecture"), dict)
-            and model["architecture"].get("output_modalities") == ["text"]
+            if isinstance(architecture := model.get("architecture"), dict)
+            and architecture.get("output_modalities") == ["text"]
         ]
-        self._catalog = {model["id"]: model for model in models}
+        self._catalog = _index_models(models)
         # Some routable aliases are absent even in a fresh catalog.
         self._catalog_fetched = True
         return models
 
-    def _parse_response(self, raw: dict) -> AssistantMessage:
+    def _parse_response(self, raw: object) -> AssistantMessage:
         message = super()._parse_response(raw)
+        assert isinstance(raw, dict)
         native = raw["choices"][0]["message"]
         extra = {
             key: deepcopy(native[key])
@@ -173,7 +183,7 @@ class OpenRouterChatProvider(OpenAICompatibleProvider):
             message.vendor_extra[self.PROVIDER_ID] = {"model": self.model, **extra}
         return message
 
-    def _encode_message(self, msg: Message) -> dict | list[dict] | None:
+    def _encode_message(self, msg: Message) -> EncodedMessage:
         entry = super()._encode_message(msg)
         if (
             isinstance(msg, SystemMessage)

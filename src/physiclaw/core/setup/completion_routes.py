@@ -10,14 +10,13 @@ from starlette.responses import JSONResponse
 from physiclaw.core.setup.run_log import run_setup_step
 
 if TYPE_CHECKING:
-    from mcp.server.mcpserver import MCPServer
-
     from physiclaw.core.orchestration import PhysiClaw
+    from physiclaw.core.server.planes import RouteRegistrar
 
 log = logging.getLogger(__name__)
 
 
-def register(mcp: "MCPServer", physiclaw: "PhysiClaw") -> None:
+def register(mcp: "RouteRegistrar", physiclaw: "PhysiClaw") -> None:
     """Register completion endpoints; requests acknowledge, workers record outcomes."""
 
     @mcp.custom_route("/api/phone/home", methods=["POST"])
@@ -39,7 +38,7 @@ def register(mcp: "MCPServer", physiclaw: "PhysiClaw") -> None:
         # Tune exposure before reporting readiness without blocking the
         # wizard. Poll /api/status for completion because a busy or closed rig
         # can skip the transition.
-        def finish() -> dict:
+        def finish() -> dict[str, bool]:
             return {"ready": physiclaw.become_ready()}
 
         asyncio.get_running_loop().run_in_executor(

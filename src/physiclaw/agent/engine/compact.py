@@ -7,6 +7,7 @@ successful memory and skill reads.
 
 import json
 import logging
+from collections.abc import Iterable, Sequence
 from dataclasses import replace
 
 from physiclaw.agent.engine import memory
@@ -27,7 +28,7 @@ from physiclaw.contract.dto import (
 log = logging.getLogger(__name__)
 
 
-def omit_repeated_scratchpads(messages: list[Message]) -> list[Message]:
+def omit_repeated_scratchpads(messages: Iterable[Message]) -> list[Message]:
     """Omit consecutive unchanged scratchpad writes from outgoing history.
 
     Preserve explicit clears and provider-native replay blocks. Copy changed
@@ -117,7 +118,7 @@ def new_skills_placeholder() -> UserMessage:
 
 
 def _trigger_threshold(
-    messages: list[Message], *, policy: CollapsePolicy, collapsed_once: bool
+    messages: Sequence[Message], *, policy: CollapsePolicy, collapsed_once: bool
 ) -> int | None:
     """Return the turn threshold for the next collapse, or None if its slots are
     missing.
@@ -262,7 +263,9 @@ def collapse_old_turns(
     return True
 
 
-def _carry_items(existing: str | list, header: str, *, sep: str) -> list[str]:
+def _carry_items(
+    existing: str | list[ContentBlock], header: str, *, sep: str
+) -> list[str]:
     """Pull `sep`-separated items out of an existing slot body. Used
     to round-trip a slot's content across consecutive collapses so
     the running history stays continuous."""
@@ -290,7 +293,7 @@ def _format_artifact(tc: ToolCall, result: ToolResultMessage | None) -> str:
     return _format_artifact_text(tc.name, tc.arguments, result.content)
 
 
-def _format_artifact_text(name: str, arguments: dict, content: str) -> str:
+def _format_artifact_text(name: str, arguments: dict[str, object], content: str) -> str:
     """Render the slot-entry text for a (tool_name, args, result) triple.
     Shared by real artifact harvesting and synthetic bootstrap entries
     so both surfaces produce identical formatting."""

@@ -25,7 +25,7 @@ def imports(path):
         )
     ]
     package = ".".join(path.relative_to(REPO_ROOT).parts[:-1])
-    modules = set()
+    modules: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             modules.update(alias.name for alias in node.names)

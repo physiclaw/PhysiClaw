@@ -11,6 +11,7 @@ from physiclaw.contract.dto import AssistantMessage, FinishReason, ToolCall
 from physiclaw.contract.structured import OutputSpec
 from physiclaw.provider.chat.structured import decode_completion
 from physiclaw.provider.vendors.openai.responses import encode_message, parse_response
+from tests.support.provider_responses import decode_object
 
 
 def function_call(**overrides):
@@ -74,6 +75,7 @@ def test_parse_response_damaged_chat_rejects_partial_success_and_keeps_usage(
     with pytest.raises(ProviderTransientError, match=message) as caught:
         parse_response(raw, model="test-model", structured=False)
 
+    assert isinstance(caught.value.reply, AssistantMessage)
     assert caught.value.reply.usage.prompt_tokens == 17
     assert caught.value.reply.usage.completion_tokens == 9
     assert caught.value.reply.vendor_extra == {}
@@ -83,12 +85,13 @@ def test_parse_response_damaged_structured_reply_cannot_accept_valid_json(
     damaged_reply,
 ):
     raw, message = damaged_reply
-    spec = OutputSpec("answer", {"type": "object", "properties": {}}, dict)
+    spec = OutputSpec("answer", {"type": "object", "properties": {}}, decode_object)
 
     reply = parse_response(raw, model="test-model", structured=True)
     completion = decode_completion(reply, spec, transport="native")
 
     assert completion.value is None
+    assert completion.failure is not None
     assert completion.failure.kind == "format"
     assert completion.failure.message == message
     assert reply.vendor_extra == {}

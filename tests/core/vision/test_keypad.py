@@ -2,10 +2,10 @@
 
 import pytest
 
-from physiclaw.core.vision.keypad import find_numpad_digit
+from physiclaw.core.vision.keypad import KeypadLabel, find_numpad_digit
 
 
-def _pad_element(digit: str, x: float, y: float) -> dict:
+def _pad_element(digit: str, x: float, y: float) -> KeypadLabel:
     half = 0.05
     return {"label": digit, "bbox": [x - half, y - half, x + half, y + half]}
 

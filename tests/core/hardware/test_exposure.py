@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
@@ -24,7 +26,11 @@ class Rig:
     state, so the loop's steps show up as measured changes (or don't,
     for the driver-ignores case)."""
 
-    def __init__(self, auto_report: QualityReport, luma_of_exp: dict):
+    def __init__(
+        self,
+        auto_report: QualityReport | None,
+        luma_of_exp: Mapping[int, QualityReport | None],
+    ) -> None:
         self._auto = auto_report
         self._luma = luma_of_exp
         self.mode = "auto"
@@ -44,6 +50,7 @@ class Rig:
     def meter(self) -> QualityReport | None:
         if self.mode == "auto":
             return self._auto
+        assert self.exposure is not None
         return self._luma[self.exposure]
 
 

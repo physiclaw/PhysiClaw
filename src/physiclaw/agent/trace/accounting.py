@@ -1,14 +1,13 @@
 """Offline accounting for chat and native decision calls in one session."""
 
-from __future__ import annotations
-
 import hashlib
 import json
 import math
+import sys
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Never, NotRequired, TypedDict, TypeGuard
 
 from physiclaw.contract.dto import USAGE_BUCKETS
 
@@ -18,7 +17,54 @@ _BILLABLE = {
 }
 
 
-def _unique_object(pairs: list) -> dict:
+class DecisionRecord(TypedDict):
+    request_id: str
+    turn: int
+    observation_id: object
+    image_sha256: str
+    projection_event: Mapping[str, object]
+    evidence: Mapping[str, object]
+    mode: str
+    call: Mapping[str, object] | None
+    terminal_skip: object
+
+
+class Accounting(TypedDict):
+    decisions: list[DecisionRecord]
+    opportunities: dict[str, object]
+    rows: list[dict[str, object]]
+    incomplete_trace: bool
+
+
+class CostEstimate(TypedDict):
+    currency: str
+    known_usd: float
+    missing_calls: int
+    total_usd: float | None
+    incomplete_trace: NotRequired[bool]
+
+
+class _ElapsedTime(TypedDict):
+    known: int | float
+    missing: int
+
+
+class _UsageGroup(TypedDict):
+    api_kind: str
+    model: str
+    calls: int
+    failed: int
+    elapsed_ms: _ElapsedTime
+    tokens: dict[str, dict[str, int]]
+
+
+class UsageSummary(TypedDict):
+    calls: int
+    excluded_rows: int
+    groups: list[_UsageGroup]
+
+
+def _unique_object(pairs: Iterable[tuple[str, object]]) -> dict[str, object]:
     result = {}
     for key, value in pairs:
         if key in result:
@@ -27,7 +73,7 @@ def _unique_object(pairs: list) -> dict:
     return result
 
 
-def _reject_constant(value: str) -> None:
+def _reject_constant(value: str) -> Never:
     raise ValueError(f"nonfinite JSON value: {value}")
 
 
@@ -38,7 +84,7 @@ def _finite_float(value: str) -> float:
     return number
 
 
-def _parse_json(data: str | bytes) -> Any:
+def _parse_json(data: str | bytes) -> object:
     try:
         value = json.loads(
             data,
@@ -62,14 +108,14 @@ def _parse_json(data: str | bytes) -> Any:
     return value
 
 
-def read_json(path: Path) -> dict:
+def read_json(path: Path) -> dict[str, object]:
     value = _parse_json(path.read_text(encoding="utf-8"))
     if not isinstance(value, dict):
         raise ValueError("expected a JSON object")
     return value
 
 
-def read_events(directory: Path) -> tuple[list[dict], int, str]:
+def read_events(directory: Path) -> tuple[list[dict[str, object]], int, str]:
     data = (directory / "events.jsonl").read_bytes()
     events, malformed = [], 0
     for line in data.splitlines():
@@ -85,19 +131,22 @@ def read_events(directory: Path) -> tuple[list[dict], int, str]:
     return events, malformed, hashlib.sha256(data).hexdigest()
 
 
-def prepare_accounting(events: list[dict], *, malformed_lines: int = 0) -> dict:
+def prepare_accounting(
+    events: Sequence[Mapping[str, object]], *, malformed_lines: int = 0
+) -> Accounting:
     """Join decision lifecycles and prepare one conservative accounting view.
 
     This validates recorded request identity without opening image files. Both
     usage and decision review use the same duplicate and completeness rules.
     """
-    projections: dict[str, list[dict]] = defaultdict(list)
-    calls: dict[str, list[dict]] = defaultdict(list)
-    terminals: dict[str, list[dict]] = defaultdict(list)
+    projections: dict[str, list[Mapping[str, object]]] = defaultdict(list)
+    calls: dict[str, list[Mapping[str, object]]] = defaultdict(list)
+    terminals: dict[str, list[Mapping[str, object]]] = defaultdict(list)
     skips: Counter[str] = Counter()
     invalid = []
     for event in events:
-        if event["event"] == "decision_projection":
+        kind = event["event"]
+        if kind == "decision_projection":
             evaluation = event.get("evaluation")
             if not isinstance(evaluation, dict):
                 evaluation = {}
@@ -109,22 +158,18 @@ def prepare_accounting(events: list[dict], *, malformed_lines: int = 0) -> dict:
                 projections[evaluation["request_id"]].append(event)
             else:
                 invalid.append({"reason": "invalid_projection"})
-        elif event["event"] == "decision_call":
-            if isinstance(event.get("request_id"), str):
-                calls[event["request_id"]].append(event)
+        elif kind in ("decision_call", "decision_skipped"):
+            if isinstance(rid := event.get("request_id"), str):
+                target = calls if kind == "decision_call" else terminals
+                target[rid].append(event)
             else:
                 invalid.append({"reason": "missing_request_id"})
-        elif event["event"] == "decision_skipped":
-            if isinstance(event.get("request_id"), str):
-                terminals[event["request_id"]].append(event)
-            else:
-                invalid.append({"reason": "missing_request_id"})
-    records = []
+    records: list[DecisionRecord] = []
     for request_id in sorted(projections.keys() | calls.keys() | terminals.keys()):
         sources, replies, skipped = (
-            projections[request_id],
-            calls[request_id],
-            terminals[request_id],
+            projections.get(request_id, ()),
+            calls.get(request_id, ()),
+            terminals.get(request_id, ()),
         )
         if len(sources) != 1 or len(replies) + len(skipped) > 1:
             invalid.append({"request_id": request_id, "reason": "ambiguous_or_orphan"})
@@ -147,14 +192,12 @@ def prepare_accounting(events: list[dict], *, malformed_lines: int = 0) -> dict:
                 )
             ):
                 raise ValueError("invalid projection")
-            terminal = (replies or skipped)[0] if replies or skipped else None
-            if terminal is not None and any(
-                terminal.get(key) != expected
-                for key, expected in {
-                    "turn": event["turn"],
-                    "mode": event["mode"],
-                    "observation_id": observation_id,
-                }.items()
+            terminal = next(iter(replies or skipped), None)
+            if terminal is not None and (
+                type(terminal.get("turn")) is not int
+                or terminal["turn"] != event["turn"]
+                or terminal.get("mode") != event["mode"]
+                or terminal.get("observation_id") != observation_id
             ):
                 raise ValueError("mismatched call")
             records.append(
@@ -215,7 +258,7 @@ def prepare_accounting(events: list[dict], *, malformed_lines: int = 0) -> dict:
     }
 
 
-def session_cost(accounting: dict, rates: Mapping[str, Any]) -> dict[str, Any]:
+def session_cost(accounting: Accounting, rates: Mapping[str, Any]) -> CostEstimate:
     """Estimate recorded usage while retaining uncertainty from its journal."""
     cost = estimate_cost(accounting["rows"], rates)
     cost["incomplete_trace"] = accounting["incomplete_trace"]
@@ -224,7 +267,7 @@ def session_cost(accounting: dict, rates: Mapping[str, Any]) -> dict[str, Any]:
     return cost
 
 
-def usage_rows(events: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+def usage_rows(events: Iterable[Mapping[str, object]]) -> list[dict[str, object]]:
     """Read the one accounting event for each call, preserving reported values.
 
     Chat ``micro_call`` and decision projections describe calls already accounted
@@ -273,34 +316,39 @@ def usage_rows(events: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
     return rows
 
 
-def usage_error(row: Mapping[str, Any]) -> str | None:
+def valid_elapsed_ms(value: object) -> TypeGuard[int | float]:
+    # JSON integers can overflow float conversion in reports and CLI formatting.
+    return (
+        type(value) is int or type(value) is float
+    ) and 0 <= value <= sys.float_info.max
+
+
+def usage_error(row: Mapping[str, object]) -> str | None:
     """Reject an entire damaged accounting row rather than partially total it."""
     model = row.get("model")
     if model is not None and not isinstance(model, str):
         return "invalid model"
     for bucket in USAGE_BUCKETS:
         value = row.get(bucket)
-        if value is not None and (type(value) is not int or value < 0):
+        if value is not None and (
+            type(value) is not int or not 0 <= value <= sys.float_info.max
+        ):
             return f"invalid {bucket}"
     elapsed = row.get("elapsed_ms")
-    if elapsed is not None and (
-        isinstance(elapsed, bool)
-        or not isinstance(elapsed, (int, float))
-        or elapsed < 0
-        or (isinstance(elapsed, float) and not math.isfinite(elapsed))
-    ):
+    if elapsed is not None and not valid_elapsed_ms(elapsed):
         return "invalid elapsed_ms"
     return None
 
 
-def token_count(row: Mapping[str, Any], bucket: str) -> int | None:
+def token_count(row: Mapping[str, object], bucket: str) -> int | None:
     """Read a validated token bucket without turning missing usage into zero."""
-    return None if row.get("usage_missing") else row.get(bucket)
+    value = row.get(bucket)
+    return value if type(value) is int and not row.get("usage_missing") else None
 
 
-def summarize_usage(rows: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
+def summarize_usage(rows: Iterable[Mapping[str, object]]) -> UsageSummary:
     """Known subtotals and missing counts, grouped by API kind and model."""
-    groups: dict[tuple[str, str], dict[str, Any]] = {}
+    groups: dict[tuple[str, str], _UsageGroup] = {}
     calls = excluded = 0
     for row in rows:
         calls += 1
@@ -330,15 +378,16 @@ def summarize_usage(rows: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
                 1 if value is None else value
             )
         elapsed = row.get("elapsed_ms")
-        group["elapsed_ms"]["missing" if elapsed is None else "known"] += (
-            1 if elapsed is None else elapsed
-        )
+        if isinstance(elapsed, (int, float)):
+            group["elapsed_ms"]["known"] += elapsed
+        else:
+            group["elapsed_ms"]["missing"] += 1
     return {"calls": calls, "excluded_rows": excluded, "groups": list(groups.values())}
 
 
 def estimate_cost(
-    rows: Iterable[Mapping[str, Any]], rates: Mapping[str, Any]
-) -> dict[str, Any]:
+    rows: Iterable[Mapping[str, object]], rates: Mapping[str, Any]
+) -> CostEstimate:
     """Estimate USD using supplied per-million rates; never infer prices.
 
     Rates are ``{api_kind: {provider/model: {bucket: rate}}}``. Chat bills the
@@ -352,7 +401,11 @@ def estimate_cost(
     missing_calls = 0
     for row in rows:
         api_kind = row.get("api_kind")
-        if usage_error(row) is not None or api_kind not in _BILLABLE:
+        if (
+            not isinstance(api_kind, str)
+            or api_kind not in _BILLABLE
+            or usage_error(row) is not None
+        ):
             missing_calls += 1
             continue
         model_rates = rates.get(api_kind, {}).get(row.get("model"), {})
@@ -378,7 +431,7 @@ def estimate_cost(
     }
 
 
-def _validate_rates(rates: Mapping[str, Any]) -> None:
+def _validate_rates(rates: object) -> None:
     if not isinstance(rates, Mapping):
         raise ValueError("rates must be an object keyed by chat or decision")
     for api_kind, models in rates.items():

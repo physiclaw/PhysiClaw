@@ -10,9 +10,9 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
+from physiclaw.common.config import CONFIG
 from physiclaw.core.calibration.transforms import ScreenTransforms
 from physiclaw.core.vision.preprocess import (
-    CONFIG,
     crop_to_phone_screen,
     gaussian_blur,
     grayscale,

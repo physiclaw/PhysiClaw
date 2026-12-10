@@ -1,36 +1,37 @@
 """Format session events, tool calls, and usage counts for readable logs."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from physiclaw.agent.runtime import sentinel
 from physiclaw.common import gesture_vocab
 from physiclaw.common.log_style import redact_tool_arguments
-from physiclaw.common.text import clip
+from physiclaw.common.logger.session_artifacts import SessionSummary
+from physiclaw.common.text import clip, event_count
 
 # Keep individual screen readings in the trace. The process log already
 # summarizes the walk.
 _SILENT_EVENTS = frozenset({"prefix_pinned", "finish_length_warning", "walk_read"})
 
 
-def brief(value: Any, limit: int = 80) -> str:
+def brief(value: object, limit: int = 80) -> str:
     """Truncated text (or repr for other values) for log output."""
     s = value if isinstance(value, str) else repr(value)
     return clip(s, limit)
 
 
-def brief_args(args: dict[str, Any]) -> str:
+def brief_args(args: Mapping[str, object]) -> str:
     return ", ".join(f"{k}={brief(v, 40)}" for k, v in args.items())
 
 
-def _full_args(args: dict[str, Any]) -> str:
+def _full_args(args: Mapping[str, object]) -> str:
     """Like `brief_args` but no per-value truncation — for tools whose
     args carry irreplaceable planning/decision context (`update_progress`
     steps, etc.) that get hidden by 40-char truncation."""
     return ", ".join(f"{k}={v!r}" for k, v in args.items())
 
 
-def format_call_args(tool_name: str, args: dict[str, Any]) -> str:
+def format_call_args(tool_name: str, args: Mapping[str, object]) -> str:
     """Render tool-call args for the human log. `update_progress`
     bypasses the default 40-char truncation — the plan content IS the
     point of the call, and it never appears in the result line (which
@@ -52,7 +53,7 @@ def format_call_result(tool_name: str, text: str) -> str:
     return brief(text, 80)
 
 
-def brief_content(content: Any) -> str:
+def brief_content(content: object) -> str:
     """Compact summary of a `ToolResultMessage.content` (DTO) or an MCP
     blocks list (raw dicts). Handles both because `dispatch.dispatch`
     summarizes after MCP→DTO conversion, but tools that bypass that path
@@ -102,14 +103,14 @@ def fmt_tokens(n: int) -> str:
 MIRRORED_EVENTS = frozenset({"usage", "micro_call"})
 
 
-def usage_text(event: dict[str, Any]) -> str:
+def usage_text(event: Mapping[str, object]) -> str:
     """THE rendering of one model call's account — the
     process log and `physiclaw logs` all read it from here, so the
     numbers can never disagree. Every bucket by name; reasoning and
     error only when there is something to say."""
 
     def n(key: str) -> int:
-        return int(event.get(key) or 0)
+        return event_count(event.get(key))
 
     tag = f"{event.get('call') or '?'} {event.get('model') or '?'}"
     text = (
@@ -125,15 +126,15 @@ def usage_text(event: dict[str, Any]) -> str:
     return text
 
 
-def usage_summary(event: dict[str, Any], *, include_model: bool = False) -> str:
+def usage_summary(event: Mapping[str, object], *, include_model: bool = False) -> str:
     """One compact account per model call; output includes reasoning tokens."""
-    input_tokens = int(event.get("input") or 0)
-    output_tokens = int(event.get("output") or 0)
+    input_tokens = event_count(event.get("input"))
+    output_tokens = event_count(event.get("output"))
     if not (input_tokens or output_tokens):
         text = "tokens not reported"
     else:
         text = f"in {fmt_tokens(input_tokens)} out {fmt_tokens(output_tokens)}"
-        cached = int(event.get("cache_read") or 0)
+        cached = event_count(event.get("cache_read"))
         if cached > 0 and input_tokens > 0:
             text += f" · cache {min(cached / input_tokens * 100, 100):.0f}%"
     purpose = {"turn": "turn", "micro": "decision", "curate": "lesson upkeep"}.get(
@@ -148,7 +149,7 @@ def usage_summary(event: dict[str, Any], *, include_model: bool = False) -> str:
     return text
 
 
-def _end_footer(summary: dict[str, Any]) -> str:
+def _end_footer(summary: SessionSummary) -> str:
     """Session metrics for the runtime log, on one greppable line."""
     u = summary["usage"]
     return (
@@ -161,7 +162,7 @@ def _end_footer(summary: dict[str, Any]) -> str:
     )
 
 
-def session_footer(summary: dict[str, Any]) -> str:
+def session_footer(summary: SessionSummary) -> str:
     """Task-level outcome; IDs, token accounting and turn counts stay on disk."""
     outcome = summary["outcome"]
     status = outcome["sentinel"] or ("CRASHED" if outcome["crashed"] else "STOPPED")
@@ -306,7 +307,7 @@ SENTINEL_WORDS: dict[str, dict[str, str]] = {
 assert SENTINEL_WORDS.keys() == sentinel.STATUSES
 
 
-def _at(args: dict[str, Any]) -> str:
+def _at(args: Mapping[str, Any]) -> str:
     bbox = args.get("bbox")
     return f"[{', '.join(str(v) for v in bbox)}]" if bbox else ""
 
@@ -315,7 +316,7 @@ def _at(args: dict[str, Any]) -> str:
 # string, or a callable over the arguments. Gesture rows are keyed by
 # the vocabulary so a rename fails here, not on the page; the engine's
 # own tools have no name constants and stay literal.
-_TOOL_VERBS: dict[str, str | Callable[[dict[str, Any]], str]] = {
+_TOOL_VERBS: dict[str, str | Callable[[Mapping[str, object]], str]] = {
     gesture_vocab.PEEK: "Looked at the screen",
     gesture_vocab.SCREENSHOT: "Took a phone screenshot",
     "tap": lambda a: f"Tapped {_at(a)}",
@@ -342,13 +343,13 @@ _TOOL_VERBS: dict[str, str | Callable[[dict[str, Any]], str]] = {
 assert _TOOL_VERBS.keys() >= gesture_vocab.PRESS_TOOLS | gesture_vocab.NAV_TOOLS
 
 
-def note_text(args: dict[str, Any]) -> str:
+def note_text(args: Mapping[str, object]) -> str:
     """A note's summary as a reader sees it — the walk's own notes
     carry a `conductor: ` prefix that names the author, not the news."""
     return str(args.get("summary", "")).removeprefix("conductor: ")
 
 
-def describe_call(name: str, args: dict[str, Any]) -> str:
+def describe_call(name: str, args: Mapping[str, object]) -> str:
     """A tool call as a verb phrase — `Tapped [0.1, 0.2, 0.3, 0.4]` — for
     a reader; a tool without a phrase reads as `name(args)`."""
     if not isinstance(args, dict):  # a torn record: still a row, still named

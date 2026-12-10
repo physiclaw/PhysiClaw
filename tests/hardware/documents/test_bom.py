@@ -16,7 +16,7 @@ def bom_file(tmp_path, monkeypatch):
 def test_load_bom_rows_reads_shared_data_in_authored_order(bom_file):
     rows = [{"part_id": "p2", "qty": "4"}, {"part_id": "p1", "qty": "2"}]
     bom_file.write_text(json.dumps(rows), encoding="utf-8")
-    assert bom.load_bom_rows() == rows
+    assert [dict(row) for row in bom.load_bom_rows()] == rows
 
 
 def test_empty_bom_raises(bom_file):

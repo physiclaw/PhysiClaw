@@ -16,6 +16,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from physiclaw.common import paths
+from physiclaw.common.debug_script import AGENT, USER
 from physiclaw.common.listing import Screen, decode_elements
 from physiclaw.conductor.spec import reply
 from physiclaw.debug import thread as vthread
@@ -39,10 +40,10 @@ def _read(bubbles, incoming=reply.INCOMING_LEFT):
 def test_multiline_reply_is_one_message_not_approval_of_its_last_line(
     incoming, separator, answer
 ):
-    before = [vthread.Bubble(vthread.USER, "测试"), vthread.Bubble(vthread.AGENT, ASK)]
+    before = [vthread.Bubble(USER, "测试"), vthread.Bubble(AGENT, ASK)]
     baseline = {r.label for r in _read(before, incoming).rows}
     text = answer.replace("|", separator)
-    screen = _read([*before, vthread.Bubble(vthread.USER, text)], incoming)
+    screen = _read([*before, vthread.Bubble(USER, text)], incoming)
 
     messages, placed = reply.read_incoming(
         screen.rows, baseline, ASK, incoming=incoming
@@ -54,12 +55,12 @@ def test_multiline_reply_is_one_message_not_approval_of_its_last_line(
 
 
 def test_separate_bubbles_still_allow_a_changed_mind():
-    before = [vthread.Bubble(vthread.AGENT, ASK)]
+    before = [vthread.Bubble(AGENT, ASK)]
     screen = _read(
         [
             *before,
-            vthread.Bubble(vthread.USER, "取消"),
-            vthread.Bubble(vthread.USER, "确认"),
+            vthread.Bubble(USER, "取消"),
+            vthread.Bubble(USER, "确认"),
         ]
     )
     messages, placed = reply.read_incoming(
@@ -83,12 +84,12 @@ def test_separate_bubbles_still_allow_a_changed_mind():
     incoming=st.sampled_from([reply.INCOMING_LEFT, (0.55, 0, 1, 1)]),
 )
 def test_wrapped_reply_preserves_whole_message_semantics(lines, history, incoming):
-    before = [vthread.Bubble(vthread.USER, f"旧消息{i}") for i in range(history)]
-    before.append(vthread.Bubble(vthread.AGENT, ASK))
+    before = [vthread.Bubble(USER, f"旧消息{i}") for i in range(history)]
+    before.append(vthread.Bubble(AGENT, ASK))
     baseline = {r.label for r in _read(before, incoming).rows}
     text = "\n".join(lines)
     listing = thread_view.render_listing(
-        [*before, vthread.Bubble(vthread.USER, text)], None, incoming
+        [*before, vthread.Bubble(USER, text)], None, incoming
     )
     rows = tuple(decode_elements(listing))
     messages, placed = reply.read_incoming(rows, baseline, ASK, incoming=incoming)
@@ -117,17 +118,17 @@ def test_wrapped_reply_preserves_whole_message_semantics(lines, history, incomin
 def test_scripted_conversation_conserves_replies_across_sequences(operations):
     vthread.seed("task", [])
     pending = []
-    expected = [(vthread.USER, "task")]
+    expected = [(USER, "task")]
     for operation, text in operations:
         if operation == "stage":
             pending.append(text)
             vthread.stage([text])
         elif operation == "send":
-            expected.append((vthread.AGENT, text))
+            expected.append((AGENT, text))
             vthread.record_send(text)
         elif operation == "peek":
-            if pending and expected[-1][0] == vthread.AGENT:
-                expected.append((vthread.USER, pending.pop(0)))
+            if pending and expected[-1][0] == AGENT:
+                expected.append((USER, pending.pop(0)))
             vthread.peek_bubbles()
         else:
             # Persist the reloaded snapshot.
@@ -205,8 +206,8 @@ for i in range(50):
     )
     state = vthread.load()
     expected = Counter(f"{i}:{j}:消息" for i in range(4) for j in range(50))
-    agents = [b.text for b in state.bubbles if b.sender == vthread.AGENT]
-    released = [b.text for b in state.bubbles[1:] if b.sender == vthread.USER]
+    agents = [b.text for b in state.bubbles if b.sender == AGENT]
+    released = [b.text for b in state.bubbles[1:] if b.sender == USER]
     user_replies = [*released, *state.staged]
     assert Counter(agents) == expected
     assert Counter(user_replies) == expected

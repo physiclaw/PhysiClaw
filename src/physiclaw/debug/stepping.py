@@ -4,10 +4,11 @@ A handover keeps the cursor for a retry. Completion clears it. The runtime uses
 a separate suspension file. Sends can reach real chats even with scripted replies.
 """
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import NotRequired, TypedDict
 
 from physiclaw.common import paths
 from physiclaw.common.logger import write_json_atomic
@@ -30,10 +31,13 @@ from physiclaw.conductor.spec.pack import qualified_macro
 from physiclaw.conductor.walk.course import Course
 from physiclaw.conductor.walk.gate import Gate
 from physiclaw.conductor.walk.suspension import (
+    Checkpoint,
     checkpoint_owner,
+    is_string_map,
     position_index,
     read_checkpoint,
     read_position,
+    saved_record,
 )
 from physiclaw.debug import thread as vthread
 from physiclaw.port.locks import FileLockBusy, exclusive_file_lock
@@ -69,7 +73,7 @@ class NodeInfo:
     irreversible: str | None = None
     macro: str | None = None
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, str | None]:
         return asdict(self)
 
 
@@ -139,7 +143,7 @@ class Position:
     staged: list[str] = field(default_factory=list)
     currency: str | None = None
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, object]:
         return {
             "app": self.app,
             "playbook": self.name,
@@ -168,7 +172,7 @@ class Position:
         )
 
 
-def read_state() -> dict | None:
+def read_state() -> dict[str, object] | None:
     """Return the saved position for any playbook, or None if it cannot be read."""
     return read_position(state_path())
 
@@ -179,7 +183,7 @@ def _checkpoint_error() -> str:
     return f"Cannot read the saved position{where}. Use --reset to start over."
 
 
-def load_state(app: str, name: str) -> dict | None:
+def load_state(app: str, name: str) -> dict[str, object] | None:
     """Return this playbook's position. An unreadable checkpoint requires an explicit reset."""
     saved = read_state()
     if saved is None and state_path().exists():
@@ -200,7 +204,7 @@ def _position_lock() -> Iterator[None]:
         yield
 
 
-def save_state(state: dict) -> None:
+def save_state(state: Checkpoint) -> None:
     with _position_lock():
         write_json_atomic(state_path(), state)
 
@@ -224,20 +228,24 @@ def _reset_locked(app: str, name: str) -> str:
     return f"{app}/{name}: position cleared — the next step starts the route over"
 
 
-def position(spec: Playbook, state: dict, staged: list[str] | None = None) -> Position:
+def position(
+    spec: Playbook, state: Mapping[str, object], staged: Iterable[str] | None = None
+) -> Position:
     """Describe the saved cursor using the supplied replies or the current thread."""
     idx = position_index(state, len(spec.nodes))
+    # A position preview can be a partial checkpoint without revision history.
+    gate = Gate.from_suspended({"revisions_by_run": {}, **state})
     return Position(
         app=spec.app,
         name=spec.name,
         idx=idx,
         node=str(state.get("label") or node_label(spec, idx)),
-        values=dict(state.get("values") or {}),
-        outputs=dict(state.get("outputs") or {}),
-        awaiting=bool(state.get("awaiting")),
-        quoted=state.get("quoted"),
-        consented=state.get("consented"),
-        currency=state.get("currency"),
+        values=saved_record(state.get("values", {})),
+        outputs=saved_record(state.get("outputs", {})),
+        awaiting=gate.awaiting,
+        quoted=gate.quoted,
+        consented=gate.consented,
+        currency=gate.currency,
         staged=vthread.load().staged if staged is None else list(staged),
     )
 
@@ -257,7 +265,24 @@ def status(app: str, name: str) -> Position | None:
         ) from e
 
 
-def catalog() -> list[dict]:
+class PlaybookItem(TypedDict):
+    name: str
+    enabled: bool
+    error: str | None
+    description: NotRequired[str]
+    inputs: NotRequired[list[dict[str, str | None]]]
+    nodes: NotRequired[list[dict[str, str | None]]]
+    position: NotRequired[dict[str, object] | None]
+    position_error: NotRequired[str]
+
+
+class PackItem(TypedDict):
+    app: str
+    playbooks: list[PlaybookItem]
+    error: NotRequired[str]
+
+
+def catalog() -> list[PackItem]:
     """List playbooks with their inputs, route nodes, and saved position for Studio.
 
     Include load and position errors so a damaged entry remains visible.
@@ -267,16 +292,16 @@ def catalog() -> list[dict]:
     stored = read_state()
     owner = checkpoint_owner(stored)
     error = _checkpoint_error() if stored is None and state_path().exists() else None
-    packs: list[dict] = []
+    packs: list[PackItem] = []
     for app in list_apps():
         try:
             pack = load_pack(app)
         except Exception as e:
             packs.append({"app": app, "error": str(e), "playbooks": []})
             continue
-        entries: list[dict] = []
+        entries: list[PlaybookItem] = []
         for entry in scan_playbooks(app, pack):
-            item: dict = {
+            item: PlaybookItem = {
                 "name": entry.name,
                 "enabled": bool(entry.spec and entry.spec.enabled),
                 "error": entry.error,
@@ -313,7 +338,7 @@ class StepResult:
     message: str
     position: Position | None  # None once the walk completed
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, object]:
         return {
             "outcome": self.outcome,
             "message": self.message,
@@ -321,7 +346,9 @@ class StepResult:
         }
 
 
-def _jump_to(state: dict, index: int, node_id: str) -> None:
+def _jump_to(
+    state: dict[str, object], outputs: Mapping[str, str], index: int, node_id: str
+) -> None:
     """Reopen the target node without carrying over a pending ask or nested round."""
     try:
         gate = Gate.from_suspended(state)
@@ -334,9 +361,7 @@ def _jump_to(state: dict, index: int, node_id: str) -> None:
     # A round offset belongs to its original nested playbook.
     state["round"] = None
     prefix = f"{node_id}."
-    state["outputs"] = {
-        k: v for k, v in state["outputs"].items() if not k.startswith(prefix)
-    }
+    state["outputs"] = {k: v for k, v in outputs.items() if not k.startswith(prefix)}
 
 
 async def step(
@@ -391,7 +416,7 @@ async def step(
         if to_idx is not None and start_idx > to_idx:
             raise PlaybookError(f"the starting position is already past {to!r}")
         if state is None:
-            state = build.build_program(
+            initial = build.build_program(
                 spec,
                 pack,
                 resolve_inputs(spec, values or {}),
@@ -399,11 +424,12 @@ async def step(
                 dry=True,
                 activation=menu,
             ).state()
+            state = dict(initial)
             for line in lints.walk_warnings(spec, pack):
                 emit_warn(line)
             # A fresh boot reads its request from the thread before it has any inputs.
             said = (
-                str(state["values"].get(spec.inputs[0].name) or "")
+                str(initial["values"].get(spec.inputs[0].name) or "")
                 if spec.inputs
                 else ""
             )
@@ -418,28 +444,28 @@ async def step(
             raise PlaybookError(
                 "inputs are fixed for a walk in progress — reset to start over"
             )
-        if not isinstance(state.get("outputs"), dict) or not isinstance(
-            state.get("values"), dict
-        ):
+        saved_outputs, inputs = state.get("outputs"), state.get("values")
+        if not is_string_map(saved_outputs) or not is_string_map(inputs):
             raise PlaybookError(
                 "Invalid saved playbook data. Use --reset to start over."
             )
-        state["outputs"].update(outputs or {})
+        saved_outputs.update(outputs or {})
         if at_idx is not None:
-            _jump_to(state, at_idx, spec.nodes[at_idx].id)
+            _jump_to(state, saved_outputs, at_idx, spec.nodes[at_idx].id)
         fake = FakeChannel()
         opts = {
             k: v for k, v in (("start_at", start_at), ("stop_after", stop_after)) if v
         }
+        cursor: Mapping[str, object] = state
         first = True
         while True:
             try:
                 program = build.build_program(
                     spec,
                     pack,
-                    state["values"],
+                    inputs,
                     channel,
-                    position=state,
+                    position=cursor,
                     dry=True,
                     activation=menu,
                 )
@@ -477,9 +503,9 @@ async def step(
                     f"{app}/{name}: playbook complete — position cleared",
                     None,
                 )
-            state = program.state()
-            write_json_atomic(state_path(), state)
-            here = position(spec, state)
+            cursor = program.state()
+            write_json_atomic(state_path(), cursor)
+            here = position(spec, cursor)
             if outcome == rehearsal.WALK_SUSPENDED:
                 return StepResult(
                     SUSPENDED,

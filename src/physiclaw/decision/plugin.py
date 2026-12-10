@@ -217,7 +217,7 @@ class DecisionPlugin:
             self._consecutive_actions += 1
         return proposal
 
-    def _write(self, event: dict) -> bool:
+    def _write(self, event: dict[str, object]) -> bool:
         if self._events is None:
             return False
         try:

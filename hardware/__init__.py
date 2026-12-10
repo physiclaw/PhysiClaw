@@ -3,6 +3,8 @@
 import importlib.machinery as _machinery
 import py_compile as _py_compile
 import sys as _sys
+from collections.abc import Sequence
+from types import CodeType, ModuleType
 
 # The bootstrap loads before our finder; protect its next import with a hash.
 if not _sys.dont_write_bytecode:
@@ -15,7 +17,7 @@ if not _sys.dont_write_bytecode:
 
 
 class _SourceLoader(_machinery.SourceFileLoader):
-    def get_code(self, fullname):
+    def get_code(self, fullname: str) -> CodeType:
         # Execute the source bytes that CAD cache keys hash, ignoring stale .pyc.
         path = self.get_filename(fullname)
         return self.source_to_code(self.get_data(path), path)
@@ -23,7 +25,11 @@ class _SourceLoader(_machinery.SourceFileLoader):
 
 class _SourceFinder:
     @staticmethod
-    def find_spec(fullname, path=None, target=None):
+    def find_spec(
+        fullname: str,
+        path: Sequence[str] | None = None,
+        target: ModuleType | None = None,
+    ) -> _machinery.ModuleSpec | None:
         if not fullname.startswith("hardware."):
             return None
         spec = _machinery.PathFinder.find_spec(fullname, path, target)

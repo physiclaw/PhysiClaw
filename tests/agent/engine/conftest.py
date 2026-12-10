@@ -9,6 +9,8 @@ from pathlib import Path
 import pytest
 
 from physiclaw.agent.engine import memory
+from physiclaw.agent.engine import plugins as plugin_loader
+from physiclaw.common.config import CONFIG
 from physiclaw.macros.parse import parse_macro
 
 
@@ -39,12 +41,17 @@ def private_macro_run(mocker, private_macro_pack):
     """Real assembly, loop and dispatch with provider/MCP/plugin boundary fakes."""
     from types import SimpleNamespace
 
-    from engine_fakes import FakeMcpClient, FakeProvider, _asst, _reply, _tc
-
     from physiclaw.agent.engine import engine, mcp_tool
     from physiclaw.agent.engine.provenance import PluginBinding
     from physiclaw.agent.runtime.sentinel import DONE
     from physiclaw.contract.plugin import ProposedTurn, SessionSetup
+    from tests.agent.engine.engine_fakes import (
+        FakeMcpClient,
+        FakeProvider,
+        _asst,
+        _reply,
+        _tc,
+    )
 
     mcp = FakeMcpClient()
     provider = FakeProvider(
@@ -84,7 +91,7 @@ def private_macro_run(mocker, private_macro_pack):
     )
     mocker.patch.object(engine, "make_chat_provider", return_value=provider)
     load_plugins = mocker.patch.object(
-        engine.plugin_loader,
+        plugin_loader,
         "load_plugins",
         return_value=(
             PluginBinding(
@@ -95,7 +102,7 @@ def private_macro_run(mocker, private_macro_pack):
             ),
         ),
     )
-    mocker.patch.object(engine.CONFIG.engine, "max_attempts", 1)
+    mocker.patch.object(CONFIG.engine, "max_attempts", 1)
     return SimpleNamespace(
         mcp=mcp,
         provider=provider,

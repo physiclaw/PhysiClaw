@@ -8,10 +8,10 @@ import importlib
 
 import pytest
 import typer
-from symlink_helpers import symlink_to
 from typer.testing import CliRunner
 
 from physiclaw.common import paths
+from tests.symlink_helpers import symlink_to
 
 reset_mod = importlib.import_module("physiclaw.cli.reset")
 app = typer.Typer()

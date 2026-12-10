@@ -97,6 +97,21 @@ def _call(projection, *, choice="b0", gate="passed", status="answered", elapsed=
     }
 
 
+@pytest.mark.parametrize("choice", [42, None, "NONE", "YIELD"])
+@pytest.mark.parametrize("gate", ["passed", "failed"])
+def test_invalid_tap_id_is_unknown_even_when_the_gate_rejects_it(
+    tmp_path, choice, gate
+):
+    projection = _projection(tmp_path, "r0")
+    call = _call(projection, gate=gate)
+    call["interpretation"]["action"]["id"] = choice
+    _write(tmp_path, [projection, call])
+
+    case = report(tmp_path)["cases"][0]
+    assert case["raw_action"] is None
+    assert case["gated_action"] is None
+
+
 def _write(directory, events):
     (directory / "events.jsonl").write_text(
         "".join(json.dumps(event) + "\n" for event in events), encoding="utf-8"
@@ -105,6 +120,7 @@ def _write(directory, events):
 
 def _labelled(directory, expected):
     document = label_template(directory)
+    assert isinstance(document["cases"], list)
     for case in document["cases"]:
         label = expected.get(case["request_id"])
         case["label"]["expected"] = label
@@ -143,6 +159,7 @@ def test_blind_template_contains_only_original_evidence(tmp_path):
     _write(tmp_path, [projection, answer, future])
 
     template = label_template(tmp_path)
+    assert isinstance(template["cases"], list)
     case = template["cases"][0]
     text = json.dumps(template)
 
@@ -194,6 +211,16 @@ def test_tap_labels_require_real_unique_offered_indices(tmp_path, targets):
         report(tmp_path, labels=document)
 
 
+def test_label_requires_an_explicit_expected_action(tmp_path):
+    projection = _projection(tmp_path, "r0")
+    _write(tmp_path, [projection, _call(projection)])
+    document = _labelled(tmp_path, {"r0": None})
+    del document["cases"][0]["label"]["expected"]
+
+    with pytest.raises(ValueError, match="invalid expected action"):
+        report(tmp_path, labels=document)
+
+
 def test_duplicate_orphan_and_missing_calls_remain_distinct(tmp_path):
     duplicated_projection = _projection(tmp_path, "duplicate-projection", 0)
     duplicated_call = _projection(tmp_path, "duplicate-call", 1)
@@ -226,7 +253,9 @@ def test_duplicate_orphan_and_missing_calls_remain_distinct(tmp_path):
     assert result["opportunities"]["projections"] == 6
     assert result["opportunities"]["calls"] == 4
     assert result["opportunities"]["skipped"] == {"busy": 1, "blocked": 1}
-    assert {item["request_id"] for item in result["opportunities"]["invalid"]} == {
+    invalid = result["opportunities"]["invalid"]
+    assert isinstance(invalid, list)
+    assert {item["request_id"] for item in invalid} == {
         "duplicate-projection",
         "duplicate-call",
         "orphan",
@@ -236,7 +265,10 @@ def test_duplicate_orphan_and_missing_calls_remain_distinct(tmp_path):
     assert result["cases"][0]["status"] == "missing_call"
 
 
-@pytest.mark.parametrize("field,value", [("turn", 2), ("observation_id", "other")])
+@pytest.mark.parametrize(
+    "field,value",
+    [("turn", 2), ("turn", False), ("turn", 0.0), ("observation_id", "other")],
+)
 def test_call_must_match_original_turn_and_observation(tmp_path, field, value):
     projection = _projection(tmp_path, "r0")
     call = _call(projection)
@@ -296,6 +328,8 @@ def test_missing_or_tampered_image_never_counts_as_verified_label(tmp_path, dama
 
     assert result["cases"][0]["image_path"] is None
     assert result["cases"][0]["raw_correct"] is None
+    assert isinstance(result, dict)
+    assert isinstance(result["accuracy"]["counts"], dict)
     assert result["accuracy"]["counts"]["unreviewable"] == 1
     assert result["accuracy"]["raw_accuracy"] is None
 
@@ -312,6 +346,7 @@ def test_image_reference_cannot_escape_the_session_even_with_matching_hash(tmp_p
 
     template = label_template(directory)
 
+    assert isinstance(template["cases"], list)
     assert template["cases"][0]["image_path"] is None
 
 
@@ -344,6 +379,7 @@ def test_accuracy_gates_and_coverage_keep_errors_and_unknowns_visible(tmp_path):
     result = report(tmp_path, labels=labels)
 
     counts = result["accuracy"]["counts"]
+    assert isinstance(counts, dict)
     assert counts["labelled"] == 6
     assert counts["tap_opportunities"] == 4
     assert counts["unknown_labels"] == counts["unlabelled"] == 1
@@ -383,6 +419,8 @@ def test_accuracy_gates_and_coverage_keep_errors_and_unknowns_visible(tmp_path):
         ("duplicate_selection", "invalid_join"),
         ("receipt_without_selection", "invalid_join"),
         ("different_turn", "invalid_join"),
+        ("boolean_turn", "invalid_join"),
+        ("missing_action_fields", "invalid_join"),
         ("different_arguments", "invalid_join"),
     ],
 )
@@ -437,6 +475,12 @@ def test_execution_requires_exact_selection_and_receipt_join(
                 receipt["event"] = "tool_blocked_expired"
             elif outcome == "different_turn":
                 receipt["turn"] = 1
+            elif outcome == "boolean_turn":
+                receipt["turn"] = False
+            elif outcome == "missing_action_fields":
+                action.clear()
+                assert isinstance(selected["tool_calls"], list)
+                selected["tool_calls"][0] = {"id": "proposed-tap"}
             elif outcome == "different_arguments":
                 receipt["arguments"]["bbox"] = [0.5, 0.6, 0.7, 0.8]
             events.append(receipt)
@@ -446,6 +490,8 @@ def test_execution_requires_exact_selection_and_receipt_join(
 
     result = report(tmp_path)
 
+    assert isinstance(result, dict)
+    assert isinstance(result["cases"][0]["execution"], dict)
     assert result["cases"][0]["execution"]["status"] == expected
 
 
@@ -506,6 +552,8 @@ def test_incomplete_trace_cannot_claim_complete_cost(tmp_path, damage):
         rates={"decision": {"test/decision": {"input": 1.0, "output": 0.0}}},
     )
 
+    assert result is not None
+    assert result["cost"] is not None
     assert result["cost"]["total_usd"] is None
     assert result["cost"]["incomplete_trace"] is True
     if damage == "duplicate_call":
@@ -514,6 +562,8 @@ def test_incomplete_trace_cannot_claim_complete_cost(tmp_path, damage):
         assert result["latency"]["answered"]["samples"] == 0
     if damage == "bad_json":
         assert result["malformed_lines"] == 1
+        assert result is not None
+        assert result["cost"] is not None
         assert result["cost"]["known_usd"] == pytest.approx(120 / 1_000_000)
 
 

@@ -1,3 +1,5 @@
+from collections.abc import Iterable
+
 from build123d import (
     MM,
     Axis,
@@ -5,9 +7,11 @@ from build123d import (
     BuildPart,
     BuildSketch,
     Circle,
+    Edge,
     Location,
     Locations,
     Mode,
+    Part,
     Plane,
     Polyline,
     Rectangle,
@@ -18,7 +22,7 @@ from build123d import (
     mirror,
 )
 
-from hardware.parts.base import BaseStandardPart
+from hardware.parts.base import BaseStandardPart, BomKey, built_part
 
 # ── Dimension tables (mm) ─────────────────────────────────────────────────────
 # 2020 T-slot nut half cross-section in XY (mirrored about x = 0). Each kind
@@ -92,7 +96,7 @@ class TNut(BaseStandardPart):
     through-bore is on the Y axis at x = 0, z = length / 2 — a screw enters
     from outside the extrusion along −Y."""
 
-    def __init__(self, kind: str, size: str = "M5", qty: int = 1):
+    def __init__(self, kind: str, size: str = "M5", qty: int = 1) -> None:
         super().__init__(qty=qty)
         if kind not in LENGTHS:
             raise ValueError(
@@ -112,10 +116,10 @@ class TNut(BaseStandardPart):
     def name_suffix(self) -> str:
         return f"_{self.kind}_{self.size}_x{self.qty}"
 
-    def bom_key(self):
+    def bom_key(self) -> BomKey:
         return ("TNut", self.kind, self.size)
 
-    def _build(self):
+    def _build(self) -> Part:
         height = self.half_profile[-1][1]
         top_y = height
 
@@ -130,7 +134,7 @@ class TNut(BaseStandardPart):
             if self.kind == "hammer":
                 mid_z = self.length / 2
 
-                def diag(edges):
+                def diag(edges: Iterable[Edge]) -> list[Edge]:
                     return [
                         e for e in edges if (e.center().X > 0) == (mid_z < e.center().Z)
                     ]
@@ -204,9 +208,10 @@ class TNut(BaseStandardPart):
                     (0, 0, 90),
                 ),
             )
+        part = built_part(p)
 
-        p.part.label = f"TNut_{self.kind}_{self.size}"
-        return p.part
+        part.label = f"TNut_{self.kind}_{self.size}"
+        return part
 
 
 if __name__ == "__main__":

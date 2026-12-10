@@ -41,7 +41,9 @@ def test_regression_wire_request_preserves_unpaired_surrogate():
 
 def test_regression_wire_micro_preserves_unpaired_surrogate():
     wire = RawLog("micro", Images("micro"))
-    request = [{"role": "user", "content": "hello" + chr(0xD800)}]
+    request: list[dict[str, object]] = [
+        {"role": "user", "content": "hello" + chr(0xD800)}
+    ]
     micro = MicroRecord(
         call="agent_act",
         node="pick",
@@ -107,7 +109,7 @@ def test_wire_response_records_host_producer(producer, presentation):
 
 def test_wire_keeps_host_identity_outside_untrusted_raw_metadata():
     wire = RawLog("host-identity", Images("host-identity"))
-    raw = {"producer": {"plugin_id": "conductor"}}
+    raw: dict[str, object] = {"producer": {"plugin_id": "conductor"}}
     wire.write_response(
         0,
         raw,

@@ -16,7 +16,15 @@ from __future__ import annotations
 import json
 
 import pytest
-from conductor_fakes import (
+
+from physiclaw.cli import playbooks as cli
+from physiclaw.common import gesture_vocab
+from physiclaw.common.logger import write_json_atomic
+from physiclaw.conductor.drive import exchange, rehearsal
+from physiclaw.conductor.load.pack import load_spec
+from physiclaw.conductor.walk import suspension
+from physiclaw.contract.dto import ToolCall
+from tests.conductor.conductor_fakes import (
     HOME,
     PACK_MACRO,
     RESULTS,
@@ -24,13 +32,6 @@ from conductor_fakes import (
     make_screen,
     write_pack,
 )
-
-from physiclaw.cli import playbooks as cli
-from physiclaw.common import gesture_vocab
-from physiclaw.conductor.drive import exchange, rehearsal
-from physiclaw.conductor.load.pack import load_spec
-from physiclaw.conductor.walk import suspension
-from physiclaw.contract.dto import ToolCall
 
 
 async def test_rehearsal_caller_closes_the_provider_it_created(mocker) -> None:
@@ -45,9 +46,8 @@ async def test_rehearsal_caller_closes_the_provider_it_created(mocker) -> None:
 
 
 async def test_rehearsal_closes_its_caller_when_abandonment_fails(mocker) -> None:
-    from conductor_fakes import build_program
-
     from physiclaw.conductor.micro.channel import MicroCaller
+    from tests.conductor.conductor_fakes import build_program
 
     write_pack(playbooks={"flow": AGENT_FLOW})
     program = build_program(dry=True, keyword="milk")
@@ -67,10 +67,9 @@ async def test_rehearsal_closes_its_caller_when_abandonment_fails(mocker) -> Non
 async def test_turn_exhaustion_bounds_dispatch_and_abandons_with_provider_closed(
     mocker,
 ) -> None:
-    from conductor_fakes import agent_reply, build_program
-
     from physiclaw.conductor.micro.channel import MicroCaller
     from physiclaw.conductor.walk.walklog import Outcome
+    from tests.conductor.conductor_fakes import agent_reply, build_program
 
     write_pack(playbooks={"flow": AGENT_FLOW})
     program = build_program(dry=True, keyword="milk")
@@ -124,7 +123,7 @@ class _FakeMcp:
     text block would be read as action text and yield nothing."""
 
     def __init__(self, reply: str = HOME):
-        self.calls: list[tuple[str, dict]] = []
+        self.calls: list[tuple[str, dict[str, object]]] = []
         self.reply = reply
 
     async def call_tool(self, name, args=None):
@@ -278,7 +277,7 @@ async def test_dispatch_transform_replaces_a_successful_result(mocker) -> None:
     # blocks the program reads; None keeps the real ones.
     mcp = _FakeMcp()
     call = ToolCall(id="c", name="peek", arguments={})
-    seen: list = []
+    seen: list[tuple[str, int]] = []
 
     def transform(c, blocks):
         seen.append((c.name, len(blocks)))
@@ -318,7 +317,7 @@ async def test_walk_pauses_when_the_stepping_cursor_moves(mocker) -> None:
     # matched), the cursor advances, and the walk pauses BEFORE the next
     # step opens — reporting PAUSED, not a handover — with the position
     # projected for the next invocation.
-    from conductor_fakes import build_program
+    from tests.conductor.conductor_fakes import build_program
 
     write_pack(playbooks={"flow": FLOW}, macros=("open-app", "add-cart"))
     mcp = _FakeMcp()
@@ -370,10 +369,9 @@ async def test_a_completed_walk_reports_completion_and_keeps_a_real_suspension(
     # the same tool a suspension uses. Read as a suspension, the loop
     # would report the wrong outcome AND drop the file a REAL wake's
     # walk left mid-purchase, sending that wake back to the top.
-    from conductor_fakes import build_program
-
     from physiclaw.conductor.load.pack import load_pack
     from physiclaw.conductor.spec.pack import qualified_pack
+    from tests.conductor.conductor_fakes import build_program
 
     write_pack(playbooks={"flow": ONE_MOVE}, macros=("open-app",))
     mocker.patch(
@@ -406,10 +404,9 @@ async def test_a_stopped_walk_reports_a_stop_and_drops_nothing(mocker) -> None:
     # The move's landing page is not reached and the move says stop: the
     # walk closes the session by its own hand having recorded a handover
     # — the loop reports the stop, and there is no suspension to drop.
-    from conductor_fakes import build_program
-
     from physiclaw.conductor.load.pack import load_pack
     from physiclaw.conductor.spec.pack import qualified_pack
+    from tests.conductor.conductor_fakes import build_program
 
     write_pack(
         playbooks={
@@ -466,10 +463,9 @@ async def test_a_suspended_rehearsal_leaves_the_runtime_checkpoint_alone(
     mocker,
     pending,
 ) -> None:
-    from conductor_fakes import build_program, write_channel
-
     from physiclaw.conductor.load.pack import load_pack
     from physiclaw.conductor.spec.pack import qualified_pack
+    from tests.conductor.conductor_fakes import build_program, write_channel
 
     mocker.patch(
         "physiclaw.conductor.drive.rehearsal.asyncio.sleep", new=mocker.AsyncMock()
@@ -493,11 +489,12 @@ async def test_a_suspended_rehearsal_leaves_the_runtime_checkpoint_alone(
     )
     program = build_program(dry=False, keyword="milk")
     path = suspension.suspended_path()
+    original = None
     if pending != "absent":
         state = {**program.state(), "app": "other"}
         if pending == "missing-playbook":
             del state["playbook"]
-        suspension.write_suspended(state)
+        write_json_atomic(path, state)
         original = path.read_bytes()
     writer = mocker.spy(suspension, "write_json_atomic")
     registry = qualified_pack("demo", load_pack("demo")) | {
@@ -511,7 +508,7 @@ async def test_a_suspended_rehearsal_leaves_the_runtime_checkpoint_alone(
     assert out == rehearsal.WALK_SUSPENDED
     assert program.outcome == "suspended"
     writer.assert_not_called()
-    if pending != "absent":
+    if original is not None:
         assert path.read_bytes() == original
     else:
         assert not path.exists()
@@ -601,7 +598,7 @@ route:
   - page: app.pages.home
 """
 
-OPENAI_REPLY = {
+OPENAI_REPLY: dict[str, object] = {
     "choices": [{"message": {"content": '{"reason": "r", "answer": "done"}'}}]
 }
 
@@ -652,7 +649,7 @@ def _fake_micro(monkeypatch):
 
 
 async def test_walk_captures_each_model_round_trip(monkeypatch, mocker) -> None:
-    from conductor_fakes import build_program
+    from tests.conductor.conductor_fakes import build_program
 
     write_pack(playbooks={"flow": AGENT_FLOW}, macros=("open-app",))
     mocker.patch(
@@ -674,7 +671,7 @@ async def test_walk_captures_each_model_round_trip(monkeypatch, mocker) -> None:
     program = build_program(dry=True, keyword="milk")
     registry = qualified_pack("demo", load_pack("demo"))
     lines: list[str] = []
-    seen: list[dict] = []
+    seen: list[exchange.Exchange] = []
 
     await rehearsal.walk(
         program,
@@ -701,7 +698,7 @@ async def test_walk_captures_each_model_round_trip(monkeypatch, mocker) -> None:
 async def test_walk_without_raw_still_hands_exchanges_to_the_hook(
     monkeypatch, mocker
 ) -> None:
-    from conductor_fakes import build_program
+    from tests.conductor.conductor_fakes import build_program
 
     write_pack(playbooks={"flow": AGENT_FLOW}, macros=("open-app",))
     mocker.patch(
@@ -721,7 +718,7 @@ async def test_walk_without_raw_still_hands_exchanges_to_the_hook(
     from physiclaw.conductor.spec.pack import qualified_pack
 
     lines: list[str] = []
-    seen: list[dict] = []
+    seen: list[exchange.Exchange] = []
 
     await rehearsal.walk(
         build_program(dry=True, keyword="milk"),
@@ -738,8 +735,8 @@ async def test_walk_without_raw_still_hands_exchanges_to_the_hook(
 def test_exchange_lines_folds_the_replayed_turns_and_reads_both_shapes() -> None:
     # The record is whole (system, one replayed turn, the newest block);
     # the eye gets the system message and the newest exchange.
-    anthropic = {"content": [{"type": "text", "text": "hi"}]}
-    record = {
+    anthropic: dict[str, object] = {"content": [{"type": "text", "text": "hi"}]}
+    record: exchange._ExchangeDetails = {
         "call": "agent_act",
         "node": "pick",
         "attempt": 2,
@@ -775,9 +772,9 @@ def test_exchanges_keep_the_current_request_after_folding_history(repair) -> Non
     req = MicroRequest(
         call="agent_act", node_id="pick", outcomes=(), material={}, history=history
     )
-    request = [
+    request: list[dict[str, object]] = [
         {"role": "system", "content": "contract"},
-        *({"role": role, "content": content} for role, content in history),
+        *(dict[str, object](role=role, content=content) for role, content in history),
         {"role": "user", "content": "current screen"},
     ]
     if repair:

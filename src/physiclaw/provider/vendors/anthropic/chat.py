@@ -3,7 +3,6 @@ Messages adapter.
 """
 
 import re
-from typing import Any
 
 from physiclaw.contract.dto import Thinking
 from physiclaw.provider.chat.anthropic_compat import AnthropicCompatibleProvider
@@ -48,7 +47,9 @@ class AnthropicChatProvider(AnthropicCompatibleProvider):
     # Informational only — `AsyncAnthropic` manages the URL itself.
     BASE_URL = "https://api.anthropic.com/v1"
 
-    def _output_tool_choice(self, name: str, *, thinking: Thinking | None) -> dict:
+    def _output_tool_choice(
+        self, name: str, *, thinking: Thinking | None
+    ) -> dict[str, object]:
         model = re.sub(r"-\d{8}$", "", self.model)
         # Default adaptive thinking is active even when no field was supplied.
         if model in _AUTO_TOOL_MODELS or (
@@ -59,7 +60,7 @@ class AnthropicChatProvider(AnthropicCompatibleProvider):
             return {"type": "auto", "disable_parallel_tool_use": True}
         return super()._output_tool_choice(name, thinking=thinking)
 
-    def thinking_params(self, thinking: Thinking) -> dict[str, Any]:
+    def thinking_params(self, thinking: Thinking) -> dict[str, object]:
         model = re.sub(r"-\d{8}$", "", self.model)
         off_mode = _ADAPTIVE_OFF_MODES.get(model)
         params = super().thinking_params(thinking)

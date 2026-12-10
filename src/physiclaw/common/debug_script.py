@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from typing import NotRequired, TypedDict, cast
 
 from physiclaw.common.text import read_text
 
@@ -10,7 +11,17 @@ USER = "user"
 AGENT = "agent"
 
 
-def read_script(path: Path) -> dict:
+ScriptBubble = TypedDict("ScriptBubble", {"from": str, "text": str})
+
+
+class DebugScript(TypedDict):
+    schema: int
+    task_id: NotRequired[str | None]
+    bubbles: NotRequired[list[ScriptBubble]]
+    staged: NotRequired[list[str]]
+
+
+def read_script(path: Path) -> DebugScript:
     """Return a readable script or raise. Older scripts can omit the task ID."""
     data = json.loads(read_text(path))
     if (
@@ -33,4 +44,4 @@ def read_script(path: Path) -> dict:
     staged = data.get("staged", [])
     if not isinstance(staged, list) or not all(isinstance(s, str) for s in staged):
         raise ValueError("invalid staged replies")
-    return data
+    return cast(DebugScript, data)

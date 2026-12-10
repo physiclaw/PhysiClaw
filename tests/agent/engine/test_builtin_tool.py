@@ -14,16 +14,15 @@ pinning every character of the model-facing descriptions and diagnostics.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from engine_fakes import _mk_run, _tc
 
 from physiclaw.agent.engine import memory, scratchpad
 from physiclaw.agent.engine.builtin_tool import (
     LocalTool,
-    Session,
     _handle_add_pitfall,
     _handle_append_log,
     _handle_create_job,
@@ -45,7 +44,9 @@ from physiclaw.agent.engine.builtin_tool import (
 from physiclaw.agent.engine.dispatch import dispatch
 from physiclaw.agent.engine.plan import Plan
 from physiclaw.agent.engine.provenance import PluginBinding
+from physiclaw.agent.engine.session import Session
 from physiclaw.agent.engine.skill import Skill
+from tests.agent.engine.engine_fakes import _mk_run, _tc
 
 
 def test_session_default_state() -> None:
@@ -86,6 +87,7 @@ async def test_note_handler_writes_scratchpad_when_provided() -> None:
 
     out = await handler(s, {"summary": "x", "scratchpad": "remember this"})
 
+    assert isinstance(out, str)
     assert out.startswith("noted: x")
     assert "scratchpad updated" in out
     assert s.scratchpad == "remember this"
@@ -771,6 +773,8 @@ async def test_run_macro_handler_runs_and_records_success(mocker) -> None:
     )
 
     assert isinstance(blocks, list)
+    assert isinstance(blocks, list)
+    assert blocks[0]["type"] == "text"
     assert "all 1 steps completed" in blocks[0]["text"]
     assert macro_stats.load()["demo"]["total_successes"] == 1
     assert session.failed_macros == set()  # a good run burns nothing
@@ -795,6 +799,8 @@ async def test_run_macro_handler_records_abort(mocker) -> None:
         session, {"name": "demo", "inputs": {"msg": "hi"}}
     )
 
+    assert isinstance(blocks, list)
+    assert blocks[0]["type"] == "text"
     assert "ABORTED" in blocks[0]["text"]
     entry = macro_stats.load()["demo"]
     assert entry["total_aborts"] == 1
@@ -826,6 +832,8 @@ async def test_run_macro_zero_gesture_abort_does_not_burn(mocker) -> None:
     session = Session()
     blocks = await reg["run_macro"].handler(session, {"name": "demo"})
 
+    assert isinstance(blocks, list)
+    assert blocks[0]["type"] == "text"
     assert "ABORTED" in blocks[0]["text"]
     assert "before any gesture ran" in blocks[0]["text"]
     assert session.failed_macros == set()
@@ -901,7 +909,6 @@ async def test_macro_abort_without_the_flag_never_signals(mocker) -> None:
 async def test_halt_with_no_live_server_degrades_to_the_log(
     mocker, monkeypatch, caplog
 ) -> None:
-    from physiclaw.agent.engine import builtin_tool
     from physiclaw.common import runtime_state
     from physiclaw.common.config import MACRO_FAILURE_ENV_VAR
 
@@ -911,7 +918,7 @@ async def test_halt_with_no_live_server_degrades_to_the_log(
     )
     monkeypatch.setenv(MACRO_FAILURE_ENV_VAR, "1")
     monkeypatch.setattr(runtime_state, "read_live", lambda: None)
-    kill = mocker.patch.object(builtin_tool.os, "kill")
+    kill = mocker.patch.object(os, "kill")
     reg = build_registry({}, {"demo": _macro_spec()})
 
     blocks = await reg["run_macro"].handler(
@@ -920,6 +927,8 @@ async def test_halt_with_no_live_server_degrades_to_the_log(
 
     kill.assert_not_called()
     assert "server shutdown request failed" in caplog.text
+    assert isinstance(blocks, list)
+    assert blocks[0]["type"] == "text"
     assert "ABORTED" in blocks[0]["text"]  # the result still returns normally
 
 
@@ -1048,6 +1057,8 @@ async def test_run_macro_pack_macro_only_runs_for_its_owner(mocker) -> None:
         session, {"name": "demo/leg", "inputs": {"msg": "hi"}}
     )
 
+    assert isinstance(blocks, list)
+    assert blocks[0]["type"] == "text"
     assert "all 1 steps completed" in blocks[0]["text"]
     # Stats fold under the qualified name — the pack macro's own decay
     # signal, never shadowing a plain user macro named "leg".
@@ -1079,6 +1090,8 @@ async def test_run_macro_pack_macro_abort_burns_the_called_name(mocker) -> None:
         session, {"name": "demo/leg", "inputs": {"msg": "hi"}}
     )
 
+    assert isinstance(blocks, list)
+    assert blocks[0]["type"] == "text"
     assert "ABORTED" in blocks[0]["text"]
     # Burned under the CALLED name, so a healthy user macro named "leg"
     # is never shadowed by the pack macro's failure.

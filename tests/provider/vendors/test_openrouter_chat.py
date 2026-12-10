@@ -2,6 +2,7 @@
 
 import json
 from copy import deepcopy
+from types import MappingProxyType
 
 import pytest
 
@@ -13,6 +14,7 @@ from physiclaw.contract.dto import (
     AssistantMessage,
     FinishReason,
     ImageBlock,
+    Message,
     SystemMessage,
     TextBlock,
     ToolCall,
@@ -21,6 +23,8 @@ from physiclaw.contract.dto import (
 )
 from physiclaw.contract.turn import TurnMetadata
 from physiclaw.provider import make_chat_provider, make_decision_provider
+from physiclaw.provider.vendors.openrouter.chat import OpenRouterChatProvider
+from physiclaw.provider.vendors.openrouter.decision import OpenRouterDecisionProvider
 
 URL = "https://openrouter.ai/api/v1/chat/completions"
 MODEL = "qwen/chat-model"
@@ -43,7 +47,8 @@ async def test_openai_cache_protocol_is_model_gated_and_preserves_moving_prefix(
     from physiclaw.agent.engine.compact import drop_stale_screens
 
     instance = make_chat_provider("openrouter", model)
-    history = [SystemMessage("Stable instructions"), UserMessage("Task")]
+    assert isinstance(instance, OpenRouterChatProvider)
+    history: list[Message] = [SystemMessage("Stable instructions"), UserMessage("Task")]
     previous_prefix = None
     try:
         for turn in range(7):
@@ -69,6 +74,7 @@ async def test_openai_cache_protocol_is_model_gated_and_preserves_moving_prefix(
                 assert "prompt_cache_breakpoint" not in json.dumps(body)
                 continue
             wire = body["messages"]
+            assert isinstance(wire, list)
             boundaries = []
             for i, entry in enumerate(wire):
                 for block in entry.get("content", []):
@@ -91,6 +97,7 @@ async def test_openai_cache_protocol_is_model_gated_and_preserves_moving_prefix(
 async def provider(monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "fixture-only")
     instance = make_chat_provider("openrouter", MODEL)
+    assert isinstance(instance, OpenRouterChatProvider)
     instance._catalog = {MODEL: {"id": MODEL}}
     yield instance
     await instance.aclose()
@@ -169,11 +176,16 @@ async def test_only_anthropic_routes_anchor_system_and_enable_automatic_caching(
     provider, model, explicit_cache
 ):
     instance = make_chat_provider("openrouter", model)
+    assert isinstance(instance, OpenRouterChatProvider)
     try:
-        history = [SystemMessage("Stable system prompt"), UserMessage("Task")]
+        history: list[Message] = [
+            SystemMessage("Stable system prompt"),
+            UserMessage("Task"),
+        ]
         wire = instance.serialize_history(history)
         assert ("cache_control" in json.dumps(wire)) is explicit_cache
         if explicit_cache:
+            assert isinstance(wire[0]["content"], list)
             assert wire[0]["content"][0]["cache_control"] == {"type": "ephemeral"}
             assert (
                 wire[0]
@@ -216,6 +228,13 @@ async def test_chat_prepares_catalog_once_and_uses_mandatory_reasoning_floor(
         json.loads(c.request.content)["reasoning"] == {"effort": "low"}
         for c in chat.calls
     )
+
+
+async def test_thinking_floor_accepts_read_only_catalog_metadata(provider):
+    provider._catalog[MODEL]["reasoning"] = MappingProxyType(
+        {"mandatory": True, "supported_efforts": ["medium", "high"]}
+    )
+    assert provider.thinking_params("off") == {"reasoning": {"effort": "medium"}}
 
 
 async def test_default_thinking_skips_catalog_preparation(provider, respx_mock):
@@ -353,6 +372,7 @@ async def test_reasoning_does_not_cross_models_or_providers(provider, monkeypatc
 
 async def test_chat_and_decision_clients_share_only_credentials(provider):
     decision = make_decision_provider("openrouter", "liquid/d1-ultra")
+    assert isinstance(decision, OpenRouterDecisionProvider)
     try:
         assert provider.api_kind == "chat" and decision.api_kind == "decision"
         assert not hasattr(provider, "evaluate") and not hasattr(decision, "chat")

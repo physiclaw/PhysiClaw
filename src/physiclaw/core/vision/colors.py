@@ -7,11 +7,19 @@ the saturation-free fallback for targets a camera washes out. Blob
 extraction on top of these lives in `physiclaw.core.vision.blobs`.
 """
 
+from collections.abc import Sequence
+from typing import Any
+
 import cv2
 import numpy as np
+from numpy.typing import NDArray
+
+type HSVBound = Sequence[int] | NDArray[np.integer[Any]]
+type HSVRange = tuple[HSVBound, HSVBound]
+type HSVRanges = Sequence[HSVRange]
 
 
-def hsv_mask(hsv: np.ndarray, ranges) -> np.ndarray:
+def hsv_mask(hsv: np.ndarray, ranges: HSVRanges) -> np.ndarray:
     """OR of ``cv2.inRange`` over one or more ``(lower, upper)`` HSV ranges.
 
     Lets one call cover a hue that wraps the 0/180 seam — red is passed both
@@ -21,7 +29,7 @@ def hsv_mask(hsv: np.ndarray, ranges) -> np.ndarray:
     """
     mask: np.ndarray | None = None
     for lo, hi in ranges:
-        m: np.ndarray = cv2.inRange(hsv, np.array(lo), np.array(hi))
+        m: np.ndarray = cv2.inRange(hsv, np.asarray(lo), np.asarray(hi))
         mask = m if mask is None else (mask | m)
     if mask is None:
         raise ValueError("hsv_mask: at least one HSV range is required")
@@ -43,7 +51,7 @@ def redness(frame: np.ndarray) -> np.ndarray:
     return np.clip(r, 0, 255).astype(np.uint8)
 
 
-def red_ranges(s_min: int = 100, v_min: int = 100):
+def red_ranges(s_min: int = 100, v_min: int = 100) -> list[HSVRange]:
     """The two HSV ranges covering red across the 0/180 hue seam.
 
     Callers pick the S/V floor that suits them: the orientation marker and the
@@ -57,7 +65,7 @@ def red_ranges(s_min: int = 100, v_min: int = 100):
     ]
 
 
-def _orange_range(v_min: int):
+def _orange_range(v_min: int) -> HSVRange:
     """HSV bounds for the bridge's orange dot and viewport square (#f97316)."""
     return ([5, 100, v_min], [25, 255, 255])
 
@@ -77,7 +85,7 @@ _CORNER_SV_MIN = 80
 # Green, so the yellow blocks vanish and the all-four-colours check fails.
 # Magenta (#ff00ff = red+blue, no green) sits alone in the otherwise-empty
 # 130–170 hue channel — far from R/G/B and from anything in a typical workshop.
-CORNER_HSV_RANGES = {
+CORNER_HSV_RANGES: dict[str, HSVRanges] = {
     "R": red_ranges(_CORNER_SV_MIN, _CORNER_SV_MIN),
     "G": [([40, _CORNER_SV_MIN, _CORNER_SV_MIN], [80, 255, 255])],
     "B": [([100, _CORNER_SV_MIN, _CORNER_SV_MIN], [130, 255, 255])],

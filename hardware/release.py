@@ -5,8 +5,6 @@ accepts only a verified bundle from the current clean, pushed main commit. Uploa
 stay in a draft until their SHA-256 checksums match the local bundle.
 """
 
-from __future__ import annotations
-
 import argparse
 import hashlib
 import json
@@ -16,8 +14,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Mapping
 from importlib.metadata import version as package_version
 from pathlib import Path
+from typing import NotRequired, TypedDict
 
 from hardware import buildlog
 from hardware.build_lock import locked_main
@@ -90,7 +90,7 @@ def source_digest() -> str:
     for name in sorted(set(names.split(b"\0")) - {b""}):
         path = REPO_ROOT / os.fsdecode(name)
         if path.is_symlink() or not path.is_file():
-            raise ReleaseError(f"Source is missing or a symlink: {name}")
+            raise ReleaseError(f"Source is missing or a symlink: {name!r}")
         h.update(name + b"\0" + digest(path).encode() + b"\0")
     return h.hexdigest()
 
@@ -205,7 +205,7 @@ def prepare(version: str) -> Path:
     return destination
 
 
-def verify(version: str) -> tuple[Path, dict]:
+def verify(version: str) -> tuple[Path, dict[str, object]]:
     bundle = RELEASE_DIR / tag_for(version)
     require_artifact(bundle / MANIFEST)
     try:
@@ -274,7 +274,27 @@ def _git_state(version: str) -> tuple[str, str, str]:
     return commit, host, slug
 
 
-def _release(repo: str, tag: str, release_id: int | str | None = None) -> dict | None:
+class _ReleaseAsset(TypedDict):
+    name: str
+    state: str
+    size: int
+    digest: NotRequired[str | None]
+    id: NotRequired[int]
+    updated_at: NotRequired[str]
+
+
+class _RemoteRelease(TypedDict):
+    id: int
+    tag_name: str
+    draft: bool
+    prerelease: bool
+    target_commitish: str
+    assets: list[_ReleaseAsset]
+
+
+def _release(
+    repo: str, tag: str, release_id: int | str | None = None
+) -> _RemoteRelease | None:
     host, slug = repo.split("/", 1)
     args = ["gh", "api", "--hostname", host]
     if release_id is None:
@@ -292,7 +312,7 @@ def _release(repo: str, tag: str, release_id: int | str | None = None) -> dict |
     return json.loads(result) if result else None
 
 
-def _check_draft(remote: dict, tag: str, commit: str) -> None:
+def _check_draft(remote: Mapping[str, object], tag: str, commit: str) -> None:
     if (
         remote.get("draft") is not True
         or remote.get("tag_name") != tag
@@ -304,7 +324,7 @@ def _check_draft(remote: dict, tag: str, commit: str) -> None:
         )
 
 
-def preflight(version: str) -> tuple[str, str, dict | None]:
+def preflight(version: str) -> tuple[str, str, _RemoteRelease | None]:
     commit, host, slug = _git_state(version)
     repo, tag = f"{host}/{slug}", tag_for(version)
     remote = _release(repo, tag)
@@ -313,7 +333,9 @@ def preflight(version: str) -> tuple[str, str, dict | None]:
     return commit, repo, remote
 
 
-def _check_assets(remote: dict, bundle: Path, *, complete: bool = False) -> dict:
+def _check_assets(
+    remote: _RemoteRelease, bundle: Path, *, complete: bool = False
+) -> dict[str, _ReleaseAsset]:
     assets = {asset["name"]: asset for asset in remote["assets"]}
     expected = ASSETS | {MANIFEST}
     if (
@@ -335,7 +357,7 @@ def _check_assets(remote: dict, bundle: Path, *, complete: bool = False) -> dict
     return assets
 
 
-def _asset_signature(remote: dict) -> list[tuple]:
+def _asset_signature(remote: _RemoteRelease) -> list[tuple[object, ...]]:
     # download_count changes during fallback verification; content identity must not.
     return sorted(
         tuple(
@@ -346,7 +368,9 @@ def _asset_signature(remote: dict) -> list[tuple]:
     )
 
 
-def _confirm_publication(repo: str, tag: str, commit: str, verified: dict) -> None:
+def _confirm_publication(
+    repo: str, tag: str, commit: str, verified: _RemoteRelease
+) -> None:
     """Read back the public release, its assets, and the actual Git tag."""
     published = _release(repo, tag, "latest")
     if (
@@ -545,7 +569,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.action in ("prepare", "verify", "deploy", "publish"):
                 run.output_dir = RELEASE_DIR / tag_for(version)
     except SystemExit as exc:
-        return exc.code
+        return exc.code if isinstance(exc.code, int) else int(exc.code is not None)
     return 0
 
 

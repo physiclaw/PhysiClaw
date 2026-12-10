@@ -10,13 +10,18 @@ import socket
 import subprocess
 import sys
 import tarfile
+import tempfile
+import time
+import urllib as check_package_urllib
 import urllib.error
 import urllib.parse
 import zipfile
 from contextlib import nullcontext
+from email.message import Message
 from pathlib import Path
 from textwrap import dedent
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from ruamel.yaml import YAML
@@ -46,9 +51,7 @@ def bundle(tmp_path, monkeypatch):
         member = tarfile.TarInfo("physiclaw-1.2.3/pyproject.toml")
         member.size = len(project)
         archive.addfile(member, io.BytesIO(project))
-    monkeypatch.setattr(
-        check_package.subprocess, "check_output", lambda *a, **kw: "a" * 40
-    )
+    monkeypatch.setattr(subprocess, "check_output", lambda *a, **kw: "a" * 40)
     monkeypatch.setattr(
         check_package, "select_upgrade_baseline", lambda version: "1.2.2"
     )
@@ -101,7 +104,7 @@ def test_upgrade_baseline_selects_latest_available_older_stable_release(
         assert timeout == 30
         return io.BytesIO(json.dumps(index).encode())
 
-    monkeypatch.setattr(check_package.urllib.request, "urlopen", fetch)
+    monkeypatch.setattr(check_package_urllib.request, "urlopen", fetch)
     if expected is None:
         with pytest.raises(ValueError, match="No published stable upgrade baseline"):
             check_package.select_upgrade_baseline(candidate)
@@ -111,7 +114,7 @@ def test_upgrade_baseline_selects_latest_available_older_stable_release(
 
 def test_upgrade_baseline_does_not_hide_index_failures(mocker):
     mocker.patch.object(
-        check_package.urllib.request,
+        check_package_urllib.request,
         "urlopen",
         side_effect=urllib.error.URLError("offline"),
     )
@@ -196,7 +199,7 @@ def test_package_smoke_uses_utf8_and_rejects_invalid_cli_output(
             command, 0, stdout=output if kwargs.get("text") else output.encode()
         )
 
-    monkeypatch.setattr(check_package.subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "run", run)
     with pytest.raises(UnicodeDecodeError) if invalid_output else nullcontext():
         check_package.smoke(bundle)
     assert len(help_calls) == (1 if invalid_output else 2)
@@ -225,7 +228,7 @@ def test_installer_uses_built_wheel_and_runs_doctor_in_isolation(
 ):
     temporary = tmp_path / "installer with spaces"
     temporary.mkdir()
-    monkeypatch.setattr(check_package.tempfile, "tempdir", str(temporary))
+    monkeypatch.setattr(tempfile, "tempdir", str(temporary))
     for key in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV"):
         monkeypatch.setenv(key, "must-not-leak")
     monkeypatch.setenv("PHYSICLAW_DRY_RUN", "1")
@@ -258,7 +261,7 @@ def test_installer_uses_built_wheel_and_runs_doctor_in_isolation(
         )
         calls.append(command)
 
-    monkeypatch.setattr(check_package.subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "run", run)
     check_package.smoke_installer(bundle)
     repository = Path(__file__).resolve().parents[2]
     script = repository / ("install.ps1" if os.name == "nt" else "install.sh")
@@ -282,7 +285,7 @@ def test_installer_smoke_propagates_failures(bundle, mocker, failure):
         if failure == "installer" or command[-1] == "doctor":
             raise subprocess.CalledProcessError(1, command)
 
-    mocker.patch.object(check_package.subprocess, "run", side_effect=run)
+    mocker.patch.object(subprocess, "run", side_effect=run)
     with pytest.raises(subprocess.CalledProcessError):
         check_package.smoke_installer(bundle)
     if failure == "installer":
@@ -293,7 +296,7 @@ def test_installer_smoke_propagates_failures(bundle, mocker, failure):
 
 def test_installer_rejects_corrupt_wheel_before_running(bundle, mocker):
     (bundle / "dist" / "physiclaw-1.2.3-py3-none-any.whl").write_bytes(b"corrupt")
-    run = mocker.patch.object(check_package.subprocess, "run")
+    run = mocker.patch.object(subprocess, "run")
     with pytest.raises(ValueError, match="checksum mismatch"):
         check_package.smoke_installer(bundle)
     run.assert_not_called()
@@ -323,7 +326,9 @@ def test_upgrade_checks_real_state_and_rejects_data_loss(
     def run(command, **kwargs):
         calls.append((command, kwargs["env"].copy()))
         home = Path(kwargs["env"]["PHYSICLAW_HOME"])
-        result = subprocess.CompletedProcess(command, 0)
+        result: subprocess.CompletedProcess[bytes] = subprocess.CompletedProcess(
+            command, 0
+        )
         current_phase = None
         if len(command) == 4 and command[2] == "-c":
             # Execute state creation and validation against real application
@@ -347,7 +352,7 @@ def test_upgrade_checks_real_state_and_rejects_data_loss(
     def server(cli, root, env):
         (root / "server-1.log").write_text("server stopped cleanly\n", encoding="utf-8")
 
-    monkeypatch.setattr(check_package.subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "run", run)
     monkeypatch.setattr(check_package, "smoke_server", server)
     logs = tmp_path / "retained logs"
     with (
@@ -376,14 +381,14 @@ def test_upgrade_rejects_missing_or_ineligible_baseline(bundle, mocker, baseline
     data = json.loads(manifest.read_text(encoding="utf-8"))
     data["upgrade_from"] = baseline
     manifest.write_text(json.dumps(data), encoding="utf-8")
-    run = mocker.patch.object(check_package.subprocess, "run")
+    run = mocker.patch.object(subprocess, "run")
     with pytest.raises(ValueError, match="upgrade baseline|baseline must be"):
         check_package.smoke_installer(bundle, upgrade=True)
     run.assert_not_called()
 
 
 def test_installer_preserves_logs_when_interrupt_check_fails(bundle, tmp_path, mocker):
-    mocker.patch.object(check_package.subprocess, "run")
+    mocker.patch.object(subprocess, "run")
     logs = tmp_path / "logs"
 
     def fail(cli, root, env):
@@ -517,7 +522,7 @@ def test_server_smoke_checks_http_and_always_stops(
     )
     # Execute a real child and real HTTP requests; replace only its application.
     popen = subprocess.Popen
-    children = []
+    children: list[tuple[subprocess.Popen[bytes], int]] = []
     collisions = {}
     response = check_package._server_response
 
@@ -547,7 +552,7 @@ def test_server_smoke_checks_http_and_always_stops(
         children.append((child, int(command[5])))
         return child
 
-    monkeypatch.setattr(check_package.subprocess, "Popen", spawn)
+    monkeypatch.setattr(subprocess, "Popen", spawn)
     # A runner's proxy settings must not intercept local readiness probes.
     for key in ("HTTP_PROXY", "http_proxy"):
         monkeypatch.setenv(key, "http://127.0.0.1:1")
@@ -633,7 +638,7 @@ def test_bind_conflict_requires_a_known_collision_on_the_selected_pair(
 
 
 def test_port_retry_keeps_the_original_startup_deadline(tmp_path, mocker):
-    mocker.patch.object(check_package.time, "monotonic", side_effect=[0.0, 0.0, 1.0])
+    mocker.patch.object(time, "monotonic", side_effect=[0.0, 0.0, 1.0])
     select = mocker.patch.object(check_package, "_smoke_port", return_value=20000)
     attempt = mocker.patch.object(
         check_package, "_smoke_server_attempt", return_value=False
@@ -653,7 +658,7 @@ def test_http_response_cannot_pass_after_the_deadline(mocker):
     response = opener.open.return_value.__enter__.return_value
     response.status = 200
     response.geturl.return_value = "http://127.0.0.1:1234/api/status"
-    mocker.patch.object(check_package.time, "monotonic", side_effect=[0.0, 2.0])
+    mocker.patch.object(time, "monotonic", side_effect=[0.0, 2.0])
 
     with pytest.raises(TimeoutError, match="did not become HTTP-ready"):
         check_package._server_response(opener, response.geturl(), deadline=1.0)
@@ -662,7 +667,7 @@ def test_http_response_cannot_pass_after_the_deadline(mocker):
 
 @pytest.fixture
 def listener_connection(mocker):
-    sockets = mocker.patch.object(check_package.socket, "socket")
+    sockets = mocker.patch.object(socket, "socket")
     connection = sockets.return_value.__enter__.return_value
     connection.connect_ex.return_value = 1
     return connection
@@ -674,7 +679,7 @@ def test_shutdown_checks_for_surviving_listeners_after_parent_exit(
     process = mocker.Mock(returncode=0)
     process.poll.return_value = 0
     listener_connection.connect_ex.return_value = 0
-    mocker.patch.object(check_package.time, "monotonic", side_effect=[0.0, 6.0])
+    mocker.patch.object(time, "monotonic", side_effect=[0.0, 6.0])
 
     with pytest.raises(RuntimeError, match="listener 1234 survived shutdown"):
         check_package._stop_server(process, (1234, 1235))
@@ -687,7 +692,7 @@ def test_windows_shutdown_tolerates_an_already_exited_launcher(
     monkeypatch.setattr(check_package, "os", SimpleNamespace(name="nt"))
     process = mocker.Mock(pid=42, returncode=0)
     process.poll.side_effect = [None, 0]
-    taskkill = mocker.patch.object(check_package.subprocess, "run")
+    taskkill = mocker.patch.object(subprocess, "run")
     taskkill.return_value.returncode = 128
 
     check_package._stop_server(process, (1234, 1235))
@@ -704,7 +709,7 @@ def test_shutdown_timeout_forces_cleanup_and_still_fails(
     process = mocker.Mock(pid=42, returncode=0)
     process.poll.return_value = None
     process.wait.side_effect = [subprocess.TimeoutExpired("server", 15), 0]
-    taskkill = mocker.patch.object(check_package.subprocess, "run")
+    taskkill = mocker.patch.object(subprocess, "run")
     taskkill.return_value.returncode = 0
 
     with pytest.raises(subprocess.TimeoutExpired):
@@ -732,11 +737,11 @@ def pypi(bundle, monkeypatch, mocker):
     }
     monkeypatch.setattr(check_package, "published_files", lambda version: entries)
     monkeypatch.setattr(
-        check_package.urllib.request,
+        check_package_urllib.request,
         "urlopen",
         lambda url, **kw: io.BytesIO(data[url.rsplit("/", 1)[1]]),
     )
-    monkeypatch.setattr(check_package.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(time, "sleep", lambda seconds: None)
     mocker.patch.object(
         check_package,
         "pypi_index",
@@ -747,7 +752,7 @@ def pypi(bundle, monkeypatch, mocker):
             ]
         },
     )
-    verifier = mocker.patch.object(check_package.subprocess, "run")
+    verifier = mocker.patch.object(subprocess, "run")
     return entries, data, verifier
 
 
@@ -770,6 +775,7 @@ def test_partial_retry_verifies_existing_file_but_requires_complete_postcheck(
     entries.pop("physiclaw-1.2.3.tar.gz")
     check_package.verify_pypi(bundle, allow_missing=True)
     assert verifier.call_count == 1
+    assert isinstance(check_package.pypi_index, Mock)
     check_package.pypi_index.assert_not_called()
     with pytest.raises(ValueError, match="both release files"):
         check_package.verify_pypi(bundle)
@@ -877,7 +883,9 @@ def test_installation_index_waits_for_both_files(index_state):
 def test_installation_index_retries_temporary_http_errors(index_state, status):
     state = index_state
     state.fetch.side_effect = [
-        urllib.error.HTTPError("https://pypi.org", status, "temporary", {}, None),
+        urllib.error.HTTPError(
+            "https://pypi.org", status, "temporary", Message(), None
+        ),
         {"files": state.files},
     ]
     check_package.wait_for_pypi_index(state.expected)
@@ -904,7 +912,7 @@ def test_installation_index_retries_connection_errors(index_state, error):
 def test_installation_index_rejects_permanent_http_errors(index_state, status):
     state = index_state
     state.fetch.side_effect = urllib.error.HTTPError(
-        "https://pypi.org", status, "permanent", {}, None
+        "https://pypi.org", status, "permanent", Message(), None
     )
     with pytest.raises(urllib.error.HTTPError):
         check_package.wait_for_pypi_index(state.expected)
@@ -951,9 +959,11 @@ def test_installation_index_cannot_succeed_after_deadline(index_state):
 @pytest.mark.parametrize("status", [404, 403, 500])
 def test_only_not_found_is_treated_as_an_unpublished_version(monkeypatch, status):
     def fail(*args, **kwargs):
-        raise urllib.error.HTTPError("https://pypi.org", status, "error", {}, None)
+        raise urllib.error.HTTPError(
+            "https://pypi.org", status, "error", Message(), None
+        )
 
-    monkeypatch.setattr(check_package.urllib.request, "urlopen", fail)
+    monkeypatch.setattr(check_package_urllib.request, "urlopen", fail)
     if status == 404:
         assert check_package.published_files("1.2.3") == {}
     else:

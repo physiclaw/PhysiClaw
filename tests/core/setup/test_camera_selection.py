@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import logging
+import time
 from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
 
+from physiclaw import port as platform
 from physiclaw.core.hardware.device import DeviceNotFound
 from physiclaw.core.setup import camera_selection
 from physiclaw.core.setup.camera_selection import (
@@ -147,7 +149,7 @@ def test_auto_pick_camera_reports_no_accessible_camera(mocker) -> None:
     mocker.patch.object(camera_selection, "_capture_raw", return_value=None)
     detect = mocker.patch.object(camera_selection, "detect_bridge_corners")
     mocker.patch.object(
-        camera_selection.platform,
+        platform,
         "camera_denied_hint",
         return_value="allow desktop apps",
     )
@@ -179,7 +181,7 @@ def test_resolve_auto_index_happy_path(mocker) -> None:
     rig.bridge.wait_for_connection.return_value = True
     phone = MagicMock()
     mocker.patch.object(camera_selection, "_auto_pick_camera_index", return_value=4)
-    mocker.patch.object(camera_selection.time, "sleep")
+    mocker.patch.object(time, "sleep")
 
     out = resolve_auto_index(rig, phone)
 
@@ -213,7 +215,7 @@ def test_resolve_auto_index_restores_bridge_mode_on_no_match(mocker) -> None:
     rig.bridge.wait_for_connection.return_value = True
     phone = MagicMock()
     mocker.patch.object(camera_selection, "_auto_pick_camera_index", return_value=None)
-    mocker.patch.object(camera_selection.time, "sleep")
+    mocker.patch.object(time, "sleep")
 
     with pytest.raises(RuntimeError, match="no camera with all four RGBM corners"):
         resolve_auto_index(rig, phone)
@@ -227,7 +229,7 @@ def test_resolve_auto_index_restores_bridge_when_all_cameras_fail(mocker) -> Non
     rig.assert_locked = MagicMock()
     phone = MagicMock()
     mocker.patch.object(camera_selection, "_capture_raw", return_value=None)
-    mocker.patch.object(camera_selection.time, "sleep")
+    mocker.patch.object(time, "sleep")
 
     with pytest.raises(DeviceNotFound, match="any camera"):
         resolve_auto_index(rig, phone)
@@ -242,7 +244,7 @@ def test_regression_auto_pick_reuses_the_camera_already_owned_by_rig(mocker):
     frame = np.zeros((20, 20, 3), np.uint8)
     camera = MagicMock(index=0)
     camera.raw_frame.return_value = frame
-    opens = []
+    opens: list[int] = []
 
     def exclusive_camera(index, **kwargs):
         if index != 0 or opens:
@@ -255,7 +257,7 @@ def test_regression_auto_pick_reuses_the_camera_already_owned_by_rig(mocker):
     mocker.patch.object(
         camera_selection, "detect_bridge_corners", return_value=[(0, 0)] * 4
     )
-    mocker.patch.object(camera_selection.time, "sleep")
+    mocker.patch.object(time, "sleep")
     rig = HardwareRig()
     rig.attach_bridge(MagicMock())
     rig.connect_camera(0)
@@ -272,7 +274,7 @@ def test_regression_auto_pick_restores_page_if_render_wait_is_interrupted(mocker
     rig = MagicMock()
     rig.assert_locked = MagicMock()
     phone = MagicMock()
-    mocker.patch.object(camera_selection.time, "sleep", side_effect=KeyboardInterrupt)
+    mocker.patch.object(time, "sleep", side_effect=KeyboardInterrupt)
 
     with pytest.raises(KeyboardInterrupt):
         resolve_auto_index(rig, phone)

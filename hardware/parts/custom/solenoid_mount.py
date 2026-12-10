@@ -10,6 +10,7 @@ from build123d import (
     Location,
     Locations,
     Mode,
+    Part,
     Plane,
     Rectangle,
     extrude,
@@ -17,7 +18,7 @@ from build123d import (
 )
 
 from hardware.parts._fits import M3_NORMAL
-from hardware.parts.base import BaseCustomPart
+from hardware.parts.base import BaseCustomPart, built_part
 
 # ── Plate dimensions (the "keyboard") ─────────────────────────────────────────
 length = 40 * MM
@@ -90,7 +91,7 @@ x_edge_fillet_radius = 0.5 * MM  # all X-parallel edges except the keyboard↔sc
 class SolenoidMount(BaseCustomPart):
     """L-shaped mount with a base plate on the belt clamp and an upright wall for the solenoid."""
 
-    def _build(self):
+    def _build(self) -> Part:
         with BuildPart() as my_part:
             Box(length, width, thickness)
 
@@ -203,8 +204,7 @@ class SolenoidMount(BaseCustomPart):
                 )
             ]
             fillet(x_fillet_edges, radius=x_edge_fillet_radius)
-
-        return my_part.part
+        return built_part(my_part)
 
 
 if __name__ == "__main__":

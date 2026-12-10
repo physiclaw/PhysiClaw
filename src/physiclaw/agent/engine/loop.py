@@ -19,7 +19,6 @@ from physiclaw.agent.engine.session import Session
 from physiclaw.agent.engine.validator import validate_arguments
 from physiclaw.agent.runtime.sentinel import STUCK
 from physiclaw.agent.runtime.stopping import checkpoint
-from physiclaw.agent.trace import Trace
 from physiclaw.common import daylog
 from physiclaw.common.bbox import parse_box
 from physiclaw.common.gesture_vocab import PRESS_TOOLS, RUN_MACRO
@@ -37,7 +36,7 @@ from physiclaw.contract.dto import (
     ToolCall,
     ToolResultMessage,
 )
-from physiclaw.contract.plugin import ProposedTurn
+from physiclaw.contract.plugin import EventSink, ProposedTurn
 from physiclaw.contract.turn import TurnInput, TurnMetadata
 
 log = logging.getLogger(__name__)
@@ -144,7 +143,7 @@ def _close_budget_exhausted(run: EngineRun, session: Session, turn: int) -> None
 
 def log_external_stop(
     session: Session,
-    tr: Trace | None,
+    tr: EventSink | None,
     *,
     cause: str = "stopped externally",
     event: str | None = "stopped_externally",

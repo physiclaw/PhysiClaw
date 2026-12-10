@@ -47,9 +47,7 @@ def test_path_prints_config_file_path(mocker) -> None:
 
 
 @settings(max_examples=30, suppress_health_check=[HealthCheck.function_scoped_fixture])
-@given(
-    secret=st.text(alphabet=st.characters(blacklist_categories=("Cs",)), max_size=60)
-)
+@given(secret=st.text(alphabet=st.characters(exclude_categories=["Cs"]), max_size=60))
 def test_show_masks_all_provider_secrets_without_mutating_config(
     mocker, secret
 ) -> None:

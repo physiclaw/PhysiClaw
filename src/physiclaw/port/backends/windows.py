@@ -13,8 +13,11 @@ import stat
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import BinaryIO, TextIO
+from typing import BinaryIO, TextIO, TypedDict
+
+from physiclaw.port.capture import CaptureMutex, CaptureProperties
 
 log = logging.getLogger(__name__)
 
@@ -156,7 +159,9 @@ def camera_reset_controls() -> None:
     """
 
 
-def camera_capture_lock(*, timeout_error=TimeoutError):
+def camera_capture_lock(
+    *, timeout_error: type[Exception] = TimeoutError
+) -> CaptureMutex:
     """Retain the existing DirectShow capture mutex."""
     return threading.Lock()
 
@@ -168,7 +173,7 @@ def camera_focus_search_range(index: int) -> tuple[int, int, int] | None:
     return focus_range(index)
 
 
-def camera_set_auto_exposure(cap) -> None:
+def camera_set_auto_exposure(cap: CaptureProperties) -> None:
     """Ask the driver for firmware auto-exposure.
 
     DirectShow maps CAP_PROP_AUTO_EXPOSURE 1 → Auto, 0 → Manual
@@ -179,7 +184,7 @@ def camera_set_auto_exposure(cap) -> None:
     cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 1)
 
 
-def camera_set_manual_exposure(cap, exposure: int) -> None:
+def camera_set_manual_exposure(cap: CaptureProperties, exposure: int) -> None:
     """Hold a fixed exposure. Value is log2 seconds per the DirectShow
     CameraControl_Exposure spec (-6 ≈ 1/64s; indoors -4..-8) — though
     drivers may deviate, which the caller's measured-brightness stall
@@ -200,7 +205,7 @@ def camera_focus_lockable() -> bool:
     return True
 
 
-def camera_lock_focus(cap) -> bool:
+def camera_lock_focus(cap: CaptureProperties) -> bool:
     """DirectShow reads the current position and writes it in manual mode.
 
     A failed driver read returns False without writing. Let that backend
@@ -215,7 +220,7 @@ def camera_lock_focus(cap) -> bool:
     return bool(cap.set(cv2.CAP_PROP_AUTOFOCUS, 0))
 
 
-def camera_unlock_focus(cap) -> bool:
+def camera_unlock_focus(cap: CaptureProperties) -> bool:
     """Request continuous autofocus; report refusal so close can retry it."""
     import cv2
 
@@ -230,7 +235,7 @@ def camera_unlock_focus(cap) -> bool:
     return True
 
 
-def camera_read_focus(cap) -> float | None:
+def camera_read_focus(cap: CaptureProperties) -> float | None:
     """Current absolute focus position, including zero.
 
     OpenCV's DirectShow backend returns -1 when CAP_PROP_FOCUS is unavailable
@@ -242,7 +247,7 @@ def camera_read_focus(cap) -> float | None:
     return cur if math.isfinite(cur) and cur >= 0 else None
 
 
-def camera_apply_focus(cap, value: float) -> bool:
+def camera_apply_focus(cap: CaptureProperties, value: float) -> bool:
     """Apply an absolute position and require matching readback in manual mode.
 
     OpenCV's AF toggle explicitly writes Manual, but its CAP_PROP_FOCUS write
@@ -278,7 +283,7 @@ def camera_aim_hint() -> str | None:
     return None
 
 
-def opencv_import_hint(_exc: ImportError) -> str | None:
+def opencv_import_hint(exc: ImportError) -> str | None:
     """The Windows OpenCV wheel is self-contained — no system-lib remediation."""
     return None
 
@@ -333,7 +338,11 @@ def termination_signals() -> tuple[int, ...]:
     return (signal.SIGTERM, getattr(signal, "SIGBREAK"))
 
 
-def process_group_options() -> dict:
+class _ProcessGroupOptions(TypedDict):
+    creationflags: int
+
+
+def process_group_options() -> _ProcessGroupOptions:
     return {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP")}
 
 
@@ -355,9 +364,9 @@ def pid_alive(pid: int) -> bool:
     kernel.CloseHandle.argtypes = [wintypes.HANDLE]
     handle = kernel.OpenProcess(0x100000, False, pid)  # SYNCHRONIZE
     if not handle:
-        return getattr(ctypes, "get_last_error")() == 5
+        return int(getattr(ctypes, "get_last_error")()) == 5
     try:
-        status = kernel.WaitForSingleObject(handle, 0)
+        status: int = kernel.WaitForSingleObject(handle, 0)
         if status == 0xFFFFFFFF:  # WAIT_FAILED
             raise getattr(ctypes, "WinError")(getattr(ctypes, "get_last_error")())
         return status == 0x102  # WAIT_TIMEOUT: the process has not exited.
@@ -399,7 +408,9 @@ def lock_stream(stream: BinaryIO) -> None:
         raise BlockingIOError(str(exc)) from exc
 
 
-def remove_readonly(function, path, error) -> None:
+def remove_readonly(
+    function: Callable[[str], object], path: str, error: BaseException
+) -> None:
     if not isinstance(error, PermissionError):
         raise error
     attributes = getattr(os.lstat(path), "st_file_attributes", 0)

@@ -20,7 +20,7 @@ _WRITTEN = re.compile(r"Wrote .* at (0x[\da-fA-F]+) in ([\d.]+) seconds")
 
 
 class FlashOutput:
-    def __init__(self, *, verbose: bool = False):
+    def __init__(self, *, verbose: bool = False) -> None:
         self.verbose = verbose
         self.live = (
             color_enabled(sys.stdout) and (terminal_width(sys.stdout) or 0) >= 40

@@ -10,7 +10,7 @@ Two element kinds — icon (label="") and text (label=content):
 
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -20,7 +20,7 @@ import numpy as np
 from physiclaw.common import paths
 from physiclaw.common.bbox import validate_bbox
 from physiclaw.common.image import read_image, write_image
-from physiclaw.common.listing import KINDS, DetectionKinds, Element
+from physiclaw.common.listing import KINDS, DetectionKinds, Element, ElementRecord
 from physiclaw.common.log_style import FailureState
 from physiclaw.common.text import write_text
 from physiclaw.core.vision.render import annotate_elements
@@ -28,6 +28,7 @@ from physiclaw.core.vision.util import normalized_bbox
 
 if TYPE_CHECKING:
     from physiclaw.core.vision.icon_detect import IconDetector
+    from physiclaw.core.vision.ocr import OCRReader
 
 log = logging.getLogger(__name__)
 _icon_failure = FailureState()
@@ -57,7 +58,7 @@ class UIElement:
             conf=self.conf,
         )
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> ElementRecord:
         return self.to_element().to_dict()
 
 
@@ -66,8 +67,8 @@ class UIElement:
 
 def detect_ui_elements(
     frame: np.ndarray,
-    icon_detector=None,
-    ocr_reader=None,
+    icon_detector: "IconDetector | None" = None,
+    ocr_reader: "OCRReader | None" = None,
     icon_confidence: float = 0.2,
     min_icon_conf: float = 0.3,
     min_text_conf: float = 0.7,
@@ -121,7 +122,12 @@ def detect_ui_elements(
 
 
 def _detect_icons(
-    frame, w, h, detector, confidence, load_detector=None
+    frame: np.ndarray,
+    w: int,
+    h: int,
+    detector: "IconDetector | None",
+    confidence: float,
+    load_detector: Callable[[], "IconDetector"] | None = None,
 ) -> list[UIElement]:
     try:
         from physiclaw.core.vision.icon_detect import IconDetector
@@ -160,7 +166,9 @@ def _single_line(text: str) -> str:
     return " ".join(text.splitlines())
 
 
-def _detect_texts(frame, w, h, reader) -> list[UIElement]:
+def _detect_texts(
+    frame: np.ndarray, w: int, h: int, reader: "OCRReader | None"
+) -> list[UIElement]:
     try:
         from physiclaw.core.vision.ocr import OCRReader
 
@@ -237,7 +245,7 @@ def _dedupe(elements: list[UIElement], iou_thresh: float = 0.7) -> list[UIElemen
     return keep
 
 
-def _iou(a: list[float], b: list[float]) -> float:
+def _iou(a: Sequence[float], b: Sequence[float]) -> float:
     x1, y1 = max(a[0], b[0]), max(a[1], b[1])
     x2, y2 = min(a[2], b[2]), min(a[3], b[3])
     inter = max(0, x2 - x1) * max(0, y2 - y1)
@@ -248,8 +256,8 @@ def _iou(a: list[float], b: list[float]) -> float:
     )
 
 
-def elements_to_json(elements: list[UIElement]) -> list[dict]:
-    """Convert a list of UIElement objects to dicts."""
+def elements_to_json(elements: Iterable[UIElement]) -> list[ElementRecord]:
+    """Return the JSON records for the elements, in input order."""
     return [e.to_dict() for e in elements]
 
 

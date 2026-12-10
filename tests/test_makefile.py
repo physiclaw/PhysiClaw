@@ -62,7 +62,20 @@ ROUTES = [
         [],
         [["ruff", "format", "."]],
     ),
-    ("typecheck", [], [["mypy"]]),
+    (
+        "typecheck",
+        [],
+        [
+            [
+                "--locked",
+                "--group",
+                "typecheck",
+                "mypy",
+                "--config-file",
+                "pyproject.toml",
+            ]
+        ],
+    ),
     ("loc", [], [["scripts/loc.py"]]),
     (
         "firmware",

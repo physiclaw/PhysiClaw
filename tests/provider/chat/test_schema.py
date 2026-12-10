@@ -62,6 +62,7 @@ def test_nullable_object_stays_nullable():
         "additionalProperties": False,
     }
     compiled = strict_output_schema(schema)
+    assert isinstance(compiled["properties"], dict)
     assert compiled["properties"]["item"]["anyOf"][1] == {"type": "null"}
     grammar = Draft202012Validator(compiled)
     grammar.validate({"item": None})
@@ -71,14 +72,15 @@ def test_nullable_object_stays_nullable():
 
 def test_real_turn_output_grammar_and_canonical_constraints(mcp_schemas):
     catalog = build_prompt_bundle("openai", mcp_schemas=mcp_schemas).catalog
-    schema = strict_output_schema(catalog.schema)
+    schema = strict_output_schema(dict(catalog.schema))
     grammar = Draft202012Validator(schema)
-    for action in (
+    actions: list[dict[str, object]] = [
         {"peek": {}},
         {"swipe": {"bbox": [0, 0, 1, 1], "direction": "up"}},
         {"update_progress": {}},
         {"sequence": {"actions": [{"tool_name": "tap", "arg": [0, 0, 1, 1]}] * 2}},
-    ):
+    ]
+    for action in actions:
         value = {"summary": "Inspect", "scratchpad": None, "action": action}
         assert grammar.is_valid(value)
         assert decision_json(catalog.decode(value).action) == action

@@ -5,7 +5,9 @@ native representation; this traversal preserves ordering without mutating
 messages or performing I/O.
 """
 
-from collections.abc import Callable
+from collections import deque
+from collections.abc import Callable, Iterable, Sequence
+from itertools import chain
 
 from physiclaw.contract.content import turn_metadata_message
 from physiclaw.contract.dto import (
@@ -16,6 +18,8 @@ from physiclaw.contract.dto import (
     ToolResultMessage,
 )
 from physiclaw.contract.turn import TurnMetadata
+
+type EncodedMessage = dict[str, object] | list[dict[str, object]] | None
 
 # Shared native cache marker; treat as immutable.
 EPHEMERAL_CACHE_CONTROL = {"type": "ephemeral"}
@@ -32,50 +36,32 @@ class CacheMarkers:
 
     stub_count: int = 1
 
-    def mark_system(self, entry: dict) -> dict:
+    def mark_system(self, entry: dict[str, object]) -> dict[str, object]:
         return entry
 
-    def mark_stub(self, entry: dict) -> dict:
+    def mark_stub(self, entry: dict[str, object]) -> dict[str, object]:
         return entry
 
-    def mark_tail(self, entry: dict) -> dict:
+    def mark_tail(self, entry: dict[str, object]) -> dict[str, object]:
         return entry
 
 
 NO_CACHE_MARKERS = CacheMarkers()
 
 
-def _has_image(content) -> bool:
+def _has_image(content: object) -> bool:
     """True iff a tool result's DTO content carries an `ImageBlock` —
     i.e. it is (or was, until superseded) a live screen capture."""
     return isinstance(content, list) and any(isinstance(b, ImageBlock) for b in content)
 
 
-def _tail_anchor_indexes(results: list[tuple[int, bool]]) -> list[int]:
-    """The moving tail anchors for one request, from `serialize_history`'s
-    (out-index, carries-image) record of every tool result: the last
-    result BEFORE the live screen (survives the next supersede rewrite)
-    and the last result overall (advances every turn, dies on the next
-    supersede). Deduped; one entry when they coincide or when no live
-    screen exists."""
-    anchors: list[int] = []
-    images = [i for i, has in results if has]
-    if images:
-        before = [i for i, _ in results if i < images[-1]]
-        if before:
-            anchors.append(before[-1])
-    if results:
-        anchors.append(results[-1][0])
-    return list(dict.fromkeys(anchors))
-
-
 def serialize_history(
-    history: list[Message],
+    history: Sequence[Message],
     *,
-    encode_message: Callable[[Message], dict | list[dict] | None],
+    encode_message: Callable[[Message], EncodedMessage],
     markers: CacheMarkers,
     metadata: TurnMetadata | None = None,
-) -> list[dict]:
+) -> list[dict[str, object]]:
     """Serialize history and apply the provider's cache policy.
 
     Candidates are the leading system message, latest `stub_count`
@@ -88,15 +74,17 @@ def serialize_history(
     followups so parallel calls stay paired. Markers attach to the
     first entry; superseded results contain no images.
     """
+    messages: Iterable[Message] = history
     if metadata is not None:
         # A fresh tail keeps producer metadata visible to the model without
         # mutating its conversation or importing another producer's context.
-        history = [*history, turn_metadata_message(metadata)]
-    out: list[dict] = []
-    tool_followups: list[dict] = []
-    stub_indexes: list[int] = []
-    results: list[tuple[int, bool]] = []  # (out index, carries image)
-    for i, msg in enumerate(history):
+        messages = chain(history, (turn_metadata_message(metadata),))
+    out: list[dict[str, object]] = []
+    tool_followups: list[dict[str, object]] = []
+    marked_stubs: deque[int] = deque(maxlen=markers.stub_count)
+    before_image: int | None = None
+    last_result: int | None = None
+    for i, msg in enumerate(messages):
         is_result = isinstance(msg, (ToolResultMessage, OutputResultMessage))
         if not is_result and tool_followups:
             out.extend(tool_followups)
@@ -109,19 +97,24 @@ def serialize_history(
         if not entries:
             continue
         if i == 0 and isinstance(msg, SystemMessage):
-            entries[0] = markers.mark_system(entries[0])
+            out.append(markers.mark_system(entries[0]))
+            out.extend(entries[1:])
         elif isinstance(msg, (ToolResultMessage, OutputResultMessage)):
-            results.append((len(out), _has_image(msg.content)))
+            # Keep the result before the latest image stable when that image is superseded.
+            if _has_image(msg.content):
+                before_image = last_result
+            last_result = len(out)
             if msg.is_superseded:
-                stub_indexes.append(len(out))
-            tool_followups.extend(entries[1:])
-            entries = entries[:1]
-        out.extend(entries)
+                marked_stubs.append(len(out))
+            out.append(entries[0])
+            if len(entries) > 1:
+                tool_followups.extend(entries[1:])
+        else:
+            out.extend(entries)
     out.extend(tool_followups)
-    marked_stubs = stub_indexes[-markers.stub_count :]
     for idx in marked_stubs:
         out[idx] = markers.mark_stub(out[idx])
-    for idx in _tail_anchor_indexes(results):
-        if idx not in marked_stubs:
-            out[idx] = markers.mark_tail(out[idx])
+    for anchor in (before_image, last_result):
+        if anchor is not None and anchor not in marked_stubs:
+            out[anchor] = markers.mark_tail(out[anchor])
     return out

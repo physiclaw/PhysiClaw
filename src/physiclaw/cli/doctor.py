@@ -12,9 +12,9 @@ import platform
 import shutil
 import sys
 import urllib.error
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import ExitStack
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 
@@ -30,6 +30,9 @@ from physiclaw.cli.status import pending_verification
 from physiclaw.common import paths, runtime_state
 from physiclaw.common.ready import STATUS_PATH, ready_from_status
 from physiclaw.port.locks import FileLockBusy, exclusive_file_lock
+
+if TYPE_CHECKING:
+    import numpy as np
 
 
 def _opencv_import_error() -> Check | None:
@@ -144,7 +147,9 @@ def _offline_hardware_lines(deep: bool) -> Iterator[Check]:
         yield _fmt_warn("Permissions", hint)
 
 
-def _probe_server(live: dict | None) -> tuple[str, int, bool, object]:
+def _probe_server(
+    live: runtime_state.LiveState | None,
+) -> tuple[str, int, bool, object]:
     """GET /api/status from the server at ``live['host']:live['port']``,
     falling back to ``config.toml`` when no live state is passed.
 
@@ -247,7 +252,7 @@ def _probe_camera_frame(index: int) -> Check:
     return _fmt_warn(f"Camera {index}", issue, f"Frame captured ({w}x{h})", metrics)
 
 
-def _frame_quality_verdict(frame, index: int) -> tuple[bool, str]:
+def _frame_quality_verdict(frame: "np.ndarray", index: int) -> tuple[bool, str]:
     """One quality clause for the camera line, measured on the rectified screen
     when the calibration bundle allows it (rotated-frame size must match
     the bundle's cam_size aspect — a same-aspect size difference is a
@@ -330,7 +335,7 @@ def _probe_calibration_deep() -> Check:
     )
 
 
-def _probe_bridge_deep(port: int, status: dict) -> Check:
+def _probe_bridge_deep(port: int, status: Mapping[str, object]) -> Check:
     """Check the LAN listener and use the control server's last phone heartbeat."""
     from physiclaw.core.bridge.lan import bridge_port
 
@@ -424,7 +429,7 @@ _PROBE_IMAGE_B64 = (
 _PROBE_IMAGE_WORD = "PhysiClaw"
 
 
-def _engine_lines(live: dict | None, *, deep: bool) -> Iterator[Check]:
+def _engine_lines(live: Mapping[str, object] | None, *, deep: bool) -> Iterator[Check]:
     """Report the live engine selection, or resolve locally when offline."""
     if live and live.get("no_runtime") is True:
         yield _fmt_info(
@@ -506,6 +511,7 @@ def _probe_provider_deep(provider_id: str, model_id: str) -> Check:
 
     from physiclaw.agent.trace import brief
     from physiclaw.contract.dto import (
+        AssistantMessage,
         ImageBlock,
         Message,
         SystemMessage,
@@ -531,7 +537,7 @@ def _probe_provider_deep(provider_id: str, model_id: str) -> Check:
         ),
     ]
 
-    async def _run():
+    async def _run() -> AssistantMessage:
         try:
             return await prov.chat(history, tools=[])
         finally:

@@ -1,10 +1,12 @@
 """Read text, screen listings, and captured frames from the engine's tool results."""
 
+from collections.abc import Reversible
+
 from physiclaw.common.listing import Screen
 from physiclaw.contract.dto import ImageBlock, Message, TextBlock, ToolResultMessage
 
 
-def result_for(history: list[Message], call_id: str) -> ToolResultMessage | None:
+def result_for(history: Reversible[Message], call_id: str) -> ToolResultMessage | None:
     """Return the most recent tool result with the requested call ID, or None."""
     for msg in reversed(history):
         if isinstance(msg, ToolResultMessage) and msg.tool_call_id == call_id:

@@ -171,7 +171,7 @@ def _validate_name(name: str) -> None:
         )
 
 
-def _git(*args: str, cwd: Path | None = None) -> subprocess.CompletedProcess:
+def _git(*args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
     """Run ``git`` with captured output. Non-zero exit surfaces as Exit(1)
     with stderr echoed — no stack trace for expected failures (bad ref,
     network down, auth prompt). Git-not-installed also short-circuits

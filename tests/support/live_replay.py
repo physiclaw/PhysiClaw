@@ -46,7 +46,7 @@ class Sink:
                 "type": "image",
                 "file": self.persist(value.media_type, value.data_b64),
             }
-        if is_dataclass(value):
+        if is_dataclass(value) and not isinstance(value, type):
             return asdict(value)
         return str(value)
 
@@ -151,7 +151,7 @@ def audit_requests(requests):
         advertised = [tool["function"]["name"] for tool in body["tools"]]
         if advertised != ["submit_turn"]:
             violations.append(f"request {index}: wrong native tools")
-        pending = set()
+        pending: set[str] = set()
         seen = set()
         for message in body["messages"]:
             for call in message.get("tool_calls", []):

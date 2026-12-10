@@ -80,7 +80,7 @@ def set_root_viewbox(text: str, viewbox: str) -> str:
     """Replace (or insert) the ``viewBox`` attribute on the root
     ``<svg>`` opening tag. Other attributes are preserved verbatim."""
 
-    def rewrite(m: re.Match) -> str:
+    def rewrite(m: re.Match[str]) -> str:
         tag = m.group(0)
         if _VIEWBOX_ATTR_RE.search(tag):
             return _VIEWBOX_ATTR_RE.sub(f'viewBox="{viewbox}"', tag, count=1)
@@ -91,7 +91,7 @@ def set_root_viewbox(text: str, viewbox: str) -> str:
     return ROOT_TAG_RE.sub(rewrite, text, count=1)
 
 
-def validate_viewbox(raw) -> str | None:
+def validate_viewbox(raw: object) -> str | None:
     """Return the trimmed viewBox string, or ``None`` if ``raw`` is None.
 
     Raises ``ValueError`` if ``raw`` isn't exactly four whitespace-separated

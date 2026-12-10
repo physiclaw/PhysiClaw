@@ -5,6 +5,7 @@ stored context can therefore reuse the same system prefix across wakes.
 """
 
 import hashlib
+from collections.abc import Sequence
 from pathlib import Path
 
 from physiclaw.agent import layout
@@ -12,6 +13,7 @@ from physiclaw.agent.engine import memory
 from physiclaw.agent.llm.context_policy import context_policy_for
 from physiclaw.common.doctrine import fill_tokens
 from physiclaw.common.text import read_text
+from physiclaw.contract.dto import ToolSchema
 
 CONTEXT_DIR = Path(__file__).resolve().parent.parent / "context"
 
@@ -48,7 +50,7 @@ def render_system_prompts(
     macros_ctx: str = "",
     pitfalls_ctx: str = "",
     provider_id: str = "",
-    action_catalog: list[dict] | None = None,
+    action_catalog: Sequence[ToolSchema] | None = None,
 ) -> str:
     """Return the session's system prompt from instruction files, available actions,
     skills, learned layout, and memory.
@@ -115,7 +117,9 @@ def _load_doctrine_files(skip: tuple[str, ...] = ()) -> list[tuple[str, str]]:
     return out
 
 
-def _render_tooling(action_catalog: list[dict], provider_id: str = "") -> list[str]:
+def _render_tooling(
+    action_catalog: Sequence[ToolSchema], provider_id: str = ""
+) -> list[str]:
     """Render the same eligible actions used by the TurnOutput schema.
 
     Context policies with inline_tool_index=False omit this redundant index.
@@ -209,7 +213,7 @@ def prefix_hash(system_prompt: str) -> str:
 
 def dump(
     *,
-    action_catalog: list[dict] | None = None,
+    action_catalog: Sequence[ToolSchema] | None = None,
     memory_ctx: str = "",
     builtin_skills_ctx: str = "",
     user_skills_ctx: str = "",

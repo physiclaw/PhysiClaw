@@ -11,6 +11,8 @@ edge visits.
 from __future__ import annotations
 
 import logging
+import random
+import time
 from unittest.mock import MagicMock
 
 import cv2
@@ -47,7 +49,7 @@ def test_stale_viewport_cannot_generate_offscreen_validation_motion(
     cal.viewport_shift = ViewportShift(0, 0, 3, 1170, 2532)
     w, h = viewport_size
     cal.screen_dimension = {"viewport_width": w, "viewport_height": h}
-    mocker.patch.object(validate_mod.random, "random", return_value=0.9)
+    mocker.patch.object(random, "random", return_value=0.9)
     arm, camera = MagicMock(), MagicMock()
 
     with pytest.raises(PreconditionError, match="remeasure the viewport"):
@@ -105,8 +107,8 @@ def test_validation_log_matches_setup_and_warm_start_verdicts(
 
 
 def test_validate_calibration_records_passed_when_touches_match(mocker) -> None:
-    mocker.patch.object(validate_mod.time, "sleep")
-    mocker.patch.object(validate_mod.random, "random", return_value=0.5)
+    mocker.patch.object(time, "sleep")
+    mocker.patch.object(random, "random", return_value=0.5)
     arm = MagicMock()
     cam = MagicMock()
     cam.raw_frame.return_value = np.zeros((100, 100, 3), np.uint8)
@@ -137,8 +139,8 @@ def test_validate_calibration_records_passed_when_touches_match(mocker) -> None:
 
 
 def test_validate_calibration_falls_back_when_dot_undetected(mocker) -> None:
-    mocker.patch.object(validate_mod.time, "sleep")
-    mocker.patch.object(validate_mod.random, "random", return_value=0.5)
+    mocker.patch.object(time, "sleep")
+    mocker.patch.object(random, "random", return_value=0.5)
     arm = MagicMock()
     cam = MagicMock()
     cam.raw_frame.return_value = np.zeros((100, 100, 3), np.uint8)
@@ -165,8 +167,8 @@ def test_validate_calibration_falls_back_when_dot_undetected(mocker) -> None:
 
 
 def test_validate_uses_live_rotated_camera_resolution(mocker) -> None:
-    mocker.patch.object(validate_mod.time, "sleep")
-    mocker.patch.object(validate_mod.random, "random", return_value=0.5)
+    mocker.patch.object(time, "sleep")
+    mocker.patch.object(random, "random", return_value=0.5)
     arm, cam, cal = MagicMock(), MagicMock(), _make_cal()
     frame = np.zeros((400, 200, 3), np.uint8)
     cv2.circle(frame, (100, 200), 10, (0, 128, 255), -1)
@@ -189,7 +191,7 @@ def test_validate_uses_live_rotated_camera_resolution(mocker) -> None:
 
 
 def test_validate_rejects_changed_camera_aspect_before_tapping(mocker) -> None:
-    mocker.patch.object(validate_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     arm, cam, cal = MagicMock(), MagicMock(), _make_cal()
     cam.raw_frame.return_value = np.zeros((100, 200, 3), np.uint8)
 
@@ -209,8 +211,8 @@ def test_validate_rejects_changed_camera_aspect_before_tapping(mocker) -> None:
 
 
 def test_validate_calibration_records_failure_on_no_touch(mocker, caplog) -> None:
-    mocker.patch.object(validate_mod.time, "sleep")
-    mocker.patch.object(validate_mod.random, "random", return_value=0.5)
+    mocker.patch.object(time, "sleep")
+    mocker.patch.object(random, "random", return_value=0.5)
     arm = MagicMock()
     cam = MagicMock()
     cam.raw_frame.return_value = np.zeros((100, 100, 3), np.uint8)
@@ -245,8 +247,8 @@ def test_validate_calibration_records_failure_on_no_touch(mocker, caplog) -> Non
 
 
 def test_validate_calibration_refires_on_miss(mocker) -> None:
-    mocker.patch.object(validate_mod.time, "sleep")
-    mocker.patch.object(validate_mod.random, "random", return_value=0.5)
+    mocker.patch.object(time, "sleep")
+    mocker.patch.object(random, "random", return_value=0.5)
     arm = MagicMock()
     cam = MagicMock()
     cam.raw_frame.return_value = np.zeros((100, 100, 3), np.uint8)
@@ -281,8 +283,8 @@ def test_validate_calibration_rejects_off_screen_backprojection(
 ) -> None:
     # A detected blob that back-projects past the panel edge must not steer the
     # arm off-screen — the guard falls back to the known position instead.
-    mocker.patch.object(validate_mod.time, "sleep")
-    mocker.patch.object(validate_mod.random, "random", return_value=0.5)
+    mocker.patch.object(time, "sleep")
+    mocker.patch.object(random, "random", return_value=0.5)
     arm = MagicMock()
     cam = MagicMock()
     cam.raw_frame.return_value = np.zeros((100, 100, 3), np.uint8)
@@ -311,7 +313,7 @@ def test_validate_calibration_rejects_off_screen_backprojection(
 
 
 def test_trace_screen_edge_visits_all_check_points(mocker) -> None:
-    mocker.patch.object(validate_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     arm = MagicMock()
     transforms = MagicMock()
     transforms.pct_to_grbl_mm.side_effect = lambda x, y: (x * 100, y * 100)
@@ -326,8 +328,8 @@ def test_trace_screen_edge_visits_all_check_points(mocker) -> None:
 def test_regression_validation_without_camera_cannot_pass_on_accurate_touches(
     mocker,
 ) -> None:
-    mocker.patch.object(validate_mod.time, "sleep")
-    mocker.patch.object(validate_mod.random, "random", return_value=0.5)
+    mocker.patch.object(time, "sleep")
+    mocker.patch.object(random, "random", return_value=0.5)
     cam, arm, cal = MagicMock(), MagicMock(), _make_cal()
     cam.raw_frame.return_value = None
     cal.flush_touches.side_effect = [[], [{"x": 0.5, "y": 0.5}]] * 2
@@ -365,7 +367,7 @@ def test_validation_rejects_degenerate_mapping_before_motion(mocker, which) -> N
 
 
 def test_projective_validation_uses_real_backprojection_and_unchanged_arm(mocker):
-    mocker.patch.object(validate_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     camera = MagicMock()
     camera.raw_frame.return_value = np.zeros((1200, 800, 3), np.uint8)
     cal = _make_cal()
@@ -394,8 +396,8 @@ def test_projective_validation_uses_real_backprojection_and_unchanged_arm(mocker
 
 
 def test_reflection_on_inverse_horizon_fails_only_that_target(mocker):
-    mocker.patch.object(validate_mod.time, "sleep")
-    mocker.patch.object(validate_mod.random, "random", return_value=0.5)
+    mocker.patch.object(time, "sleep")
+    mocker.patch.object(random, "random", return_value=0.5)
     arm, cam, cal = MagicMock(), MagicMock(), _make_cal()
     # The center maps to (50, 100). A reflection at (100, 100) is within
     # the 60 px search radius but has zero inverse projective depth.
@@ -414,8 +416,8 @@ def test_reflection_on_inverse_horizon_fails_only_that_target(mocker):
 
 
 def test_in_panel_reflection_cannot_steer_or_certify_probe(mocker):
-    mocker.patch.object(validate_mod.time, "sleep")
-    mocker.patch.object(validate_mod.random, "random", return_value=0.5)
+    mocker.patch.object(time, "sleep")
+    mocker.patch.object(random, "random", return_value=0.5)
     arm, cam, cal = MagicMock(), MagicMock(), _make_cal()
     events = mocker.patch.object(validate_mod, "record_event")
     # The only orange blob is within the camera search radius but 10% of

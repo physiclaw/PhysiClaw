@@ -2,7 +2,7 @@
 
 import re
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, ClassVar
 
@@ -56,7 +56,9 @@ TARGET_BBOX = "bbox"
 MAX_LABEL_READINGS = 4
 
 
-def label_readings(args: dict, key: str = TARGET_LABEL) -> "tuple[str, ...]":
+def label_readings[T](
+    args: Mapping[str, T | list[T]], key: str = TARGET_LABEL
+) -> tuple[T, ...]:
     """A target's `label` (or another readings-shaped `key`) as the tuple
     of its readings — the ONE reader of the string-or-list shape, so
     parse and display can never disagree on what counts as a reading.
@@ -68,7 +70,7 @@ def label_readings(args: dict, key: str = TARGET_LABEL) -> "tuple[str, ...]":
 
 
 def checked_readings(
-    args: dict,
+    args: Mapping[str, object],
     where: str,
     require_str: "Callable[[object, str], str]",
     err: type[Exception],
@@ -142,7 +144,7 @@ BOXED_TOOLS = frozenset(gesture_vocab.PRESS_TOOLS | {gesture_vocab.SWIPE})
 HANDLE_OBJECT_CHARS = 24
 
 
-def step_handle(index: int, tool: str, args: dict) -> str:
+def step_handle(index: int, tool: str, args: Mapping[str, object]) -> str:
     """The handle of step `index` (1-based) — see `HANDLE_OBJECT_CHARS`."""
     key = OBJECT_ARG.get(tool)
     readings = label_readings(args, key) if key else ()

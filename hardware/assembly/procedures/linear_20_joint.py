@@ -183,14 +183,21 @@ class LI20Joint(BaseAssembly):
             # origin offset). Mirrored joints have their X-coordinate
             # flipped in native.
             def native_to_world(
-                nx, ny, nz, *, origin=(origin_x, origin_y, origin_z), mirrored=mirrored
-            ):
+                nx: float,
+                ny: float,
+                nz: float,
+                *,
+                origin: tuple[float, float, float] = (origin_x, origin_y, origin_z),
+                mirrored: bool = mirrored,
+            ) -> tuple[float, float, float]:
                 if mirrored:
                     nx = -nx
                 ox, oy, oz = origin
                 return (ox - nx, oy - nz, oz - ny)
 
-            def native_dir_to_world(dx, dy, dz, *, mirrored=mirrored):
+            def native_dir_to_world(
+                dx: float, dy: float, dz: float, *, mirrored: bool = mirrored
+            ) -> tuple[float, float, float]:
                 if mirrored:
                     dx = -dx
                 return (-dx, -dz, -dy)

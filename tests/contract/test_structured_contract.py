@@ -2,12 +2,14 @@
 
 import pytest
 
+from physiclaw.contract.decision import DecisionValue
 from physiclaw.contract.dto import AssistantMessage, FinishReason
 from physiclaw.contract.structured import (
     OutputSpec,
     StructuredCompletion,
     StructuredFailure,
 )
+from tests.support.assertions import expect_type
 
 
 @pytest.mark.parametrize(
@@ -20,13 +22,19 @@ def test_spec_invalid_configuration_rejected(name, function):
 
 
 def test_spec_copies_schema_on_ingress_and_export():
-    schema = {"type": "object", "properties": {"x": {"type": "string"}}}
+    schema: dict[str, DecisionValue] = {
+        "type": "object",
+        "properties": {"x": {"type": "string"}},
+    }
     spec = OutputSpec("test", schema, str)
 
     schema.clear()
-    spec.tool()["input_schema"].clear()
+    expect_type(spec.tool()["input_schema"], dict).clear()
 
-    assert spec.tool()["input_schema"]["properties"]["x"]["type"] == "string"
+    assert (
+        expect_type(spec.tool()["input_schema"], dict)["properties"]["x"]["type"]
+        == "string"
+    )
 
 
 @pytest.mark.parametrize(

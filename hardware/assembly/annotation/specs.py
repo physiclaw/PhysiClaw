@@ -67,8 +67,8 @@ class Figure:
 def _index_figures(*figures: Figure) -> dict[str, Figure]:
     """Reject conflicting declarations before any generated files are written."""
     result = {}
-    outputs = {}
-    names = {}
+    outputs: dict[str, str] = {}
+    names: dict[str, str] = {}
     for figure in figures:
         if not re.fullmatch(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*", figure.name):
             raise ValueError(

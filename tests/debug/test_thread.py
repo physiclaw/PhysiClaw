@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import json
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
@@ -19,13 +20,14 @@ from pathlib import Path
 import cv2
 import numpy as np
 import pytest
-from debug_fakes import write_channel_pages
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from physiclaw.common import paths
 from physiclaw.common.bbox import center_of
+from physiclaw.common.debug_script import AGENT, USER
 from physiclaw.common.listing import Screen
+from physiclaw.common.logger import write_json_atomic
 from physiclaw.conductor.load.prints import prints_for_app
 from physiclaw.conductor.spec import reply
 from physiclaw.conductor.spec.conventions import THREAD_ID
@@ -40,8 +42,9 @@ from physiclaw.conductor.spec.pages import (
 from physiclaw.conductor.spec.reply import INCOMING_LEFT
 from physiclaw.debug import thread as vthread
 from physiclaw.debug import thread_view
-from physiclaw.port import locks as file_lock
 from physiclaw.port.locks import exclusive_file_lock
+from tests.debug.debug_fakes import write_channel_pages
+from tests.support.assertions import present
 from tests.timing_helpers import WAIT_TIMEOUT
 
 
@@ -62,7 +65,7 @@ def test_seed_and_stage_round_trip_through_the_file() -> None:
 
     loaded = vthread.load()
 
-    assert loaded.bubbles == [vthread.Bubble(sender=vthread.USER, text="buy milk")]
+    assert loaded.bubbles == [vthread.Bubble(sender=USER, text="buy milk")]
     assert loaded.staged == ["ok", "no thanks"]
 
 
@@ -91,7 +94,7 @@ def _overlap_writes(mocker, first, second):
     """
     ready, competing, release = threading.Event(), threading.Event(), threading.Event()
     local = threading.local()
-    write = vthread.write_json_atomic
+    write = write_json_atomic
     unlink = Path.unlink
 
     def publish(path, data):
@@ -138,8 +141,8 @@ def _overlap_writes(mocker, first, second):
             partial(vthread.stage, ["first"]),
             vthread.Thread(
                 [
-                    vthread.Bubble(vthread.USER, "task"),
-                    vthread.Bubble(vthread.AGENT, "ask"),
+                    vthread.Bubble(USER, "task"),
+                    vthread.Bubble(AGENT, "ask"),
                 ],
                 ["initial", "first", "second"],
             ),
@@ -148,9 +151,9 @@ def _overlap_writes(mocker, first, second):
             partial(vthread.record_send, "another ask"),
             vthread.Thread(
                 [
-                    vthread.Bubble(vthread.USER, "task"),
-                    vthread.Bubble(vthread.AGENT, "ask"),
-                    vthread.Bubble(vthread.AGENT, "another ask"),
+                    vthread.Bubble(USER, "task"),
+                    vthread.Bubble(AGENT, "ask"),
+                    vthread.Bubble(AGENT, "another ask"),
                 ],
                 ["initial", "second"],
             ),
@@ -159,9 +162,9 @@ def _overlap_writes(mocker, first, second):
             vthread.peek_bubbles,
             vthread.Thread(
                 [
-                    vthread.Bubble(vthread.USER, "task"),
-                    vthread.Bubble(vthread.AGENT, "ask"),
-                    vthread.Bubble(vthread.USER, "initial"),
+                    vthread.Bubble(USER, "task"),
+                    vthread.Bubble(AGENT, "ask"),
+                    vthread.Bubble(USER, "initial"),
                 ],
                 ["second"],
             ),
@@ -184,7 +187,7 @@ def test_regression_concurrent_reply_preserves_both_updates(mocker, first, expec
         partial(vthread.seed, "new task", ["fresh"]),
         partial(
             vthread.save,
-            vthread.Thread([vthread.Bubble(vthread.USER, "new task")], ["fresh"]),
+            vthread.Thread([vthread.Bubble(USER, "new task")], ["fresh"]),
         ),
     ],
     ids=["seed", "save"],
@@ -195,7 +198,7 @@ def test_regression_reset_waits_for_pending_reply_write(mocker, replace):
     _overlap_writes(mocker, partial(vthread.stage, ["old reply"]), replace)
 
     assert vthread.load() == vthread.Thread(
-        [vthread.Bubble(vthread.USER, "new task")], ["fresh"]
+        [vthread.Bubble(USER, "new task")], ["fresh"]
     )
 
 
@@ -251,7 +254,7 @@ def test_thread_updates_wait_for_a_competing_writer(mocker, update):
     holder = exclusive_file_lock(vthread.thread_path().with_suffix(".lock"))
     holder.__enter__()
     sleep = mocker.patch.object(
-        file_lock.time, "sleep", side_effect=lambda _: holder.__exit__(None, None, None)
+        time, "sleep", side_effect=lambda _: holder.__exit__(None, None, None)
     )
 
     try:
@@ -267,8 +270,8 @@ def test_thread_updates_wait_for_a_competing_writer(mocker, update):
     [
         ([], []),
         ([], ["wait"]),
-        ([vthread.Bubble(vthread.AGENT, "ask")], []),
-        ([vthread.Bubble(vthread.USER, "task")], ["wait"]),
+        ([vthread.Bubble(AGENT, "ask")], []),
+        ([vthread.Bubble(USER, "task")], ["wait"]),
     ],
 )
 def test_peek_without_pending_answer_does_not_publish(mocker, bubbles, staged):
@@ -288,7 +291,7 @@ def test_peek_without_pending_answer_does_not_publish(mocker, bubbles, staged):
     bubbles=st.lists(
         st.builds(
             vthread.Bubble,
-            sender=st.sampled_from([vthread.USER, vthread.AGENT]),
+            sender=st.sampled_from([USER, AGENT]),
             text=st.text(max_size=30),
         ),
         max_size=5,
@@ -402,7 +405,7 @@ def test_render_spreads_default_anchors_in_declared_order():
 
 
 def test_render_caps_long_lines_at_bubble_width():
-    bubbles = [vthread.Bubble(vthread.USER, "x" * 100)]
+    bubbles = [vthread.Bubble(USER, "x" * 100)]
 
     screen = Screen.read(thread_view.render_listing(bubbles, None, INCOMING_LEFT))
 
@@ -418,22 +421,22 @@ def test_render_caps_long_lines_at_bubble_width():
     ],
 )
 def test_render_places_bubbles_on_their_configured_sides(incoming, user_x, agent_x):
-    bubbles = [vthread.Bubble(vthread.USER, "u"), vthread.Bubble(vthread.AGENT, "a")]
+    bubbles = [vthread.Bubble(USER, "u"), vthread.Bubble(AGENT, "a")]
 
     screen = Screen.read(thread_view.render_listing(bubbles, None, incoming))
 
-    assert [center_of(row.bbox)[0] for row in screen.rows] == pytest.approx(
+    assert [present(center_of(row.bbox))[0] for row in screen.rows] == pytest.approx(
         [user_x, agent_x]
     )
 
 
 def test_render_keeps_newest_nonblank_lines_within_screen():
-    bubbles = [vthread.Bubble(vthread.USER, "\n".join(map(str, range(15))) + "\n \n")]
+    bubbles = [vthread.Bubble(USER, "\n".join(map(str, range(15))) + "\n \n")]
 
     screen = Screen.read(thread_view.render_listing(bubbles, None, INCOMING_LEFT))
 
     assert [r.label for r in screen.rows] == list(map(str, range(3, 15)))
-    assert [center_of(r.bbox)[1] for r in screen.rows] == pytest.approx(
+    assert [present(center_of(r.bbox))[1] for r in screen.rows] == pytest.approx(
         [0.2 + 0.03 * i for i in range(12)], abs=0.001
     )
 
@@ -448,7 +451,7 @@ def test_staged_reply_waits_while_no_ask_is_outstanding() -> None:
 
     bubbles = vthread.peek_bubbles()
 
-    assert bubbles == [vthread.Bubble(sender=vthread.USER, text="buy milk")]
+    assert bubbles == [vthread.Bubble(sender=USER, text="buy milk")]
     assert vthread.load().staged == ["ok"]
 
 
@@ -458,7 +461,7 @@ def test_staged_reply_releases_on_the_peek_after_an_ask() -> None:
 
     bubbles = vthread.peek_bubbles()
 
-    assert bubbles[-1] == vthread.Bubble(sender=vthread.USER, text="ok")
+    assert bubbles[-1] == vthread.Bubble(sender=USER, text="ok")
     assert vthread.load().staged == []
 
 
@@ -469,7 +472,7 @@ def test_record_send_itself_releases_nothing() -> None:
 
     bubbles = vthread.record_send("reply ok to confirm")
 
-    assert bubbles[-1].sender == vthread.AGENT
+    assert bubbles[-1].sender == AGENT
     assert vthread.load().staged == ["ok"]
 
 
@@ -482,11 +485,9 @@ def test_one_release_per_ask_in_script_order() -> None:
 
     third = vthread.peek_bubbles()[-1]
 
-    assert first == vthread.Bubble(
-        sender=vthread.USER, text="ok, but make it two boxes"
-    )
+    assert first == vthread.Bubble(sender=USER, text="ok, but make it two boxes")
     assert second == first  # spent ask releases nothing more
-    assert third == vthread.Bubble(sender=vthread.USER, text="ok")
+    assert third == vthread.Bubble(sender=USER, text="ok")
 
 
 # ---------- the render vs its real consumers ----------
@@ -495,7 +496,7 @@ def test_one_release_per_ask_in_script_order() -> None:
 def test_render_parses_as_listing_rows() -> None:
     write_channel_pages(("MyChat", "InputBox"))
 
-    screen = _render([vthread.Bubble(vthread.USER, "buy milk")])
+    screen = _render([vthread.Bubble(USER, "buy milk")])
 
     labels = [r.label for r in screen.rows]
     assert "buy milk" in labels and "MyChat" in labels and "InputBox" in labels
@@ -503,7 +504,7 @@ def test_render_parses_as_listing_rows() -> None:
 
 def test_render_matches_the_channel_thread_fingerprint() -> None:
     write_channel_pages(("MyChat", "InputBox"))
-    screen = _render([vthread.Bubble(vthread.USER, "buy milk")])
+    screen = _render([vthread.Bubble(USER, "buy milk")])
 
     verdict = match_screen(screen, prints_for_app("channel"))
 
@@ -517,16 +518,16 @@ def test_user_bubble_reads_as_incoming_and_agent_ask_is_excluded() -> None:
     ask = "Total is $4.50. Reply ok to confirm the payment."
     at_ask = _render(
         [
-            vthread.Bubble(vthread.USER, "buy milk"),
-            vthread.Bubble(vthread.AGENT, ask),
+            vthread.Bubble(USER, "buy milk"),
+            vthread.Bubble(AGENT, ask),
         ]
     )
     baseline = {r.label.strip() for r in at_ask.rows if r.label.strip()}
     after_reply = _render(
         [
-            vthread.Bubble(vthread.USER, "buy milk"),
-            vthread.Bubble(vthread.AGENT, ask),
-            vthread.Bubble(vthread.USER, "ok"),
+            vthread.Bubble(USER, "buy milk"),
+            vthread.Bubble(AGENT, ask),
+            vthread.Bubble(USER, "ok"),
         ]
     )
 
@@ -542,7 +543,7 @@ def test_user_bubble_reads_as_incoming_and_agent_ask_is_excluded() -> None:
 def test_multiline_bubble_renders_as_wrapped_rows() -> None:
     write_channel_pages()
 
-    screen = _render([vthread.Bubble(vthread.USER, "buy milk\ntwo boxes")])
+    screen = _render([vthread.Bubble(USER, "buy milk\ntwo boxes")])
 
     labels = [r.label for r in screen.rows]
     assert "buy milk" in labels and "two boxes" in labels
@@ -557,20 +558,20 @@ def test_a_long_reply_line_reads_as_the_reply() -> None:
     long_reply = "再买巨峰葡萄500g，一袋芝士片，然后一起结算"
     screen = _render(
         [
-            vthread.Bubble(vthread.USER, "buy fruit"),
-            vthread.Bubble(vthread.AGENT, ask),
-            vthread.Bubble(vthread.USER, long_reply),
+            vthread.Bubble(USER, "buy fruit"),
+            vthread.Bubble(AGENT, ask),
+            vthread.Bubble(USER, long_reply),
         ]
     )
     row = next(r for r in screen.rows if r.label == long_reply)
-    assert center_of(row.bbox)[0] > 0.45  # past the box's edge
+    assert present(center_of(row.bbox))[0] > 0.45  # past the box's edge
 
     new = reply.read_incoming(screen.rows, set(), ask, incoming=INCOMING_LEFT)
     assert new == ([long_reply], True)
 
 
 def test_render_survives_a_missing_channel_pack() -> None:
-    screen = _render([vthread.Bubble(vthread.USER, "buy milk")])
+    screen = _render([vthread.Bubble(USER, "buy milk")])
 
     assert [r.label for r in screen.rows] == ["buy milk"]
 
@@ -602,7 +603,8 @@ def test_virtual_image_is_a_decodable_jpeg(blocks):
 
     decoded = cv2.imdecode(encoded, cv2.IMREAD_COLOR)
 
-    assert image["mimeType"] == "image/jpeg"
+    assert image["mime_type"] == "image/jpeg"
+    assert decoded is not None
     assert decoded.shape == (1, 1, 3)
 
 

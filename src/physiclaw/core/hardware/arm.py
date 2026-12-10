@@ -243,7 +243,9 @@ class StylusArm:
 
         log.info("Arm setup complete")
 
-    def set_direction_mapping(self, right_vec: tuple, down_vec: tuple) -> None:
+    def set_direction_mapping(
+        self, right_vec: tuple[float, float], down_vec: tuple[float, float]
+    ) -> None:
         """Build MOVE_DIRECTIONS from calibrated right/down vectors."""
         rx, ry = right_vec
         dx, dy = down_vec

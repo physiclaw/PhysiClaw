@@ -8,6 +8,7 @@ exercises the protocol through physical gesture commands.
 
 from __future__ import annotations
 
+import time
 from collections import deque
 from itertools import count, pairwise
 from types import SimpleNamespace
@@ -31,7 +32,7 @@ class _FakeSerial:
     def __init__(self, responses=()):
         self.writes: list[bytes] = []
         self.responses = deque(responses)
-        self.timeout = 3.0
+        self.timeout: float | None = 3.0
         self.closed = False
 
     @property
@@ -122,7 +123,7 @@ def test_regression_unsolicited_alarm_cannot_shift_later_acknowledgments() -> No
 def test_regression_diagnostics_cannot_extend_ack_deadline(mocker) -> None:
     ser = _FakeSerial([b"[MSG:waiting]\n"] * 10 + [b"ok\n"])
     clock = SimpleNamespace(now=0.0)
-    mocker.patch.object(transport_mod.time, "monotonic", side_effect=lambda: clock.now)
+    mocker.patch.object(time, "monotonic", side_effect=lambda: clock.now)
     read_bytes = ser.read
 
     def timed_read(n):
@@ -219,7 +220,7 @@ def test_regression_unacknowledged_command_still_allows_emergency_coil_off() -> 
 def test_regression_late_ack_does_not_count_as_success(mocker, arrival) -> None:
     ser = _FakeSerial([b"ok\n"])
     clock = SimpleNamespace(now=0.0)
-    mocker.patch.object(transport_mod.time, "monotonic", side_effect=lambda: clock.now)
+    mocker.patch.object(time, "monotonic", side_effect=lambda: clock.now)
 
     def late_read(n):
         clock.now = arrival
@@ -238,7 +239,7 @@ def test_native_read_uses_remaining_budget_and_restores_port_timeout(mocker) -> 
     ser = _FakeSerial([b"ok\n"])
     clock = SimpleNamespace(now=0.0)
     observed = []
-    mocker.patch.object(transport_mod.time, "monotonic", side_effect=lambda: clock.now)
+    mocker.patch.object(time, "monotonic", side_effect=lambda: clock.now)
 
     def read(n):
         observed.append(ser.timeout)
@@ -269,7 +270,7 @@ def test_native_read_failure_restores_port_timeout(mocker) -> None:
 
 def test_query_status_skips_corrupted_coordinate_report(mocker) -> None:
     ser = _FakeSerial([b"<Idle|WPos:1.0,2\xff.5>\n"])
-    mocker.patch.object(transport_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
 
     status = SerialTransport(ser).query_status()
 
@@ -279,7 +280,7 @@ def test_query_status_skips_corrupted_coordinate_report(mocker) -> None:
 @pytest.mark.parametrize("reply", [b"<Idle", b"<Idle|WPos:1.0,2"])
 def test_regression_query_status_rejects_incomplete_report(reply, mocker) -> None:
     ser = _FakeSerial([reply])
-    mocker.patch.object(transport_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
 
     status = SerialTransport(ser).query_status()
 
@@ -290,7 +291,7 @@ def test_regression_query_status_rejects_incomplete_report(reply, mocker) -> Non
 def test_query_status_accepts_report_after_diagnostic(diagnostic, mocker) -> None:
     reply = diagnostic + b"\r\n<Idle|WPos:1.0,2.0>\r\n"
     ser = _FakeSerial([reply])
-    mocker.patch.object(transport_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
 
     status = SerialTransport(ser).query_status()
 
@@ -305,7 +306,7 @@ def test_hierarchy_is_runtime_error() -> None:
         assert issubclass(exc, RuntimeError)
 
 
-def test_send_serializes_against_concurrent_sender() -> None:
+def test_send_serializes_against_concurrent_sender(monkeypatch) -> None:
     """Two threads interleaving writes would desync GRBL's one-reply-per-
     command stream — the transport lock forces one wire interaction at a
     time."""
@@ -335,14 +336,15 @@ def test_send_serializes_against_concurrent_sender() -> None:
     gate = threading.Event()
     events.append(gate)
     t = SerialTransport(_SlowSerial([b"ok\n", b"ok\n"]))
-    t._lock = ObservedLock(t._lock)
+    lock = ObservedLock(t._lock)
+    monkeypatch.setattr(t, "_lock", lock)
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         first = pool.submit(t.send, "G0 X1 Y1")
         try:
             assert reading.wait(WAIT_TIMEOUT)
             second = pool.submit(t.send, "G0 X2 Y2")
-            assert t._lock.contended.wait(WAIT_TIMEOUT)
+            assert lock.contended.wait(WAIT_TIMEOUT)
             assert not second.done()
             assert len([o for o in order if o.startswith("write")]) == 1
         finally:
@@ -462,7 +464,7 @@ def test_unacknowledged_send_blocks_motion_even_if_late_ok_arrives():
 def test_input_reset_and_healthy_status_cannot_restore_lost_ack_ownership(mocker):
     ser = _FakeSerial([b"o"])
     transport = SerialTransport(ser)
-    mocker.patch.object(transport_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     with pytest.raises(DeviceTimeout, match="GRBL not responding"):
         transport.send("G90")
 
@@ -626,7 +628,7 @@ def test_fragmented_oversized_reply_cannot_exceed_native_read_bound():
 @pytest.mark.parametrize("noise", [b"noise>\n", b"<Idle\n", b"<Idle|WPos:\xff>\n"])
 def test_status_skips_invalid_frames_until_complete_valid_report(mocker, noise):
     ser = _FakeSerial([noise + b"<Run|WPos:1,2>\n"])
-    mocker.patch.object(transport_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
 
     status = SerialTransport(ser).query_status()
 

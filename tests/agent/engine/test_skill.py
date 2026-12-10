@@ -21,7 +21,6 @@ from tempfile import TemporaryDirectory
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
-from symlink_helpers import symlink_to
 
 from physiclaw.agent.engine import skill as skill_mod
 from physiclaw.agent.engine.skill import (
@@ -34,6 +33,8 @@ from physiclaw.agent.engine.skill import (
     render_builtin,
     render_section,
 )
+from physiclaw.common.text import read_text as skill_read_text
+from tests.symlink_helpers import symlink_to
 
 
 @pytest.fixture
@@ -351,7 +352,7 @@ def test_discover_read_error_does_not_hide_healthy_skills(
     home, _ = _skill_roots
     _write_skill(home, "bad")
     _write_skill(home, "healthy")
-    read_text = skill_mod.read_text
+    read_text = skill_read_text
 
     def read_or_fail(path):
         if path.parent.name == "bad":

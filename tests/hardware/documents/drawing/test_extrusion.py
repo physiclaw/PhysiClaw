@@ -12,16 +12,23 @@ import pytest
 
 from hardware.documents import BuildError
 from hardware.documents.drawing import extrusion as bed
+from hardware.documents.drawing.extrusion_parts import CB, HOLE, PLAIN, TAP, cut_list
+from hardware.documents.drawing.profiles import channel_2040, outline_1020, outline_2040
+from hardware.documents.filenames import DRAWING_PDFS as PDF_FILENAME
+from hardware.documents.filenames import DRAWINGS as LANG_FILENAME
 from hardware.parts import _fits
 from hardware.parts.standard import extrusion_spec as spec
+from tests.support.assertions import present
 
 
-def bom_rows(overrides: dict[str, dict] | None = None) -> list[dict]:
+def bom_rows(
+    overrides: dict[str, dict[str, object]] | None = None,
+) -> list[dict[str, object]]:
     """One BOM row per spec, stating the model's length in both languages;
     ``overrides`` replaces a row's fields, keyed by part_id."""
     rows = []
     for cut in bed.SPECS:
-        row = {
+        row: dict[str, object] = {
             "part_id": cut.part_id,
             "spec": {
                 "en": f"Length {cut.length:g} mm",
@@ -39,7 +46,7 @@ def bom_rows(overrides: dict[str, dict] | None = None) -> list[dict]:
 
 
 def test_cut_list_joins_each_spec_to_its_bom_row_in_spec_order():
-    items = bed.cut_list(bom_rows({"ext-2040-x": {"qty": "5"}}))
+    items = cut_list(bom_rows({"ext-2040-x": {"qty": "5"}}))
 
     assert [(i.spec.part_id, i.qty) for i in items] == [
         ("ext-2040-y", 2),
@@ -51,7 +58,7 @@ def test_cut_list_joins_each_spec_to_its_bom_row_in_spec_order():
 
 
 def test_cut_list_reads_the_real_bom():
-    items = bed.cut_list()
+    items = cut_list()
 
     assert sum(i.qty for i in items) == 7
 
@@ -64,7 +71,7 @@ def test_cut_list_refuses_a_bom_row_that_states_another_length():
     with pytest.raises(
         BuildError, match=r"'ext-2040-y' spec \[en\] does not state '345 mm'"
     ):
-        bed.cut_list(rows)
+        cut_list(rows)
 
 
 def test_cut_list_checks_the_chinese_spec_too():
@@ -73,19 +80,19 @@ def test_cut_list_checks_the_chinese_spec_too():
     )
 
     with pytest.raises(BuildError, match=r"spec \[zh\] does not state '190 mm'"):
-        bed.cut_list(rows)
+        cut_list(rows)
 
 
 def test_cut_list_refuses_a_missing_bom_row():
     rows = [r for r in bom_rows() if r["part_id"] != "ext-1020-x-beam"]
 
     with pytest.raises(BuildError, match="no BOM row with part_id 'ext-1020-x-beam'"):
-        bed.cut_list(rows)
+        cut_list(rows)
 
 
 def test_cut_list_refuses_a_non_numeric_qty():
     with pytest.raises(BuildError, match="qty 'two' is not a number"):
-        bed.cut_list(bom_rows({"ext-2040-y": {"qty": "two"}}))
+        cut_list(bom_rows({"ext-2040-y": {"qty": "two"}}))
 
 
 # ── the counterbore and tap are the standard ones for the frame screw ─────────
@@ -124,7 +131,7 @@ def mirrored(pts, fn):
 
 
 def test_2040_outline_spans_two_cells_and_is_mirror_symmetric():
-    pts = bed.outline_2040()
+    pts = outline_2040()
 
     assert bbox(pts) == (-2 * spec.leg, 2 * spec.leg, -spec.leg, spec.leg)
     for a, b in zip(pts, pts[1:] + pts[:1], strict=True):
@@ -136,7 +143,7 @@ def test_2040_outline_spans_two_cells_and_is_mirror_symmetric():
 def test_2040_channel_sits_inside_the_profile():
     floor = spec.cell_offset - spec.wedge_vertices[1][0]
 
-    assert bbox(bed.channel_2040()) == (
+    assert bbox(channel_2040()) == (
         -floor,
         floor,
         -spec.slot_h / 2,
@@ -149,11 +156,11 @@ def test_2040_channel_refuses_a_spec_it_cannot_trace(monkeypatch):
     monkeypatch.setattr(spec, "slot_w", 2 * spec.leg)
 
     with pytest.raises(BuildError, match="channel rectangle no longer meets"):
-        bed.channel_2040()
+        channel_2040()
 
 
 def test_1020_outline_is_the_half_profile_mirrored_and_centred():
-    pts = bed.outline_1020()
+    pts = outline_1020()
     hx, hy = spec.half_x_1020, spec.half_x_1020 / 2
 
     assert bbox(pts) == (-hx, hx, -hy, hy)
@@ -164,21 +171,21 @@ def test_1020_outline_is_the_half_profile_mirrored_and_centred():
 
 
 def test_machining_sentences_carry_the_spec_constants():
-    assert bed.machining_text(bed.CB, "en") == (
+    assert bed.machining_text(CB, "en") == (
         "4×M6 counterbore (two per end): Ø6.6 through, Ø11 × 6.8 deep, "
         "on the 40 mm face, 10 mm from the end · for M6 socket head cap screws"
     )
-    assert bed.machining_text(bed.CB, "zh").endswith("配合 M6 圆柱头螺栓使用")
+    assert bed.machining_text(CB, "zh").endswith("配合 M6 圆柱头螺栓使用")
     assert (
-        bed.machining_text(bed.TAP, "zh")
+        bed.machining_text(TAP, "zh")
         == "两端各 2 个中心孔（Ø5 底孔）攻丝 M6×1-6H，深 12 mm"
     )
-    assert bed.callout_lines(bed.TAP, "en") == (
+    assert bed.callout_lines(TAP, "en") == (
         "2×M6×1-6H, 12 deep",
         "both ends",
         "Ø5 bore = tap drill",
     )
-    assert bed.callout_lines(bed.HOLE, "en") == (
+    assert bed.callout_lines(HOLE, "en") == (
         "2×Ø5.5 through · square to the slot face",
     )
 
@@ -221,7 +228,7 @@ def test_wrap_leaves_a_fitting_or_unbreakable_string_alone():
 
 @pytest.mark.parametrize(("lang", "pages"), [("en", 2), ("zh", 1)])
 def test_document_has_a4_landscape_sheets_with_every_length(lang, pages):
-    doc = bed.render_document(bed.cut_list(bom_rows()), lang)
+    doc = bed.render_document(cut_list(bom_rows()), lang)
 
     sheets = re.findall(r"<svg\b.*?</svg>", doc, re.DOTALL)
     assert len(sheets) == pages
@@ -240,11 +247,11 @@ def test_document_has_a4_landscape_sheets_with_every_length(lang, pages):
 
 
 def test_english_document_appends_the_chinese_sheet_with_original_footers():
-    items = bed.cut_list(bom_rows())
+    items = cut_list(bom_rows())
     en = bed.render_document(items, "en")
     zh = bed.render_document(items, "zh")
     english, chinese = re.findall(r"<svg\b.*?</svg>", en, re.DOTALL)
-    standalone = re.search(r"<svg\b.*?</svg>", zh, re.DOTALL).group()
+    standalone = present(re.search(r"<svg\b.*?</svg>", zh, re.DOTALL)).group()
 
     assert "Aluminum extrusion tech drawing" in english
     assert "铝型材加工图" not in english
@@ -260,7 +267,7 @@ def test_english_document_appends_the_chinese_sheet_with_original_footers():
 
 
 def test_chinese_sheet_is_localized():
-    doc = bed.render_document(bed.cut_list(bom_rows()), "zh")
+    doc = bed.render_document(cut_list(bom_rows()), "zh")
 
     assert (
         "铝型材加工图" in doc
@@ -270,7 +277,7 @@ def test_chinese_sheet_is_localized():
 
 
 def test_document_is_byte_stable():
-    items = bed.cut_list(bom_rows())
+    items = cut_list(bom_rows())
 
     assert bed.render_document(items, "en") == bed.render_document(items, "en")
 
@@ -299,24 +306,22 @@ def test_build_prints_the_same_sheets_as_the_selected_html(
     written = bed.build(langs, tmp_path, pdf=True)
 
     assert [p.name for p in written] == [
-        name
-        for lang in langs
-        for name in (bed.LANG_FILENAME[lang], bed.PDF_FILENAME[lang])
+        name for lang in langs for name in (LANG_FILENAME[lang], PDF_FILENAME[lang])
     ]
     for lang in langs:
-        document = (tmp_path / bed.LANG_FILENAME[lang]).read_text(encoding="utf-8")
-        assert printed[bed.PDF_FILENAME[lang]] == document
+        document = (tmp_path / LANG_FILENAME[lang]).read_text(encoding="utf-8")
+        assert printed[PDF_FILENAME[lang]] == document
         assert document.count("<svg") == (2 if lang == "en" else 1)
 
 
 def test_output_names_are_ascii_release_asset_names():
-    assert bed.PDF_FILENAME["zh"] == "physiclaw_extrusion_drawing_zh.pdf"
-    assert all(name.isascii() for name in bed.LANG_FILENAME.values())
+    assert PDF_FILENAME["zh"] == "physiclaw_extrusion_drawing_zh.pdf"
+    assert all(name.isascii() for name in LANG_FILENAME.values())
 
 
 def _face_widths(svg: str) -> list[float]:
     return [
-        float(node.get("width"))
+        float(present(node.get("width")))
         for node in ET.fromstring(svg).iter("{http://www.w3.org/2000/svg}rect")
         if float(node.get("x", "-1")) == bed.MARGIN + 66
     ]
@@ -325,7 +330,7 @@ def _face_widths(svg: str) -> list[float]:
 def test_long_extrusions_reduce_labelled_face_scale_to_clear_the_details():
     items = [
         replace(item, spec=replace(item.spec, length=600))
-        for item in bed.cut_list(bom_rows())
+        for item in cut_list(bom_rows())
     ]
     svg = bed.render_sheet(items, "en")
     # All four face views keep the real 600 mm dimension. Their drawn lengths
@@ -340,12 +345,12 @@ def test_long_extrusions_reduce_labelled_face_scale_to_clear_the_details():
 
 
 def test_original_frame_keeps_its_one_to_two_face_views():
-    original_lengths = {bed.CB: 345, bed.TAP: 190, bed.PLAIN: 185, bed.HOLE: 230}
+    original_lengths = {CB: 345, TAP: 190, PLAIN: 185, HOLE: 230}
     items = [
         replace(
             item, spec=replace(item.spec, length=original_lengths[item.spec.machining])
         )
-        for item in bed.cut_list(bom_rows())
+        for item in cut_list(bom_rows())
     ]
     svg = bed.render_sheet(items, "en")
     assert _face_widths(svg) == [172.5, 95, 92.5, 115]
@@ -358,9 +363,9 @@ def test_reduced_counterbore_callout_clears_plate_and_fits_reported_ink(lang, sc
     svg, end = bed.face_2040_cb(74, 20, 545, lang, scale=scale)
     root = ET.fromstring(f"<svg>{svg}</svg>")
     plate = next(n for n in root.iter("rect") if n.get("class") == "outline")
-    bottom = float(plate.get("y")) + float(plate.get("height"))
+    bottom = float(present(plate.get("y"))) + float(present(plate.get("height")))
     notes = [n for n in root.iter("text") if n.get("class") == "note"]
     assert notes
     # Account for glyph height above each text baseline and descenders below it.
-    assert min(float(n.get("y")) for n in notes) - 2.6 > bottom
-    assert max(float(n.get("y")) for n in notes) + 1 <= end
+    assert min(float(present(n.get("y"))) for n in notes) - 2.6 > bottom
+    assert max(float(present(n.get("y"))) for n in notes) + 1 <= end

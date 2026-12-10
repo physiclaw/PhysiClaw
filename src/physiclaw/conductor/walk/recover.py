@@ -151,7 +151,7 @@ def barred(
 
 def action(
     hand: RecoverHand, app: str, landmarks: dict[str, Landmark]
-) -> tuple[str, dict] | str:
+) -> tuple[str, dict[str, object]] | str:
     """The declared hand as the tool call the walk synthesizes — the
     planner decides WHETHER, this says WHAT: an argument-less macro, a
     landmark tap at its declared box exactly, or a bare gesture. A

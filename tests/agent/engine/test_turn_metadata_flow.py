@@ -2,21 +2,9 @@
 
 from copy import deepcopy
 from types import SimpleNamespace
+from unittest.mock import Mock
 
-from engine_fakes import (
-    FakeProvider,
-    _arbitration_run,
-    _asst,
-    _llm,
-    _mk_run,
-    _registry,
-    _reply,
-    _schemas,
-    _settings,
-    _tc,
-    _turn_metadata,
-)
-
+from physiclaw.agent.engine.builtin_tool import schemas as _schemas
 from physiclaw.agent.engine.loop import _advance, drive
 from physiclaw.agent.engine.provenance import PluginBinding
 from physiclaw.agent.engine.session import Session
@@ -29,6 +17,20 @@ from physiclaw.contract.dto import (
     UserMessage,
 )
 from physiclaw.contract.plugin import ProposedTurn
+from tests.agent.engine.engine_fakes import (
+    FakeProvider,
+    _arbitration_run,
+    _asst,
+    _llm,
+    _mk_run,
+    _registry,
+    _reply,
+    _settings,
+    _tc,
+    _turn_metadata,
+    trace_events,
+)
+from tests.support.assertions import expect_type
 
 
 async def test_slots_and_llm_retries_share_metadata_without_sharing_contexts(mocker):
@@ -51,6 +53,7 @@ async def test_slots_and_llm_retries_share_metadata_without_sharing_contexts(moc
 
     result = await _advance(run, Session(), metadata)
 
+    assert result is not None
     assert result.message.tool_names() == ["note", "peek"]
     assert history.advance.call_args.args[0] is facts.advance.call_args.args[0]
     assert llm_input.call_args.args[0] is facts.advance.call_args.args[0]
@@ -136,7 +139,8 @@ async def test_llm_resumes_after_twenty_plugin_turns_with_independent_contexts(m
     closing = _reply(None, {"end_session": {"status": DONE}})
 
     class CaptureProvider(FakeProvider):
-        async def respond(self, messages, tools, *, metadata):
+        async def respond(self, messages, spec, *, metadata=None):
+            tools = spec
             self.requests = getattr(self, "requests", []) + [deepcopy(messages)]
             return await super().respond(messages, tools, metadata=metadata)
 
@@ -298,6 +302,7 @@ async def test_fresh_plugin_receipts_reach_llm_before_compaction(mocker):
         session.facts.snapshot(schemas={}), metadata=_turn_metadata(1)
     )
 
+    assert result is not None
     assert result.message.tool_names() == ["note", "end_session"]
     request = chat.call_args.args[0]
     assert all(value in repr(request) for value in values)
@@ -323,16 +328,16 @@ async def test_wire_log_keeps_corrective_replies_without_duplicate_acceptance():
     await drive(run, session)
 
     assert session.sentinel_status == DONE
+    assert isinstance(run.rlog.write_native_request, Mock)
     assert run.rlog.write_native_request.call_count == 2
-    assert [call.args[1]["id"] for call in run.rlog.write_response.call_args_list] == [
+    assert [
+        call.args[1]["id"]
+        for call in expect_type(run.rlog.write_response, Mock).call_args_list
+    ] == [
         "malformed",
         "accepted",
     ]
-    accepted = [
-        call.args[0]
-        for call in run.tr.write.call_args_list
-        if call.args[0]["event"] == "response"
-    ]
+    accepted = [entry for entry in trace_events(run) if entry["event"] == "response"]
     assert len(accepted) == 1 and accepted[0]["producer"] == {
         "plugin_id": "physiclaw.llm"
     }
@@ -349,9 +354,15 @@ async def test_plugin_usage_is_stamped_with_current_host_turn():
     from physiclaw.provider.chat.base import BaseChatProvider
 
     trace = Trace("plugin-usage", images=Images("plugin-usage"))
-    account = SimpleNamespace(usage_sink=trace, ref="fake/micro")
+    account = Mock(spec=BaseChatProvider, usage_sink=trace, ref="fake/micro")
 
     class Plugin:
+        async def session_setup(self, ctx):
+            return None
+
+        async def aclose(self):
+            pass
+
         async def advance(self, turn, *, metadata):
             BaseChatProvider._account(account, "micro", time.perf_counter(), _asst())
             return ProposedTurn(_asst(tool_calls=[_tc("peek")]))

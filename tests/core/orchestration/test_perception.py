@@ -8,18 +8,26 @@ exercised for real.
 
 from __future__ import annotations
 
+import threading
+import time
 from unittest.mock import MagicMock
 
 import cv2
 import numpy as np
 import pytest
 
+from physiclaw.common.config import CONFIG
 from physiclaw.common.listing import decode_elements
 from physiclaw.core.calibration import Calibration
+from physiclaw.core.hardware import exposure
+from physiclaw.core.hardware.exposure import TuneResult
 from physiclaw.core.orchestration import perception as perception_mod
 from physiclaw.core.orchestration.perception import Perception
 from physiclaw.core.orchestration.rig import HardwareRig
+from physiclaw.core.vision import quality
 from physiclaw.core.vision.icon_detect import Element
+from physiclaw.core.vision.ocr import TextResult
+from physiclaw.core.vision.quality import QualityReport
 from tests.timing_helpers import WAIT_TIMEOUT
 
 # ---------- Fixtures ----------
@@ -173,8 +181,6 @@ def test_detect_degrades_to_icons_when_ocr_construction_fails(
 def test_icon_model_load_failure_preserves_pixels_and_ocr_and_recovers(
     mocker, per, error
 ):
-    from physiclaw.core.vision.ocr import TextResult
-
     frame = np.full((100, 100, 3), 90, dtype=np.uint8)
     per._ocr_reader = MagicMock()
     per._ocr_reader.read.return_value = [TextResult("Clock", (10, 60, 35, 78), 0.95)]
@@ -215,8 +221,6 @@ def test_detect_calls_ui_pipeline(mocker, per: Perception) -> None:
 
 
 def test_keypad_ocr_normalizes_boxes_on_the_rectified_image(rig, per: Perception):
-    from physiclaw.core.vision.ocr import TextResult
-
     # Screen (0.4, 0.3) appears at camera pixel (28, 8) before rectification.
     transforms = rig.require_transforms()
     transforms.cam_size = (40, 20)
@@ -246,7 +250,7 @@ def _wire_numpad_poll(mocker, rig):
     / `find_numpad_digit` for the detection result."""
     frame = np.zeros((4, 4, 3), dtype=np.uint8)
     rig._cam.snapshot.return_value = frame
-    return mocker.patch.object(perception_mod.time, "sleep")
+    return mocker.patch.object(time, "sleep")
 
 
 def test_wait_for_numpad_digit_polls_until_found(mocker, rig, per: Perception) -> None:
@@ -279,12 +283,10 @@ def test_wait_for_numpad_digit_gives_up_at_timeout(
     # same deterministic iterations. The sleep side-effect advances the
     # clock past the timeout so the loop terminates.
     clock = {"now": 0.0}
-    mocker.patch.object(
-        perception_mod.time, "monotonic", side_effect=lambda: clock["now"]
-    )
+    mocker.patch.object(time, "monotonic", side_effect=lambda: clock["now"])
     sleep.side_effect = lambda s: clock.__setitem__("now", clock["now"] + s)
 
-    def ocr_pass(frame, max_edge=None) -> list:
+    def ocr_pass(frame, max_edge=None) -> list[TextResult]:
         clock["now"] += 0.03
         return []
 
@@ -322,7 +324,7 @@ def test_watch_polls_watchdog_with_frame(rig, per: Perception) -> None:
 # ---------- tune_exposure ----------
 
 
-def _tune_ok() -> object:
+def _tune_ok() -> TuneResult:
     from physiclaw.core.hardware.exposure import TuneResult
 
     return TuneResult(mode="auto", exposure=None, ok=True, detail="in band")
@@ -330,7 +332,7 @@ def _tune_ok() -> object:
 
 def test_tune_exposure_noop_without_camera(mocker, rig, per: Perception) -> None:
     rig._cam = None
-    conv = mocker.patch.object(perception_mod.exposure, "converge")
+    conv = mocker.patch.object(exposure, "converge")
 
     per.tune_exposure()  # no camera — silently returns
 
@@ -341,7 +343,7 @@ def test_tune_exposure_noop_when_platform_not_tunable(
     mocker, rig, per: Perception
 ) -> None:
     rig._cam.exposure_tunable = False
-    conv = mocker.patch.object(perception_mod.exposure, "converge")
+    conv = mocker.patch.object(exposure, "converge")
 
     per.tune_exposure()  # the macOS path
 
@@ -350,7 +352,7 @@ def test_tune_exposure_noop_when_platform_not_tunable(
 
 def test_tune_exposure_skips_when_busy(mocker, rig, per: Perception) -> None:
     rig._cam.exposure_tunable = True
-    conv = mocker.patch.object(perception_mod.exposure, "converge")
+    conv = mocker.patch.object(exposure, "converge")
     rig.acquire()
     try:
         per.tune_exposure()
@@ -365,7 +367,7 @@ def test_tune_exposure_runs_converge_and_releases_lock(
 ) -> None:
     rig._cam.exposure_tunable = True
     conv = mocker.patch.object(
-        perception_mod.exposure,
+        exposure,
         "converge",
         return_value=_tune_ok(),
     )
@@ -402,7 +404,7 @@ def test_tune_exposure_meter_measures_the_same_tilted_screen_as_peek(
     rig._cam.peek.return_value = frame
     rig._cam.snapshot.return_value = frame
     conv = mocker.patch.object(
-        perception_mod.exposure,
+        exposure,
         "converge",
         return_value=_tune_ok(),
     )
@@ -412,7 +414,7 @@ def test_tune_exposure_meter_measures_the_same_tilted_screen_as_peek(
     meter = conv.call_args.args[0]
     report = meter()
     assert report.median_luma == 135
-    assert report == perception_mod.quality.assess(per.cropped_snapshot().frame)
+    assert report == quality.assess(per.cropped_snapshot().frame)
 
 
 def test_tune_exposure_meter_fails_open_on_stalled_reader(
@@ -421,7 +423,7 @@ def test_tune_exposure_meter_fails_open_on_stalled_reader(
     rig._cam.exposure_tunable = True
     rig._cam.wait_frames.return_value = False  # reader stalled
     conv = mocker.patch.object(
-        perception_mod.exposure,
+        exposure,
         "converge",
         return_value=_tune_ok(),
     )
@@ -434,7 +436,7 @@ def test_tune_exposure_meter_fails_open_on_stalled_reader(
 def test_tune_exposure_swallows_converge_crash(mocker, rig, per: Perception) -> None:
     rig._cam.exposure_tunable = True
     mocker.patch.object(
-        perception_mod.exposure,
+        exposure,
         "converge",
         side_effect=RuntimeError("boom"),
     )
@@ -448,14 +450,12 @@ def test_tune_exposure_swallows_converge_crash(mocker, rig, per: Perception) -> 
 # ---------- re-tune policy (on_quality_report) ----------
 
 
-def _report(median: float = 120.0, clip: float = 0.0) -> object:
-    from physiclaw.core.vision.quality import QualityReport
+def _report(median: float = 120.0, clip: float = 0.0) -> QualityReport:
 
     return QualityReport(sharpness=500.0, clip_pct=clip, median_luma=median)
 
 
-def _deferred() -> object:
-    from physiclaw.core.hardware.exposure import TuneResult
+def _deferred() -> TuneResult:
 
     return TuneResult(
         mode="auto", exposure=None, ok=False, detail="deferred", deferred=True
@@ -567,11 +567,9 @@ def test_good_view_after_completed_tune_schedules_nothing(
 def test_schedule_retune_runs_tune_on_a_thread_once(
     mocker, rig, per: Perception
 ) -> None:
-    mocker.patch.object(perception_mod.time, "sleep")
-    tune = mocker.patch.object(
-        perception_mod.exposure, "converge", return_value=_tune_ok()
-    )
-    thread = mocker.patch.object(perception_mod.threading, "Thread")
+    mocker.patch.object(time, "sleep")
+    tune = mocker.patch.object(exposure, "converge", return_value=_tune_ok())
+    thread = mocker.patch.object(threading, "Thread")
 
     per.on_quality_report(BLOWN_REPORT, streak=1)
     per.on_quality_report(BLOWN_REPORT, streak=2)
@@ -591,7 +589,7 @@ def test_tune_exposure_records_result_for_the_retune_policy(
 ) -> None:
     rig._cam.exposure_tunable = True
     result = _deferred()
-    mocker.patch.object(perception_mod.exposure, "converge", return_value=result)
+    mocker.patch.object(exposure, "converge", return_value=result)
 
     per.tune_exposure()
 
@@ -602,9 +600,7 @@ def test_tune_now_runs_while_rig_lock_is_held(mocker, rig, per: Perception) -> N
     # The inline fix runs mid-grab, INSIDE rig.engaged() — unlike
     # tune_exposure it must not try to acquire (that would busy-skip).
     rig._cam.exposure_tunable = True
-    conv = mocker.patch.object(
-        perception_mod.exposure, "converge", return_value=_tune_ok()
-    )
+    conv = mocker.patch.object(exposure, "converge", return_value=_tune_ok())
     rig.acquire()
     try:
         per.tune_now()
@@ -625,8 +621,8 @@ def test_regression_tune_now_waits_for_buffered_exposure_before_judging_ceiling(
         pct_to_cam=np.array([[0.5, 0, 0.25], [0, 0.5, 0.25], [0, 0, 1]]),
         cam_size=(80, 80),
     )
-    monkeypatch.setattr(perception_mod.CONFIG.camera, "auto_exposure", False)
-    monkeypatch.setattr(perception_mod.CONFIG.camera, "exposure", -6)
+    monkeypatch.setattr(CONFIG.camera, "auto_exposure", False)
+    monkeypatch.setattr(CONFIG.camera, "exposure", -6)
 
     with rig.locked():
         per.tune_now()
@@ -636,7 +632,7 @@ def test_regression_tune_now_waits_for_buffered_exposure_before_judging_ceiling(
     assert per._last_tune.exposure == cam.exposure == -4
     assert cam.manual_requests == [-6, -5, -4]
     assert cam.auto_requests == 0
-    assert cam.waits == [(perception_mod.exposure.SETTLE_FRAMES, 5.0)] * 4
+    assert cam.waits == [(exposure.SETTLE_FRAMES, 5.0)] * 4
 
 
 def test_tune_now_stalled_publications_defer_after_one_bounded_wait(rig, per):
@@ -648,9 +644,7 @@ def test_tune_now_stalled_publications_defer_after_one_bounded_wait(rig, per):
     with rig.locked():
         per.tune_now()
 
-    rig.cam.wait_frames.assert_called_once_with(
-        perception_mod.exposure.SETTLE_FRAMES, timeout=5.0
-    )
+    rig.cam.wait_frames.assert_called_once_with(exposure.SETTLE_FRAMES, timeout=5.0)
     rig.cam.peek.assert_not_called()
     rig.cam.set_manual_exposure.assert_not_called()
     rig.cam.set_auto_exposure.assert_not_called()
@@ -662,7 +656,7 @@ def test_tune_now_stalled_publications_defer_after_one_bounded_wait(rig, per):
 # ---------- focus: no runtime machinery ----------
 
 
-def _blurry_report() -> object:
+def _blurry_report() -> QualityReport:
     from physiclaw.core.vision.quality import QualityReport
 
     return QualityReport(sharpness=20.0, clip_pct=0.0, median_luma=120.0)
@@ -716,7 +710,7 @@ def test_regression_retune_thread_failure_does_not_disable_future_retunes(
     }
     worker.start.side_effect = starts[failure_stage]
     thread = mocker.patch.object(
-        perception_mod.threading, "Thread", side_effect=failures[failure_stage]
+        threading, "Thread", side_effect=failures[failure_stage]
     )
 
     with pytest.raises(RuntimeError, match="thread unavailable"):
@@ -741,11 +735,9 @@ def _keypad_ocr(mocker, rig, results):
 def test_regression_keypad_poll_does_not_start_ocr_after_deadline(mocker, rig, per):
     reader = _keypad_ocr(mocker, rig, [])
     clock = {"now": 0.0}
-    mocker.patch.object(
-        perception_mod.time, "monotonic", side_effect=lambda: clock["now"]
-    )
+    mocker.patch.object(time, "monotonic", side_effect=lambda: clock["now"])
     sleeper = mocker.patch.object(
-        perception_mod.time,
+        time,
         "sleep",
         side_effect=lambda seconds: clock.__setitem__("now", clock["now"] + seconds),
     )
@@ -760,8 +752,6 @@ def test_regression_keypad_poll_does_not_start_ocr_after_deadline(mocker, rig, p
 
 
 def test_regression_keypad_poll_rejects_offscreen_inferred_digit(mocker, rig, per):
-    from physiclaw.core.vision.ocr import TextResult
-
     _keypad_ocr(
         mocker,
         rig,
@@ -822,9 +812,7 @@ def test_tune_crash_records_a_deferred_sentinel(mocker, rig, per: Perception) ->
     # Without a recorded result the dark-hold has no state — a flaky
     # camera on a dark scene would re-fire the tune on every view.
     rig._cam.exposure_tunable = True
-    mocker.patch.object(
-        perception_mod.exposure, "converge", side_effect=RuntimeError("boom")
-    )
+    mocker.patch.object(exposure, "converge", side_effect=RuntimeError("boom"))
     rig.acquire()
     try:
         per.tune_now()
@@ -840,11 +828,9 @@ def test_scheduled_retune_superseded_by_a_fresher_tune(
     # An inline fix that lands while the background task waits makes its
     # conclusion fresher than the trigger — re-running the probe would
     # re-learn the same answer seconds later.
-    mocker.patch.object(perception_mod.time, "sleep")
-    tune = mocker.patch.object(
-        perception_mod.exposure, "converge", return_value=_tune_ok()
-    )
-    thread = mocker.patch.object(perception_mod.threading, "Thread")
+    mocker.patch.object(time, "sleep")
+    tune = mocker.patch.object(exposure, "converge", return_value=_tune_ok())
+    thread = mocker.patch.object(threading, "Thread")
 
     per.on_quality_report(BLOWN_REPORT, streak=1)
     per.tune_exposure()
@@ -876,11 +862,9 @@ def test_regression_retune_start_interrupt_keeps_running_worker_reserved(mocker,
 
         return MagicMock(start=start)
 
-    thread = mocker.patch.object(
-        perception_mod.threading, "Thread", side_effect=start_then_interrupt
-    )
-    mocker.patch.object(perception_mod.time, "sleep", side_effect=delayed)
-    mocker.patch.object(perception_mod.exposure, "converge", return_value=_tune_ok())
+    thread = mocker.patch.object(threading, "Thread", side_effect=start_then_interrupt)
+    mocker.patch.object(time, "sleep", side_effect=delayed)
+    mocker.patch.object(exposure, "converge", return_value=_tune_ok())
 
     try:
         with pytest.raises(KeyboardInterrupt, match="start interrupted"):
@@ -898,13 +882,9 @@ def test_regression_retune_start_interrupt_keeps_running_worker_reserved(mocker,
 def test_regression_retune_cancelled_worker_cannot_clear_successor(mocker, per):
     failed = MagicMock()
     failed.start.side_effect = KeyboardInterrupt("start interrupted")
-    thread = mocker.patch.object(
-        perception_mod.threading, "Thread", side_effect=[failed, MagicMock()]
-    )
-    mocker.patch.object(perception_mod.time, "sleep")
-    tune = mocker.patch.object(
-        perception_mod.exposure, "converge", return_value=_tune_ok()
-    )
+    thread = mocker.patch.object(threading, "Thread", side_effect=[failed, MagicMock()])
+    mocker.patch.object(time, "sleep")
+    tune = mocker.patch.object(exposure, "converge", return_value=_tune_ok())
 
     with pytest.raises(KeyboardInterrupt, match="start interrupted"):
         per.on_quality_report(BLOWN_REPORT, streak=1)
@@ -923,11 +903,9 @@ def test_regression_retune_cancelled_worker_cannot_clear_successor(mocker, per):
 
 
 def test_regression_retune_rechecks_freshness_after_acquiring_rig(mocker, per, rig):
-    thread = mocker.patch.object(perception_mod.threading, "Thread")
-    mocker.patch.object(perception_mod.time, "sleep")
-    tune = mocker.patch.object(
-        perception_mod.exposure, "converge", return_value=_tune_ok()
-    )
+    thread = mocker.patch.object(threading, "Thread")
+    mocker.patch.object(time, "sleep")
+    tune = mocker.patch.object(exposure, "converge", return_value=_tune_ok())
     acquire = rig.acquire
 
     def inline_tune_before_acquire_returns(*args, **kwargs):
@@ -954,11 +932,9 @@ def test_regression_keypad_capture_crossing_deadline_does_not_start_ocr(
         return frame
 
     rig.cam.snapshot.side_effect = capture
+    mocker.patch.object(time, "monotonic", side_effect=lambda: clock["now"])
     mocker.patch.object(
-        perception_mod.time, "monotonic", side_effect=lambda: clock["now"]
-    )
-    mocker.patch.object(
-        perception_mod.time,
+        time,
         "sleep",
         side_effect=lambda seconds: clock.__setitem__("now", clock["now"] + seconds),
     )
@@ -972,8 +948,6 @@ def test_regression_keypad_capture_crossing_deadline_does_not_start_ocr(
 
 
 def test_keypad_zero_timeout_still_reads_the_current_frame(mocker, rig, per):
-    from physiclaw.core.vision.ocr import TextResult
-
     reader = _keypad_ocr(
         mocker,
         rig,

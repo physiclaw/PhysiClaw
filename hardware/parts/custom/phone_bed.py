@@ -11,6 +11,7 @@ from build123d import (
     CounterSinkHole,
     Locations,
     Mode,
+    Part,
     Plane,
     Polyline,
     RegularPolygon,
@@ -22,7 +23,7 @@ from build123d import (
 )
 
 from hardware.parts._fits import CSK_ANGLE, M3_CSK_HEAD, M3_NORMAL
-from hardware.parts.base import BaseCustomPart
+from hardware.parts.base import BaseCustomPart, built_part
 
 # ── Plate ─────────────────────────────────────────────────────────────────────
 thickness = 3 * MM
@@ -96,7 +97,7 @@ bottom_lip_length = 10 * MM  # from x=-45 to x=-35
 right_lip_length = 16 * MM
 
 
-def _honeycomb_centers():
+def _honeycomb_centers() -> list[tuple[float, float]]:
     pitch = hex_flat + hex_wall  # nearest-neighbour centre distance
     apothem = hex_flat / 2  # half flat-to-flat (horizontal half-extent)
     circum = hex_flat / math.sqrt(3)  # vertex radius (vertical half-extent, pointy-top)
@@ -121,7 +122,7 @@ def _honeycomb_centers():
 class PhoneBed(BaseCustomPart):
     """Phone bed with two locating walls and four mounting ears for the crossbeams."""
 
-    def _build(self):
+    def _build(self) -> Part:
         with BuildPart() as my_part:
             with BuildSketch(Plane.XY):
                 with BuildLine():
@@ -246,8 +247,7 @@ class PhoneBed(BaseCustomPart):
                 if thickness + 0.1 < e.bounding_box().max.Z
             ]
             fillet(wall_vedges, radius=wall_fillet_radius)
-
-        return my_part.part
+        return built_part(my_part)
 
 
 if __name__ == "__main__":

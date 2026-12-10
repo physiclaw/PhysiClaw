@@ -3,6 +3,7 @@
 import ctypes as C
 import logging
 import uuid
+from collections.abc import Iterator
 from contextlib import contextmanager
 
 log = logging.getLogger(__name__)
@@ -13,12 +14,12 @@ _GUID = C.c_ubyte * 16
 _RPC_E_CHANGED_MODE = -2147417850
 
 
-def _guid(value):
+def _guid(value: str) -> C.Array[C.c_ubyte]:
     return _GUID.from_buffer_copy(uuid.UUID(value).bytes_le)
 
 
-def _ole32():
-    ole = getattr(C, "WinDLL")("ole32")
+def _ole32() -> C.CDLL:
+    ole: C.CDLL = getattr(C, "WinDLL")("ole32")
     ole.CoInitializeEx.argtypes = [_P, _DWORD]
     ole.CoInitializeEx.restype = _LONG
     ole.CoCreateInstance.argtypes = [_P, _P, _DWORD, _P, _P]
@@ -28,19 +29,34 @@ def _ole32():
     return ole
 
 
-def _invoke(obj, slot, argtypes, *args):
+def _invoke(
+    obj: C.c_void_p,
+    slot: int,
+    argtypes: list[type[C.c_int32] | type[C.c_uint32] | type[C.c_void_p]],
+    *args: object,
+) -> int:
     table = C.cast(obj, C.POINTER(C.POINTER(_P))).contents
     method = getattr(C, "WINFUNCTYPE")(_LONG, _P, *argtypes)(table[slot])
-    return method(obj, *args)
+    return int(method(obj, *args))
 
 
-def _check(hr):
+def _check(hr: int) -> None:
     if hr != 0:
         raise OSError(f"DirectShow HRESULT 0x{hr & 0xFFFFFFFF:08x}")
 
 
+def _next_moniker(monikers: C.c_void_p) -> C.c_void_p:
+    moniker, fetched = _P(), _DWORD()
+    _check(
+        _invoke(monikers, 3, [_DWORD, _P, _P], 1, C.byref(moniker), C.byref(fetched))
+    )
+    if fetched.value != 1 or not moniker:
+        raise OSError("DirectShow camera index unavailable")
+    return moniker
+
+
 @contextmanager
-def _camera_control(index):
+def _camera_control(index: int) -> Iterator[C.c_void_p]:
     ole = _ole32()
     initialized = False
     refs = []
@@ -78,21 +94,10 @@ def _camera_control(index):
         refs.append(monikers)
         if not monikers:
             raise OSError("No DirectShow cameras")
-        for _ in range(index + 1):
-            moniker, fetched = _P(), _DWORD()
-            _check(
-                _invoke(
-                    monikers,
-                    3,
-                    [_DWORD, _P, _P],
-                    1,
-                    C.byref(moniker),
-                    C.byref(fetched),
-                )
-            )
-            if fetched.value != 1 or not moniker:
-                raise OSError("DirectShow camera index unavailable")
-            refs.append(moniker)
+        for _ in range(index):
+            refs.append(_next_moniker(monikers))
+        moniker = _next_moniker(monikers)
+        refs.append(moniker)
 
         control = _P()
         _check(

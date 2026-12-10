@@ -16,7 +16,6 @@ from pathlib import Path
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
-from symlink_helpers import symlink_to
 
 from physiclaw.common import paths
 from physiclaw.common.placeholders import (
@@ -24,10 +23,49 @@ from physiclaw.common.placeholders import (
     placeholder_values,
     write_placeholder_values,
 )
+from physiclaw.common.text import read_text
 from physiclaw.conductor.load.install import install_template, read_template
 from physiclaw.conductor.load.pack import load_pack
 from physiclaw.conductor.spec.model import PlaybookError
+from physiclaw.conductor.spec.pack import Pack
+from physiclaw.macros.steps import GestureStep
 from physiclaw.port.locks import FileLockBusy, exclusive_file_lock
+from tests.support.assertions import expect_type
+from tests.symlink_helpers import symlink_to
+
+
+def _send_step(pack: Pack) -> GestureStep:
+    return expect_type(pack.macros["send"].steps[0], GestureStep)
+
+
+@pytest.mark.parametrize("spec", ["[]", "false", "0", "{CONTACT: {2: bad}}"])
+def test_invalid_placeholder_mapping_is_rejected(template_root, spec):
+    (template_root / "APP.yml").write_text(f"placeholders: {spec}\n", encoding="utf-8")
+
+    with pytest.raises(PlaybookError, match="placeholders"):
+        read_template(template_root)
+
+
+@pytest.mark.parametrize("spec", ["null", "{}", "{CONTACT: {example: Alice}}"])
+def test_valid_template_metadata_is_retained(template_root, spec):
+    (template_root / "APP.yml").write_text(
+        f"app: demo\nplaceholders: {spec}\n", encoding="utf-8"
+    )
+
+    metadata = read_template(template_root).metadata
+
+    assert metadata["app"] == "demo"
+    assert "placeholders" in metadata
+
+
+def test_template_reader_keeps_yaml_token_keys_verbatim(template_root):
+    (template_root / "APP.yml").write_text(
+        "placeholders: {TRUE: {description: A flag}}\n", encoding="utf-8"
+    )
+
+    assert read_template(template_root).metadata["placeholders"] == {
+        True: {"description": "A flag"}
+    }
 
 
 def _values_path():
@@ -147,7 +185,7 @@ def test_install_merges_values_written_after_template_was_read(template):
 
     assert dest == paths.playbooks_dir() / "demo"
     assert placeholder_values() == {"CITY": "Shanghai", "CONTACT": "Alice"}
-    assert pack.macros["send"].steps[0].args == {"text": "Alice"}
+    assert _send_step(pack).args == {"text": "Alice"}
 
 
 def test_second_interrupt_during_restore_preserves_backups(template, mocker, caplog):
@@ -196,7 +234,7 @@ def test_install_rejects_competing_writer_without_mutation(template):
 def test_install_rechecks_new_destination_after_staging(template, mocker):
     from physiclaw.conductor.load import install
 
-    writer = install.write_placeholder_values
+    writer = write_placeholder_values
     marker = paths.playbooks_dir() / "demo" / "other.md"
 
     def write_then_create(values, *, path=None):
@@ -246,7 +284,7 @@ def test_staged_loader_uses_supplied_values_across_manifest_and_macro(template_r
         "demo", root=template_root, values={"CONTACT": "Staged"}, learned=False
     )
 
-    assert pack.macros["send"].steps[0].args == {"text": "Staged"}
+    assert _send_step(pack).args == {"text": "Staged"}
     assert pack.pages["home"].anchors[0].text == "Staged"
     assert pack.prints[0].learned is None
     assert _values_path().read_bytes() == original
@@ -271,7 +309,7 @@ def test_installed_placeholders_preserve_literal_text(template, value):
 
     _, pack = install_template(template, {"CONTACT": value}, force=True)
 
-    assert pack.macros["send"].steps[0].args == {"text": value}
+    assert _send_step(pack).args == {"text": value}
     assert placeholder_values()["CONTACT"] == value
 
 
@@ -409,10 +447,9 @@ def test_normal_pack_load_keeps_installed_calibration(template_root):
 
 
 def test_pack_load_uses_one_values_snapshot_when_file_changes(template_root, mocker):
-    from physiclaw.conductor.load import files
 
     install_template(read_template(template_root), {"CONTACT": "Original"})
-    read = files.read_text
+    read = read_text
 
     def changing_read(path):
         body = read(path)
@@ -423,7 +460,7 @@ def test_pack_load_uses_one_values_snapshot_when_file_changes(template_root, moc
 
     pack = load_pack("demo")
 
-    assert pack.macros["send"].steps[0].args == {"text": "Original"}
+    assert _send_step(pack).args == {"text": "Original"}
     assert placeholder_values() == {"CONTACT": "Changed"}
 
 
@@ -450,7 +487,9 @@ def test_staged_values_reach_entry_macros_routes_and_prompts(template_root):
 
     _, pack = install_template(read_template(template_root), {"CONTACT": "Staged"})
 
+    assert isinstance(pack.playbook_docs["flow"], dict)
     assert pack.playbook_docs["flow"]["description"] == "Talk to Staged"
+    assert isinstance(pack.local["flow"].macros.ok["local"].steps[0], GestureStep)
     assert pack.local["flow"].macros.ok["local"].steps[0].args == {"text": "Staged"}
     assert pack.local["flow"].prompts.ok == {"own": "Ask Staged"}
     assert pack.prompts.ok == {"shared": "Tell Staged"}
@@ -486,7 +525,7 @@ def test_successful_install_survives_temporary_directory_cleanup_error(
     dest, pack = install_template(template, {"CONTACT": "Alice"})
 
     assert (dest / "APP.yml").exists()
-    assert pack.macros["send"].steps[0].args == {"text": "Alice"}
+    assert _send_step(pack).args == {"text": "Alice"}
     assert placeholder_values() == {"CONTACT": "Alice"}
 
 
@@ -510,8 +549,9 @@ def test_template_reader_rejects_cyclic_source_root(tmp_path):
     assert not paths.playbooks_dir().exists()
 
 
-@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="named pipes require POSIX")
 def test_template_reader_refuses_special_files_without_reading_them(template_root):
+    if not hasattr(os, "mkfifo"):
+        pytest.skip("named pipes require POSIX")
     os.mkfifo(template_root / "pipe.md")
 
     with pytest.raises(PlaybookError, match="unsupported template file"):
@@ -554,4 +594,4 @@ def test_empty_manifest_is_a_valid_template(template_root):
     dest, pack = install_template(template, {"CONTACT": "Alice"})
 
     assert (dest / "APP.yml").read_text(encoding="utf-8") == ""
-    assert pack.macros["send"].steps[0].args == {"text": "Alice"}
+    assert _send_step(pack).args == {"text": "Alice"}

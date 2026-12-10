@@ -1,26 +1,35 @@
 """Read KiCad files, extract board geometry and prepare PCB review copies."""
 
 import math
+from collections.abc import Collection, Iterable, Iterator, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, Self
 
 from sexpdata import Symbol, dumps, loads
+
+# sexpdata's untyped reader and writer use nested lists of symbols, strings and
+# numbers. Each KiCad tag determines the types of the following fields.
+type SExpr = list[Any]
 
 type Point = tuple[float, float]
 
 
-def read_kicad(path: Path):
+def read_kicad(path: Path) -> SExpr:
     """Read a KiCad S-expression, keeping bare atoms such as t and nil as symbols."""
-    return loads(path.read_text(encoding="utf-8"), nil=None, true=None, false=None)
+    tree: SExpr = loads(
+        path.read_text(encoding="utf-8"), nil=None, true=None, false=None
+    )  # type: ignore[no-untyped-call]
+    return tree
 
 
-def children(node, name):
+def children(node: SExpr, name: str) -> list[SExpr]:
     key = Symbol(name)
     return [item for item in node if isinstance(item, list) and item and item[0] == key]
 
 
-def values(node, name, default=None):
+def values(node: SExpr, name: str, default: SExpr | None = None) -> SExpr:
     matches = children(node, name)
     if matches:
         return matches[0][1:]
@@ -29,14 +38,21 @@ def values(node, name, default=None):
     return default
 
 
-def rotate(x, y, degrees):
+def point_value(node: SExpr, name: str) -> Point:
+    x, y = values(node, name)
+    return x, y
+
+
+def rotate(x: float, y: float, degrees: float) -> Point:
     """Rotate a local CAD vector counterclockwise in KiCad's Y-down frame."""
     angle = math.radians(degrees)
     c, s = math.cos(angle), math.sin(angle)
     return x * c + y * s, -x * s + y * c
 
 
-def fabrication_shapes(node, layer):
+def fabrication_shapes(
+    node: SExpr, layer: str
+) -> Iterator[tuple[SExpr, Sequence[Sequence[float]]]]:
     """Yield the footprint's fabrication primitives and their local outline points."""
     for item in node:
         if not isinstance(item, list) or not str(item[0]).startswith("fp_"):
@@ -44,6 +60,7 @@ def fabrication_shapes(node, layer):
         kind = str(item[0])
         if kind == "fp_text" or values(item, "layer") != [layer]:
             continue
+        points: list[Sequence[float]]
         if kind in ("fp_line", "fp_rect"):
             a, b = values(item, "start"), values(item, "end")
             points = (
@@ -78,10 +95,12 @@ class Pad:
     radius: float
     net: str
 
-    def on_layer(self, name):
+    def on_layer(self, name: str) -> bool:
         return name in self.layers or "*." + name.split(".")[1] in self.layers
 
-    def bounds(self, size, margin=0.0):
+    def bounds(
+        self, size: Point, margin: float = 0.0
+    ) -> tuple[float, float, float, float]:
         """Board-space bounds of a rotated copper land or drill, in millimetres."""
         width, height = size
         corners = [
@@ -98,7 +117,7 @@ class Pad:
             y + max(ys) + margin,
         )
 
-    def edge_distance(self, point):
+    def edge_distance(self, point: Point) -> float:
         """Return distance to the pad edge, negative inside the copper land."""
         x, y = rotate(point[0] - self.xy[0], point[1] - self.xy[1], -self.angle)
         width, height = self.size
@@ -118,11 +137,11 @@ class Footprint:
     pads: list[Pad]
 
     @property
-    def ref(self):
+    def ref(self) -> str:
         return self.fields["Reference"]
 
     @classmethod
-    def read(cls, node):
+    def read(cls, node: SExpr) -> Self:
         x, y, *rotation = values(node, "at")
         angle = rotation[0] if rotation else 0
         pads = []
@@ -131,7 +150,7 @@ class Footprint:
             dx, dy = rotate(u, v, angle)
             # KiCad stores local pad centres but board-space pad angles, in nm resolution.
             centre = (round(x + dx, 6), round(y + dy, 6))
-            size = tuple(values(item, "size"))
+            size = point_value(item, "size")
             hole = values(item, "drill", [])
             if hole and hole[0] == Symbol("oval"):
                 _, w, h = hole
@@ -169,16 +188,16 @@ class Footprint:
         )
 
 
-def write_pcb(path, items):
+def write_pcb(path: Path, items: Iterable[SExpr]) -> None:
     # Keep each top-level element on a separate line for KiCad's file reader.
     with path.open("w", encoding="utf-8") as output:
         output.write("(kicad_pcb\n")
         for item in items:
-            output.write(dumps(item) + "\n")
+            output.write(dumps(item) + "\n")  # type: ignore[no-untyped-call]
         output.write(")\n")
 
 
-def hide_property(prop):
+def hide_property(prop: SExpr) -> None:
     if hide := children(prop, "hide"):
         hide[0][1:] = [Symbol("yes")]
     else:
@@ -186,7 +205,7 @@ def hide_property(prop):
 
 
 class Board:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path) -> None:
         self.tree = read_kicad(path)
         if self.tree[0] != Symbol("kicad_pcb"):
             raise ValueError(f"Expected KiCad PCB in {path}")
@@ -205,7 +224,7 @@ class Board:
             if capped:
                 self.capped_vias.append((x, y, drill, values(via, "net")[0]))
 
-    def write_assembly_view(self, path: Path, board_name: str, version: str):
+    def write_assembly_view(self, path: Path, board_name: str, version: str) -> None:
         # Move labels in the drawing copy to clear switches, slots and polarity marks.
         label_offsets = {
             "J3": (5, -2.4),
@@ -245,11 +264,11 @@ class Board:
         children(title_block, "title")[0][1] = f"{board_name} | Top assembly"
         write_pcb(path, drawing[1:])
 
-    def write_routing_view(self, path: Path):
+    def write_routing_view(self, path: Path) -> None:
         # Omit board zones in this temporary copy to make individual traces visible.
         write_pcb(path, (item for item in self.tree[1:] if item[0] != Symbol("zone")))
 
-    def write_layer_net_view(self, path: Path, layer: str, net: str | None):
+    def write_layer_net_view(self, path: Path, layer: str, net: str | None) -> None:
         # All plots share lands and drills. A net adds its pours and routed copper.
         copper = {Symbol("zone"), Symbol("segment"), Symbol("arc")}
         write_pcb(
@@ -265,7 +284,7 @@ class Board:
             ),
         )
 
-    def write_outline_view(self, path: Path):
+    def write_outline_view(self, path: Path) -> None:
         items = self.tree[1:]
         for index, item in enumerate(items):
             if item[0] != Symbol("footprint"):
@@ -279,7 +298,7 @@ class Board:
             items[index] = footprint
         write_pcb(path, items)
 
-    def write_aperture_view(self, path: Path, references):
+    def write_aperture_view(self, path: Path, references: Collection[str]) -> None:
         # Keep the requested footprints and the original board outline and setup.
         omitted = {
             Symbol(name)

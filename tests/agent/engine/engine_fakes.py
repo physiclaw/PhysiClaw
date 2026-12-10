@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import uuid
-from typing import Any
-from unittest.mock import MagicMock
+from collections.abc import Iterable
+from dataclasses import replace
+from typing import Literal
+from unittest.mock import MagicMock, Mock
 
 from physiclaw.agent.engine import policy as policy_mod
 from physiclaw.agent.engine.builtin_tool import LocalTool
@@ -20,6 +22,7 @@ from physiclaw.contract.dto import (
     AssistantMessage,
     FinishReason,
     OutputResultMessage,
+    ToolArguments,
     ToolCall,
     ToolResultMessage,
     Usage,
@@ -32,18 +35,22 @@ from physiclaw.provider.chat.wire import (
     tool_result_to_wire,
     user_content_to_openai,
 )
+from tests.support.assertions import expect_type
 
 
 class FakeProvider:
     """Scripted provider — pops AssistantMessages from a queue."""
 
     PROVIDER_ID = "fake"
-    structured_transport = "tool"
+    structured_transport: Literal["tool"] = "tool"
 
-    def __init__(self, responses: list[Any]):
+    async def chat(self, history, tools, **kwargs):
+        raise AssertionError("Expected structured generation")
+
+    def __init__(self, responses: Iterable[AssistantMessage | Exception]) -> None:
         self._responses = list(responses)
         self.model = "fake-model"
-        self.calls: list[tuple] = []
+        self.calls: list[tuple[int, int]] = []
         self.closed = False
 
     def serialize_history(self, messages, *, metadata=None):
@@ -64,12 +71,13 @@ class FakeProvider:
                 )
         return wire
 
-    def validate_output_spec(self, spec):
-        assert spec.function_name == "submit_turn"
+    def validate_output_spec(self, output_spec, *, thinking=None):
+        assert output_spec.function_name == "submit_turn"
 
     async def generate_structured(
-        self, messages, spec, *, metadata=None, on_request=None
+        self, history, output_spec, *, metadata=None, on_request=None, **kwargs
     ):
+        messages, spec = history, output_spec
         if on_request:
             on_request(
                 {
@@ -97,10 +105,10 @@ class FakeProvider:
 
 class FakeMcpClient:
     def __init__(self):
-        self.tool_calls: list[tuple] = []
+        self.tool_calls: list[tuple[str, ToolArguments]] = []
 
-    async def call_tool(self, name, arguments, *, expires_at=None):
-        self.tool_calls.append((name, arguments))
+    async def call_tool(self, name, args=None, *, expires_at=None):
+        self.tool_calls.append((name, args if args is not None else {}))
         return [{"type": "text", "text": "mcp-ok"}]
 
 
@@ -123,7 +131,7 @@ def _reply(
     finish=FinishReason.TOOL_CALLS,
     usage=None,
     call_id=None,
-):
+) -> AssistantMessage:
     """Author a native TurnOutput reply; fields may be malformed for rejection tests."""
     return _asst(
         content=content,
@@ -143,7 +151,9 @@ def _reply(
     )
 
 
-def _tc(name: str, args: dict | None = None, *, tcid: str = None) -> ToolCall:
+def _tc(
+    name: str, args: ToolArguments | None = None, *, tcid: str | None = None
+) -> ToolCall:
     return ToolCall(
         id=tcid or f"tc_{uuid.uuid4().hex[:8]}",
         name=name,
@@ -152,23 +162,24 @@ def _tc(name: str, args: dict | None = None, *, tcid: str = None) -> ToolCall:
 
 
 def _settings(**over) -> Settings:
-    base = {
-        "max_turns": 300,
-        "max_session_attempts": 3,
-        "provider_retry_attempts": 3,
-        "retry_backoff_seconds": 0.0,
-        "wait_default_minutes": 15,
-        "max_session_seconds": 0,
-    }
-    base.update(over)
-    return Settings(**base)
+    base = Settings(
+        max_turns=300,
+        max_session_attempts=3,
+        provider_retry_attempts=3,
+        retry_backoff_seconds=0.0,
+        wait_default_minutes=15,
+        max_session_seconds=0,
+    )
+    return replace(base, **over)
 
 
 def _arbitration_run(
     chat, *, plugins=(), attempts=3, backoff=0.0, session=None, messages=None
 ) -> EngineRun:
-    provider = FakeProvider([])
-    provider.respond = chat
+    class ChatProviderFake(FakeProvider):
+        respond = staticmethod(chat)
+
+    provider = ChatProviderFake([])
     run = _mk_run(
         provider,
         session=session,
@@ -238,6 +249,15 @@ def _mk_run(
     return run
 
 
+def mcp_calls(run: EngineRun) -> list[tuple[str, ToolArguments]]:
+    return expect_type(run.mcp, FakeMcpClient).tool_calls
+
+
+def trace_events(run: EngineRun) -> list[dict[str, object]]:
+    write = expect_type(run.tr.write, Mock)
+    return [call.args[0] for call in write.call_args_list]
+
+
 def _llm(run) -> LLMProducer:
     return next(
         binding.plugin
@@ -273,7 +293,7 @@ def _note_tool() -> LocalTool:
 def _end_session_tool() -> LocalTool:
     """Mirrors the real end_session — sets the session sentinel."""
 
-    async def handler(session: Session, args: dict):
+    async def handler(session: Session, args: ToolArguments) -> str:
         session.sentinel_status = args["status"]
         session.sentinel_recap = args.get("recap", "")
         return f"session closing: {args['status']}"
@@ -290,7 +310,7 @@ def _registry() -> dict[str, LocalTool]:
     return {t.name: t for t in (_note_tool(), _peek_tool(), _end_session_tool())}
 
 
-def patch_loop_tails(mocker) -> dict:
+def patch_loop_tails(mocker) -> dict[str, MagicMock]:
     """Stub the tail-injection + compaction deps so `loop.drive` runs in
     isolation — shared by `test_loop.py`'s fixture and `test_engine.py`'s
     `_patch_session_deps`. Imports lazily: `compact` pulls cv2/numpy, and

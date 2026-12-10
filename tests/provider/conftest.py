@@ -13,18 +13,19 @@ from physiclaw.contract.decision import (
     DecisionRequest,
 )
 from physiclaw.provider.decision import base as decision_base
+from tests.provider.decision_clock import DECISION_NOW
 from tests.timing_helpers import ManualTimeouts
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture
 def decision_time(monkeypatch):
-    timeouts = ManualTimeouts(now=100.0)
+    timeouts = ManualTimeouts(now=DECISION_NOW)
     monkeypatch.setattr(decision_base, "asyncio", timeouts)
     return timeouts
 
 
 @pytest.fixture
-def decision_request():
+def decision_request(decision_time):
     return DecisionRequest(
         id="r17",
         context=DecisionContext(

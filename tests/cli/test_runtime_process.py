@@ -26,8 +26,8 @@ class ChildProcess:
     def __init__(self, polls=()):
         self.pid = 12345
         self.returncode = None
-        self.events = []
-        self.stdin = ControlPipe(self.events)
+        self.events: list[str] = []
+        self.stdin: ControlPipe | None = ControlPipe(self.events)
         self.polls = deque(polls)
         self.termination_thread = None
         self.on_poll = lambda: None
@@ -43,6 +43,9 @@ class ChildProcess:
         self.events.append("terminate")
         self.termination_thread = threading.get_ident()
         self.returncode = -15
+
+    def kill(self):
+        raise AssertionError("Child should exit before kill")
 
     def wait(self, *, timeout):
         self.events.append("wait")

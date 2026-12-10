@@ -4,22 +4,6 @@ once or once per item (`each`), with its `returns:` read downstream."""
 from __future__ import annotations
 
 import pytest
-from conductor_fakes import (
-    EACH,
-    ELSEWHERE,
-    HOME,
-    LEG,
-    PAGES,
-    RESULTS,
-    build_program,
-    feed,
-    finish,
-    history,
-    suspend_via_silence,
-    thread_screen,
-    write_channel,
-    write_pack,
-)
 
 from physiclaw.conductor.drive import build, setup
 from physiclaw.conductor.load import pack as pb
@@ -35,6 +19,23 @@ from physiclaw.conductor.spec.live import disabled_macros, live_gap
 from physiclaw.conductor.spec.model import PlaybookError, RunNode, TellNode
 from physiclaw.conductor.spec.pack import qualified_inline
 from physiclaw.conductor.walk.surface import Paused
+from physiclaw.contract.dto import AssistantMessage
+from tests.conductor.conductor_fakes import (
+    EACH,
+    ELSEWHERE,
+    HOME,
+    LEG,
+    PAGES,
+    RESULTS,
+    build_program,
+    feed,
+    finish,
+    history,
+    suspend_via_silence,
+    thread_screen,
+    write_channel,
+    write_pack,
+)
 
 FLOW = """\
 kind: entry
@@ -337,12 +338,15 @@ def test_a_suspension_inside_a_round_resumes_inside_it() -> None:
     assert resumed is not None and resumed.course.label() == "leg[]/go (3/4)"
     h2 = history()
     peek = resumed.advance(h2)
+    assert isinstance(peek, AssistantMessage)
     assert peek.tool_names() == ["note", "peek"]
     feed(h2, peek, thread_screen((ask, 0.75, 0.3), ("好的", 0.25, 0.5)))
     back = resumed.advance(h2)
+    assert isinstance(back, AssistantMessage)
     assert back.tool_calls[1].arguments["name"] == "demo/add-cart"  # the resume
     feed(h2, back, RESULTS)
     tell = resumed.advance(h2)
+    assert isinstance(tell, AssistantMessage)
     assert tell.tool_calls[1].arguments["inputs"]["message"] == "done: searched milk"
 
 
@@ -553,6 +557,7 @@ def test_a_stale_round_return_misses_only_its_own_round(updated_leg) -> None:
     assert "no value for {plan.detail}" in restored.ledger.rounds["leg[milk]"]["miss"]
     assert "did" not in restored.ledger.rounds["leg[milk]"]
     assert "leg[eggs]" not in restored.ledger.rounds
+    assert restored.course.round is not None
     assert restored.course.round.key == "eggs"
 
 
@@ -680,7 +685,7 @@ def _to_confirm(p, h, items: str):
     return step
 
 
-def _bubbles(ask: str) -> list[tuple]:
+def _bubbles(ask: str) -> list[tuple[str, float, float]]:
     """A multi-line ask as the thread shows it: one row per line, ours
     (right of centre), stacked — the locator reads each as a fragment."""
     return [(line, 0.75, 0.2 + i * 0.05) for i, line in enumerate(ask.splitlines())]
@@ -884,7 +889,7 @@ def test_a_run_only_playbook_reads_its_entrys_leaf_folders() -> None:
     # It is a file in the entry's folder, so the files beside it are the
     # ENTRY's: a bare `macro:` and `prompt:` reach them, and the hand
     # dispatches under the entry.
-    from conductor_fakes import write_local_macro, write_prompt
+    from tests.conductor.conductor_fakes import write_local_macro, write_prompt
 
     leg = LEG.replace("macro: app.macros.add-cart", "macro: hand").replace(
         "  - page: app.pages.results\n",
@@ -1057,6 +1062,7 @@ def test_a_suspension_inside_the_second_round_resumes_there_without_the_first() 
     back2 = resumed.advance(h2)
     feed(h2, back2, RESULTS)
     tell = resumed.advance(h2)
+    assert isinstance(tell, AssistantMessage)
     assert tell.tool_calls[1].arguments["inputs"]["message"] == (
         "done: searched milk\nsearched eggs"
     )
@@ -1216,11 +1222,13 @@ def test_a_suspension_after_a_run_keeps_the_runs_returns_for_the_rest() -> None:
     resumed = setup.load_suspended()
 
     h2 = history()
+    assert resumed is not None
     peek = resumed.advance(h2)
     feed(h2, peek, thread_screen((ask, 0.75, 0.3), ("好的", 0.25, 0.5)))
     back = resumed.advance(h2)
     feed(h2, back, RESULTS)
     tell = resumed.advance(h2)
+    assert isinstance(tell, AssistantMessage)
     assert tell.tool_calls[1].arguments["inputs"]["message"] == (
         "done: searched milk\nsearched eggs"
     )
@@ -1288,11 +1296,13 @@ def test_a_revision_on_a_resumed_walk_recovers_in_place_inside_the_new_round() -
     search = resumed.advance(h2)
     feed(h2, search, ELSEWHERE)
     hand = resumed.advance(h2)
+    assert isinstance(hand, AssistantMessage)
     assert hand.tool_calls[1].name == "go_back"
 
     feed(h2, hand, HOME)  # the hand did not restore the page
     again = resumed.advance(h2)
 
+    assert isinstance(again, AssistantMessage)
     assert again.tool_calls[1].name == "go_back"  # the hand again, in place
     assert resumed.course.label() == "leg[eggs]/search (3/5)"
 

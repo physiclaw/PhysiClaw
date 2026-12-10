@@ -1,9 +1,15 @@
 """Run batch STEP exports for the custom and standard part catalogs."""
 
+from collections.abc import Iterable, Sequence
+from typing import TYPE_CHECKING
+
 from hardware.scheme import STEP_DIR
 
+if TYPE_CHECKING:
+    from hardware.parts.base import BasePart, ModelShape
 
-def export_all(parts):
+
+def export_all(parts: Iterable["BasePart[ModelShape]"]) -> None:
     from hardware import buildlog
 
     for part in parts:
@@ -18,7 +24,11 @@ def export_all(parts):
         )
 
 
-def export_main(parts, description, argv=None):
+def export_main(
+    parts: Sequence["BasePart[ModelShape]"],
+    description: str,
+    argv: list[str] | None = None,
+) -> None:
     """Run a standalone part exporter with the shared options, logging and lock."""
     import argparse
 

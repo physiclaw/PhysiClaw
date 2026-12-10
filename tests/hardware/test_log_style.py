@@ -14,15 +14,12 @@ from pathlib import Path
 import pytest
 
 from hardware import buildlog, log_style
+from hardware.log_style import WORKER_PREFIX
 from tests.timing_helpers import PROCESS_TIMEOUT
 
 
 class Terminal(io.StringIO):
-    codec = "utf-8"
-
-    @property
-    def encoding(self):
-        return self.codec
+    encoding = "utf-8"
 
     def isatty(self):
         return True
@@ -115,10 +112,10 @@ def test_live_rows_fit_after_resize_and_keep_full_names_on_disk(
     tmp_path, terminal_output, monkeypatch, codec
 ):
     terminal_output = terminal_output()
-    terminal_output.codec = codec
+    terminal_output.encoding = codec
     width = 80
     monkeypatch.setattr(
-        log_style.shutil,
+        shutil,
         "get_terminal_size",
         lambda **_: os.terminal_size((width, 24)),
     )
@@ -249,7 +246,7 @@ def test_collector_uses_isolated_standard_logging_and_preserves_domain_fields(
                 levelname="domain value",
             )
             assert root.handlers == handlers and root.level == level
-        assert all(handler._closed for handler in log._logger.handlers)
+        assert all(vars(handler)["_closed"] for handler in log._logger.handlers)
     finally:
         logging.disable(disabled)
     (event,) = saved_events(log)
@@ -328,8 +325,7 @@ def test_limited_encodings_preserve_original_json_values(
         rendered = data.getvalue().decode("ascii")
         if worker:
             assert (
-                json.loads(rendered.removeprefix(buildlog.WORKER_PREFIX))["message"]
-                == message
+                json.loads(rendered.removeprefix(WORKER_PREFIX))["message"] == message
             )
         else:
             assert saved_events(log)[0]["message"] == message

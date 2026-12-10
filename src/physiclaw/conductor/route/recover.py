@@ -2,8 +2,8 @@
 waypoint.
 """
 
+from collections.abc import Mapping
 from dataclasses import replace
-from typing import Any
 
 from physiclaw.common import gesture_vocab
 from physiclaw.conductor.route.fields import limit_int, on_fail_mode
@@ -71,7 +71,9 @@ def declared_once(
     return _overlay_one(prior, declared)
 
 
-def _hands_of(r: Recovery) -> tuple:
+def _hands_of(
+    r: Recovery,
+) -> tuple[RecoverHand | None, RecoverHand | None, RecoverHand | None, int]:
     return (r.covered, r.elsewhere, r.locked, r.tries)
 
 
@@ -96,7 +98,9 @@ def overlay(
     return out
 
 
-def route_defaults(scope: Scope, own: dict[str, dict]) -> dict[str, Recovery]:
+def route_defaults(
+    scope: Scope, own: dict[str, dict[str, object]]
+) -> dict[str, Recovery]:
     """What the route's waypoints start from: the manifest's hands every
     route inherits (resolved once, at pack load — `manifest_recovers`)
     under the hands its own `pages:` block declares, parsed with the
@@ -104,7 +108,9 @@ def route_defaults(scope: Scope, own: dict[str, dict]) -> dict[str, Recovery]:
     return overlay(dict(scope.pack.recovers), _page_hands(scope, own, "route"))
 
 
-def _page_hands(scope: Scope, raw: dict[str, dict], site: str) -> dict[str, Recovery]:
+def _page_hands(
+    scope: Scope, raw: Mapping[str, Mapping[str, object]], site: str
+) -> dict[str, Recovery]:
     """The hands a `pages:` mapping declares, by page — the
     `recovery_fields` slice of each, the pages declaring none skipped."""
     return {
@@ -114,7 +120,9 @@ def _page_hands(scope: Scope, raw: dict[str, dict], site: str) -> dict[str, Reco
     }
 
 
-def manifest_recovers(pack: Pack, raw: dict[str, dict]) -> dict[str, Recovery]:
+def manifest_recovers(
+    pack: Pack, raw: dict[str, dict[str, object]]
+) -> dict[str, Recovery]:
     """The manifest's `pages: <name>: recover:` hands, resolved with the
     pack's own resolver — `app.macros.<name>` and `app.landmarks.<name>`,
     the one spelling everywhere. The one hand grammar
@@ -123,7 +131,7 @@ def manifest_recovers(pack: Pack, raw: dict[str, dict]) -> dict[str, Recovery]:
     refused. Raises PlaybookError naming the page."""
     pack_macro = macro_resolver(pack.macros, pack.macro_errors)
 
-    def resolve(raw: Any, where: str, nid: str, role: str | None = None) -> Macro:
+    def resolve(raw: object, where: str, nid: str, role: str | None = None) -> Macro:
         try:
             return pack_macro(require_str(raw, f"{where}: `{role or 'macro'}`"))
         except MacroError as e:
@@ -134,7 +142,7 @@ def manifest_recovers(pack: Pack, raw: dict[str, dict]) -> dict[str, Recovery]:
     return _page_hands(Scope("", pack, set(), resolve), raw, "manifest")
 
 
-def _refuse_bodies(raw: Any, where: str) -> None:
+def _refuse_bodies(raw: object, where: str) -> None:
     """A manifest hand names a pack macro; it never embeds one."""
     if not isinstance(raw, dict):
         return
@@ -147,7 +155,9 @@ def _refuse_bodies(raw: Any, where: str) -> None:
         _refuse_bodies(raw.get(reading), where)
 
 
-def parse_recover(scope: Scope, fields: dict, where: str, page: str) -> Recovery:
+def parse_recover(
+    scope: Scope, fields: Mapping[str, object], where: str, page: str
+) -> Recovery:
     """A page's `recover:`, `tries:` and `on_fail:` (the
     `PAGE_RECOVERY_FIELDS` slice of its mapping, in a route waypoint or
     the manifest alike). `recover:` is one hand for any deviation (a
@@ -211,7 +221,7 @@ def parse_recover(scope: Scope, fields: dict, where: str, page: str) -> Recovery
 
 
 def _parse_hand(
-    scope: Scope, raw: Any, where: str, page: str, *, role: str = "recover"
+    scope: Scope, raw: object, where: str, page: str, *, role: str = "recover"
 ) -> RecoverHand:
     """One recovery hand, in a step's shape: a bare gesture that takes no
     object (`go_back`), `{tap: app.landmarks.<name>}` (the declared spot,

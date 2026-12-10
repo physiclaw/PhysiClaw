@@ -8,6 +8,7 @@ block, screw seating, and exploded layout.
 
 from hardware.assembly.base import ASSEMBLED_CAM0, EXPLODED_CAM0
 from hardware.assembly.procedures.idler_10_lu import Column, ID10Lu
+from hardware.parts.base import ModelShape
 from hardware.parts.custom.idler_mount_motor import outer_hole_offset
 from hardware.parts.standard.pulley import flange_belt_h
 from hardware.parts.standard.ring import SPECS as RING_SPECS
@@ -24,10 +25,10 @@ class ID20Ru(ID10Lu):
     views = [EXPLODED_CAM0, ASSEMBLED_CAM0]
 
     def _columns(self) -> list[Column]:
-        def washer():
+        def washer() -> ModelShape:
             return Ring(WASHER_SPEC).build()
 
-        def spacer():
+        def spacer() -> ModelShape:
             return Ring(SPACER_SPEC).build()
 
         washer_h = RING_SPECS[WASHER_SPEC]["height"]

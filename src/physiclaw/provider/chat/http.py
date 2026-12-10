@@ -1,7 +1,7 @@
 """Shared JSON HTTP flow; each chat adapter owns its wire protocol."""
 
 import logging
-from collections.abc import Callable
+from collections.abc import Sequence
 
 import httpx
 
@@ -9,6 +9,7 @@ from physiclaw.common.provider_errors import (
     ProviderPermanentError,
     ProviderTransientError,
 )
+from physiclaw.contract.chat import RequestObserver, ToolSchemas
 from physiclaw.contract.dto import AssistantMessage, Message, Thinking
 from physiclaw.contract.structured import OutputSpec
 from physiclaw.contract.turn import TurnMetadata
@@ -23,6 +24,7 @@ log = logging.getLogger(__name__)
 
 
 class HTTPChatProvider(BaseChatProvider):
+    _client: httpx.AsyncClient
     ENDPOINT: str
 
     def _retry_after(self, response: httpx.Response) -> float | None:
@@ -30,13 +32,13 @@ class HTTPChatProvider(BaseChatProvider):
 
     async def _chat(
         self,
-        history: list[Message],
-        tools: list[dict],
+        history: Sequence[Message],
+        tools: ToolSchemas,
         *,
         metadata: TurnMetadata | None = None,
         thinking: Thinking | None = None,
-        output_spec: OutputSpec | None = None,
-        on_request: Callable[[dict], None] | None = None,
+        output_spec: OutputSpec[object] | None = None,
+        on_request: RequestObserver | None = None,
     ) -> AssistantMessage:
         payload = self.build_request(
             history,
@@ -98,7 +100,7 @@ class HTTPChatProvider(BaseChatProvider):
     def _decode_response(self, raw: object, *, structured: bool) -> AssistantMessage:
         raise NotImplementedError
 
-    async def list_models(self) -> list[dict]:
+    async def list_models(self) -> list[dict[str, object]]:
         """OpenAI-compatible providers all expose `GET /models`. Returns
         the `data` array verbatim — typically a list of dicts with `id`,
         `object`, `created`, `owned_by`."""

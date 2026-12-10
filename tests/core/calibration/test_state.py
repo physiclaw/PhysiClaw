@@ -39,6 +39,8 @@ from physiclaw.core.calibration.state import (
     Calibration,
 )
 from physiclaw.core.calibration.transforms import ScreenTransforms, ViewportShift
+from physiclaw.core.geometry.screen import ScreenDimensions
+from tests.support.assertions import present
 
 # ---------- constants ----------
 
@@ -206,7 +208,7 @@ def test_pct_to_grbl_mm_applies_affine_directly_without_camera_mapping() -> None
     pct_to_grbl = np.array([[100.0, 0.0, 5.0], [0.0, 200.0, 10.0]])
     c = Calibration(pct_to_grbl=pct_to_grbl)
 
-    x_mm, y_mm = c.pct_to_grbl_mm(0.5, 0.25)
+    x_mm, y_mm = present(c.pct_to_grbl_mm(0.5, 0.25))
 
     assert (x_mm, y_mm) == pytest.approx((55.0, 60.0))
 
@@ -332,7 +334,9 @@ def test_from_dict_round_trips_a_full_bundle() -> None:
 
     assert restored.viewport_shift == vs
     assert restored.cam_rotation == cv2.ROTATE_90_CLOCKWISE
+    assert restored.pct_to_grbl is not None
     assert np.array_equal(restored.pct_to_grbl, pct_to_grbl)
+    assert restored.pct_to_cam is not None
     assert np.array_equal(restored.pct_to_cam, pct_to_cam)
     assert restored.cam_size == (800, 600)
     assert restored.cam_index == 1
@@ -455,6 +459,7 @@ def test_from_dict_reconstructs_pct_to_grbl_as_float64_ndarray() -> None:
 
     restored = Calibration.from_dict(payload)
 
+    assert restored.pct_to_grbl is not None
     assert restored.pct_to_grbl.dtype == np.float64
     assert restored.pct_to_grbl.shape == (2, 3)
 
@@ -616,6 +621,7 @@ def test_save_then_load_round_trips_to_an_equal_bundle(tmp_path: Path) -> None:
 
     assert restored is not None
     assert restored.cam_rotation == original.cam_rotation
+    assert restored.pct_to_grbl is not None
     assert np.array_equal(restored.pct_to_grbl, pct_to_grbl)
     assert restored.cam_size == original.cam_size
 
@@ -815,13 +821,17 @@ def test_load_returns_none_when_bundle_path_is_unreadable(tmp_path) -> None:
 
 
 def test_from_dict_preserves_offscreen_offsets_and_zero_focus() -> None:
+    class FutureScreen(ScreenDimensions):
+        future: str
+
+    dimensions: FutureScreen = {"width": 100, "height": 200, "future": "value"}
     original = Calibration(
         viewport_shift=ViewportShift(-10, -20, 2, 100, 200),
         pct_to_grbl=np.array([[-100, 0, -5], [0, 200, 10]]),
         cam_index=0,
         cam_focus=0,
         cam_rotation=-1,
-        screen_dimension={"width": 100, "height": 200, "future": "value"},
+        screen_dimension=dimensions,
     )
 
     restored = Calibration.from_dict(original.to_dict())

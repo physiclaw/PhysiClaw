@@ -65,9 +65,10 @@ def _implicit_text_io(source):
                 "physiclaw.common.text.write_text",
             }:
                 continue
-            encoding_index = 0 if func.attr == "read_text" else 1
-            if _qualified_name(func.value, aliases) in PATH_TYPES:
-                encoding_index += 1  # Unbound Path.read_text(path, ...).
+            unbound = _qualified_name(func.value, aliases) in PATH_TYPES
+            encoding_index: int | None = int(unbound) + int(
+                func.attr == "write_text"
+            )  # Unbound Path.read_text(path, ...).
         elif name in {
             "open",
             "builtins.open",

@@ -15,12 +15,13 @@ from build123d import (
     Cylinder,
     Locations,
     Mode,
+    Part,
     Plane,
     fillet,
 )
 
 from hardware.parts._fits import CSK_ANGLE, M5_CSK_HEAD, M5_NORMAL
-from hardware.parts.base import BaseCustomPart
+from hardware.parts.base import BaseCustomPart, built_part
 
 # ── Plate ─────────────────────────────────────────────────────────────────────
 thickness = 3 * MM
@@ -59,7 +60,7 @@ edge_tol = 0.5 * MM
 
 
 class TubeHolder(BaseCustomPart):
-    def _build(self):
+    def _build(self) -> Part:
         with BuildPart() as my_part:
             # Base plate: runs from the -Y edge out to the boss tip (same +Y
             # extent as the rib), so it fully backs the boss. z = 0 .. thickness.
@@ -132,8 +133,7 @@ class TubeHolder(BaseCustomPart):
                 )
             ]
             fillet(plate_corners, radius=corner_d / 2)
-
-        return my_part.part
+        return built_part(my_part)
 
 
 if __name__ == "__main__":

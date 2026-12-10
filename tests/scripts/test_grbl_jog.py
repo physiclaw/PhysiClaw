@@ -1,8 +1,10 @@
 """GRBL diagnostic protocol and motion polling without serial hardware."""
 
+import sys
 from types import SimpleNamespace
 
 import pytest
+import serial as grbl_jog_serial
 
 from scripts import grbl_jog as jog
 
@@ -10,11 +12,11 @@ from scripts import grbl_jog as jog
 def test_find_port_bounds_probe_writes_and_closes_probe(diagnostic_device, mocker):
     serial = diagnostic_device(jog, responder=lambda _: [b"[VER:Grbl test]\nok\n"])
     mocker.patch.object(
-        jog.serial.tools.list_ports,
+        grbl_jog_serial.tools.list_ports,
         "comports",
         return_value=[SimpleNamespace(device="FAKE", description="USB CP210")],
     )
-    open_port = mocker.patch.object(jog.serial, "Serial", return_value=serial)
+    open_port = mocker.patch.object(grbl_jog_serial, "Serial", return_value=serial)
 
     port = jog.find_port()
 
@@ -30,11 +32,11 @@ def test_connect_auto_detection_without_grbl_fails_cleanly(
 ):
     serial = diagnostic_device(jog, responder=lambda _: [b"not the controller\n"])
     mocker.patch.object(
-        jog.serial.tools.list_ports,
+        grbl_jog_serial.tools.list_ports,
         "comports",
         return_value=[SimpleNamespace(device="FAKE", description=description)],
     )
-    mocker.patch.object(jog.serial, "Serial", return_value=serial)
+    mocker.patch.object(grbl_jog_serial, "Serial", return_value=serial)
 
     with pytest.raises(SystemExit, match="No GRBL device found"):
         jog.connect(None)
@@ -43,11 +45,11 @@ def test_connect_auto_detection_without_grbl_fails_cleanly(
 def test_find_port_skips_unopenable_candidate(diagnostic_device, mocker):
     diagnostic_device(jog)
     mocker.patch.object(
-        jog.serial.tools.list_ports,
+        grbl_jog_serial.tools.list_ports,
         "comports",
         return_value=[SimpleNamespace(device="FAKE", description="USB CP210")],
     )
-    mocker.patch.object(jog.serial, "Serial", side_effect=OSError("port busy"))
+    mocker.patch.object(grbl_jog_serial, "Serial", side_effect=OSError("port busy"))
 
     port = jog.find_port()
 
@@ -57,12 +59,12 @@ def test_find_port_skips_unopenable_candidate(diagnostic_device, mocker):
 def test_connect_uses_auto_detected_port_and_drains_banner(diagnostic_device, mocker):
     serial = diagnostic_device(jog, [b"Grbl ready\n"])
     mocker.patch.object(jog, "find_port", return_value="FAKE")
-    open_port = mocker.patch.object(jog.serial, "Serial", return_value=serial)
+    open_port = mocker.patch.object(grbl_jog_serial, "Serial", return_value=serial)
 
     connected = jog.connect(None)
 
-    assert connected is serial
     assert not serial.replies
+    assert connected is serial
     open_port.assert_called_once_with("FAKE", jog.BAUD, timeout=3, write_timeout=3)
 
 
@@ -81,10 +83,10 @@ def test_main_runs_balanced_motion_phases_and_closes_port(
         return [b"<Idle>\n"] if command == b"?" else [b"ok\n"]
 
     serial = diagnostic_device(jog, responder=respond)
-    mocker.patch.object(jog.serial, "Serial", return_value=serial)
+    mocker.patch.object(grbl_jog_serial, "Serial", return_value=serial)
     mocker.patch.object(jog, "configure_console")
     monkeypatch.setattr(
-        jog.sys, "argv", ["diagnostic", "--port", "FAKE", "--loops", "1", "--dist", "2"]
+        sys, "argv", ["diagnostic", "--port", "FAKE", "--loops", "1", "--dist", "2"]
     )
 
     result = jog.main()
@@ -117,7 +119,7 @@ def test_main_runs_balanced_motion_phases_and_closes_port(
 )
 def test_invalid_motion_options_fail_before_opening_a_port(monkeypatch, mocker, args):
     connect = mocker.patch.object(jog, "connect")
-    monkeypatch.setattr(jog.sys, "argv", ["diagnostic", *args])
+    monkeypatch.setattr(sys, "argv", ["diagnostic", *args])
 
     with pytest.raises(SystemExit) as exc:
         jog.main()
@@ -136,7 +138,7 @@ def test_slow_requested_feed_gets_enough_time_to_finish(
     mocker.patch.object(jog, "configure_console")
     idle = mocker.patch.object(jog, "wait_idle")
     monkeypatch.setattr(
-        jog.sys,
+        sys,
         "argv",
         ["diagnostic", "--port", "FAKE", "--loops", "1", "--dist", "2", "--feed", "1"],
     )
@@ -175,7 +177,7 @@ def test_connect_initialization_failure_closes_open_handle(
     diagnostic_device, mocker, stage
 ):
     serial = diagnostic_device(jog)
-    mocker.patch.object(jog.serial, "Serial", return_value=serial)
+    mocker.patch.object(grbl_jog_serial, "Serial", return_value=serial)
     mocker.patch.object(serial, stage, side_effect=OSError("startup failed"))
 
     with pytest.raises(OSError, match="startup failed"):
@@ -186,8 +188,8 @@ def test_connect_initialization_failure_closes_open_handle(
 
 def test_connect_interrupted_settle_closes_open_handle(diagnostic_device, mocker):
     serial = diagnostic_device(jog)
-    mocker.patch.object(jog.serial, "Serial", return_value=serial)
-    mocker.patch.object(jog.time, "sleep", side_effect=KeyboardInterrupt)
+    mocker.patch.object(grbl_jog_serial, "Serial", return_value=serial)
+    mocker.patch("scripts.grbl_jog.time.sleep", side_effect=KeyboardInterrupt)
 
     with pytest.raises(KeyboardInterrupt):
         jog.connect("FAKE")

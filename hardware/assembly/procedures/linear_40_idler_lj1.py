@@ -11,6 +11,7 @@ from build123d import Compound, Location
 
 from hardware.assembly.base import ASSEMBLED_CAM0, EXPLODED_CAM0, BaseAssembly
 from hardware.assembly.projection import FRONT_LEFT_HIGH
+from hardware.parts.base import ModelShape
 from hardware.parts.standard.pulley import Pulley2GT20T, flange_belt_h
 from hardware.parts.standard.ring import SPECS as RING_SPECS
 from hardware.parts.standard.ring import Ring
@@ -37,7 +38,7 @@ class LI40IdlerLj1(BaseAssembly):
 
         # Bottom→top order. Each entry: (part, axial height). The
         # bottom face (z = 0) is the install face that lands on the host.
-        stack: list = []
+        stack: list[tuple[ModelShape, float]] = []
         if self.include_spacer:
             stack.append((Ring(SPACER_SPEC).build(), spacer_h))
         stack.append((Ring(WASHER_SPEC).build(), washer_h))
@@ -51,7 +52,7 @@ class LI40IdlerLj1(BaseAssembly):
         sep = EXPLODE_SEPARATION if self.exploded else 0
 
         placed = []
-        cursor_z = 0  # bottom face of the next part to place
+        cursor_z = 0.0  # bottom face of the next part to place
         for part, h in stack:
             part.move(Location((0, 0, cursor_z)))
             placed.append(part)

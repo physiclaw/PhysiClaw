@@ -47,7 +47,7 @@ class BridgeState:
     retains a bounded history of recent uploads for other readers.
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.lock = (
             threading.Lock()
         )  # protects shared fields (text, screenshot) across threads
@@ -132,7 +132,7 @@ class BridgeState:
         with self.lock:
             self._set_text_locked(text, shortcut_only=shortcut_only)
 
-    def clear_text(self):
+    def clear_text(self) -> None:
         """Clear any queued text so the phone bridge page goes blank."""
         with self.lock:
             self._set_text_locked(None)
@@ -146,7 +146,7 @@ class BridgeState:
         """Return whether the current text has a shortcut fetch or page acknowledgement."""
         return self._clipboard_copied.is_set()
 
-    def clipboard_state(self) -> dict:
+    def clipboard_state(self) -> dict[str, str | int | bool | None]:
         """One consistent poll snapshot, including the text's acknowledgement ID."""
         with self.lock:
             return {
@@ -192,7 +192,7 @@ class BridgeState:
         """Wait up to the timeout for a shortcut fetch or page copy acknowledgement."""
         return self._clipboard_copied.wait(timeout=timeout)
 
-    def poll(self):
+    def poll(self) -> None:
         """Update last-seen timestamp (called on every phone poll)."""
         with self.lock:
             now = time.monotonic()
@@ -242,7 +242,7 @@ class BridgeState:
         save_screenshot(data)
         return True
 
-    def clear_screenshot(self):
+    def clear_screenshot(self) -> None:
         """Clear any pending screenshot so wait_screenshot blocks for a fresh one.
 
         Also arms the upload window: this is called exactly when a consumer
@@ -261,14 +261,14 @@ class BridgeState:
             self._upload_generation += 1
             self._arm_upload_locked(UPLOAD_WINDOW_SECONDS)
 
-    def _arm_upload_locked(self, seconds: float):
+    def _arm_upload_locked(self, seconds: float) -> None:
         """Extend (never shrink) the upload window. Caller holds the lock."""
         now = time.monotonic()
         if now >= self._upload_armed_until:
             self._upload_generation += 1
         self._upload_armed_until = max(self._upload_armed_until, now + seconds)
 
-    def arm_upload(self, seconds: float = UPLOAD_WINDOW_SECONDS):
+    def arm_upload(self, seconds: float = UPLOAD_WINDOW_SECONDS) -> None:
         """Open the upload window ahead of an expected manual upload,
         without touching any pending screenshot. Entering calibrate mode
         calls this so a user's eager tap isn't 403'd."""
@@ -346,7 +346,7 @@ class BridgeState:
         log.info(f"Bridge: no fresh phone IP — admitted uploader {ip}")
         return True
 
-    def note_phone_ip(self, ip: str | None):
+    def note_phone_ip(self, ip: str | None) -> None:
         """Record a live bridge-page poller as upload-eligible. Every
         recently-seen poller stays eligible (see `PHONE_IP_TTL_SECONDS`),
         not just the latest one: a single last-poller-wins pin flip-flopped

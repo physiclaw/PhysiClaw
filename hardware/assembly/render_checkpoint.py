@@ -11,9 +11,10 @@ import hashlib
 import json
 import math
 import shutil
+from collections.abc import Iterable
 from pathlib import Path
 
-from build123d import export_brep, import_brep
+from build123d import Compound, export_brep, import_brep
 
 
 def _digest(path: Path) -> str:
@@ -21,7 +22,12 @@ def _digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def save(directory: Path, solid, ghost, views: dict) -> None:
+def save(
+    directory: Path,
+    solid: Compound,
+    ghost: Compound | None,
+    views: dict[str, list[list[float]]],
+) -> None:
     """Write the manifest after the geometry files and their hashes are ready."""
     directory.mkdir(parents=True, exist_ok=True)
     manifest = directory / "checkpoint.json"
@@ -41,7 +47,9 @@ def save(directory: Path, solid, ghost, views: dict) -> None:
     tmp.replace(manifest)
 
 
-def load(directory: Path, view_indices: list[int]):
+def load(
+    directory: Path, view_indices: Iterable[int]
+) -> tuple[Compound, Compound | None, dict[str, list[list[float]]]] | None:
     """Load the geometry and views, or return None if the checkpoint is missing or invalid."""
     try:
         data = json.loads((directory / "checkpoint.json").read_text(encoding="utf-8"))

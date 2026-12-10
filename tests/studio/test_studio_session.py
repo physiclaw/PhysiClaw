@@ -9,7 +9,9 @@ from types import SimpleNamespace
 import pytest
 
 from physiclaw.common.listing import LISTING_HEADER
+from physiclaw.common.mcp_blocks import McpBlock, McpImage
 from physiclaw.contract.observation import OBSERVATION_META
+from physiclaw.debug.thread_view import TINY_JPEG_B64, view_blocks
 from physiclaw.studio import session as session_mod
 from physiclaw.studio.session import StudioSession, view_reply
 from tests.timing_helpers import WAIT_TIMEOUT, ObservedAsyncLock, wait_for
@@ -19,7 +21,14 @@ LISTING = (
     '1 [text] "加入购物车" [0.100,0.900,0.400,0.950] 0.95\n'
     '2 [icon] "" [0.850,0.050,0.950,0.120] 0.80'
 )
-IMAGE = {"type": "image", "mime_type": "image/jpeg", "data": "aGk="}
+IMAGE: McpImage = {"type": "image", "mime_type": "image/jpeg", "data": "aGk="}
+
+
+def test_view_reply_accepts_scripted_images() -> None:
+    out = view_reply(view_blocks(LISTING))
+
+    assert out["image"] == {"mime_type": "image/jpeg", "data": TINY_JPEG_B64}
+    assert out["listing"] == LISTING
 
 
 def test_view_reply_peek_shape_image_then_listing() -> None:
@@ -29,6 +38,14 @@ def test_view_reply_peek_shape_image_then_listing() -> None:
     assert out["image"] == {"mime_type": "image/jpeg", "data": "aGk="}
     assert [r["label"] for r in out["rows"]] == ["加入购物车", ""]
     assert out["rows"][0]["bbox"] == [0.1, 0.9, 0.4, 0.95]
+
+
+def test_invalid_optional_image_metadata_does_not_hide_the_view() -> None:
+    out = view_reply([{**IMAGE, "_meta": "invalid"}, {"type": "text", "text": LISTING}])
+
+    assert out["text"] == ""
+    assert out["listing"] == LISTING
+    assert out["image"] == {"mime_type": "image/jpeg", "data": "aGk="}
 
 
 def test_view_reply_gesture_shape_text_before_image_is_action_text() -> None:
@@ -79,9 +96,12 @@ def test_view_reply_text_only_fallback_has_no_view() -> None:
 class FakeClient:
     """Stands in for McpClient: canned tools/replies, records calls."""
 
-    def __init__(self, base_url=None, reply=None, fail=None):
-        self.calls: list[tuple[str, dict]] = []
-        self._reply = reply or [IMAGE, {"type": "text", "text": LISTING}]
+    def __init__(
+        self,
+        base_url: str | None = None,
+        fail: Exception | None = None,
+    ) -> None:
+        self.calls: list[tuple[str, dict[str, object]]] = []
         self._fail = fail
 
     async def __aenter__(self):
@@ -93,11 +113,13 @@ class FakeClient:
     async def list_tools(self):
         return [{"name": "peek"}, {"name": "tap"}]
 
-    async def call_tool(self, name, args=None):
+    async def call_tool(
+        self, name: str, args: dict[str, object] | None = None
+    ) -> list[McpBlock]:
         if self._fail is not None:
             raise self._fail
         self.calls.append((name, args or {}))
-        return self._reply
+        return [IMAGE, {"type": "text", "text": LISTING}]
 
 
 def _session(monkeypatch, **kwargs) -> StudioSession:
@@ -221,7 +243,7 @@ async def owned_session(mocker):
     first, second = OwnedClient(), OwnedClient()
     factory = mocker.patch.object(session_mod, "McpClient", side_effect=[first, second])
     session = StudioSession("http://fixture")
-    session._lock = ObservedAsyncLock(session._lock)
+    mocker.patch.object(session, "_lock", ObservedAsyncLock(session._lock))
     try:
         yield SimpleNamespace(
             session=session, first=first, second=second, factory=factory

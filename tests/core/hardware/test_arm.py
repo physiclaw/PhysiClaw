@@ -10,13 +10,18 @@ that a few patterns cover every public method:
 
 from __future__ import annotations
 
+import time
 from collections import deque
 from collections.abc import Iterable
+from unittest.mock import Mock
 
 import pytest
+import serial as arm_serial
 
 from physiclaw.core.hardware import arm as arm_mod
 from physiclaw.core.hardware.arm import StylusArm
+from physiclaw.core.hardware.device import DeviceNotFound, ProtocolError
+from physiclaw.core.hardware.solenoid import Solenoid
 
 
 class FakeSerial:
@@ -95,8 +100,8 @@ def _arm(
         status_replies=list(status_replies),
     )
     mocker.patch.object(arm_mod, "detect_grbl", return_value="/dev/cu.fake")
-    mocker.patch.object(arm_mod.serial, "Serial", return_value=fake)
-    mocker.patch.object(arm_mod.time, "sleep")  # collapse the 2s settle
+    mocker.patch.object(arm_serial, "Serial", return_value=fake)
+    mocker.patch.object(time, "sleep")  # collapse the 2s settle
     return StylusArm(), fake
 
 
@@ -175,11 +180,11 @@ def test_init_uses_detect_grbl_when_port_omitted(mocker) -> None:
         return_value="/dev/cu.test",
     )
     serial_spy = mocker.patch.object(
-        arm_mod.serial,
+        arm_serial,
         "Serial",
         return_value=fake,
     )
-    mocker.patch.object(arm_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
 
     arm = StylusArm()
 
@@ -214,11 +219,11 @@ def test_init_hints_unplugged_board_when_no_ports_at_all(mocker) -> None:
 def test_init_uses_explicit_port_when_provided(mocker) -> None:
     fake = FakeSerial()
     serial_spy = mocker.patch.object(
-        arm_mod.serial,
+        arm_serial,
         "Serial",
         return_value=fake,
     )
-    mocker.patch.object(arm_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     detect_spy = mocker.patch.object(arm_mod, "detect_grbl")
 
     arm = StylusArm(port="/dev/cu.explicit", baudrate=9600)
@@ -241,10 +246,10 @@ def test_init_uses_explicit_port_when_provided(mocker) -> None:
 )
 def test_regression_init_failure_closes_bounded_serial_port(mocker, stage, error_type):
     fake = FakeSerial()
-    opened = mocker.patch.object(arm_mod.serial, "Serial", return_value=fake)
-    mocker.patch.object(arm_mod.time, "sleep")
+    opened = mocker.patch.object(arm_serial, "Serial", return_value=fake)
+    mocker.patch.object(time, "sleep")
     targets = {
-        "settle": (arm_mod.time, "sleep"),
+        "settle": (time, "sleep"),
         "reset": (fake, "reset_input_buffer"),
     }
     target, method = targets[stage]
@@ -259,10 +264,10 @@ def test_regression_init_failure_closes_bounded_serial_port(mocker, stage, error
 
 def test_regression_serial_open_uses_device_error_taxonomy(mocker) -> None:
     mocker.patch.object(
-        arm_mod.serial, "Serial", side_effect=arm_mod.serial.SerialException("busy")
+        arm_serial, "Serial", side_effect=arm_serial.SerialException("busy")
     )
 
-    with pytest.raises(arm_mod.DeviceNotFound, match="Cannot open GRBL.*busy"):
+    with pytest.raises(DeviceNotFound, match="Cannot open GRBL.*busy"):
         StylusArm(port="/dev/cu.fake")
 
 
@@ -381,8 +386,8 @@ def test_wait_idle_raises_on_timeout(mocker) -> None:
     )
     # A monotonic deadline must remain independent of wall-clock adjustments.
     times = iter([0.0, 100.0, 100.0])
-    mocker.patch.object(arm_mod.time, "monotonic", side_effect=lambda: next(times))
-    mocker.patch.object(arm_mod.time, "time", return_value=0.0)
+    mocker.patch.object(time, "monotonic", side_effect=lambda: next(times))
+    mocker.patch.object(time, "time", return_value=0.0)
 
     with pytest.raises(RuntimeError, match="Arm not idle"):
         arm.wait_idle(timeout=1)
@@ -399,13 +404,13 @@ def test_wait_idle_raises_on_timeout(mocker) -> None:
 def test_position_rejects_whole_corrupt_coordinate_field(mocker, field, coordinates):
     status = f"<Idle|{field}:{coordinates}|FS:0,0>\n".encode()
     arm, _ = _arm(mocker, status_replies=[status])
-    with pytest.raises(arm_mod.ProtocolError, match="Cannot parse"):
+    with pytest.raises(ProtocolError, match="Cannot parse"):
         arm.position()
 
 
 def test_position_rejects_overflow_in_work_offset(mocker):
     arm, _ = _arm(mocker, status_replies=[b"<Idle|MPos:1e308,0|WCO:-1e308,0>\n"])
-    with pytest.raises(arm_mod.ProtocolError, match="Nonfinite work position"):
+    with pytest.raises(ProtocolError, match="Nonfinite work position"):
         arm.position()
 
 
@@ -563,6 +568,7 @@ def test_set_direction_mapping_builds_8_directions() -> None:
     arm.set_direction_mapping(right_vec=(1.0, 0.0), down_vec=(0.0, 1.0))
 
     # 8 cardinal + diagonal entries.
+    assert arm.MOVE_DIRECTIONS is not None
     assert set(arm.MOVE_DIRECTIONS.keys()) == {
         "right",
         "left",
@@ -590,7 +596,7 @@ def test_set_direction_mapping_builds_8_directions() -> None:
 def test_arm_owns_a_solenoid_bound_to_its_transport(mocker) -> None:
     arm, _ = _arm(mocker)
 
-    assert isinstance(arm.solenoid, arm_mod.Solenoid)
+    assert isinstance(arm.solenoid, Solenoid)
     # Bound to this arm's send/dwell so solenoid G-code flows over its serial.
     assert arm.solenoid._send == arm._send
     assert arm.solenoid._dwell == arm._dwell
@@ -602,6 +608,7 @@ def test_lift_stylus_releases_the_solenoid(mocker) -> None:
 
     arm.lift_stylus()
 
+    assert isinstance(arm.solenoid.release, Mock)
     arm.solenoid.release.assert_called_once_with()
 
 

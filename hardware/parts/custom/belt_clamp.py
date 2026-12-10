@@ -10,6 +10,7 @@ from build123d import (
     Hole,
     Locations,
     Mode,
+    Part,
     Plane,
     Polyline,
     Rectangle,
@@ -20,7 +21,7 @@ from build123d import (
 )
 
 from hardware.parts._fits import M3_NORMAL, M3_NUT_T, M3_NUT_W
-from hardware.parts.base import BaseCustomPart
+from hardware.parts.base import BaseCustomPart, built_part
 
 # ── Block dimensions ──────────────────────────────────────────────────────────
 length = 20 * MM
@@ -125,7 +126,7 @@ slot_cut_fillet_radius = 1.5 * MM  # 4 slot2 +Y break-out vertical edges (incl. 
 class BeltClamp(BaseCustomPart):
     """Carriage clamp with mirrored belt-return channels and a socket for the PTFE tube."""
 
-    def _build(self):
+    def _build(self) -> Part:
         with BuildPart() as my_part:
             Box(length, width, thickness)
 
@@ -286,8 +287,7 @@ class BeltClamp(BaseCustomPart):
                 if abs(e.length - slot_depth) < 0.1 * MM
             ]
             fillet(slot_cut_edges, radius=slot_cut_fillet_radius)
-
-        return my_part.part
+        return built_part(my_part)
 
 
 if __name__ == "__main__":

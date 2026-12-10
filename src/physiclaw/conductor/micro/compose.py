@@ -52,7 +52,7 @@ def canonical(req: MicroRequest, outcome: MicroOutcome) -> str:
     question is `reason, answer, confidence` with its fields where the
     row keeps them (`payload_key`, or flat)."""
     spec = SPECS[req.call]
-    obj: dict = {"reason": outcome.reason}
+    obj: dict[str, object] = {"reason": outcome.reason}
     if spec.field == ACTION:
         action, args = move_of(outcome)
         obj[ACTION] = action

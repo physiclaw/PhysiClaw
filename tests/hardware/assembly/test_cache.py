@@ -11,6 +11,7 @@ import ast
 import errno
 import json
 import os
+import platform
 import random
 import shutil
 from itertools import count, permutations
@@ -18,9 +19,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from symlink_helpers import symlink_to
 
 from hardware.assembly import cache
+from tests.symlink_helpers import symlink_to
 
 STEM = "frame_10_base"
 CHECKED_VIEWS = {
@@ -96,6 +97,7 @@ def repo(tmp_path, monkeypatch):
         encoding="utf-8",
     )
     return SimpleNamespace(
+        root=tmp_path,
         procedure=procedure,
         helper=helper,
         project=project,
@@ -108,7 +110,7 @@ def repo(tmp_path, monkeypatch):
 
 def _set_figures(repo, *, present=True):
     name = f"{STEM}_exploded_cam0_annotated_screws"
-    figures = {f"{name}.svg": {}} if present else {}
+    figures: dict[str, dict[str, object]] = {f"{name}.svg": {}} if present else {}
     repo.specs.write_text(f"FIGURES = {figures!r}  # edited\n", encoding="utf-8")
     if present:
         (repo.ANNOTATION_DIR / f"{name}.paths.svg").write_text(
@@ -302,7 +304,12 @@ def test_warm_build_falls_back_to_existing_dispatcher(
 
     (repo.CACHE_DIR / warm_build.RECEIPT).unlink()
     calls = []
-    dispatcher = SimpleNamespace(main=lambda args: calls.append(args) or 7)
+
+    def dispatch(args):
+        calls.append(args)
+        return 7
+
+    dispatcher = SimpleNamespace(main=dispatch)
     monkeypatch.setitem(sys.modules, "hardware.assembly.build_procedures", dispatcher)
     monkeypatch.setattr(
         sys.modules["hardware.assembly"], "build_procedures", dispatcher, raising=False
@@ -535,7 +542,7 @@ def test_unreadable_cached_artifact_is_a_miss(repo, monkeypatch):
         return original(path)
 
     monkeypatch.setattr(cache, "_sha256_file", unreadable)
-    reasons = []
+    reasons: list[str] = []
     assert not cache.source_cached(STEM, want_bom=False, reasons=reasons)
     assert any("cached artifact unreadable" in reason for reason in reasons)
 
@@ -1238,7 +1245,7 @@ def test_corrupt_copy_never_succeeds(repo, monkeypatch):
         for path in directory.iterdir()
     }
     monkeypatch.setattr(
-        cache.shutil,
+        shutil,
         "copy2",
         lambda src, dest: dest.write_text("bad copy", encoding="utf-8"),
     )
@@ -1264,7 +1271,7 @@ def test_interrupted_restore_preserves_complete_output_and_removes_partial_copy(
         dest.write_text("partial copy", encoding="utf-8")
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(cache.shutil, "copy2", interrupt)
+    monkeypatch.setattr(shutil, "copy2", interrupt)
     with pytest.raises(KeyboardInterrupt):
         cache.restore_source(STEM)
     assert target.read_text(encoding="utf-8") == "existing complete output"
@@ -1291,7 +1298,7 @@ def test_inputs_changed_during_copy_cannot_publish_a_cache_hit(
     )
     cache.store_source(STEM)
     cache.store_annotations(STEM)
-    copy = cache.shutil.copy2
+    copy = shutil.copy2
 
     def edit_inputs(src, dest):
         result = copy(src, dest)
@@ -1301,7 +1308,7 @@ def test_inputs_changed_during_copy_cannot_publish_a_cache_hit(
             _set_figures(repo, present=False)
         return result
 
-    monkeypatch.setattr(cache.shutil, "copy2", edit_inputs)
+    monkeypatch.setattr(shutil, "copy2", edit_inputs)
     store = cache.store_source if layer == "source" else cache.store_annotations
     with pytest.raises(RuntimeError, match="inputs changed"):
         store(STEM)
@@ -1333,7 +1340,7 @@ def test_corrupt_store_copy_cannot_become_a_valid_cache_entry(repo, monkeypatch,
     )
     cache.store_source(STEM)
     monkeypatch.setattr(
-        cache.shutil,
+        shutil,
         "copy2",
         lambda src, dest: dest.write_text("bad copy", encoding="utf-8"),
     )
@@ -1368,7 +1375,7 @@ def test_cache_miss_names_changed_added_and_removed_source_inputs(repo):
     second = repo.helper.with_name("second.py")
     second.write_text("SIZE = 2\n", encoding="utf-8")
     repo.procedure.write_text("import hardware.parts.second\n", encoding="utf-8")
-    reasons = []
+    reasons: list[str] = []
 
     assert not cache.source_cached(STEM, want_bom=True, reasons=reasons)
     assert reasons == [
@@ -1389,7 +1396,7 @@ def test_cache_miss_names_relevant_toolchain_file(repo, file, old, new, label):
     write_outputs(repo)
     cache.store_source(STEM)
     replace_text(getattr(repo, file), old, new)
-    reasons = []
+    reasons: list[str] = []
 
     assert not cache.source_cached(STEM, want_bom=True, reasons=reasons)
     assert reasons == [f"input changed: {label}"]
@@ -1398,8 +1405,8 @@ def test_cache_miss_names_relevant_toolchain_file(repo, file, old, new, label):
 def test_cache_miss_explains_python_version_change(repo, monkeypatch):
     write_outputs(repo)
     cache.store_source(STEM)
-    monkeypatch.setattr(cache.platform, "python_version", lambda: "different Python")
-    reasons = []
+    monkeypatch.setattr(platform, "python_version", lambda: "different Python")
+    reasons: list[str] = []
 
     assert not cache.source_cached(STEM, want_bom=True, reasons=reasons)
     assert reasons == ["input changed: Python version"]
@@ -1414,12 +1421,12 @@ def test_cache_miss_names_damaged_or_missing_artifact(repo, change):
         artifact.unlink()
     else:
         artifact.write_bytes(b"" if change == "empty" else b"damaged")
-    reasons = []
+    reasons: list[str] = []
 
     assert not cache.source_cached(STEM, want_bom=True, reasons=reasons)
     kind = "missing" if change == "missing" else "damaged"
     assert reasons == [
-        f"cached artifact {kind}: {artifact.relative_to(cache.REPO_ROOT).as_posix()}"
+        f"cached artifact {kind}: {artifact.relative_to(repo.root).as_posix()}"
     ]
 
 
@@ -1429,17 +1436,17 @@ def test_cache_miss_explains_missing_or_invalid_manifest(repo, invalid):
     if invalid:
         manifest.parent.mkdir()
         manifest.write_text("{partial", encoding="utf-8")
-    reasons = []
+    reasons: list[str] = []
 
     assert not cache.source_cached(STEM, want_bom=False, reasons=reasons)
     assert ("invalid or unreadable" if invalid else "missing") in reasons[0]
-    assert manifest.relative_to(cache.REPO_ROOT).as_posix() in reasons[0]
+    assert manifest.relative_to(repo.root).as_posix() in reasons[0]
 
 
 def test_cache_miss_names_unrecorded_requested_output(repo):
     write_outputs(repo, bom=False)
     cache.store_source(STEM)
-    reasons = []
+    reasons: list[str] = []
 
     assert not cache.source_cached(STEM, want_bom=True, reasons=reasons)
     assert reasons == [f"cached output not recorded: {STEM}.md"]
@@ -1454,7 +1461,7 @@ def test_cache_manifest_without_input_history_is_rejected(repo, layer):
     manifest = json.loads(path.read_text(encoding="utf-8"))
     del manifest["inputs"]
     path.write_text(json.dumps(manifest), encoding="utf-8")
-    reasons = []
+    reasons: list[str] = []
     if layer == "source":
         assert not cache.source_cached(STEM, want_bom=True, reasons=reasons)
     else:
@@ -1479,13 +1486,11 @@ def test_annotation_cache_miss_names_changed_file_and_preserves_geometry(repo, k
     if kind == "render":
         cache.store_source(STEM)
         changed = repo.CACHE_DIR / STEM / changed.name
-    reasons = []
+    reasons: list[str] = []
 
     assert cache.source_cached(STEM, want_bom=True)
     assert not cache.annotations_cached(STEM, reasons=reasons)
-    assert reasons == [
-        f"input changed: {changed.relative_to(cache.REPO_ROOT).as_posix()}"
-    ]
+    assert reasons == [f"input changed: {changed.relative_to(repo.root).as_posix()}"]
 
 
 def test_diagnostic_history_is_not_part_of_artifact_identity(repo):

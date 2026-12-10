@@ -1,6 +1,7 @@
 """Decision DTO boundaries: immutable facts, grounded choices, honest scores."""
 
-from dataclasses import FrozenInstanceError, replace
+from collections.abc import Mapping
+from dataclasses import replace
 from math import inf, nan
 
 import pytest
@@ -16,8 +17,10 @@ from physiclaw.contract.decision import (
     DecisionRequest,
     DecisionResult,
     DecisionUsage,
+    DecisionValue,
     decision_json,
 )
+from tests.support.assertions import assert_frozen
 
 
 @pytest.fixture
@@ -50,31 +53,38 @@ def result_dto(**kwargs):
 
 
 def test_deep_freeze_copies_every_nested_container():
-    facts = {"goal": {"inputs": ["微信", {"status": "resolved"}]}}
+    status = {"status": "resolved"}
+    facts: dict[str, DecisionValue] = {"goal": {"inputs": ["微信", status]}}
     args = {"bbox": [0.1, 0.2, 0.3, 0.4]}
     context = DecisionContext("o1", facts=facts)
     candidate = ActionCandidate("a1", "Tap icon", "tap", args)
-    facts["goal"]["inputs"][1]["status"] = "unresolved"
+    status["status"] = "unresolved"
     args["bbox"][0] = 0.9
     assert decision_json(context.facts) == {
         "goal": {"inputs": ["微信", {"status": "resolved"}]}
     }
     assert decision_json(candidate.arguments) == {"bbox": [0.1, 0.2, 0.3, 0.4]}
+    goal = context.facts["goal"]
+    assert isinstance(goal, Mapping)
+    inputs = goal["inputs"]
+    assert isinstance(inputs, tuple) and isinstance(inputs[1], Mapping)
+    bbox = candidate.arguments["bbox"]
+    assert isinstance(bbox, tuple)
     with pytest.raises(TypeError):
-        context.facts["goal"]["inputs"][1]["status"] = "changed"
+        inputs[1]["status"] = "changed"  # type: ignore[index]  # Verify runtime immutability.
     with pytest.raises(TypeError):
-        candidate.arguments["bbox"][0] = 0.7
+        bbox[0] = 0.7  # type: ignore[index]  # Verify runtime immutability.
     wire = decision_json(context.facts)
+    assert isinstance(wire["goal"], dict)
     wire["goal"]["inputs"].clear()
-    assert len(context.facts["goal"]["inputs"]) == 2
-    with pytest.raises(FrozenInstanceError):
-        candidate.tool = "send_money"
+    assert len(inputs) == 2
+    assert_frozen(candidate, "tool", "send_money")
 
 
 def test_request_and_element_sequences_are_copied(request_dto):
     bbox = [0, 0, 0.3, 0.3]
-    elements = [DecisionElement("o1:e1", bbox, "微信")]
-    context = DecisionContext("o1", ocr=elements)
+    elements = [DecisionElement("o1:e1", bbox, "微信")]  # type: ignore[arg-type]  # Pass mutable input to verify defensive copying.
+    context = DecisionContext("o1", ocr=elements)  # type: ignore[arg-type]  # Pass mutable input to verify defensive copying.
     choices = list(request_dto.questions[0].candidates)
     questions = [replace(request_dto.questions[0], candidates=choices)]
     request = replace(request_dto, context=context, questions=questions)
@@ -95,10 +105,10 @@ def test_non_json_facts_rejected(value):
 
 
 def test_cycles_and_overdeep_facts_rejected():
-    cyclic = []
+    cyclic: list[object] = []
     cyclic.append(cyclic)
     with pytest.raises(ValueError, match="depth"):
-        DecisionContext("o1", facts={"cyclic": cyclic})
+        DecisionContext("o1", facts={"cyclic": cyclic})  # type: ignore[dict-item]  # Exercise cycle rejection.
 
 
 @pytest.mark.parametrize(
@@ -328,8 +338,7 @@ def test_result_copies_named_answers_and_requires_the_exact_question_set(request
     assert result.answers["next_action"].probabilities["home"] == 0.9
     with pytest.raises(TypeError):
         result.answers["next_action"] = DecisionAnswer("YIELD")
-    with pytest.raises(FrozenInstanceError):
-        result.answers["next_action"].selected_id = "YIELD"
+    assert_frozen(result.answers["next_action"], "selected_id", "YIELD")
     for broken in (
         {},
         {"other": DecisionAnswer("home")},

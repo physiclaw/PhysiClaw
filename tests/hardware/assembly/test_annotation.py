@@ -4,7 +4,7 @@ from xml.etree import ElementTree as ET
 
 import pytest
 from build123d import Box, Compound, Edge, Location, Vector
-from shapely.geometry import LineString, Point, Polygon
+from shapely.geometry import LineString, MultiPolygon, Point, Polygon
 
 from hardware.assembly.annotation import (
     callouts,
@@ -458,6 +458,7 @@ def test_silhouette_keeps_disconnected_parts_separate():
     shape = Compound(children=[Box(2, 2, 2), Box(2, 2, 2).moved(Location((10, 0, 0)))])
     projection = geometry.Projection(((0, -100, 0), (0, 0, 1), (0, 0, 0)))
     region = geometry.silhouette(shape, projection)
+    assert isinstance(region, MultiPolygon)
     assert len(region.geoms) == 2
     assert region.area == pytest.approx(8, abs=0.01)
 
@@ -678,7 +679,9 @@ def test_solenoid_attach_markers_fill_both_actual_mount_clearance_holes():
         )
 
 
-def test_frame_bore_indicators_follow_short_members_and_nuts_include_exposed_ends():
+def test_frame_bore_indicators_follow_short_members_and_nuts_include_exposed_ends(
+    monkeypatch,
+):
     from build123d import GeomType
 
     from hardware.assembly.procedures.frame_20_SHCS import FR20SHCS
@@ -695,9 +698,11 @@ def test_frame_bore_indicators_follow_short_members_and_nuts_include_exposed_end
     projection = geometry.Projection(camera_view(root, assembly.cameras[0]))
     captured = []
     drawing = svg.Drawing()
-    drawing.region = lambda region, color=specs.BLUE, opacity=0.35: captured.append(
-        (region, opacity)
-    )
+
+    def record_region(region, color=specs.BLUE, opacity=0.35):
+        captured.append((region, opacity))
+
+    monkeypatch.setattr(drawing, "region", record_region)
     callouts.draw_callouts(
         "frame-bores", root=root, projection=projection, drawing=drawing
     )
@@ -736,9 +741,9 @@ def test_frame_bore_indicators_follow_short_members_and_nuts_include_exposed_end
         if abs(edge.radius - bore_diameter / 2) < 1e-6
     ]
     assert len(centers) == 8
-    for center in centers:
-        inward = Vector(-1 if center.X > 0 else 1, 0, 0)
-        midpoint = center + inward * (end_tap_depth / 2)
+    for arc_center in centers:
+        inward = Vector(-1 if arc_center.X > 0 else 1, 0, 0)
+        midpoint = arc_center + inward * (end_tap_depth / 2)
         assert threads.covers(Point(projection.point(midpoint)))
 
     figure = next(f for f in specs.FIGURES.values() if f.name == "frame_fasteners")
@@ -784,6 +789,7 @@ def test_frame_head_recesses_follow_the_slot_lip_cuts():
     )
     left, right = beams
     marker = features.feature_region(left, projection, highlight.feature)
+    assert isinstance(marker, MultiPolygon)
     assert len(marker.geoms) == 4
     assert features.feature_region(right, projection, highlight.feature).is_empty
 
@@ -961,7 +967,7 @@ def test_tube_holder_highlight_fills_seated_fastener_openings():
     [highlight] = figure.highlights
     [holder] = geometry.select_parts(root, highlight.part)
     marker = features.feature_region(holder, projection, highlight.feature)
-    assert marker.geom_type == "Polygon"
+    assert isinstance(marker, Polygon)
     assert not marker.interiors
 
 
@@ -1038,14 +1044,12 @@ def test_occluding_parts_clip_highlights_before_composition(pool, monkeypatch):
             )
         ),
     )
-    monkeypatch.setattr(
-        features,
-        "silhouette",
-        lambda part, projection: (
-            box(0, 0, 3, 2) if part.label.startswith("Screw") else box(1, -1, 2, 3)
-        ),
-    )
-    monkeypatch.setitem(features.FEATURES, "silhouette", features.silhouette)
+
+    def silhouette(part, projection):
+        return box(0, 0, 3, 2) if part.label.startswith("Screw") else box(1, -1, 2, 3)
+
+    monkeypatch.setattr(features, "silhouette", silhouette)
+    monkeypatch.setitem(features.FEATURES, "silhouette", silhouette)
     generator.generate(Demo(exploded=True))
     root = ET.fromstring(
         (paths / f"{NAME}_annotated_screws.paths.svg").read_text(encoding="utf-8")

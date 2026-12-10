@@ -5,10 +5,10 @@ screen."""
 from __future__ import annotations
 
 import pytest
-from conductor_fakes import make_screen
 
 from physiclaw.conductor.spec.match import Reading, Verdict
 from physiclaw.conductor.walk import money
+from tests.conductor.conductor_fakes import make_screen
 
 _ON_SHEET = Verdict(Reading.MATCH, "shop.sheet", 0.0, "3/3 anchors")
 

@@ -9,13 +9,16 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Callable, Iterable, Iterator
 from functools import partial
 
-from build123d import Compound, GeomType, Keep, Location, Plane, Vector
+from build123d import Compound, GeomType, Keep, Location, Plane, Shape, Vector
 from shapely import union_all
 from shapely.geometry import Polygon
+from shapely.geometry.base import BaseGeometry
 
 from hardware.assembly.annotation.geometry import (
+    Projection,
     descendants,
     disc,
     native_shape,
@@ -24,9 +27,11 @@ from hardware.assembly.annotation.geometry import (
     visible_face_region,
     world_shape,
 )
+from hardware.assembly.annotation.specs import Highlight
+from hardware.assembly.projection import CADShape
 
 
-def _board_front(part, projection):
+def _board_front(part: CADShape, projection: Projection) -> BaseGeometry:
     """Visible board outline and components above its front edge."""
     from hardware.parts.standard.board import board_x, board_y
 
@@ -48,7 +53,9 @@ def _board_front(part, projection):
     return silhouette(part, projection).difference(board_plane)
 
 
-def _joint_pocket(part, projection, *, feature):
+def _joint_pocket(
+    part: CADShape, projection: Projection, *, feature: str
+) -> BaseGeometry:
     """Nut-pocket opening on a front or slanted joint face."""
     from hardware.parts.custom import xy_joint_left as joint
 
@@ -71,7 +78,7 @@ def _joint_pocket(part, projection, *, feature):
     return Polygon(points)
 
 
-def _top_face(part, projection):
+def _top_face(part: CADShape, projection: Projection) -> BaseGeometry:
     """Top face of a driver slot."""
     location = part.global_location
     native = native_shape(part)
@@ -84,7 +91,7 @@ def _top_face(part, projection):
     return union_all([silhouette(face, projection) for face in faces])
 
 
-def _hosting_extrusion(part, center):
+def _hosting_extrusion(part: CADShape, center: Vector) -> CADShape:
     """Find the beam containing a seated feature's world-space center."""
     root = part
     while root.parent is not None:
@@ -106,7 +113,7 @@ def _hosting_extrusion(part, center):
     return beam
 
 
-def _frame_tnut(part, projection):
+def _frame_tnut(part: CADShape, projection: Projection) -> BaseGeometry:
     """Visible faces of a seated frame nut, including its exposed shoulders."""
     location = part.global_location
     native = native_shape(part)
@@ -123,7 +130,7 @@ def _frame_tnut(part, projection):
     )
 
 
-def _frame_head_recess(part, projection):
+def _frame_head_recess(part: CADShape, projection: Projection) -> BaseGeometry:
     """Counterbore walls exposed through the near T-slot lips.
 
     The recess intersects the slot, so its visible cut is not a circular disc.
@@ -148,8 +155,9 @@ def _frame_head_recess(part, projection):
     )
 
 
-def _beam_tnut(part, projection):
+def _beam_tnut(part: CADShape, projection: Projection) -> BaseGeometry:
     """Exposed crown and near end of a standard nut inside the 1020 beam."""
+    assert part.parent is not None
     [beam] = select_parts(part.parent, "Extrusion1020*")
     location = part.global_location
     native = native_shape(part)
@@ -175,20 +183,29 @@ def _beam_tnut(part, projection):
     return union_all(regions)
 
 
-def _stack_seat(part, projection):
+def _stack_seat(part: CADShape, projection: Projection) -> BaseGeometry:
     """Receiving bore under an assembled idler stack."""
     from hardware.parts._fits import M4_NORMAL
 
     return disc(part, projection, M4_NORMAL / 2)
 
 
-def _countersink(part, projection, *, feature):
+def _screw_size(label: str) -> str:
+    match = re.search(r"_M(\d+(?:\.\d+)?)", label)
+    if match is None:
+        raise ValueError(f"Missing metric screw size in {label!r}")
+    return match[1]
+
+
+def _countersink(
+    part: CADShape, projection: Projection, *, feature: str
+) -> BaseGeometry:
     """Visible wall of a joint countersink or an underside mounting countersink."""
     from hardware.parts.standard.screw import FHCS_DIMS, head_skirt
 
     location = part.global_location
 
-    size = re.search(r"_M(\d+(?:\.\d+)?)", part.label)[1]
+    size = _screw_size(part.label)
     head = FHCS_DIMS[f"M{size}"]
     top = head["k"] + head_skirt
     if feature == "joint-countersink":
@@ -233,7 +250,9 @@ def _countersink(part, projection, *, feature):
     return union_all(polygons)
 
 
-def _mount_opening(part, projection, *, feature):
+def _mount_opening(
+    part: CADShape, projection: Projection, *, feature: str
+) -> BaseGeometry:
     """Visible inner wall of a SolenoidMount plate bore or countersink."""
     from hardware.assembly.procedures.tapz_20_solenoid_mount import (
         FHCS_EXPLODE,
@@ -242,6 +261,8 @@ def _mount_opening(part, projection, *, feature):
     )
     from hardware.parts.custom import solenoid_mount as mount
 
+    top: float
+    bottom: float
     if feature == "plate-bore":
         outer = inner = mount.keyboard_hole_diameter / 2
         top = -SCREW_EXPLODE
@@ -264,7 +285,7 @@ def _mount_opening(part, projection, *, feature):
     )
 
 
-def _camera_mount(part, projection):
+def _camera_mount(part: CADShape, projection: Projection) -> BaseGeometry:
     """Camera assembly outline, excluding hardware buried in the frame."""
     shapes = []
     for leaf in descendants(part):
@@ -273,13 +294,17 @@ def _camera_mount(part, projection):
         if leaf.label.startswith("Screw_BHCS_M5"):
             # The frame-side shank is hidden; its head remains visible.
             native = native_shape(leaf)
-            shapes.append(native.split(Plane.XY, Keep.TOP).moved(leaf.global_location))
+            head = native.split(Plane.XY, Keep.TOP)
+            assert isinstance(head, Shape)
+            shapes.append(head.moved(leaf.global_location))
         else:
             shapes.append(world_shape(leaf))
     return silhouette(Compound(children=shapes), projection)
 
 
-def _receiving_seat(part, projection, *, feature):
+def _receiving_seat(
+    part: CADShape, projection: Projection, *, feature: str
+) -> BaseGeometry:
     """Receiving marker on the frame's world -Y face or a slider mating plane."""
     location = part.global_location
     if feature == "frame-seat":
@@ -299,12 +324,12 @@ def _receiving_seat(part, projection, *, feature):
         from hardware.parts.custom.belt_clamp import slot_depth, thickness
 
         z = -(thickness - slot_depth)
-    radius = float(re.search(r"_M(\d+(?:\.\d+)?)", part.label)[1]) / 2
+    radius = float(_screw_size(part.label)) / 2
     if feature == "slider-seat":
         from hardware.parts.standard.mgn9h import mount_hole_chamfer, mount_hole_dia
 
         radius = mount_hole_dia / 2 + mount_hole_chamfer
-    region = disc(part, projection, radius, z)
+    region: BaseGeometry = disc(part, projection, radius, z)
     if feature == "frame-seat":
         center = (location * Location((0, 0, z))).position
         beam = _hosting_extrusion(part, center)
@@ -323,7 +348,7 @@ def _receiving_seat(part, projection, *, feature):
     return region
 
 
-def _mount_seat(part, projection):
+def _mount_seat(part: CADShape, projection: Projection) -> BaseGeometry:
     """Solenoid-mount opening receiving an exploded screw."""
     from hardware.assembly.procedures.tapz_11_solenoid_attach import SCREW_EXPLODE
     from hardware.parts.custom.solenoid_mount import screen_pattern_hole_diameter
@@ -333,7 +358,7 @@ def _mount_seat(part, projection):
     )
 
 
-def _shaft_flat(part, projection):
+def _shaft_flat(part: CADShape, projection: Projection) -> BaseGeometry:
     """Motor D-flat that receives the pulley grub screw."""
     from hardware.parts.standard.motor import (
         d_cut_flat_dist,
@@ -361,7 +386,7 @@ def _shaft_flat(part, projection):
     )
 
 
-def _solenoid_mount_holes(part, projection):
+def _solenoid_mount_holes(part: CADShape, projection: Projection) -> BaseGeometry:
     """The two mounting openings on the solenoid side wall."""
     from hardware.parts.standard import solenoid as coil
 
@@ -392,7 +417,7 @@ def _solenoid_mount_holes(part, projection):
     )
 
 
-FEATURES = {
+FEATURES: dict[str, Callable[[CADShape, Projection], BaseGeometry]] = {
     "silhouette": silhouette,
     "surface": partial(silhouette, fill_holes=False),
     "board-front": _board_front,
@@ -418,7 +443,9 @@ FEATURES = {
 }
 
 
-def feature_region(part, projection, feature):
+def feature_region(
+    part: CADShape, projection: Projection, feature: str
+) -> BaseGeometry:
     """Resolve a declared feature name to its projected region."""
     try:
         rule = FEATURES[feature]
@@ -427,7 +454,9 @@ def feature_region(part, projection, feature):
     return rule(part, projection)
 
 
-def occlusion_region(root, projection, selector, *, fill_slots=False):
+def occlusion_region(
+    root: CADShape, projection: Projection, selector: str, *, fill_slots: bool = False
+) -> BaseGeometry:
     """Project foreground leaves; optionally close extrusion slot-mouth gaps."""
     regions = []
     for occluder in select_parts(root, selector):
@@ -441,7 +470,13 @@ def occlusion_region(root, projection, selector, *, fill_slots=False):
     return union_all(regions)
 
 
-def highlight_regions(highlights, *, visible_root, assembled_root, projection):
+def highlight_regions(
+    highlights: Iterable[Highlight],
+    *,
+    visible_root: CADShape,
+    assembled_root: CADShape,
+    projection: Projection,
+) -> Iterator[tuple[Highlight, BaseGeometry]]:
     """Yield (Highlight, Shapely region) pairs in projected 2D millimetres.
 
     Seated targets use assembled geometry with the exploded view's camera.

@@ -27,6 +27,7 @@ from build123d import (
     Circle,
     Location,
     Mode,
+    Part,
     Plane,
     RigidJoint,
     Spline,
@@ -34,7 +35,7 @@ from build123d import (
     sweep,
 )
 
-from hardware.parts.base import BaseStandardPart
+from hardware.parts.base import BaseStandardPart, BomKey, built_part
 
 # ── Defaults ──────────────────────────────────────────────────────────────────
 default_od = 4 * MM  # outer diameter (generic PTFE bowden)
@@ -57,15 +58,15 @@ class Teflon(BaseStandardPart):
 
     def __init__(
         self,
-        point1=default_point1,
-        direction1=default_direction1,
-        point2=default_point2,
-        direction2=default_direction2,
+        point1: tuple[float, float, float] = default_point1,
+        direction1: tuple[float, float, float] = default_direction1,
+        point2: tuple[float, float, float] = default_point2,
+        direction2: tuple[float, float, float] = default_direction2,
         od: float = default_od,
         id: float = default_id,
-        tangent_scalars=(1.0, 1.0),
+        tangent_scalars: tuple[float, float] = (1.0, 1.0),
         qty: int = 1,
-    ):
+    ) -> None:
         super().__init__(qty=qty)
         self.point1 = point1
         self.direction1 = direction1
@@ -75,7 +76,7 @@ class Teflon(BaseStandardPart):
         self.id = id
         self.tangent_scalars = tangent_scalars
 
-    def _spline(self):
+    def _spline(self) -> Spline:
         """The routing spine as a standalone edge (drives length + sweep).
 
         When the end tangents oppose (dot < 0) a single spline doubles back and
@@ -106,7 +107,7 @@ class Teflon(BaseStandardPart):
     def name_suffix(self) -> str:
         return f"_OD{self.od:g}xID{self.id:g}_{round(self.cut_length)}mm_x{self.qty}"
 
-    def bom_key(self):
+    def bom_key(self) -> BomKey:
         # Purchased by spec + cut length (1 mm granularity); routing shape is
         # irrelevant to the line item, only the resulting length.
         return ("Teflon", self.od, self.id, round(self.cut_length))
@@ -114,7 +115,7 @@ class Teflon(BaseStandardPart):
     def bom_display(self) -> str:
         return f"PTFE tube Ø{self.od:g}/{self.id:g} ({round(self.cut_length)} mm)"
 
-    def geom_key(self):
+    def geom_key(self) -> tuple[object, ...]:
         # Geometry depends on the full routing, not just the spec (the apex is
         # derived from these, so it needn't be keyed separately).
         return (
@@ -128,7 +129,7 @@ class Teflon(BaseStandardPart):
             self.tangent_scalars,
         )
 
-    def _build(self):
+    def _build(self) -> Part:
         spine = self._spline()
         # Annular profile, square to the path start. Rotationally symmetric →
         # no frenet/twist needed. (`spine` is a plain edge, so `@`/`%` work.)
@@ -138,8 +139,7 @@ class Teflon(BaseStandardPart):
                 Circle(radius=self.od / 2)
                 Circle(radius=self.id / 2, mode=Mode.SUBTRACT)
             sweep(path=spine)
-
-        part = tube.part
+        part = built_part(tube)
         part.label = "Teflon"
 
         # Routing reference: tube entry at point1, local +Z along the start

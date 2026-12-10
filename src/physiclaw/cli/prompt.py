@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import click
 import typer
@@ -18,6 +18,9 @@ import typer
 from physiclaw.cli._format import exit_error
 from physiclaw.contract.dto import ContentBlock
 from physiclaw.port import filesystem
+
+if TYPE_CHECKING:
+    from physiclaw.agent.engine.assemble import PromptBundle
 
 prompt_app = typer.Typer(
     no_args_is_help=True,
@@ -45,7 +48,7 @@ _Capture = Annotated[
 ]
 
 
-def _bundle(mcp_schemas: Path | None):
+def _bundle(mcp_schemas: Path | None) -> PromptBundle:
     if mcp_schemas is None:
         exit_error(
             "TurnOutput preview requires --mcp-schemas FILE, or use request --capture model.jsonl for an exact recorded body"

@@ -22,7 +22,6 @@ from unittest.mock import MagicMock
 import pytest
 from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
-from symlink_helpers import symlink_to
 from typer.testing import CliRunner
 
 from physiclaw.agent.engine import assemble as assemble_mod
@@ -35,11 +34,13 @@ from physiclaw.contract.dto import (
     AssistantMessage,
     FinishReason,
     ImageBlock,
+    Message,
     TextBlock,
     ToolCall,
     UserMessage,
 )
 from physiclaw.provider.chat.structured import decode_completion
+from tests.symlink_helpers import symlink_to
 
 runner = CliRunner()
 
@@ -119,7 +120,7 @@ class _CaptureProvider:
 
     def __init__(self) -> None:
         self.model = "fake-model"
-        self.captured: list | None = None
+        self.captured: list[Message] | None = None
 
     def serialize_history(self, messages, *, metadata=None):
         return [{"role": "fake"} for _ in messages]
@@ -348,7 +349,7 @@ def test_request_renders_multipart_content_in_order(
 
 
 @settings(max_examples=30, suppress_health_check=[HealthCheck.function_scoped_fixture])
-@given(text=st.text(alphabet=st.characters(blacklist_categories=("Cs",)), max_size=120))
+@given(text=st.text(alphabet=st.characters(exclude_categories=["Cs"]), max_size=120))
 @example(text="line\r\n")
 @example(text="textX\n\n")
 def test_system_preserves_stdout_and_normalizes_saved_unicode(

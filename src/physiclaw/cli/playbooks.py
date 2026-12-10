@@ -12,6 +12,7 @@ Stepping keeps only its debugger position; replay uses recorded screens.
 
 import asyncio
 import json
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated
 
@@ -184,7 +185,7 @@ def install(
 
 def _gather_values(
     tokens: list[str],
-    manifest: dict,
+    manifest: Mapping[object, Mapping[str, object]],
     set_values: list[str] | None,
     existing: dict[str, str],
 ) -> dict[str, str]:
@@ -434,23 +435,38 @@ def step(
                 else f"{app}/{name}: no stored position — the next step starts the route"
             )
         return
-    try:
-        result = asyncio.run(
-            _step(
+
+    async def run_step(
+        values: dict[str, str], seeded_outputs: dict[str, str]
+    ) -> stepping.StepResult:
+        from physiclaw.agent.engine.mcp_tool import McpClient
+
+        # With --json, only the result goes to stdout.
+        def emit(line: str) -> None:
+            typer.echo(line, err=as_json)
+
+        async with McpClient() as mcp:
+            return await stepping.step(
                 app,
                 name,
-                parse_inputs(inputs or []),
+                mcp,
+                values=values,
                 at=at,
                 to=to,
-                outputs=parse_inputs(outputs or [], "--output"),
+                outputs=seeded_outputs,
                 reply=reply,
                 start_at=start_at,
                 stop_after=stop_after,
                 verbose=verbose,
                 raw=raw,
-                # Under --json stdout is the JSON alone; the progress
-                # lines go to stderr, where a loop can still read them.
-                emit=lambda line: typer.echo(line, err=as_json),
+                emit=emit,
+                emit_warn=lambda line: emit(warn(line)),
+            )
+
+    try:
+        result = asyncio.run(
+            run_step(
+                parse_inputs(inputs or []), parse_inputs(outputs or [], "--output")
             )
         )
     except SpecError as e:
@@ -570,7 +586,7 @@ def stats(
     _decisions_section(rows)
 
 
-def _decisions_section(rows: list[dict]) -> None:
+def _decisions_section(rows: Iterable[Mapping[str, object]]) -> None:
     """What the recorded walks' decision calls cost, per call kind, off
     the sessions the runs name — the second KPI beside escalation: a
     decision that takes minutes or escalates is a `think:` level, a
@@ -604,7 +620,7 @@ def _mark(r: "decisions.Reply", rec: "decisions.Recorded") -> str:
     return "same" if decisions.agreed(r, rec) else "differs"
 
 
-def _move(answer: "str | None", args: "dict | None") -> str:
+def _move(answer: "str | None", args: dict[str, object] | None) -> str:
     """A recorded or replayed move in words (`describe_move`); an
     invalid reply reads as None."""
     from physiclaw.conductor.micro.moves import describe_move
@@ -873,28 +889,6 @@ def _split_ref(ref: str) -> tuple[str, str]:
 # ---------- rehearsal (`playbooks run`) ----------
 # The core lives in `conductor.rehearsal` (`replay` shares its `arm`);
 # this layer adds the connection and typer skin.
-
-
-# ---------- stepping (`playbooks step`) ----------
-# One call into the driver (`debug/stepping.py`); the CLI adds the MCP
-# connection and typer.
-
-
-async def _step(app: str, name: str, values: dict[str, str], *, emit, **opts):
-    # Local import: the mcp SDK only loads when actually stepping.
-    from physiclaw.agent.engine.mcp_tool import McpClient
-    from physiclaw.debug import stepping
-
-    async with McpClient() as mcp:
-        return await stepping.step(
-            app,
-            name,
-            mcp,
-            values=values,
-            emit=emit,
-            emit_warn=lambda line: emit(warn(line)),
-            **opts,
-        )
 
 
 async def _rehearse(

@@ -12,6 +12,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from physiclaw.contract import wire
+from tests.support.assertions import present
 
 
 def test_image_ref_reads_both_scrubbed_shapes_only() -> None:
@@ -40,6 +41,8 @@ def test_image_ref_reads_both_scrubbed_shapes_only() -> None:
 
 
 def test_scrub_and_image_ref_round_trip() -> None:
+    from physiclaw.contract.decision import freeze_mapping
+
     persisted = lambda mime, data: "images/x.jpg"  # noqa: E731
     for block in (
         {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,aGk="}},
@@ -48,7 +51,9 @@ def test_scrub_and_image_ref_round_trip() -> None:
             "source": {"type": "base64", "media_type": "image/jpeg", "data": "aGk="},
         },
     ):
-        assert wire.image_ref(wire.scrub_block(block, persisted)) == "images/x.jpg"
+        scrubbed = wire.scrub_block(block, persisted)
+        assert wire.image_ref(scrubbed) == "images/x.jpg"
+        assert wire.image_ref(freeze_mapping(scrubbed)) == "images/x.jpg"
 
 
 @pytest.mark.parametrize("bad_text", [None, [], {}, 42, False])
@@ -92,6 +97,7 @@ def test_scrub_preserves_openai_image_detail_and_block_metadata():
         "image_url": {"url": "images/x.png", "detail": "high"},
         "cache_control": {"type": "ephemeral"},
     }
+    assert isinstance(block["image_url"], dict)
     assert block["image_url"]["url"] == "data:image/png;base64,aGk="
 
 
@@ -109,6 +115,7 @@ def test_scrub_preserves_anthropic_block_metadata():
         "source": {"type": "ref", "ref": "images/x.png"},
         "cache_control": {"type": "ephemeral"},
     }
+    assert isinstance(block["source"], dict)
     assert block["source"]["data"] == "aGk="
 
 
@@ -153,6 +160,23 @@ def test_reply_gist_normalizes_known_wire_shapes_and_leaves_unknown_raw(raw, exp
     assert gist == expected
 
 
+def test_frozen_request_scrubs_nested_tool_result_images():
+    from physiclaw.contract.decision import decision_json, freeze_mapping
+
+    image = {"type": "image", "source": {"type": "base64", "data": "YWJj"}}
+    result = {"type": "tool_result", "content": [image]}
+    original = {"messages": [{"role": "user", "content": [result]}]}
+    body = freeze_mapping(original)
+
+    scrubbed = wire.scrub_request(body, lambda mime, data: "images/frame.jpg")
+
+    assert "YWJj" not in json.dumps(scrubbed)
+    assert decision_json(body) == original
+    assert isinstance(scrubbed["messages"], list)
+    block = scrubbed["messages"][0]["content"][0]["content"][0]
+    assert wire.image_ref(block) == "images/frame.jpg"
+
+
 def test_responses_trace_scrubs_images_reads_text_and_preserves_native_body():
     from copy import deepcopy
 
@@ -176,6 +200,7 @@ def test_responses_trace_scrubs_images_reads_text_and_preserves_native_body():
     assert body == original
     assert "messages" not in scrubbed
     assert "data:" not in json.dumps(scrubbed)
+    assert isinstance(scrubbed["input"], list)
     for part in (scrubbed["input"][0]["content"][1], scrubbed["input"][1]["output"][0]):
         assert wire.image_ref(part) == "images/frame.jpg"
         assert part["detail"] == "auto"
@@ -188,7 +213,7 @@ def test_responses_reply_gist_includes_refusal():
     refusal = {"type": "refusal", "refusal": "Declined"}
     raw = {"output": [{"type": "message", "content": [refusal]}]}
 
-    assert wire.reply_gist(raw)["text"] == "Declined"
+    assert present(wire.reply_gist(raw))["text"] == "Declined"
 
 
 def test_responses_reply_gist_preserves_text_calls_and_summary():

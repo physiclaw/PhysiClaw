@@ -5,12 +5,12 @@ result/trace records."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from dataclasses import replace
 
 import pytest
-from conductor_fakes import FRAME, ScriptedProvider, Sink, agent_reply, make_screen
 
 from physiclaw.common.listing import LISTING_HEADER
 from physiclaw.common.provider_errors import ProviderTransientError
@@ -37,8 +37,15 @@ from physiclaw.conductor.spec.calls import (
     TOOL_TAP,
 )
 from physiclaw.conductor.spec.limits import MAX_SCREEN_ROWS
-from physiclaw.contract.dto import ImageBlock, TextBlock
+from physiclaw.contract.dto import ImageBlock, MicroRecord, TextBlock
 from physiclaw.contract.turn import TurnMetadata
+from tests.conductor.conductor_fakes import (
+    FRAME,
+    ScriptedProvider,
+    Sink,
+    agent_reply,
+    make_screen,
+)
 
 
 def _fields_req(prompt: str = "the keyword, please"):
@@ -519,7 +526,9 @@ def test_listing_material_rides_as_data() -> None:
     )
 
     assert "买牛奶" in req.listing
-    assert user_content(req).count(label) == 2  # listing + context
+    content = user_content(req)
+    assert isinstance(content, str)
+    assert content.count(label) == 2  # listing + context
 
 
 def test_a_frame_rides_between_the_lead_and_the_listing() -> None:
@@ -533,7 +542,9 @@ def test_a_frame_rides_between_the_lead_and_the_listing() -> None:
     blocks = user_content(with_frame)
     assert isinstance(blocks, list)
     assert [type(b) for b in blocks] == [TextBlock, ImageBlock, TextBlock]
+    assert isinstance(blocks[0], TextBlock)
     assert blocks[0].text == "[you scrolled down]" and blocks[1] is FRAME
+    assert isinstance(blocks[2], TextBlock)
     assert LISTING_HEADER in blocks[2].text
     text = user_content(without)
     assert isinstance(text, str) and text.startswith("[you scrolled down]\n")
@@ -551,6 +562,7 @@ def test_a_block_is_typed_only_when_a_frame_rides_with_it() -> None:
     assert read.frame is FRAME
     blocks = user_content(read)
     assert isinstance(blocks, list) and blocks[1] is FRAME
+    assert isinstance(blocks[2], TextBlock)
     assert "买牛奶" in blocks[2].text
     assert blind.frame is None and isinstance(user_content(blind), str)
 
@@ -987,7 +999,7 @@ async def test_no_micro_request_starts_after_turn_deadline(monkeypatch, timing):
         "time",
         SimpleNamespace(monotonic=lambda: clock, perf_counter=time.perf_counter),
     )
-    monkeypatch.setattr(channel.asyncio, "sleep", sleep)
+    monkeypatch.setattr(asyncio, "sleep", sleep)
 
     class Provider(ScriptedProvider):
         async def chat(self, *args, **kwargs):
@@ -1169,7 +1181,7 @@ def test_episode_system_prompt_says_what_the_screen_rows_are() -> None:
 
 class _WireSink:
     def __init__(self) -> None:
-        self.records: list = []
+        self.records: list[MicroRecord] = []
 
     def write_micro(self, rec) -> None:
         self.records.append(rec)
@@ -1191,6 +1203,7 @@ async def test_parent_turn_metadata_survives_transport_and_repair_retries():
     for record in sink.records:
         tail = record.request[-1]
         assert tail["role"] == "user"
+        assert isinstance(tail["content"], str)
         assert (
             json.loads(
                 tail["content"]
@@ -1246,7 +1259,8 @@ async def test_the_wire_record_carries_the_whole_request_and_the_reading() -> No
     # The caller's own shape: the contract text is there whatever wire
     # the provider speaks (Anthropic's moves the system prompt out of
     # its messages array).
-    assert rec.request[0]["content"].startswith("Reply with ONLY this JSON")
+    prompt = rec.request[0]["content"]
+    assert isinstance(prompt, str) and prompt.startswith("Reply with ONLY this JSON")
     assert rec.request[1]["content"] == "earlier screen"
     # A tap is kept as the tool call it was: the tool and its args (the
     # box as a list, as JSON reads it back).
@@ -1270,6 +1284,7 @@ async def test_the_wire_record_carries_a_frame_as_a_typed_image_block() -> None:
 
     (rec,) = sink.records
     content = rec.request[-1]["content"]
+    assert isinstance(content, list)
     assert [b["type"] for b in content] == ["text", "image", "text"]
     assert content[1]["source"] == {
         "type": "base64",
@@ -1277,7 +1292,8 @@ async def test_the_wire_record_carries_a_frame_as_a_typed_image_block() -> None:
         "data": FRAME.data_b64,
     }
     scrubbed = scrub_messages(rec.request, lambda mime, b64: "images/f.jpg")
-    assert image_ref(scrubbed[-1]["content"][1]) == "images/f.jpg"
+    blocks = scrubbed[-1]["content"]
+    assert isinstance(blocks, list) and image_ref(blocks[1]) == "images/f.jpg"
 
 
 def test_a_list_answered_as_json_rides_as_lines() -> None:

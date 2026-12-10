@@ -33,7 +33,7 @@ class Conductor:
         self,
         program: Program | None = None,
         micro: MicroCaller | None = None,
-    ):
+    ) -> None:
         self._program = program
         self._micro = micro
 

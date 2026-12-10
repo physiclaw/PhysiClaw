@@ -9,6 +9,7 @@ from build123d import (
     Edge,
     Locations,
     Mode,
+    Part,
     Plane,
     Rectangle,
     extrude,
@@ -24,7 +25,7 @@ from hardware.parts._fits import (
     M5_NUT_T,
     M5_NUT_W,
 )
-from hardware.parts.base import BaseCustomPart
+from hardware.parts.base import BaseCustomPart, built_part
 
 # ── Block dimensions ──────────────────────────────────────────────────────────
 length = 42 * MM
@@ -70,7 +71,7 @@ cube_corner_fillet_radius = 2 * MM
 class IdlerMountMotor(BaseCustomPart):
     """Motor-side idler block with two axle holes and side pockets for their nuts."""
 
-    def _build(self):
+    def _build(self) -> Part:
         with BuildPart() as my_part:
             Box(length, width, thickness)
 
@@ -121,8 +122,7 @@ class IdlerMountMotor(BaseCustomPart):
             # Fillet: four outer cube vertical corners — longest Z-parallel edges (= thickness).
             cube_corners = my_part.edges().filter_by(Axis.Z).group_by(Edge.length)[-1]
             fillet(cube_corners, radius=cube_corner_fillet_radius)
-
-        return my_part.part
+        return built_part(my_part)
 
 
 if __name__ == "__main__":

@@ -50,7 +50,6 @@ from __future__ import annotations
 
 import datetime as dt
 import re
-from dataclasses import FrozenInstanceError
 from pathlib import Path
 from textwrap import dedent
 
@@ -82,6 +81,7 @@ from physiclaw.agent.engine.job_store import (
     purge_stale,
     update_fields,
 )
+from tests.support.assertions import assert_frozen, present
 
 
 def _job_section(
@@ -153,8 +153,7 @@ def test_terminal_statuses_set_is_cancel_done_fail_only() -> None:
 def test_job_is_frozen() -> None:
     j = Job(id="x", kind="periodic", schedule="* * * * *", description="d")
 
-    with pytest.raises(FrozenInstanceError, match="id"):
-        j.id = "y"  # type: ignore[misc]
+    assert_frozen(j, "id", "y")
 
 
 def test_job_defaults_are_pend_with_empty_optional_fields() -> None:
@@ -792,6 +791,7 @@ def test_daily_schedule_next_fire_survives_minute_serialization(
 
     validate_schedule(schedule)
     firing = next_fire(schedule, now)
+    assert firing is not None
     restored = dt.datetime.fromisoformat(format_minute(firing))
 
     assert restored > now
@@ -843,8 +843,8 @@ def test_update_fields_handles_multiple_jobs(tmp_path: Path) -> None:
 
     text = p.read_text(encoding="utf-8")
     # Each job's field is set independently — anchor on the section.
-    a_section = re.search(r"## job-a.*?(?=## |$)", text, re.DOTALL).group(0)
-    b_section = re.search(r"## job-b.*?(?=## |$)", text, re.DOTALL).group(0)
+    a_section = present(re.search(r"## job-a.*?(?=## |$)", text, re.DOTALL)).group(0)
+    b_section = present(re.search(r"## job-b.*?(?=## |$)", text, re.DOTALL)).group(0)
     assert "- Status: fired" in a_section
     assert "- Status: cancel" in b_section
 

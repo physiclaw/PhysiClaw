@@ -5,6 +5,7 @@ left for its own renderer. No expressions or code are evaluated.
 """
 
 import re
+from typing import cast
 
 from hardware.assembly import travel_ranges as travel
 from hardware.documents import BuildError
@@ -39,17 +40,17 @@ def dimension_values() -> dict[str, float]:
     }
 
 
-def resolve_dimensions(data, *, source: str):
-    """Expand dimensions in document content. Keep part IDs literal for BOM joins."""
+def resolve_dimensions[T](data: T, *, source: str) -> T:
+    """Expand dimensions in plain JSON data. Keep part IDs literal for BOM joins."""
     values = dimension_values()
 
-    def replace(match: re.Match) -> str:
+    def replace(match: re.Match[str]) -> str:
         name = match[1]
         if name not in values:
             raise BuildError(f"{source}: unknown hardware dimension {{{name}}}")
         return f"{values[name]:g}"
 
-    def walk(value):
+    def walk(value: object) -> object:
         if isinstance(value, str):
             return _TOKEN.sub(replace, value)
         if isinstance(value, list):
@@ -61,4 +62,4 @@ def resolve_dimensions(data, *, source: str):
             }
         return value
 
-    return walk(data)
+    return cast(T, walk(data))

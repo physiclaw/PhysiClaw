@@ -50,8 +50,9 @@ def _screens(texts: Iterable[str], *, deduplicate: bool = True) -> list[str]:
 def _result_texts(path: Path) -> Iterator[str]:
     """The `text` of every `tool_result` event in an events.jsonl."""
     for rec in iter_jsonl(path, '"tool_result"'):
-        if rec.get("event") == "tool_result" and isinstance(rec.get("text"), str):
-            yield rec["text"]
+        text = rec.get("text")
+        if rec.get("event") == "tool_result" and isinstance(text, str):
+            yield text
 
 
 def partition(

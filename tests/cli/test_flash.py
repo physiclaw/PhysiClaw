@@ -14,16 +14,21 @@ import subprocess
 import sys
 import zipfile
 from contextlib import redirect_stderr, redirect_stdout
+from email.message import Message
 from http.client import IncompleteRead
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.error import HTTPError, URLError
 
 import pytest
+import serial as grbl_serial
 import typer
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from typer.testing import CliRunner
+
+from physiclaw import port as platform
+from tests.terminal_fakes import Console
 
 flash_mod = importlib.import_module("physiclaw.cli.flash")
 
@@ -161,7 +166,7 @@ def test_regression_flash_invalid_bundle_never_erases_or_writes(mocker, case):
 
 def test_regression_flash_http_error_closes_response_before_exiting(mocker):
     body = io.BytesIO(b"unavailable")
-    error = HTTPError(flash_mod.FIRMWARE_URL, 503, "unavailable", None, body)
+    error = HTTPError(flash_mod.FIRMWARE_URL, 503, "unavailable", Message(), body)
     mocker.patch.object(flash_mod, "http_get", side_effect=error)
     run_spy = mocker.patch.object(flash_mod, "_run_esptool")
 
@@ -604,7 +609,11 @@ def _run_generated_script(mocker, main):
                 exec(compile(cmd[7], "<esptool launch>", "exec"), {})
         except SystemExit as error:
             raise subprocess.CalledProcessError(
-                error.code, cmd, output=output.getvalue()
+                error.code
+                if isinstance(error.code, int)
+                else int(error.code is not None),
+                cmd,
+                output=output.getvalue(),
             ) from error
         finally:
             for line in output.getvalue().splitlines():
@@ -647,25 +656,6 @@ def test_flash_generated_child_preserves_failures(mocker, error, exit_code, mess
 # ---------- terminal and platform portability ----------
 
 
-class _Console(io.StringIO):
-    """Strict encoded output with configurable terminal capabilities."""
-
-    def __init__(self, encoding, *, tty):
-        super().__init__()
-        self.codec, self.tty = encoding, tty
-
-    @property
-    def encoding(self):
-        return self.codec
-
-    def isatty(self):
-        return self.tty
-
-    def write(self, text):
-        text.encode(self.encoding, "strict")
-        return super().write(text)
-
-
 @pytest.mark.parametrize(
     "encoding,tty,native_color,env,colored",
     [
@@ -682,7 +672,6 @@ class _Console(io.StringIO):
 def test_flash_runs_with_portable_terminal_output(
     mocker, monkeypatch, encoding, tty, native_color, env, colored
 ):
-    from physiclaw.common import terminal
 
     _mock_download(mocker)
     process = mocker.patch.object(
@@ -694,11 +683,9 @@ def test_flash_runs_with_portable_terminal_output(
     monkeypatch.setenv("TERM", "xterm-256color")
     for name, value in env.items():
         monkeypatch.setenv(name, value)
-    mocker.patch.object(
-        terminal.platform, "enable_terminal_color", return_value=native_color
-    )
-    stdout = _Console(encoding, tty=tty)
-    stderr = _Console(encoding, tty=tty)
+    mocker.patch.object(platform, "enable_terminal_color", return_value=native_color)
+    stdout = Console(encoding, tty=tty)
+    stderr = Console(encoding, tty=tty)
     monkeypatch.setattr(sys, "stdout", stdout)
     monkeypatch.setattr(sys, "stderr", stderr)
 
@@ -717,20 +704,19 @@ def test_flash_runs_with_portable_terminal_output(
 def test_flash_detects_platform_ports_and_preserves_unicode_paths(
     mocker, tmp_path, port
 ):
-    from physiclaw.core.hardware import grbl
 
     _mock_download(mocker)
     root = tmp_path / "固件 files"
     root.mkdir()
     mocker.patch.object(flash_mod.tempfile, "tempdir", str(root))
     mocker.patch.object(
-        grbl.serial.tools.list_ports,
+        grbl_serial.tools.list_ports,
         "comports",
         return_value=[
             SimpleNamespace(device=port, description="USB-SERIAL CH340", vid=0x1A86)
         ],
     )
-    serial = mocker.patch.object(grbl.serial, "Serial")
+    serial = mocker.patch.object(grbl_serial, "Serial")
 
     def run(cmd, on_line):
         assert callable(on_line)
@@ -833,7 +819,7 @@ sys.stderr.write('\\nWARNING: 固件 sample\\n')
 
 
 def test_esptool_runner_retains_bounded_diagnostics_and_exit_code():
-    lines = []
+    lines: list[str] = []
     script = (
         "import sys; [print(f'line {i}') for i in range(30)]; "
         "sys.stderr.buffer.write(b'failure: \\xff\\n'); sys.exit(7)"

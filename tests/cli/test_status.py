@@ -13,17 +13,17 @@ from pathlib import Path
 import pytest
 from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
-from symlink_helpers import symlink_to
 from typer.testing import CliRunner
 
 from physiclaw.cli import app
 from physiclaw.core.calibration.state import BUNDLE_VERSION
+from tests.symlink_helpers import symlink_to
 
 status_mod = importlib.import_module("physiclaw.cli.status")
 status = status_mod.status
 
 
-def _bundle(**overrides) -> dict:
+def _bundle(**overrides: object) -> dict[str, object]:
     """Mirror Calibration.to_dict(). The computed `complete` property is omitted."""
     base = {
         "version": BUNDLE_VERSION,
@@ -53,7 +53,7 @@ def _bundle(**overrides) -> dict:
 def test_status_reports_vision_model_ok(
     tmp_path: Path,
     mocker,
-    capsys: pytest.CaptureFixture,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     model = tmp_path / "model.onnx"
     model.write_bytes(b"x" * 1024 * 1024)  # 1 MB
@@ -72,7 +72,7 @@ def test_status_reports_vision_model_ok(
 def test_status_reports_vision_model_missing(
     tmp_path: Path,
     mocker,
-    capsys: pytest.CaptureFixture,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     mocker.patch.object(
         status_mod.paths,
@@ -92,7 +92,7 @@ def test_status_reports_vision_model_missing(
 def test_status_reports_calibration_complete(
     tmp_path: Path,
     mocker,
-    capsys: pytest.CaptureFixture,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     mocker.patch.object(
         status_mod.paths,
@@ -190,8 +190,8 @@ def test_status_and_doctor_reject_unusable_camera_bundle(mocker):
 def test_status_reports_calibration_partial(
     tmp_path: Path,
     mocker,
-    capsys: pytest.CaptureFixture,
-    overrides: dict,
+    capsys: pytest.CaptureFixture[str],
+    overrides: dict[str, object],
 ) -> None:
     mocker.patch.object(
         status_mod.paths,
@@ -214,7 +214,7 @@ def test_status_reports_calibration_partial(
 def test_status_reports_calibration_missing(
     tmp_path: Path,
     mocker,
-    capsys: pytest.CaptureFixture,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     mocker.patch.object(
         status_mod.paths,
@@ -234,7 +234,7 @@ def test_status_reports_calibration_missing(
 def test_status_reports_jobs_file_present(
     tmp_path: Path,
     mocker,
-    capsys: pytest.CaptureFixture,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     jobs = tmp_path / "jobs.md"
     jobs.write_text("", encoding="utf-8")
@@ -256,7 +256,7 @@ def test_status_reports_jobs_file_present(
 def test_status_reports_jobs_file_missing(
     tmp_path: Path,
     mocker,
-    capsys: pytest.CaptureFixture,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     jobs = tmp_path / "jobs.md"
     mocker.patch.object(
@@ -276,7 +276,7 @@ def test_status_reports_jobs_file_missing(
 def test_status_shows_doctor_hint_on_tty(
     tmp_path: Path,
     mocker,
-    capsys: pytest.CaptureFixture,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     mocker.patch.object(
         status_mod.paths,
@@ -296,7 +296,7 @@ def test_status_shows_doctor_hint_on_tty(
 def test_status_suppresses_doctor_hint_on_pipe(
     tmp_path: Path,
     mocker,
-    capsys: pytest.CaptureFixture,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     mocker.patch.object(
         status_mod.paths,

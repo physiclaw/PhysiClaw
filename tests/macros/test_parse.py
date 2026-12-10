@@ -5,7 +5,6 @@ check grammar."""
 from __future__ import annotations
 
 import pytest
-from jump_fakes import JUMP, pages
 
 from physiclaw.agent.engine.mcp_inventory import discover_mcp_tools
 from physiclaw.macros.model import (
@@ -22,8 +21,10 @@ from physiclaw.macros.model import (
     TextClause,
 )
 from physiclaw.macros.parse import parse_inline_macro, parse_macro
-from physiclaw.macros.steps import GotoStep, MarkStep, RunStep
+from physiclaw.macros.steps import GestureStep, GotoStep, MarkStep, RunStep, WaitStep
 from physiclaw.macros.store import parse_folder
+from tests.macros.jump_fakes import JUMP, pages
+from tests.support.assertions import expect_type, present
 
 VALID = """kind: macro
 schema: 1
@@ -183,6 +184,7 @@ def test_parse_macro_yaml_12_keeps_yes_and_on_as_strings() -> None:
     spec = parse_macro(text, "m")
 
     assert spec.steps[1].guard is not None
+    assert isinstance(spec.steps[1].guard.require, AndClause)
     assert spec.steps[1].guard.require.children == (
         TextClause(text="Yes"),
         TextClause(text="ON"),
@@ -419,9 +421,10 @@ def test_parse_macro_single_char_with_region_accepted() -> None:
     assert spec.steps[1].guard is not None
     # Single chars are legal wherever they are region-scoped, including
     # nested inside a combinator — the check walks the tree.
+    assert isinstance(spec.steps[1].guard.require, OrClause)
     kids = spec.steps[1].guard.require.children
-    assert [k.text for k in kids] == ["q", "a"]
-    assert all(k.within is not None for k in kids)
+    assert [expect_type(k, TextClause).text for k in kids] == ["q", "a"]
+    assert all(expect_type(k, TextClause).within is not None for k in kids)
 
 
 # ---------- require / forbid (the pre-step gate) ----------
@@ -479,6 +482,7 @@ def test_parse_macro_argless_verb_as_a_mapping_carries_qualifiers() -> None:
 
     step = parse_macro(text, "m").steps[0]
 
+    assert isinstance(step, GestureStep)
     assert step.tool == "go_back" and step.args == {} and step.skip_when is not None
 
 
@@ -490,6 +494,7 @@ def test_parse_macro_wait_step_parsed() -> None:
     spec = parse_macro(_wait_step("3"), "m")
 
     assert spec.steps[0].tool == "wait"
+    assert isinstance(spec.steps[0], WaitStep)
     assert spec.steps[0].seconds == 3
 
 
@@ -514,11 +519,17 @@ def test_parse_macro_expect_is_one_clause_at_step_level() -> None:
     )
     step = spec.steps[0]
 
-    assert step.expect is not None
-    assert step.expect
-    assert {c.text for c in step.expect.children} == {"WeChat", "Weixin"}
+    assert isinstance(step, WaitStep)
+    assert isinstance(step.expect, OrClause)
+    assert {expect_type(c, TextClause).text for c in step.expect.children} == {
+        "WeChat",
+        "Weixin",
+    }
     # `within` scopes the whole subtree here exactly as it does in a gate.
-    assert all(c.within == (0.1, 0.0, 0.9, 0.2) for c in step.expect.children)
+    assert all(
+        expect_type(c, TextClause).within == (0.1, 0.0, 0.9, 0.2)
+        for c in step.expect.children
+    )
     assert step.hint == "did not open"
     assert step.seconds == 2
 
@@ -580,6 +591,7 @@ def test_parse_macro_swipe_takes_a_direction_and_its_stroke() -> None:
 
     step = parse_macro(text, "m").steps[0]
 
+    assert isinstance(step, GestureStep)
     assert step.args == {
         "direction": "up",
         "bbox": [0.1, 0.2, 0.9, 0.8],
@@ -637,9 +649,15 @@ def test_parse_macro_require_region_with_alternatives_parsed() -> None:
 
     assert spec.steps[0].guard is not None
     clause = spec.steps[0].guard.require
-    assert clause
-    assert [c.text for c in clause.children] == ["微信", "WeChat"]
-    assert all(c.within == (0.2, 0.2, 0.8, 0.3) for c in clause.children)
+    assert isinstance(clause, OrClause)
+    assert [expect_type(c, TextClause).text for c in clause.children] == [
+        "微信",
+        "WeChat",
+    ]
+    assert all(
+        expect_type(c, TextClause).within == (0.2, 0.2, 0.8, 0.3)
+        for c in clause.children
+    )
 
 
 @pytest.mark.parametrize(
@@ -743,6 +761,7 @@ def test_parse_macro_depth_cap_does_not_limit_breadth() -> None:
     spec = parse_macro(text, "m")
 
     assert spec.steps[0].guard is not None
+    assert isinstance(spec.steps[0].guard.require, OrClause)
     assert len(spec.steps[0].guard.require.children) == 12
 
 
@@ -862,6 +881,8 @@ def test_repeated_look_alike_values_are_not_mistaken_for_aliases() -> None:
 
     spec = parse_macro(text, "m")
 
+    assert isinstance(spec.steps[0], GestureStep)
+    assert isinstance(spec.steps[1], GestureStep)
     assert spec.steps[0].args["bbox"] == spec.steps[1].args["bbox"]
 
 
@@ -981,7 +1002,7 @@ _G = HEAD + "steps:\n  - peek:\n    require:\n"
 
 
 def _clause(body: str):
-    return parse_macro(_G + body, "m").steps[0].guard.require
+    return present(parse_macro(_G + body, "m").steps[0].guard).require
 
 
 def test_operators_parse_and_nest() -> None:
@@ -1149,6 +1170,7 @@ def test_regression_macro_placeholders_preserve_literal_contact(
 
     macro = parse_macro(text, "m")
 
+    assert isinstance(macro.steps[0], GestureStep)
     assert macro.steps[0].args == {"text": contact}
 
 
@@ -1265,6 +1287,7 @@ def test_parse_macro_press_object_lands_as_the_label() -> None:
     step = parse_macro(text, "m").steps[0]
 
     assert step.tool == "long_press"
+    assert isinstance(step, GestureStep)
     assert step.args == {"label": "x", "bbox": [0.1, 0.1, 0.2, 0.2]}
 
 
@@ -1276,6 +1299,7 @@ def test_parse_macro_label_alt_readings_are_one_target() -> None:
 
     spec = parse_macro(text, "m")
 
+    assert isinstance(spec.steps[0], GestureStep)
     assert spec.steps[0].args["label"] == ["Buy now", "Buy with coupon"]
 
 

@@ -9,42 +9,48 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Iterator, Mapping, Sequence
 from fnmatch import fnmatchcase
 
 import numpy as np
-from build123d import Compound, Keep, Location, Plane, Vector
+from build123d import Compound, Edge, Face, Keep, Location, Plane, Vector, Wire
 from OCP.BRepLib import BRepLib
 from OCP.gp import gp_Ax2, gp_Vec
 from OCP.HLRAlgo import HLRAlgo_Projector
 from OCP.HLRBRep import HLRBRep_Algo, HLRBRep_HLRToShape
 from shapely import area, polygons, union_all
 from shapely.geometry import LineString, Polygon
+from shapely.geometry.base import BaseGeometry
+
+from hardware.assembly.projection import CADShape
 
 
 class Projection:
     """The same camera basis OCCT uses, with ExportSVG's downward Y axis."""
 
-    def __init__(self, camera):
+    def __init__(self, camera: Sequence[Vector | tuple[float, float, float]]) -> None:
         self.origin, up, target = map(Vector, camera)
         z = (self.origin - target).normalized()
         self.direction = z
         self.x = up.cross(z).normalized()
         self.y = z.cross(self.x).normalized()
 
-    def point(self, point):
+    def point(self, point: Vector | tuple[float, float, float]) -> tuple[float, float]:
         # Project mesh vertices without allocating build123d Vector wrappers.
         relative = gp_Vec(*point)
         relative.Subtract(self.origin.wrapped)
         return relative.Dot(self.x.wrapped), -relative.Dot(self.y.wrapped)
 
-    def direction_in(self, location):
+    def direction_in(self, location: Location) -> Vector:
         """Camera direction in a part's native coordinate frame."""
         return (
             location.inverse() * Location(location.position + self.direction)
         ).position
 
 
-def visible_routes(root, projection, routes):
+def visible_routes(
+    root: CADShape, projection: Projection, routes: Mapping[str, Edge | Wire]
+) -> dict[str, list[LineString]]:
     """Project named curves with the same CAD hidden-line removal as the art.
 
     Query each route separately after hiding the complete scene, so foreground
@@ -72,13 +78,13 @@ def visible_routes(root, projection, routes):
             BRepLib.BuildCurves3d_s(projected, 1e-6)
             for edge in Compound.cast(projected).edges():
                 steps = max(2, math.ceil(edge.length / 0.15))
-                points = [edge.position_at(i / steps) for i in range(steps + 1)]
-                lines.append(LineString([(p.X, -p.Y) for p in points]))
+                points = (edge.position_at(i / steps) for i in range(steps + 1))
+                lines.append(LineString((p.X, -p.Y) for p in points))
         visible[name] = lines
     return visible
 
 
-def select_parts(root, selector: str):
+def select_parts(root: CADShape, selector: str) -> list[CADShape]:
     """Resolve a CAD tree selector, refusing silently missing highlights."""
     if "|" in selector:
         return [
@@ -106,18 +112,25 @@ def select_parts(root, selector: str):
     return current
 
 
-def descendants(root):
+def descendants(root: CADShape) -> Iterator[CADShape]:
     yield root
     for child in root.children:
         yield from descendants(child)
 
 
-def silhouette(shape, projection: Projection, *, fill_holes=True, tolerance=0.15):
+def silhouette(
+    shape: CADShape,
+    projection: Projection,
+    *,
+    fill_holes: bool = True,
+    tolerance: float = 0.15,
+) -> BaseGeometry:
     """Union projected triangles, optionally filling interior openings."""
     vertices, triangles = world_shape(shape).tessellate(tolerance, 0.25)
     points = np.asarray([projection.point(v) for v in vertices]).reshape(-1, 2)
     indices = np.asarray(triangles, dtype=np.intp).reshape(-1, 3)
     projected = polygons(points[indices])
+    assert isinstance(projected, np.ndarray)
     region = union_all(projected[area(projected) > 1e-7], grid_size=0.002)
     if not fill_holes:
         return region.simplify(tolerance / 3, preserve_topology=True)
@@ -127,18 +140,20 @@ def silhouette(shape, projection: Projection, *, fill_holes=True, tolerance=0.15
     ).simplify(tolerance / 3, preserve_topology=True)
 
 
-def world_shape(shape):
+def world_shape(shape: CADShape) -> CADShape:
     # Rewrap the same BREP with its complete assembly placement. This avoids
     # deep-copying every face just to project a nested component in world space.
     return Compound.cast(shape.wrapped.Located(shape.global_location.wrapped))
 
 
-def native_shape(shape):
+def native_shape(shape: CADShape) -> CADShape:
     """Rewrap a part's BREP without its assembly placement."""
     return Compound.cast(shape.wrapped.Located(Location().wrapped))
 
 
-def visible_face_region(face, occluder, location, projection):
+def visible_face_region(
+    face: Face, occluder: CADShape, location: Location, projection: Projection
+) -> BaseGeometry:
     """Project a planar face, masking only material in front of its plane.
 
     The face and occluder share a native frame; location places both in world
@@ -154,7 +169,14 @@ def visible_face_region(face, occluder, location, projection):
     return region.difference(silhouette(mask.moved(location), projection))
 
 
-def disc(part, projection, radius, z=0, *, segments=80):
+def disc(
+    part: CADShape,
+    projection: Projection,
+    radius: float,
+    z: float = 0,
+    *,
+    segments: int = 80,
+) -> Polygon:
     """Project a circular face in the part's native XY plane."""
     location = part.global_location
     return Polygon(

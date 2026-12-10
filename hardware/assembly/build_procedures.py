@@ -24,6 +24,7 @@ import subprocess
 import sys
 import time
 import traceback
+from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from functools import cache
@@ -170,7 +171,7 @@ def _generate_annotations_for(stem: str, exploded: bool) -> None:
 
 
 def _build_stems(
-    stems: list[str],
+    stems: Sequence[str],
     *,
     bom: bool = False,
     bom_delta: bool = False,
@@ -257,7 +258,7 @@ def _build_stems(
     return int(bool(failures))
 
 
-def _log_exception(exc: Exception, **fields) -> None:
+def _log_exception(exc: Exception, **fields: object) -> None:
     buildlog.event(
         "error",
         f"{type(exc).__name__}: {exc}",
@@ -269,8 +270,8 @@ def _log_exception(exc: Exception, **fields) -> None:
 
 
 def _run_subprocess(
-    stems: list[str],
-    bom_flags: tuple[str, ...] = (),
+    stems: Sequence[str],
+    bom_flags: Sequence[str] = (),
     *,
     only_missing: bool = False,
 ) -> int:
@@ -298,8 +299,9 @@ def _run_subprocess(
         process = owner.process
         reader_errors = []
 
-        def collect():
+        def collect() -> None:
             try:
+                assert process.stdout is not None
                 for line in process.stdout:
                     buildlog.worker_line(line, stems=stems, worker_pid=process.pid)
             except Exception as exc:
@@ -401,7 +403,7 @@ def _missing_variants(stem: str) -> list[str]:
     ]
 
 
-def _incomplete(stem: str, bom_flags: tuple[str, ...]) -> list[str]:
+def _incomplete(stem: str, bom_flags: Sequence[str]) -> list[str]:
     """Missing STEP/SVG variants, requested BOMs, and annotated figures.
 
     Presence is sufficient here: writers stage their outputs, annotation pairs
@@ -425,9 +427,9 @@ def _incomplete(stem: str, bom_flags: tuple[str, ...]) -> list[str]:
 
 
 def _restore_cached_batches(
-    batches: list[list[str]],
-    inputs: dict[str, tuple[str, str]],
-    bom_flags: tuple[str, ...],
+    batches: Sequence[Sequence[str]],
+    inputs: Mapping[str, tuple[str, str]],
+    bom_flags: Sequence[str],
     use_cache: bool,
     *,
     prune: bool = True,
@@ -532,9 +534,9 @@ def _restore_cached_batches(
 
 
 def _build_batches(
-    pending: list[list[str]],
-    inputs: dict[str, tuple[str, str]],
-    bom_flags: tuple[str, ...],
+    pending: Sequence[Sequence[str]],
+    inputs: Mapping[str, tuple[str, str]],
+    bom_flags: Sequence[str],
     *,
     jobs: int,
 ) -> tuple[int, int]:
@@ -572,7 +574,7 @@ def _build_batches(
             max_attempts=MAX_STEM_RETRIES,
         )
 
-    def build_batch(misses: list[str]) -> bool:
+    def build_batch(misses: Sequence[str]) -> bool:
         _check_cancelled()
         buildlog.event(
             "batch_started",
@@ -656,8 +658,8 @@ def _build_batches(
 
 
 def _verify_build(
-    inputs: dict[str, tuple[str, str]],
-    bom_flags: tuple[str, ...],
+    inputs: Mapping[str, tuple[str, str]],
+    bom_flags: Sequence[str],
     failed_batches: int,
     *,
     n_fresh: int,
@@ -715,11 +717,11 @@ def _verify_build(
 
 def _dispatch(
     batch_size: int,
-    bom_flags: tuple[str, ...] = (),
+    bom_flags: Sequence[str] = (),
     use_cache: bool = True,
     *,
     jobs: int = 1,
-    selected_stems: list[str] | None = None,
+    selected_stems: Sequence[str] | None = None,
 ) -> int:
     """Plan inputs, restore cache hits, build missing steps, and verify the run."""
     want_any_bom = "--bom" in bom_flags or "--bom-delta" in bom_flags

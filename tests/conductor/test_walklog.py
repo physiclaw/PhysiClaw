@@ -60,6 +60,7 @@ def test_record_clips_long_reason() -> None:
 
     rows = runs.load()
 
+    assert isinstance(rows[0]["reason"], str)
     assert len(rows[0]["reason"]) == 200
     assert rows[0]["reason"].endswith("…")
 
@@ -181,7 +182,7 @@ def test_record_carries_history_fields() -> None:
 
 
 def test_escalation_sites_rank_and_carry_the_evidence() -> None:
-    rows = [
+    rows: list[dict[str, object]] = [
         {
             "app": "a",
             "playbook": "p",

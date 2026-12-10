@@ -26,7 +26,7 @@ an unanswered ask can save its position and request WAIT for the next wake.
 """
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from enum import StrEnum
 from functools import partial
 
@@ -49,6 +49,7 @@ from physiclaw.conductor.spec.model import (
     AskNode,
     Checked,
     DoNode,
+    Node,
     Playbook,
     PlaybookError,
     RunNode,
@@ -63,6 +64,7 @@ from physiclaw.conductor.walk.record import Record
 from physiclaw.conductor.walk.surface import Activator, Paused, Step, Steps, Turn
 from physiclaw.conductor.walk.suspension import (
     SUSPENDED_SCHEMA,
+    Checkpoint,
     clear_suspended,
     position_index,
     write_suspended,
@@ -74,6 +76,7 @@ from physiclaw.contract.dto import (
     AssistantMessage,
     ImageBlock,
     Message,
+    ToolArguments,
     ToolResultMessage,
 )
 from physiclaw.contract.plugin import EventSink
@@ -127,8 +130,8 @@ class Program:
         pack_macros: dict[str, Macro],
         prints: list[PagePrint],
         channel: Channel | None = None,
-        suspended: dict | None = None,
-        position: dict | None = None,
+        suspended: Mapping[str, object] | None = None,
+        position: Mapping[str, object] | None = None,
         landmarks: "dict[str, Landmark] | None" = None,
         dry: bool = False,
         activation: "Activator | None" = None,
@@ -190,7 +193,7 @@ class Program:
         self.verdict: Verdict | None = None
         # The step executor at the cursor (a resume pre-step rides the
         # same slot before the walk proper opens).
-        self._step: Step | None = None
+        self._step: Step[Node | None] | None = None
         # Recovery (`recover.py`): the hand in flight and the actions
         # spent per target page.
         self.recoveries = recover.Recoveries()
@@ -238,7 +241,7 @@ class Program:
 
     # ---- suspension ----
 
-    def state(self) -> dict:
+    def state(self) -> Checkpoint:
         """The walk's position as the suspension projection — what a
         later wake, or a stepping rehearsal's next invocation, rebuilds
         the walk from (`suspended=` or `position=` at
@@ -261,7 +264,7 @@ class Program:
             **self.gate.to_suspended(),
         }
 
-    def _restore(self, data: dict, *, resumed: bool) -> None:
+    def _restore(self, data: Mapping[str, object], *, resumed: bool) -> None:
         """Overlay one projection (`state()`'s shape). The stored cursor
         is where the walk opens either way (the next node's own checks
         judge whether the world still fits). `resumed` marks a WAKE's
@@ -741,7 +744,13 @@ class Program:
         )
 
     def synth(
-        self, kind: str, summary: str, tool: str, args: dict, *, channel: bool = False
+        self,
+        kind: str,
+        summary: str,
+        tool: str,
+        args: ToolArguments,
+        *,
+        channel: bool = False,
     ) -> AssistantMessage:
         """The walk's synthesized turn: fold in anything journaled, then
         mint it (`turns.py` owns the shape and the call-id convention)."""

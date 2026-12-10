@@ -25,15 +25,14 @@ from physiclaw.core.server.planes import PhoneApp
 from physiclaw.core.setup.pages import serve_bridge_page, serve_qr_page
 
 if TYPE_CHECKING:
-    from mcp.server.mcpserver import MCPServer
-
     from physiclaw.core.orchestration import HardwareRig
+    from physiclaw.core.server.planes import RouteRegistrar
 
 log = logging.getLogger(__name__)
 
 
 def register(
-    mcp: "MCPServer",
+    mcp: "RouteRegistrar",
     bridge: BridgeState,
     phone: PageState,
     rig: "HardwareRig",

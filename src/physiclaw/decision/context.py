@@ -57,7 +57,7 @@ class ContextProjection:
     blockers: tuple[str, ...]
     profile: QuestionProfile
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, object]:
         context = self.context
         frame = context.frame if context is not None else None
         return {

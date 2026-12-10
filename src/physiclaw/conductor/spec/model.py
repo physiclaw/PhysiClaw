@@ -5,7 +5,7 @@ steps to decide what can run and how to verify its outcome.
 """
 
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Protocol
 
 from physiclaw.common import pack_format
 from physiclaw.conductor.spec import specfile
@@ -73,7 +73,7 @@ class DoNode:
 
     id: str
     macro: str  # the dispatch name — a directory macro or the inline body's
-    args: dict  # `with:` — ref templates, filled at run time
+    args: dict[str, object]  # `with:` — ref templates, filled at run time
     enter: str  # the page the move starts on; "" = unconditional (`start`)
     verify: str  # the page it must land on
     irreversible: str | None = None
@@ -118,7 +118,7 @@ class AgentNode:
     given: dict[str, str] = field(default_factory=dict)
     # `context.memory:` — which parts of the agent's own memory travel
     # (`spec.memory.memory_gap` owns the vocabulary).
-    memory: dict[str, Any] = field(default_factory=dict)
+    memory: dict[str, object] = field(default_factory=dict)
     # The landmark givens (`<name>: app.landmarks.<n>`), name to
     # declared landmark: the fixed spots this step may aim a tap at,
     # each rendered into the prompt where it writes `{name}` as the
@@ -222,7 +222,7 @@ class RunNode:
     `revise_limit` times."""
 
     id: str  # the run's own word, which is the playbook's name (`run: add`)
-    args: dict  # `with:` — ref templates, filled at run time
+    args: dict[str, object]  # `with:` — ref templates, filled at run time
     sub: "Playbook"
     enter: str  # "" when the playbook opens with its own `start`
     verify: str  # the playbook's last page — the landing

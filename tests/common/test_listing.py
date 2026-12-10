@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import Any
 
 import pytest
 from hypothesis import given
@@ -141,7 +142,7 @@ def test_header_is_not_a_row() -> None:
 # strategy here — `splitlines`-clean, exactly the `Element` invariant
 # (hypothesis found \x0c when this was a mere \n\r blacklist).
 _LABELS = st.text(
-    alphabet=st.characters(blacklist_categories=("Cs",)), max_size=80
+    alphabet=st.characters(exclude_categories=["Cs"]), max_size=80
 ).filter(lambda s: "".join(s.splitlines()) == s)
 
 
@@ -191,10 +192,12 @@ def test_element_is_canonical_by_construction() -> None:
         ({"bbox": (0.1, 0.2, 0.3, float("inf"))}, "finite"),
     ],
 )
-def test_element_rejects_row_grammar_violations(override: dict, match: str) -> None:
+def test_element_rejects_row_grammar_violations(
+    override: dict[str, object], match: str
+) -> None:
     # The constraints the row grammar implies hold by construction, so
     # the composer can never emit a row shape the parsers silently miss.
-    base: dict = {
+    base: dict[str, Any] = {
         "id": 1,
         "kind": "text",
         "label": "ok",

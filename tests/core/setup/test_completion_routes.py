@@ -53,6 +53,7 @@ async def test_ready_route_returns_ok_immediately(
     async_request,
 ) -> None:
     pl = MagicMock()
+    pl.become_ready.return_value = True
     completion_routes.register(fake_mcp, pl)
 
     resp = await fake_mcp.get("/api/ready", "POST")(async_request())
@@ -79,7 +80,7 @@ async def test_ready_route_fires_become_ready_off_thread(
     main_thread = threading.get_ident()
     errors = []
 
-    def become_ready():
+    def become_ready() -> bool:
         try:
             assert threading.get_ident() != main_thread
             loop.call_soon_threadsafe(started.set)
@@ -88,6 +89,7 @@ async def test_ready_route_fires_become_ready_off_thread(
             errors.append(exc)
         finally:
             loop.call_soon_threadsafe(finished.set)
+        return True
 
     pl.become_ready.side_effect = become_ready
     completion_routes.register(fake_mcp, pl)

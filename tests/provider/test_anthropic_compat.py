@@ -13,7 +13,7 @@ etc.) are real classes and constructed with synthetic
 from __future__ import annotations
 
 from types import SimpleNamespace
-from typing import Any
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
@@ -33,6 +33,7 @@ from physiclaw.contract.dto import (
     AssistantMessage,
     FinishReason,
     ImageBlock,
+    Message,
     OutputResultMessage,
     SystemMessage,
     TextBlock,
@@ -55,6 +56,8 @@ from physiclaw.provider.chat.anthropic_compat import (
     _tool_to_anthropic,
 )
 from physiclaw.provider.chat.history import EPHEMERAL_CACHE_CONTROL
+from tests.support.assertions import expect_type
+from tests.support.provider_responses import decode_object
 
 # ---------- a concrete subclass for testing ----------
 
@@ -62,6 +65,10 @@ from physiclaw.provider.chat.history import EPHEMERAL_CACHE_CONTROL
 class _TestAnthropic(AnthropicCompatibleProvider):
     PROVIDER_ID = "anthropic_test"
     BASE_URL = "https://api.anthropic.test/v1"
+
+    @property
+    def create_mock(self) -> AsyncMock:
+        return expect_type(self._client.messages.create, AsyncMock)
 
 
 @pytest.fixture(autouse=True)
@@ -75,7 +82,6 @@ def provider(mocker) -> _TestAnthropic:
     fake_client = mocker.MagicMock()
     fake_client.close = mocker.AsyncMock()
     fake_client.messages.create = mocker.AsyncMock()
-    fake_client.models.list = mocker.AsyncMock()
     mocker.patch("anthropic.AsyncAnthropic", return_value=fake_client)
     return _TestAnthropic(model="claude-test")
 
@@ -145,6 +151,7 @@ def test_build_client_default_base_url_is_sdk_default_not_class_attr(mocker) -> 
 async def test_aclose_calls_sdk_close_not_aclose(provider: _TestAnthropic) -> None:
     await provider.aclose()
 
+    assert isinstance(provider._client.close, AsyncMock)
     provider._client.close.assert_awaited_once()
 
 
@@ -165,18 +172,17 @@ async def test_list_models_normalizes_each_entry(
         ),
     ]
 
-    # Async-iterable like the SDK's AsyncPaginator: list_models must
-    # iterate (auto-pagination across pages), not await a single page.
-    # The real models.list() is a sync call returning the paginator, so
-    # the mock must be sync too (an AsyncMock would hand back a coroutine).
+    # The SDK returns an async paginator directly from a synchronous call.
     async def _paginator():
         for m in entries:
             yield m
 
-    provider._client.models.list = mocker.MagicMock(return_value=_paginator())
+    list_models = mocker.Mock(return_value=_paginator())
+    mocker.patch.object(provider._client.models, "list", list_models)
 
     out = await provider.list_models()
 
+    list_models.assert_called_once_with(limit=100)
     assert out == [
         {
             "id": "claude-opus-4-7",
@@ -215,7 +221,9 @@ def test_encode_user_message_with_block_list(provider: _TestAnthropic) -> None:
         )
     )
 
+    assert out is not None
     assert out["role"] == "user"
+    assert isinstance(out["content"], list)
     assert out["content"][0] == {"type": "text", "text": "caption"}
     assert out["content"][1] == {
         "type": "image",
@@ -242,7 +250,9 @@ def test_encode_assistant_message_with_tool_calls(provider: _TestAnthropic) -> N
         )
     )
 
+    assert out is not None
     blocks = out["content"]
+    assert isinstance(blocks, list)
     assert blocks[0] == {"type": "text", "text": "thinking"}
     assert blocks[1] == {
         "type": "tool_use",
@@ -293,21 +303,23 @@ def test_cache_markers_factory_is_anthropic_shape() -> None:
 def test_cache_markers_mark_stub_attaches_ephemeral_cache_control_to_inner_block(
     provider: _TestAnthropic,
 ) -> None:
-    entry = {
+    entry: dict[str, object] = {
         "role": "user",
         "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "stale"}],
     }
 
     out = provider.CACHE_MARKERS.mark_stub(entry)
 
+    assert isinstance(out["content"], list)
     assert out["content"][0]["cache_control"] == EPHEMERAL_CACHE_CONTROL
     # Original entry untouched (shallow copy).
+    assert isinstance(entry["content"], list)
     assert "cache_control" not in entry["content"][0]
 
 
 def test_cache_markers_mark_system_is_identity() -> None:
     # System rides outside the messages array — marked in chat(), not here.
-    entry = {"role": "system", "content": "sys"}
+    entry: dict[str, object] = {"role": "system", "content": "sys"}
 
     assert AnthropicCacheMarkers().mark_system(entry) is entry
 
@@ -315,15 +327,17 @@ def test_cache_markers_mark_system_is_identity() -> None:
 def test_cache_markers_mark_tail_attaches_ephemeral_cache_control_to_inner_block(
     provider: _TestAnthropic,
 ) -> None:
-    entry = {
+    entry: dict[str, object] = {
         "role": "user",
         "content": [{"type": "tool_result", "tool_use_id": "t9", "content": "live"}],
     }
 
     out = provider.CACHE_MARKERS.mark_tail(entry)
 
+    assert isinstance(out["content"], list)
     assert out["content"][0]["cache_control"] == EPHEMERAL_CACHE_CONTROL
     # Original entry untouched (shallow copy).
+    assert isinstance(entry["content"], list)
     assert "cache_control" not in entry["content"][0]
 
 
@@ -343,7 +357,7 @@ def test_native_output_feedback_preserves_all_blocks_at_cache_boundary(provider)
 def test_serialize_history_marks_stub_plus_dual_moving_tails(
     provider: _TestAnthropic,
 ) -> None:
-    history = [
+    history: list[Message] = [
         ToolResultMessage(tool_call_id="t1", content="stale", is_superseded=True),
         ToolResultMessage(tool_call_id="note_2", content="noted"),
         ToolResultMessage(
@@ -360,8 +374,11 @@ def test_serialize_history_marks_stub_plus_dual_moving_tails(
 
     # stub + pre-view + last-result: 3 message breakpoints (system is
     # the 4th, on the payload) — Anthropic's limit exactly.
+    assert isinstance(out[0]["content"], list)
     assert out[0]["content"][0]["cache_control"] == EPHEMERAL_CACHE_CONTROL  # stub
+    assert isinstance(out[1]["content"], list)
     assert out[1]["content"][0]["cache_control"] == EPHEMERAL_CACHE_CONTROL  # pre-view
+    assert isinstance(out[2]["content"], list)
     assert out[2]["content"][0]["cache_control"] == EPHEMERAL_CACHE_CONTROL  # last
     # The volatile plan tail is never marked.
     assert "cache_control" not in str(out[3])
@@ -380,6 +397,7 @@ def test_tail_anchor_moves_forward_with_byte_stable_old_entry(
     as_tail = provider.serialize_history([r1])[0]
     after_move = provider.serialize_history([r1, r2])[0]
 
+    assert isinstance(as_tail["content"], list)
     stripped = {
         **as_tail,
         "content": [
@@ -404,7 +422,7 @@ async def test_chat_constructs_payload_with_model_max_tokens_messages(
         usage=None,
         model_dump=lambda: {"id": "m1"},
     )
-    provider._client.messages.create.return_value = fake_resp
+    provider.create_mock.return_value = fake_resp
 
     history = [UserMessage(content="ping")]
     metadata = (
@@ -412,7 +430,7 @@ async def test_chat_constructs_payload_with_model_max_tokens_messages(
     )
     await provider.chat(history, tools=[], metadata=metadata)
 
-    payload = provider._client.messages.create.call_args.kwargs
+    payload = provider.create_mock.call_args.kwargs
     assert payload["model"] == "claude-test"
     assert payload["max_tokens"] == _DEFAULT_MAX_TOKENS
     assert payload["messages"] == provider.serialize_history(history, metadata=metadata)
@@ -448,14 +466,14 @@ async def test_chat_payload_includes_system_with_cache_control_when_present(
         usage=None,
         model_dump=dict,
     )
-    provider._client.messages.create.return_value = fake_resp
+    provider.create_mock.return_value = fake_resp
 
     await provider.chat(
         [SystemMessage(content="be helpful"), UserMessage(content="hi")],
         tools=[],
     )
 
-    payload = provider._client.messages.create.call_args.kwargs
+    payload = provider.create_mock.call_args.kwargs
     assert payload["system"] == [
         {
             "type": "text",
@@ -475,11 +493,11 @@ async def test_chat_payload_omits_system_when_no_system_messages(
         usage=None,
         model_dump=dict,
     )
-    provider._client.messages.create.return_value = fake_resp
+    provider.create_mock.return_value = fake_resp
 
     await provider.chat([UserMessage(content="hi")], tools=[])
 
-    payload = provider._client.messages.create.call_args.kwargs
+    payload = provider.create_mock.call_args.kwargs
     assert "system" not in payload
 
 
@@ -493,7 +511,7 @@ async def test_chat_payload_includes_tools_when_present(
         usage=None,
         model_dump=dict,
     )
-    provider._client.messages.create.return_value = fake_resp
+    provider.create_mock.return_value = fake_resp
 
     await provider.chat(
         [UserMessage(content="hi")],
@@ -502,7 +520,7 @@ async def test_chat_payload_includes_tools_when_present(
         ],
     )
 
-    payload = provider._client.messages.create.call_args.kwargs
+    payload = provider.create_mock.call_args.kwargs
     assert payload["tools"] == [
         {
             "name": "tap",
@@ -522,11 +540,11 @@ async def test_chat_payload_omits_tools_when_empty(
         usage=None,
         model_dump=dict,
     )
-    provider._client.messages.create.return_value = fake_resp
+    provider.create_mock.return_value = fake_resp
 
     await provider.chat([UserMessage(content="hi")], tools=[])
 
-    payload = provider._client.messages.create.call_args.kwargs
+    payload = provider.create_mock.call_args.kwargs
     assert "tools" not in payload
 
 
@@ -558,7 +576,7 @@ def _status_err(status: int, message: str = "boom") -> APIStatusError:
 async def test_chat_maps_api_connection_error_to_transient(
     provider: _TestAnthropic,
 ) -> None:
-    provider._client.messages.create.side_effect = _conn_err()
+    provider.create_mock.side_effect = _conn_err()
 
     with pytest.raises(ProviderTransientError, match=r"^transport: "):
         await provider.chat([UserMessage(content="x")], [])
@@ -566,7 +584,7 @@ async def test_chat_maps_api_connection_error_to_transient(
 
 @pytest.mark.asyncio
 async def test_chat_maps_api_timeout_to_transient(provider: _TestAnthropic) -> None:
-    provider._client.messages.create.side_effect = _timeout_err()
+    provider.create_mock.side_effect = _timeout_err()
 
     with pytest.raises(ProviderTransientError, match=r"^transport: "):
         await provider.chat([UserMessage(content="x")], [])
@@ -574,7 +592,7 @@ async def test_chat_maps_api_timeout_to_transient(provider: _TestAnthropic) -> N
 
 @pytest.mark.asyncio
 async def test_chat_maps_rate_limit_to_transient(provider: _TestAnthropic) -> None:
-    provider._client.messages.create.side_effect = _rate_limit_err()
+    provider.create_mock.side_effect = _rate_limit_err()
 
     with pytest.raises(ProviderTransientError, match=r"^rate limited: "):
         await provider.chat([UserMessage(content="x")], [])
@@ -586,9 +604,7 @@ async def test_chat_maps_5xx_status_to_transient(
 ) -> None:
     import logging
 
-    provider._client.messages.create.side_effect = _status_err(
-        503, "service unavailable"
-    )
+    provider.create_mock.side_effect = _status_err(503, "service unavailable")
 
     with caplog.at_level(
         logging.DEBUG, logger="physiclaw.provider.chat.anthropic_compat"
@@ -605,7 +621,7 @@ async def test_chat_maps_4xx_status_to_permanent(
 ) -> None:
     import logging
 
-    provider._client.messages.create.side_effect = _status_err(400, "bad model")
+    provider.create_mock.side_effect = _status_err(400, "bad model")
 
     with caplog.at_level(
         logging.DEBUG, logger="physiclaw.provider.chat.anthropic_compat"
@@ -631,7 +647,7 @@ async def test_chat_returns_assistant_message_on_success(
         ),
         model_dump=lambda: {"raw": True},
     )
-    provider._client.messages.create.return_value = fake_resp
+    provider.create_mock.return_value = fake_resp
 
     result = await provider.chat([UserMessage(content="hi")], tools=[])
 
@@ -709,7 +725,7 @@ def test_content_to_anthropic_drops_unknown_block_with_warning(
 
 
 def test_content_to_anthropic_non_str_non_list_falls_back_to_str() -> None:
-    assert _content_to_anthropic(42) == "42"
+    assert _content_to_anthropic(42) == "42"  # type: ignore[arg-type]  # Exercise fallback for unexpected content.
 
 
 def test_content_to_anthropic_none_falls_back_to_empty_string() -> None:
@@ -807,15 +823,24 @@ def test_tool_to_anthropic_missing_input_schema_defaults_to_empty_object(
 # ---------- _from_anthropic_response ----------
 
 
+def _response(
+    content: list[SimpleNamespace], *, stop_reason: str | None = "end_turn"
+) -> Mock:
+    return Mock(
+        spec=AnthropicMessage,
+        content=content,
+        stop_reason=stop_reason,
+        usage=None,
+        model_dump=dict,
+    )
+
+
 def test_from_response_extracts_text_blocks_joined_by_newline() -> None:
-    resp = SimpleNamespace(
-        content=[
+    resp = _response(
+        [
             SimpleNamespace(type="text", text="hello"),
             SimpleNamespace(type="text", text="world"),
         ],
-        stop_reason="end_turn",
-        usage=None,
-        model_dump=dict,
     )
 
     out = _from_anthropic_response(resp)
@@ -826,14 +851,11 @@ def test_from_response_extracts_text_blocks_joined_by_newline() -> None:
 
 def test_from_response_drops_thinking_blocks_from_content() -> None:
     # `thinking` blocks are stripped — only text + tool_use survive.
-    resp = SimpleNamespace(
-        content=[
+    resp = _response(
+        [
             SimpleNamespace(type="thinking", thinking="internal"),
             SimpleNamespace(type="text", text="public"),
         ],
-        stop_reason="end_turn",
-        usage=None,
-        model_dump=dict,
     )
 
     out = _from_anthropic_response(resp)
@@ -842,13 +864,11 @@ def test_from_response_drops_thinking_blocks_from_content() -> None:
 
 
 def test_from_response_extracts_tool_use_blocks() -> None:
-    resp = SimpleNamespace(
-        content=[
+    resp = _response(
+        [
             SimpleNamespace(type="tool_use", id="t1", name="tap", input={"x": 1}),
         ],
         stop_reason="tool_use",
-        usage=None,
-        model_dump=dict,
     )
 
     out = _from_anthropic_response(resp)
@@ -857,30 +877,11 @@ def test_from_response_extracts_tool_use_blocks() -> None:
     assert out.finish_reason == FinishReason.TOOL_CALLS
 
 
-def test_from_response_uses_default_finish_reason_when_stop_unknown() -> None:
-    resp = SimpleNamespace(
-        content=[SimpleNamespace(type="text", text="OK")],
-        stop_reason="future_unknown_reason",
-        usage=None,
-        model_dump=dict,
-    )
+@pytest.mark.parametrize("stop_reason", ["future_unknown_reason", None])
+def test_from_response_defaults_to_stop(stop_reason: str | None) -> None:
+    resp = _response([SimpleNamespace(type="text", text="OK")], stop_reason=stop_reason)
 
-    out = _from_anthropic_response(resp)
-
-    assert out.finish_reason == FinishReason.STOP
-
-
-def test_from_response_defaults_stop_reason_to_end_turn_when_none() -> None:
-    resp = SimpleNamespace(
-        content=[SimpleNamespace(type="text", text="OK")],
-        stop_reason=None,
-        usage=None,
-        model_dump=dict,
-    )
-
-    out = _from_anthropic_response(resp)
-
-    assert out.finish_reason == FinishReason.STOP
+    assert _from_anthropic_response(resp).finish_reason == FinishReason.STOP
 
 
 def test_from_response_falls_back_to_dict_when_no_model_dump() -> None:
@@ -895,12 +896,12 @@ def test_from_response_falls_back_to_dict_when_no_model_dump() -> None:
         def keys(self) -> list[str]:
             return ["content", "stop_reason", "usage"]
 
-        def __getitem__(self, key: str) -> Any:
+        def __getitem__(self, key: str) -> object:
             if key == "content":
                 return [{"type": "text", "text": "OK"}]
             return getattr(self, key)
 
-    out = _from_anthropic_response(_DictableResp())
+    out = _from_anthropic_response(_DictableResp())  # type: ignore[arg-type]  # Exercise the legacy non-SDK fallback.
 
     assert isinstance(out.raw, dict)
 
@@ -973,6 +974,7 @@ async def test_chat_rejects_non_list_content(content, respx_mock):
             ProviderTransientError, match="content must be a list"
         ) as caught:
             await provider.chat([UserMessage(content="hi")], [])
+        assert isinstance(caught.value.reply, AssistantMessage)
         assert caught.value.reply.raw["content"] == content
     finally:
         await provider.aclose()
@@ -1042,22 +1044,24 @@ def test_parse_usage_handles_none_attribute_values_as_zero() -> None:
     ],
 )
 async def test_chat_preserves_signed_thinking_on_tool_continuation(
-    provider: _TestAnthropic, thinking_blocks: list[dict]
+    provider: _TestAnthropic, thinking_blocks: list[dict[str, str]]
 ) -> None:
-    reply = AnthropicMessage(
-        id="response-1",
-        type="message",
-        role="assistant",
-        model="claude-test",
-        content=[
-            *thinking_blocks,
-            {"type": "text", "text": "Checking"},
-            {"type": "tool_use", "id": "t1", "name": "peek", "input": {}},
-        ],
-        stop_reason="tool_use",
-        usage={"input_tokens": 1, "output_tokens": 2},
+    reply = AnthropicMessage.model_validate(
+        {
+            "id": "response-1",
+            "type": "message",
+            "role": "assistant",
+            "model": "claude-test",
+            "content": [
+                *thinking_blocks,
+                {"type": "text", "text": "Checking"},
+                {"type": "tool_use", "id": "t1", "name": "peek", "input": {}},
+            ],
+            "stop_reason": "tool_use",
+            "usage": {"input_tokens": 1, "output_tokens": 2},
+        }
     )
-    provider._client.messages.create.return_value = reply
+    provider.create_mock.return_value = reply
     history = [UserMessage(content="look")]
 
     assistant = await provider.chat(history, [], thinking="low")
@@ -1067,7 +1071,7 @@ async def test_chat_preserves_signed_thinking_on_tool_continuation(
         thinking="low",
     )
 
-    payload = provider._client.messages.create.call_args.kwargs
+    payload = provider.create_mock.call_args.kwargs
     assert payload["messages"][1]["content"] == reply.model_dump()["content"]
     assert assistant.content == "Checking"
     assert assistant.tool_calls == [ToolCall(id="t1", name="peek", arguments={})]
@@ -1083,19 +1087,20 @@ async def test_a_think_level_becomes_a_budget_with_room_for_the_answer(
         usage=None,
         model_dump=lambda: {"id": "m1"},
     )
-    provider._client.messages.create.return_value = fake_resp
+    provider.create_mock.return_value = fake_resp
 
     await provider.chat([UserMessage(content="ping")], tools=[], thinking="medium")
-    medium = provider._client.messages.create.call_args.kwargs
+    medium = provider.create_mock.call_args.kwargs
     await provider.chat([UserMessage(content="ping")], tools=[], thinking="off")
-    off = provider._client.messages.create.call_args.kwargs
+    off = provider.create_mock.call_args.kwargs
 
     assert medium["thinking"] == {"type": "enabled", "budget_tokens": 4096}
     assert medium["max_tokens"] == _DEFAULT_MAX_TOKENS + 4096
     assert "thinking" not in off and off["max_tokens"] == _DEFAULT_MAX_TOKENS
 
 
-def test_signed_history_serialization_does_not_mutate_retained_response():
+@pytest.mark.parametrize("container", [list, tuple])
+def test_signed_history_serialization_does_not_mutate_retained_response(container):
     content = [
         {"type": "thinking", "thinking": "private", "signature": "signed"},
         {"type": "tool_use", "id": "t1", "name": "peek", "input": {}},
@@ -1104,13 +1109,16 @@ def test_signed_history_serialization_does_not_mutate_retained_response():
         content="",
         tool_calls=[ToolCall(id="t1", name="peek", arguments={})],
         finish_reason=FinishReason.TOOL_CALLS,
-        vendor_extra={"anthropic": {"content": content}},
+        vendor_extra={"anthropic": {"content": container(content)}},
     )
     provider = _TestAnthropic(model="test")
 
     wire = provider.serialize_history([assistant])
+    assert isinstance(wire[0]["content"], list)
+    assert wire[0]["content"][0]["signature"] == "signed"
     wire[0]["content"][0]["signature"] = "changed outbound copy"
 
+    assert isinstance(assistant.vendor_extra["anthropic"]["content"], (tuple, list))
     assert assistant.vendor_extra["anthropic"]["content"][0]["signature"] == "signed"
 
 
@@ -1138,9 +1146,9 @@ async def test_generate_structured_signed_continuation_keeps_original_envelope(
             "usage": {"input_tokens": 10, "output_tokens": 20},
         }
     )
-    provider._client.messages.create.return_value = response
-    spec = OutputSpec("sample", {"type": "object"}, dict)
-    captured = []
+    provider.create_mock.return_value = response
+    spec = OutputSpec("sample", {"type": "object"}, decode_object)
+    captured: list[dict[str, object]] = []
 
     result = await provider.generate_structured(
         [], spec, thinking="high", on_request=captured.append
@@ -1159,4 +1167,5 @@ async def test_generate_structured_signed_continuation_keeps_original_envelope(
         "type": "auto",
         "disable_parallel_tool_use": True,
     }
+    assert isinstance(captured[0]["tools"], list)
     assert captured[0]["tools"][0]["name"] == "submit_turn"

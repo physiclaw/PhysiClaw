@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 from textwrap import indent
+from typing import Literal
 
 from physiclaw.common.listing import Element, Screen, format_elements
 from physiclaw.conductor.load.pack import load_spec
@@ -14,6 +15,7 @@ from physiclaw.contract.dto import (
     AssistantMessage,
     FinishReason,
     ImageBlock,
+    Message,
     TextBlock,
     Usage,
 )
@@ -38,7 +40,14 @@ def agent_reply(action: str, confidence: float = 0.9, **args) -> str:
     )
 
 
-def make_screen(*rows: tuple) -> Screen:
+type ScreenRow = (
+    tuple[str, float, float]
+    | tuple[str, float, float, float]
+    | tuple[str, float, float, float, float]
+)
+
+
+def make_screen(*rows: ScreenRow) -> Screen:
     """Rows are (label, cx, cy), (label, cx, cy, conf) or (label, cx, cy,
     conf, half_w) — a row as wide as a real line, when its width
     matters; an empty label is an icon (the listing grammar's
@@ -89,19 +98,19 @@ route:
 """
 
 
-def thread_screen(*bubbles: tuple) -> str:
+def thread_screen(*bubbles: ScreenRow) -> str:
     """The user-channel thread, anchored on the demo contact name."""
     return make_screen(("MyChat", 0.5, 0.05), *bubbles).text
 
 
-def history() -> list:
+def history() -> list[Message]:
     from physiclaw.contract.dto import SystemMessage, UserMessage
 
     return [SystemMessage(content="sys"), UserMessage(content="wake")]
 
 
 def feed(
-    history: list,
+    history: list[Message],
     turn,
     text: str = "",
     *,
@@ -115,7 +124,9 @@ def feed(
     from physiclaw.contract.dto import ToolResultMessage
 
     history.append(turn)
-    content = text if frame is None else [TextBlock(text=text), frame]
+    content: str | list[TextBlock | ImageBlock] = (
+        text if frame is None else [TextBlock(text=text), frame]
+    )
     history.append(
         ToolResultMessage(
             tool_call_id=turn.tool_calls[1].id, content=content, is_error=error
@@ -123,7 +134,7 @@ def feed(
     )
 
 
-def suspend_via_silence(driver, history: list, send, thread: str):
+def suspend_via_silence(driver, history: list[Message], send, thread: str):
     """Drive an ask through its silent rounds to the suspension: the
     send lands on `thread`, every poll reads the same thread; returns
     the walk's end_session turn."""
@@ -132,14 +143,18 @@ def suspend_via_silence(driver, history: list, send, thread: str):
     feed(history, send, thread)
     step = driver.advance(history)
     for _ in range(limits.DEFAULT_ASK_ROUNDS):
+        assert step.tool_names() == ["note", "wait"]
         feed(history, step, "waited")
-        feed(history, driver.advance(history), thread)
+        peek = driver.advance(history)
+        assert peek.tool_names() == ["note", "peek"]
+        feed(history, peek, thread)
         step = driver.advance(history)
+    assert step.tool_names() == ["note", "end_session"]
     assert step.tool_calls[1].arguments["status"] == "WAIT"
     return step
 
 
-def finish(driver, history: list, step) -> str:
+def finish(driver, history: list[Message], step) -> str:
     """The terminal contract: a handover mints ONE final synthesized
     [note, peek] brief turn; a completion or a stop ONE synthesized
     [note, end_session]. Feed the action's result and the driver is
@@ -156,7 +171,9 @@ def finish(driver, history: list, step) -> str:
     )
     feed(history, step, ELSEWHERE if step.tool_names()[1] == "peek" else "ended")
     assert driver.advance(history) is None
-    return step.tool_calls[0].arguments["summary"]
+    summary = step.tool_calls[0].arguments["summary"]
+    assert isinstance(summary, str)
+    return summary
 
 
 # The `run` pair the run tests walk: a leg playbook of the demo pack,
@@ -410,14 +427,31 @@ def write_channel(open_macro: str | None = None, im: str = "wechat") -> None:
         (root / "macros" / "open.yml").write_text(open_macro, encoding="utf-8")
 
 
+class StepMcp:
+    """Record debugger calls and return the demo home screen."""
+
+    def __init__(self, *a, **kw):
+        self.calls: list[tuple[str, dict[str, object]]] = []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def call_tool(self, name, args=None):
+        self.calls.append((name, args or {}))
+        return [{"type": "image", "data": "x"}, {"type": "text", "text": HOME}]
+
+
 class Sink:
     """An `EventSink` that keeps what it is given — the session event
     stream a test reads back (the trace, a micro-caller, a record)."""
 
     def __init__(self) -> None:
-        self.events: list[dict] = []
+        self.events: list[dict[str, object]] = []
 
-    def write(self, event: dict) -> bool:
+    def write(self, event: dict[str, object]) -> bool:
         self.events.append(event)
         return True
 
@@ -463,10 +497,20 @@ class ScriptedProvider:
     the exceptions) in order, keeping every call's messages and keyword
     arguments."""
 
+    api_kind: Literal["chat"] = "chat"
+    structured_transport: Literal["tool"] = "tool"
+    model = "scripted"
+
+    async def generate_structured(self, history, output_spec, **kwargs):
+        raise AssertionError("Micro calls must use chat")
+
+    def validate_output_spec(self, output_spec, **kwargs):
+        raise AssertionError("Micro calls do not use output schemas")
+
     def __init__(self, replies, *, reasoning: int = 0):
         self._replies = list(replies)
-        self.calls: list[list] = []
-        self.asks: list[dict] = []
+        self.calls: list[list[Message]] = []
+        self.asks: list[dict[str, object]] = []
         self.reasoning = reasoning
         self.closed = False
 

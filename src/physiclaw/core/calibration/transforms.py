@@ -7,8 +7,10 @@ screenshot coordinates and is also exported here.
 
 import dataclasses
 import math
+from collections.abc import Sequence
 
 import numpy as np
+from numpy.typing import ArrayLike
 
 from physiclaw.core.geometry import ViewportShift as ViewportShift
 from physiclaw.core.geometry import apply_affine, apply_homography, invert_homography
@@ -26,7 +28,7 @@ def arm_operating_points(pct_to_grbl: np.ndarray) -> np.ndarray:
     origin = pct_to_grbl[:, 2]
     with np.errstate(over="ignore", invalid="ignore"):
         offsets = targets @ pct_to_grbl[:, :2].T
-        points = offsets + origin
+        points: np.ndarray = offsets + origin
         # GRBL commands use three decimal places. A large saved work offset
         # can round distinct positions to one point and hide the true travel.
         if not np.allclose(points - origin, offsets, rtol=0, atol=0.0005):
@@ -34,7 +36,7 @@ def arm_operating_points(pct_to_grbl: np.ndarray) -> np.ndarray:
     return points
 
 
-def arm_span_reachable(points) -> bool:
+def arm_span_reachable(points: ArrayLike) -> bool:
     """Check total gantry travel independently of the chosen work origin."""
     with np.errstate(over="ignore", invalid="ignore"):
         span = np.ptp(np.asarray(points, dtype=np.float64), axis=0)
@@ -60,12 +62,12 @@ class ScreenTransforms:
         self.cam_size = cam_size
         self._cam_to_pct: np.ndarray | None = None  # lazy inverse cache
 
-    def bbox_center_pct(self, bbox: list[float]) -> tuple[float, float]:
+    def bbox_center_pct(self, bbox: Sequence[float]) -> tuple[float, float]:
         """Compute center of a bounding box in screen coordinates (0-1)."""
         return ((bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2)
 
     def swipe_end_pct(
-        self, bbox: list[float], direction: str, dist: float
+        self, bbox: Sequence[float], direction: str, dist: float
     ) -> tuple[float, float]:
         """Compute swipe end point from bbox center + direction + distance.
 

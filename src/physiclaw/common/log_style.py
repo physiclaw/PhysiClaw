@@ -15,21 +15,26 @@ from collections.abc import Callable, Mapping
 from contextvars import ContextVar, Token
 from fnmatch import fnmatchcase
 from types import MappingProxyType
-from typing import Any
+from typing import TYPE_CHECKING, TextIO
 
 from physiclaw.common.terminal import ANSI_RE as ANSI_RE
 from physiclaw.common.terminal import (
     cell_width,
-    color_enabled,
     plain_text,
     stream_text,
     terminal_width,
     wrap_text,
     write_console,
 )
+from physiclaw.common.terminal import (
+    color_enabled as color_enabled,
+)
 from physiclaw.common.text import clip
 
-_CONTEXT: ContextVar[Mapping[str, Any]] = ContextVar(
+if TYPE_CHECKING:
+    from argparse import ArgumentParser
+
+_CONTEXT: ContextVar[Mapping[str, object]] = ContextVar(
     "physiclaw_log_context", default=MappingProxyType({})
 )
 
@@ -60,17 +65,17 @@ _FIELDS = (
 )
 
 
-def bind_log_context(**fields: Any) -> Token[Mapping[str, Any]]:
+def bind_log_context(**fields: object) -> Token[Mapping[str, object]]:
     """Merge correlation fields for this task; retain the token for its scope."""
     return _CONTEXT.set({**_CONTEXT.get(), **fields})
 
 
-def reset_log_context(token: Token[Mapping[str, Any]]) -> None:
+def reset_log_context(token: Token[Mapping[str, object]]) -> None:
     """Restore the parent scope, including when a session is cancelled."""
     _CONTEXT.reset(token)
 
 
-def record_fields(record: logging.LogRecord) -> dict[str, Any]:
+def record_fields(record: logging.LogRecord) -> dict[str, object]:
     """Only publish known diagnostic fields; never dump arbitrary log extras."""
     context = _CONTEXT.get()
     return {
@@ -84,7 +89,7 @@ def json_console_enabled() -> bool:
     return os.environ.get("PHYSICLAW_LOG_FORMAT", "").strip().lower() == "json"
 
 
-def console_text(value: Any, limit: int = 180) -> str:
+def console_text(value: object, limit: int = 180) -> str:
     """Bound diagnostic prose in notices; never use for receipts or paths."""
     return clip(" ".join(plain_text(str(value)).split()), limit)
 
@@ -114,22 +119,29 @@ class FailureState:
         return failed
 
 
-def redact_tool_arguments(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+def redact_tool_arguments(
+    name: str, arguments: Mapping[str, object]
+) -> dict[str, object]:
     """Copy tool arguments with clipboard bodies replaced by character counts."""
     values = dict(arguments)
     if name == "send_to_clipboard":
         values["text"] = f"<{len(str(values.get('text') or ''))} chars>"
-    elif name == "sequence" and isinstance(values.get("actions"), list):
+    elif name == "sequence" and isinstance(
+        actions := values.get("actions"), (list, tuple)
+    ):
         values["actions"] = [
             {**step, "arg": f"<{len(str(step.get('arg') or ''))} chars>"}
-            if isinstance(step, dict) and step.get("tool_name") == "send_to_clipboard"
+            if isinstance(step, Mapping)
+            and step.get("tool_name") == "send_to_clipboard"
             else step
-            for step in values["actions"]
+            for step in actions
         ]
     return values
 
 
-def format_tool_call(name: str, arguments: dict[str, Any], limit: int = 220) -> str:
+def format_tool_call(
+    name: str, arguments: Mapping[str, object], limit: int = 220
+) -> str:
     """Readable call arguments, bounded without echoing clipboard bodies."""
     body = ", ".join(
         f"{key}={console_text(repr(value), 140)}"
@@ -162,7 +174,7 @@ def format_console_error(message: str, *, tag: str, exit_code: int = 1) -> str:
 
 
 class JsonLogFormatter(logging.Formatter):
-    def __init__(self, tag: str):
+    def __init__(self, tag: str) -> None:
         super().__init__()
         self.tag = tag
 
@@ -252,7 +264,7 @@ class TaggedFormatter(logging.Formatter):
         verbose: bool = True,
         adaptive: bool = False,
         width: int | None = None,
-    ):
+    ) -> None:
         super().__init__(datefmt="%Y-%m-%dT%H:%M:%S" if diagnostic else "%H:%M:%S")
         self.color = color
         self.tag = tag
@@ -322,7 +334,7 @@ class TaggedFormatter(logging.Formatter):
         prefix_width = cell_width(prefix)
         # Don't impose terminal wrapping on redirected output or diagnostic files.
         # Keep URLs/paths intact; very long tokens may use native terminal wrapping.
-        stacked = (
+        if (
             not self.diagnostic
             and width is not None
             and (
@@ -335,14 +347,13 @@ class TaggedFormatter(logging.Formatter):
                     )
                 )
             )
-        )
-        if stacked:
-            assert width is not None
+        ):
             header = wrap_text(prefix.removesuffix(" | ").rstrip(), max(width - 1, 1))
             msg = wrap_text(msg, max(width - 3, 1)).replace("\n", "\n  ")
             if not color:
                 return header + "\n  " + msg
         else:
+            header = None
             if width is not None and not self.diagnostic:
                 msg = wrap_text(msg, max(width - prefix_width - 1, 1))
             # Normal output is a short status feed, with readable blocks near
@@ -359,7 +370,7 @@ class TaggedFormatter(logging.Formatter):
             msg_color = ""
         tag_color = _tag_accent or self._tag_color
         body = f"\033[{msg_color}m{msg}\033[0m" if msg_color else msg
-        if stacked:
+        if header is not None:
             return f"\033[{tag_color}m{header}\033[0m\n  {body}"
         return (
             f"\033[{_DIM}m{ts}\033[0m "
@@ -392,7 +403,7 @@ class ConsoleFilter(logging.Filter):
     Warnings/errors always reach the user.
     """
 
-    def __init__(self, *, verbose: bool, notices_only: bool = True):
+    def __init__(self, *, verbose: bool, notices_only: bool = True) -> None:
         super().__init__()
         self.verbose = verbose
         self.notices_only = notices_only
@@ -420,7 +431,7 @@ class ConsoleFilter(logging.Filter):
         )
 
 
-class ConsoleHandler(logging.StreamHandler):
+class ConsoleHandler(logging.StreamHandler[TextIO]):
     """Follow stderr redirection without retaining an expired capture stream."""
 
     def emit(self, record: logging.LogRecord) -> None:
@@ -440,7 +451,7 @@ def console_handler(
     verbose: bool = False,
     log_format: str | None = None,
     notices_only: bool | None = None,
-) -> logging.StreamHandler:
+) -> logging.StreamHandler[TextIO]:
     handler = ConsoleHandler()
     selected = log_format or os.environ.get("PHYSICLAW_LOG_FORMAT", "pretty")
     formatter = (
@@ -491,7 +502,7 @@ def configure_console(
     install_handlers([console_handler(tag, verbose=verbose, log_format=log_format)])
 
 
-def add_log_arguments(parser: Any) -> None:
+def add_log_arguments(parser: "ArgumentParser") -> None:
     parser.add_argument(
         "--verbose", action="store_true", help="Show diagnostic details and tracebacks."
     )

@@ -4,12 +4,15 @@ import json
 import logging
 import math
 import time
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+from typing import Any, cast
 
 from starlette.exceptions import HTTPException
 from starlette.requests import ClientDisconnect, Request
 from starlette.responses import JSONResponse, PlainTextResponse
 
-from physiclaw.core.bridge.calib import CalibrationState
+from physiclaw.core.bridge.calib import CalibrationState, Touch
 from physiclaw.core.bridge.page import PageState
 from physiclaw.core.bridge.state import BridgeState
 
@@ -21,7 +24,9 @@ MAX_JSON_BYTES = 64 * 1024
 _IMAGE_MAGICS = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")  # PNG, JPEG
 
 
-async def json_or_none(request: Request, *, allow_empty: bool = False) -> dict | None:
+async def json_or_none(
+    request: Request, *, allow_empty: bool = False
+) -> dict[str, Any] | None:
     """Read a JSON object from the request. Raise HTTP 413 if it exceeds the size limit.
 
     Malformed input, non-object values and disconnects return None. An empty
@@ -53,7 +58,7 @@ def _request_error(msg: str, status_code: int = 400) -> JSONResponse:
     return JSONResponse({"error": msg}, status_code=status_code)
 
 
-async def handle_phone_state(request, phone: PageState):
+async def handle_phone_state(request: Request, phone: PageState) -> JSONResponse:
     """GET /api/bridge/state — unified poll endpoint for the phone page."""
     phone.bridge.poll()  # keep connected status alive in both modes
     if request.client:
@@ -62,7 +67,9 @@ async def handle_phone_state(request, phone: PageState):
     return JSONResponse(phone.get_state())
 
 
-async def handle_clipboard_copied(request, bridge: BridgeState):
+async def handle_clipboard_copied(
+    request: Request, bridge: BridgeState
+) -> JSONResponse:
     """POST /api/bridge/tapped — phone confirms text was copied to clipboard.
 
     Body: {"text_id": int}, from the poll that supplied the copied text.
@@ -79,47 +86,52 @@ async def handle_clipboard_copied(request, bridge: BridgeState):
     return JSONResponse({"ok": True})
 
 
-async def handle_screen_dimension(request, cal: CalibrationState):
+async def handle_screen_dimension(
+    request: Request, cal: CalibrationState
+) -> JSONResponse:
     """POST /api/bridge/screen-dimension — phone sends screen dimensions on load."""
     body = await json_or_none(request)
     if body is None:
         return _request_error("invalid JSON body")
-    try:
-        if any(
-            isinstance(body.get(k), bool)
-            for k in (
-                "screen_width",
-                "screen_height",
-                "viewport_width",
-                "viewport_height",
-            )
-        ):
+
+    def dimension(key: str) -> int:
+        value = body.get(key, 0)
+        if isinstance(value, bool):
             raise ValueError("boolean dimension")
-        dim = {
-            "width": int(body.get("screen_width", 0)),
-            "height": int(body.get("screen_height", 0)),
-            "viewport_width": int(body.get("viewport_width", 0)),
-            "viewport_height": int(body.get("viewport_height", 0)),
-        }
-        if not all(math.isfinite(v) for v in dim.values()):
+        size = int(value)
+        if not math.isfinite(size):
             raise ValueError("nonfinite dimension")
+        return size
+
+    try:
+        width = dimension("screen_width")
+        height = dimension("screen_height")
+        viewport_width = dimension("viewport_width")
+        viewport_height = dimension("viewport_height")
     except (TypeError, ValueError, OverflowError):
         return _request_error("dimension fields must be numbers")
-    if any(v <= 0 for v in dim.values()):
+    if min(width, height, viewport_width, viewport_height) <= 0:
         # A missing key int()s to 0 and a backgrounded tab reports a zero
         # viewport — either would overwrite valid calibration geometry
         # with zeros, stickily (has_device_info stays true). Reject.
         return _request_error("dimension fields must all be positive")
     with cal.lock:
-        cal.screen_dimension = dim
+        cal.screen_dimension = {
+            "width": width,
+            "height": height,
+            "viewport_width": viewport_width,
+            "viewport_height": viewport_height,
+        }
     log.info(
-        f"Bridge device: {dim['width']}×{dim['height']}pt, "
-        f"viewport {dim['viewport_width']}×{dim['viewport_height']}pt"
+        f"Bridge device: {width}×{height}pt, "
+        f"viewport {viewport_width}×{viewport_height}pt"
     )
     return JSONResponse({"ok": True})
 
 
-async def handle_screenshot_upload(request, bridge: BridgeState):
+async def handle_screenshot_upload(
+    request: Request, bridge: BridgeState
+) -> JSONResponse:
     """Accept a raw PNG or JPEG upload for the current screenshot request.
 
     Check that a consumer is waiting and that the sender is allowed by the
@@ -177,7 +189,9 @@ async def handle_screenshot_upload(request, bridge: BridgeState):
     return JSONResponse({"ok": True, "size": len(data)})
 
 
-async def handle_recent_screenshots(request, bridge: BridgeState):
+async def handle_recent_screenshots(
+    request: Request, bridge: BridgeState
+) -> JSONResponse:
     """Return the last n raw uploads as base64 strings, oldest first."""
     import base64
 
@@ -191,7 +205,9 @@ async def handle_recent_screenshots(request, bridge: BridgeState):
     )
 
 
-async def handle_clipboard_fetch(request, bridge: BridgeState):
+async def handle_clipboard_fetch(
+    request: Request, bridge: BridgeState
+) -> PlainTextResponse:
     """Return queued text to the iOS Shortcut, or HTTP 204 if the queue is empty.
 
     Fetching text acknowledges delivery to the bridge. Writing it to the
@@ -218,7 +234,11 @@ async def handle_clipboard_fetch(request, bridge: BridgeState):
     return PlainTextResponse(text)
 
 
-async def handle_mode_switch(request, phone: PageState, locked):
+async def handle_mode_switch(
+    request: Request,
+    phone: PageState,
+    locked: Callable[[], AbstractContextManager[None]],
+) -> JSONResponse:
     """Switch the phone page to bridge mode or request a named calibration phase."""
     body = await json_or_none(request)
     if body is None:
@@ -246,7 +266,7 @@ async def handle_mode_switch(request, phone: PageState, locked):
     return JSONResponse(result)
 
 
-async def handle_calib_touch(request, cal: CalibrationState):
+async def handle_calib_touch(request: Request, cal: CalibrationState) -> JSONResponse:
     """Record a touch on the displayed target in normalized screenshot coordinates.
 
     The page sends viewport CSS pixels and the phase ID it last polled. Return
@@ -280,6 +300,8 @@ async def handle_calib_touch(request, cal: CalibrationState):
         return _request_error(str(e), 409)
     if not (0 <= body["x"] <= 1 and 0 <= body["y"] <= 1):
         return _request_error("touch coordinates exceed the screenshot range")
-    if not cal.report_touch(body, touch_token=touch_token, phase_id=body["phase_id"]):
+    if not cal.report_touch(
+        cast(Touch, body), touch_token=touch_token, phase_id=body["phase_id"]
+    ):
         return _request_error("calibration step changed", 409)
     return JSONResponse({"ok": True})

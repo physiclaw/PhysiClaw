@@ -5,9 +5,8 @@ A page fingerprint pairs required and forbidden label declarations with any lear
 positions and alternate readings available for that device.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
-from typing import Any
 
 from physiclaw.common import pack_format
 from physiclaw.common.bbox import Bbox, format_bbox, parse_box, parse_within
@@ -157,7 +156,7 @@ PAGE_DECL_FIELDS = ("description", *PAGE_IDENTITY_FIELDS)
 PAGE_RECOVERY_FIELDS = ("recover", "tries", "on_fail")
 
 
-def recovery_fields(spec: dict) -> dict:
+def recovery_fields(spec: Mapping[str, object]) -> dict[str, object]:
     """The recovery half of a page mapping — its PAGE_RECOVERY_FIELDS
     subset ({} when it declares none). `route_decl`'s mirror: the pack
     door (`collect_page_recovers`) and the route compiler read the
@@ -165,7 +164,7 @@ def recovery_fields(spec: dict) -> dict:
     return {k: spec[k] for k in PAGE_RECOVERY_FIELDS if k in spec}
 
 
-def decl_fields(spec: Any) -> Any:
+def decl_fields(spec: object) -> object:
     """The declaration half of a page mapping in the manifest's shape
     (the manifest's `pages:` and a route's `pages:` block alike): all
     but the recovery fields, unknown keys kept for the page parser to
@@ -175,7 +174,7 @@ def decl_fields(spec: Any) -> Any:
     return {k: v for k, v in spec.items() if k not in PAGE_RECOVERY_FIELDS}
 
 
-def collect_page_recovers(doc: dict) -> dict[str, dict]:
+def collect_page_recovers(doc: Mapping[str, object]) -> dict[str, dict[str, object]]:
     """The RAW recovery the manifest's `pages:` declare, by page name —
     `{recover: hand(s), tries: n, on_fail: word}`, whichever keys the
     page carries —
@@ -185,7 +184,7 @@ def collect_page_recovers(doc: dict) -> dict[str, dict]:
     appendix = doc.get("pages")
     if not isinstance(appendix, dict):
         return {}
-    out: dict[str, dict] = {}
+    out: dict[str, dict[str, object]] = {}
     for name, spec in appendix.items():
         if not isinstance(spec, dict):
             continue
@@ -208,7 +207,7 @@ def page_menu(decls: "Mapping[str, PageDecl]") -> str:
     )
 
 
-def route_decl(entry: dict) -> "dict | None":
+def route_decl(entry: Mapping[str, object]) -> "dict[str, object] | None":
     """The declaration half of one route waypoint — its PAGE_DECL_FIELDS
     subset, or None for a bare reference. The ONE predicate for "does
     this waypoint declare": `collect_page_decls` (the pack door) and the
@@ -220,15 +219,17 @@ def route_decl(entry: dict) -> "dict | None":
     return {k: entry[k] for k in PAGE_DECL_FIELDS if k in entry}
 
 
-def collect_page_decls(doc: dict, playbook_docs: dict | None = None) -> dict:
+def collect_page_decls(
+    doc: Mapping[str, object], playbook_docs: Mapping[str, object] | None = None
+) -> dict[str, object]:
     """The pack's RAW page declarations, wherever they were written —
     `page_sites` without the sites."""
     return {name: spec for name, (spec, _) in page_sites(doc, playbook_docs).items()}
 
 
 def page_sites(
-    doc: dict, playbook_docs: dict | None = None
-) -> dict[str, tuple[Any, str | None]]:
+    doc: Mapping[str, object], playbook_docs: Mapping[str, object] | None = None
+) -> dict[str, tuple[object, str | None]]:
     """Every page declaration with where it was written — the raw spec
     and the declaring route (None: the manifest's `pages:` appendix; a
     route declares in its own `pages:` block or beside a waypoint),
@@ -240,10 +241,10 @@ def page_sites(
     named — the same page declared in two files is a pack error, never
     a silent merge. Malformed playbook shapes are skipped here — each
     playbook excludes itself at its own parse, never the pack."""
-    out: dict[str, tuple[Any, str | None]] = {}
+    out: dict[str, tuple[object, str | None]] = {}
     sites: dict[str, str] = {}
 
-    def declare(name: str, decl: Any, owner: str | None, site: str) -> None:
+    def declare(name: str, decl: object, owner: str | None, site: str) -> None:
         # Led by the site that declares it a second time: the author just
         # wrote that one, and every refusal from this door names a file
         # first.
@@ -300,7 +301,9 @@ def page_sites(
 _LANDMARK_KEYS = frozenset({"label", "at", "page"})
 
 
-def parse_landmarks(data: Any, pages: "set[str] | None" = None) -> dict[str, Landmark]:
+def parse_landmarks(
+    data: object, pages: Collection[str] | None = None
+) -> dict[str, Landmark]:
     """The `landmarks:` section → validated Landmarks. Each entry is the
     gesture-target shape (`{label, at}` — a macro step's pairing rule,
     at pack level) plus an optional `page:` scope, under any valid
@@ -341,7 +344,7 @@ def parse_landmarks(data: Any, pages: "set[str] | None" = None) -> dict[str, Lan
     return out
 
 
-def pack_landmarks(doc: dict) -> dict[str, Landmark]:
+def pack_landmarks(doc: Mapping[str, object]) -> dict[str, Landmark]:
     """The pack document's `landmarks:` section, parsed (empty when
     absent) — with every `page:` scope checked against the pages the
     same document declares, so no door can accept a scope another
@@ -350,7 +353,7 @@ def pack_landmarks(doc: dict) -> dict[str, Landmark]:
 
 
 def parse_pages_data(
-    data: Any,
+    data: object,
     app: str,
     files: "Mapping[str, str] | None" = None,
     section: str = "",
@@ -379,7 +382,7 @@ def parse_pages_data(
     return out
 
 
-def _parse_page(name: str, spec: Any, file: str = "") -> PageDecl:
+def _parse_page(name: str, spec: object, file: str = "") -> PageDecl:
     where = f"{file}: page `{name}`" if file else f"page `{name}`"
     if not isinstance(spec, dict):
         raise PagesError(f"{where}: spec must be a mapping")
@@ -409,7 +412,7 @@ def _parse_page(name: str, spec: Any, file: str = "") -> PageDecl:
     )
 
 
-def _parse_anchors(raw: Any, where: str) -> tuple[AnchorDecl, ...]:
+def _parse_anchors(raw: object, where: str) -> tuple[AnchorDecl, ...]:
     """`anchors:` — a LIST of anchors, all of which the page should show
     (every anchor must show; a forbid term must not).
     Each anchor is a text, a list of alternate readings of ONE text, or
@@ -430,7 +433,7 @@ def _parse_anchors(raw: Any, where: str) -> tuple[AnchorDecl, ...]:
 
 
 def parse_target(
-    raw: Any,
+    raw: object,
     where: str,
     *,
     key: str,
@@ -447,7 +450,7 @@ def parse_target(
     drift between the declarations one row matcher reads."""
     within: Bbox | None = None
     if isinstance(raw, (str, list)):
-        spec: dict = {key: raw}
+        spec: Mapping[str, object] = {key: raw}
     elif isinstance(raw, dict):
         unknown = sorted(set(raw.keys()) - {key, "within"})
         if unknown:
@@ -474,7 +477,7 @@ def parse_target(
     return AnchorDecl(text=readings[0], alts=readings[1:], within=within)
 
 
-def _parse_anchor(raw: Any, where: str) -> AnchorDecl:
+def _parse_anchor(raw: object, where: str) -> AnchorDecl:
     """An anchor or forbid term: the target shape, plus the identity
     rule — a single character as a whole-screen anchor would match
     inside almost any label, so it needs a `within`. Per reading: one

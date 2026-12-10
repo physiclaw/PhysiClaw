@@ -20,6 +20,7 @@ import pytest
 from physiclaw.port import processes as process_port
 from tests.cli import runtime_shutdown_app as fixture_app
 from tests.cli.runtime_shutdown_app import STARTUP_TIMEOUT
+from tests.support.assertions import present
 from tests.timing_helpers import WAIT_TIMEOUT
 
 pytestmark = pytest.mark.integration
@@ -27,6 +28,15 @@ POSIX_SIGNAL = pytest.mark.skipif(
     sys.platform == "win32",
     reason="Direct POSIX signal delivery; Ctrl+C runs on every OS",
 )
+if sys.platform == "win32":
+    CREATION_FLAGS = subprocess.CREATE_NEW_PROCESS_GROUP
+    TERMINATION_SIGNAL = signal.CTRL_BREAK_EVENT
+    CLEANUP_SIGNAL = signal.SIGTERM
+else:
+    CREATION_FLAGS = 0
+    TERMINATION_SIGNAL = signal.SIGTERM
+    CLEANUP_SIGNAL = signal.SIGKILL
+
 TARGET_ERRORS = (
     "ASGI callable returned without completing response",
     "Session termination failed",
@@ -45,7 +55,7 @@ async def test_unconfigured_server_serves_mcp_after_hardware_ready_without_agent
         output = wait_for(parent, path, "SERVICES_STARTED")
         assert "No provider API key configured" in output
         assert "Starting MCP-only" in output
-        assert runtime_state.read_live()["no_runtime"] is True
+        assert present(runtime_state.read_live())["no_runtime"] is True
         async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}") as http:
             status = await http.get("/api/status")
             assert status.json()["ready"] is False
@@ -73,7 +83,7 @@ def test_regression_adjacent_port_selection_retries_unavailable_windows_ports(
     mocker, code, winerror
 ):
     error = OSError(code, "unavailable port")
-    error.winerror = winerror
+    vars(error)["winerror"] = winerror
     first_control = mocker.MagicMock()
     first_bridge = mocker.MagicMock()
     control = mocker.MagicMock()
@@ -133,11 +143,6 @@ def reserved_parent(tmp_path, mode):
         "no_proxy": "127.0.0.1,localhost,::1",
     }
     with path.open("a", encoding="utf-8") as output:
-        options = (
-            {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
-            if sys.platform == "win32"
-            else {}
-        )
         proc = subprocess.Popen(
             [
                 sys.executable,
@@ -145,7 +150,7 @@ def reserved_parent(tmp_path, mode):
                 "parent",
                 mode,
             ],
-            **options,
+            creationflags=CREATION_FLAGS,
             stdin=subprocess.PIPE,
             env=env,
             stdout=output,
@@ -153,25 +158,21 @@ def reserved_parent(tmp_path, mode):
         )
         try:
             output_text = wait_for(proc, path, "LISTENERS_RESERVED=")
-            port = int(re.search(r"LISTENERS_RESERVED=(\d+)", output_text)[1])
+            port = int(present(re.search(r"LISTENERS_RESERVED=(\d+)", output_text))[1])
             yield proc, path, port
         finally:
             if proc.poll() is None:
                 proc.kill()
             proc.wait(timeout=WAIT_TIMEOUT)
+            assert proc.stdin is not None
             proc.stdin.close()
             # Do not leave a child behind even when a regression fails a test.
             match = re.search(r"CHILD_PID=(\d+)", path.read_text(encoding="utf-8"))
             if match:
+                pid = int(match[1])
                 try:
-                    pid = int(match[1])
                     if process_port.pid_alive(pid):
-                        os.kill(
-                            pid,
-                            signal.SIGTERM
-                            if sys.platform == "win32"
-                            else signal.SIGKILL,
-                        )
+                        os.kill(pid, CLEANUP_SIGNAL)
                 except OSError:
                     if process_port.pid_alive(pid):
                         raise
@@ -224,7 +225,7 @@ def finished(proc, path, port):
     proc.wait(timeout=WAIT_TIMEOUT)
     output = path.read_text(encoding="utf-8")
     assert "Runtime child reaped" in output, output
-    child = int(re.search(r"CHILD_PID=(\d+)", output)[1])
+    child = int(present(re.search(r"CHILD_PID=(\d+)", output))[1])
     # os.kill(pid, 0) terminates a process on Windows instead of probing it.
     assert not process_port.pid_alive(child), output
     for number in (port, port + 1):
@@ -249,7 +250,7 @@ def finished(proc, path, port):
         pytest.param(None, id="ctrl-c"),
         pytest.param(signal.SIGINT, id="sigint", marks=POSIX_SIGNAL),
         pytest.param(
-            signal.CTRL_BREAK_EVENT if sys.platform == "win32" else signal.SIGTERM,
+            TERMINATION_SIGNAL,
             id="ctrl-break" if sys.platform == "win32" else "sigterm",
         ),
     ],
@@ -382,6 +383,7 @@ def test_no_runtime_server_and_standalone_runtime_keep_real_mcp_lifecycle(tmp_pa
                 if child.poll() is None:
                     child.kill()
                     child.wait(timeout=WAIT_TIMEOUT)
+                assert child.stdin is not None
                 child.stdin.close()
         interrupt(parent)
         parent.wait(timeout=WAIT_TIMEOUT)

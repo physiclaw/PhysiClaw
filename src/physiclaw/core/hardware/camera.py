@@ -7,7 +7,7 @@ import sys
 import threading
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Protocol, TypeGuard
 
 import cv2
 import numpy as np
@@ -18,6 +18,7 @@ from physiclaw.common.dumps import save_raw_camera, save_snapshot
 from physiclaw.common.logger.evidence import record_event, record_frame
 from physiclaw.core.hardware.device import DeviceNotFound, DeviceTimeout
 from physiclaw.core.hardware.frame_reader import FrameReader, PublishedFrame
+from physiclaw.port.capture import CaptureProperties
 
 log = logging.getLogger(__name__)
 
@@ -26,11 +27,9 @@ log = logging.getLogger(__name__)
 _STDERR_REDIRECT_LOCK = threading.Lock()
 
 
-class Capture(Protocol):
+class Capture(CaptureProperties, Protocol):
     def isOpened(self) -> bool: ...
     def read(self) -> tuple[bool, np.ndarray | None]: ...
-    def get(self, prop: int, /) -> float: ...
-    def set(self, prop: int, value: float, /) -> bool: ...
     def release(self) -> None: ...
 
 
@@ -250,7 +249,7 @@ RESOLUTION_FALLBACKS = [(2560, 1440), (1920, 1080)]
 BASELINE_LONG_EDGE = 1920
 
 
-def _has_image(frame: np.ndarray | None) -> bool:
+def _has_image(frame: np.ndarray | None) -> TypeGuard[np.ndarray]:
     """Accept a raw frame only if it contains at least one nonzero pixel."""
     return frame is not None and bool(frame.any())
 
@@ -326,7 +325,7 @@ class Camera:
                 self.close()
             raise
 
-    def _locked_read(self):
+    def _locked_read(self) -> tuple[bool, np.ndarray | None]:
         """One serialized ``cap.read()`` — the reader's injected pump."""
         with self._cap_lock:
             self._require_open()

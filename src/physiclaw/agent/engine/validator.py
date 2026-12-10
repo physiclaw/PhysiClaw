@@ -7,7 +7,8 @@ unsupported schema keywords are ignored.
 """
 
 import math
-from typing import Any
+from collections.abc import Mapping
+from typing import Any, TypeGuard
 
 from physiclaw.common.bbox import validate_bbox
 
@@ -28,12 +29,12 @@ _TYPE_MAP: dict[str, type | tuple[type, ...]] = {
 }
 
 
-def _is_number(v: Any) -> bool:
+def _is_number(v: object) -> TypeGuard[int | float]:
     """True iff v is int or float — NOT bool (Python bool is subclass of int)."""
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
-def _matches_type(value: Any, name: str) -> bool:
+def _matches_type(value: object, name: str) -> bool:
     py_type = _TYPE_MAP.get(name)
     if py_type is None:  # Preserve forward compatibility with unknown types.
         return True
@@ -42,7 +43,7 @@ def _matches_type(value: Any, name: str) -> bool:
     return isinstance(value, py_type)
 
 
-def _json_equal(left: Any, right: Any) -> bool:
+def _json_equal(left: object, right: object) -> bool:
     """JSON enums distinguish booleans from numbers, including inside containers."""
     if isinstance(left, bool) != isinstance(right, bool):
         return False
@@ -57,7 +58,7 @@ def _json_equal(left: Any, right: Any) -> bool:
     return left == right
 
 
-def validate_arguments(args: Any, schema: dict[str, Any]) -> None:
+def validate_arguments(args: object, schema: Mapping[str, Any]) -> None:
     """Raise ValidationError if the arguments are not an object or violate a supported
     schema rule.
 
@@ -84,7 +85,9 @@ def validate_arguments(args: Any, schema: dict[str, Any]) -> None:
         raise ValidationError("arguments or schema are too deeply nested") from e
 
 
-def _check_object(value: dict, schema: dict[str, Any], prefix: str = "") -> None:
+def _check_object(
+    value: Mapping[str, object], schema: Mapping[str, Any], prefix: str = ""
+) -> None:
     properties = schema.get("properties") or {}
     required = schema.get("required") or []
     missing = sorted(prefix + name for name in required if name not in value)
@@ -95,7 +98,7 @@ def _check_object(value: dict, schema: dict[str, Any], prefix: str = "") -> None
         _check_value(prefix + name, item, properties.get(name, additional))
 
 
-def _check_value(key: str, value: Any, prop: dict[str, Any] | bool) -> None:
+def _check_value(key: str, value: object, prop: Mapping[str, Any] | bool) -> None:
     label = key or "arguments"
     if prop is False:
         raise ValidationError(f"{label}: value is not allowed by the schema")
@@ -179,7 +182,7 @@ def _check_value(key: str, value: Any, prop: dict[str, Any] | bool) -> None:
         _check_object(value, prop, prefix=key + "." if key else "")
 
 
-def validate_value(value: Any, schema: dict | bool) -> None:
+def validate_value(value: object, schema: Mapping[str, Any] | bool) -> None:
     """Validate a complete JSON value, including root and union constraints."""
     try:
         _check_value("output", value, schema)

@@ -4,6 +4,7 @@ import errno
 import http.client
 import json
 import re
+import secrets
 import socket
 import threading
 from contextlib import ExitStack
@@ -11,6 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from physiclaw import port as platform
 from physiclaw.cli import _assistive_touch_http as service
 from physiclaw.port.backends import darwin, linux, windows
 from tests.timing_helpers import WAIT_TIMEOUT
@@ -21,8 +23,8 @@ API = service.API_PATH
 
 @pytest.mark.parametrize("backend", [linux, windows], ids=["linux", "windows"])
 def test_port_binding_does_not_depend_on_a_connection_probe(mocker, backend):
-    mocker.patch.object(service.platform, "check_tcp_port", backend.check_tcp_port)
-    mocker.patch.object(service.socket, "create_connection", side_effect=TimeoutError)
+    mocker.patch.object(platform, "check_tcp_port", backend.check_tcp_port)
+    mocker.patch.object(socket, "create_connection", side_effect=TimeoutError)
     with service.open_server(
         "127.0.0.1", 0, service.TestSession(), desktop=True
     ) as server:
@@ -36,7 +38,7 @@ def test_port_binding_does_not_depend_on_a_connection_probe(mocker, backend):
 
 
 def test_wildcard_listener_does_not_hide_an_existing_loopback_server(mocker):
-    mocker.patch.object(service.platform, "check_tcp_port", darwin.check_tcp_port)
+    mocker.patch.object(platform, "check_tcp_port", darwin.check_tcp_port)
     with socket.create_server(("127.0.0.1", 0)) as listener:
         port = listener.getsockname()[1]
         with pytest.raises(OSError, match="already in use"):
@@ -44,10 +46,8 @@ def test_wildcard_listener_does_not_hide_an_existing_loopback_server(mocker):
 
 
 def test_connection_info_uses_local_name_and_phone_port(mocker):
-    mocker.patch.object(service.platform, "local_hostname", return_value="Test-Mac")
-    probe = mocker.patch.object(
-        service.socket, "socket"
-    ).return_value.__enter__.return_value
+    mocker.patch.object(platform, "local_hostname", return_value="Test-Mac")
+    probe = mocker.patch.object(socket, "socket").return_value.__enter__.return_value
     probe.getsockname.return_value = ("192.168.1.42", 12345)
     assert service.connection_info(18124) == {
         "hostname": "test-mac.local",
@@ -58,17 +58,15 @@ def test_connection_info_uses_local_name_and_phone_port(mocker):
 
 @pytest.mark.parametrize("address", ["127.0.0.1", "0.0.0.0", "invalid"])
 def test_connection_info_never_advertises_loopback_or_unknown_ip(mocker, address):
-    mocker.patch.object(service.platform, "local_hostname", return_value=None)
-    probe = mocker.patch.object(
-        service.socket, "socket"
-    ).return_value.__enter__.return_value
+    mocker.patch.object(platform, "local_hostname", return_value=None)
+    probe = mocker.patch.object(socket, "socket").return_value.__enter__.return_value
     probe.getsockname.return_value = (address, 12345)
     assert service.connection_info(8049) == {"hostname": None, "ip": None, "port": 8049}
 
 
 def test_connection_info_keeps_hostname_if_network_is_unavailable(mocker):
-    mocker.patch.object(service.platform, "local_hostname", return_value="Test-Mac")
-    mocker.patch.object(service.socket, "socket", side_effect=OSError("offline"))
+    mocker.patch.object(platform, "local_hostname", return_value="Test-Mac")
+    mocker.patch.object(socket, "socket", side_effect=OSError("offline"))
     assert service.connection_info(8049) == {
         "hostname": "test-mac.local",
         "ip": None,
@@ -205,7 +203,7 @@ def test_only_phone_clipboard_requests_increment_read_sequence(clients):
 def test_regenerating_code_changes_it_even_on_random_collision(clients, mocker):
     state, desktop, phone = clients
     state.text = "PhysiClaw-ABC-DEF"
-    mocker.patch.object(service.secrets, "token_hex", return_value="abcdef")
+    mocker.patch.object(secrets, "token_hex", return_value="abcdef")
     code = desktop("POST", API + "/clipboard", "{}").json()["clipboard"]["text"]
     assert code == "PhysiClaw-ABC-DE0"
     assert phone("GET", "/api/bridge/clipboard").text == code
@@ -359,5 +357,5 @@ def test_graceful_interrupt_closes_both_loops():
 
             with pytest.raises(KeyboardInterrupt):
                 _serve((desktop, phone), interrupt)
-            assert desktop._BaseServer__is_shut_down.is_set()
-            assert phone._BaseServer__is_shut_down.is_set()
+            assert vars(desktop)["_BaseServer__is_shut_down"].is_set()
+            assert vars(phone)["_BaseServer__is_shut_down"].is_set()

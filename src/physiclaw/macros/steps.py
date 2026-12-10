@@ -6,14 +6,17 @@ unsuitable for the next check.
 """
 
 import asyncio
+import builtins
 import logging
 import time
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
-from typing import Any, Protocol
+from typing import Protocol
 
 from physiclaw.common import gesture_vocab, verdict
 from physiclaw.common.listing import is_header
+from physiclaw.common.mcp_blocks import McpBlock
 from physiclaw.macros.inputs import substitute
 from physiclaw.macros.model import (
     BLANK_SCREEN,
@@ -44,8 +47,8 @@ log = logging.getLogger(__name__)
 
 class McpCaller(Protocol):
     async def call_tool(
-        self, name: str, args: dict[str, Any] | None = None
-    ) -> list[dict]: ...
+        self, name: str, /, args: dict[str, object] | None = None
+    ) -> list[McpBlock]: ...
 
 
 @dataclass
@@ -60,14 +63,16 @@ class RunContext:
     mcp: McpCaller
     deadline: float
     screen: Screen = BLANK_SCREEN
-    last_view: list[dict] = field(default_factory=list)
+    last_view: list[McpBlock] = field(default_factory=list)
     view_stale: bool = False
     last_verdict: bool | None = None
     reads: int = 0  # camera cycles this step spent, whatever the outcome
     ran: int = 0  # steps the loop judged (a jump's span is not among them)
     gestures: int = 0  # attempted actuating calls, including uncertain failures
 
-    def adopt_view(self, blocks: list[dict], *, touched_screen: bool = True) -> None:
+    def adopt_view(
+        self, blocks: list[McpBlock], *, touched_screen: bool = True
+    ) -> None:
         """Take a step's fused view as the current screen."""
         self.last_view = blocks
         self.view_stale = False
@@ -141,7 +146,7 @@ class StepOutcome:
     outcome: str  # ok | skipped | REASON_*
     detail: str = ""
     verdict: bool | None = None
-    view: list[dict] | None = None  # blocks worth logging for this step
+    view: list[McpBlock] | None = None  # blocks worth logging for this step
     screen_text: str = ""  # the haystack a failed check actually saw
     # A taken jump: the 1-based index of the mark the loop continues
     # past. Only a `GotoStep` sets it.
@@ -204,7 +209,7 @@ class Step(ABC):
         return ""
 
     @property
-    def log_args(self) -> dict[str, Any]:
+    def log_args(self) -> Mapping[str, builtins.object]:
         """What the run log records for this step. A step with no wire
         arguments records none — the loop must not reach into a subclass."""
         return {}
@@ -237,7 +242,7 @@ class GestureStep(Step):
     # The wire arguments: the object under its server name (`label` for
     # a press, `direction` for a swipe, `text` for the clipboard) and
     # `bbox` for the step's `at:`.
-    args: dict[str, Any] = field(default_factory=dict)
+    args: dict[str, object] = field(default_factory=dict)
 
     @property
     def tool(self) -> str:
@@ -251,7 +256,7 @@ class GestureStep(Step):
         )
 
     @property
-    def log_args(self) -> dict[str, Any]:
+    def log_args(self) -> Mapping[str, builtins.object]:
         return self.args
 
     async def execute(self, ctx: RunContext) -> StepOutcome:
@@ -290,7 +295,7 @@ class GestureStep(Step):
             view=blocks,
         )
 
-    def _lowered(self) -> dict[str, Any]:
+    def _lowered(self) -> dict[str, builtins.object]:
         """The wire arguments: the step's args without `label`. The label
         is the author's half of the target — what the coordinates ARE —
         and the server knows only `bbox`, so it is stripped. Nothing else
@@ -521,7 +526,7 @@ class RunStep(Step):
         return self.macro
 
     @property
-    def log_args(self) -> dict[str, Any]:
+    def log_args(self) -> Mapping[str, builtins.object]:
         return self.values
 
     @property
@@ -535,7 +540,7 @@ class RunStep(Step):
     def substituted(self, values: dict[str, str]) -> "Step":
         return replace(
             self,
-            values=substitute(self.values, values),
+            values={key: fill(text, values) for key, text in self.values.items()},
             skip_when=sub(self.skip_when, values),
             when=sub(self.when, values),
         )

@@ -23,7 +23,6 @@ from physiclaw.common.provider_errors import (
 )
 from physiclaw.contract.chat import ChatProvider
 from physiclaw.contract.content import mcp_blocks_to_content_blocks
-from physiclaw.contract.decision import decision_json
 from physiclaw.contract.dto import (
     AssistantMessage,
     ContentBlock,
@@ -55,7 +54,7 @@ class LLMProducer:
         layout_incomplete: bool = False,
         catalog: ActionCatalog,
         context_policy: ContextPolicy = DEFAULT_CONTEXT_POLICY,
-    ):
+    ) -> None:
         self.provider = provider
         self.context_policy = context_policy
         self.run = run
@@ -368,9 +367,7 @@ class LLMProducer:
 
 def _event_result(event: ActionEvent) -> ToolResultMessage:
     """Render a shared execution receipt, including host diagnostics."""
-    blocks = decision_json(event.result_blocks)
-    assert isinstance(blocks, list)
-    content = mcp_blocks_to_content_blocks(blocks)
+    content = mcp_blocks_to_content_blocks(event.result_blocks)
     if event.notices:
         content = (
             "\n".join([content, *event.notices])
@@ -384,6 +381,6 @@ def _event_result(event: ActionEvent) -> ToolResultMessage:
 
 def retry_delay(error: ProviderTransientError, attempt: int, base: float) -> float:
     """Cap local backoff at 60s; a server's Retry-After is a minimum wait."""
-    delay = min(60.0, base * 2 ** min(attempt - 1, 16))
+    delay: float = min(60.0, base * 2.0 ** min(attempt - 1, 16))
     delay = min(60.0, delay + random.uniform(0, delay * 0.1))
     return max(delay, error.retry_after or 0.0)

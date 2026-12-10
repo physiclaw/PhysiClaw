@@ -1,5 +1,7 @@
 """Leaf geometry reuse must preserve independent placement and BOM quantities."""
 
+from dataclasses import dataclass
+
 import pytest
 
 pytest.importorskip("build123d")
@@ -43,6 +45,25 @@ def test_fractional_dimensions_do_not_reuse_whole_millimeter_geometry(
     assert long_height - short_height == pytest.approx(0.8)
 
 
+def test_dataclass_part_builds_with_its_own_initializer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(base, "BOM_REGISTRY", [])
+
+    @dataclass
+    class Spacer(base.BasePart[Box]):
+        qty: int
+
+        def _build(self) -> Box:
+            return Box(1, 2, 3)
+
+    part = Spacer(qty=2)
+    shape = part.build()
+    assert shape.volume == pytest.approx(6)
+    assert part.build() is shape
+    assert base.BOM_REGISTRY == [(("Spacer",), 2, "standard", None)]
+
+
 def test_cached_leaves_have_independent_placement_labels_and_bom_entries(monkeypatch):
     monkeypatch.setattr(base, "_BUILD_CACHE", {})
     monkeypatch.setattr(base, "BOM_REGISTRY", [])
@@ -79,7 +100,7 @@ def test_failed_step_export_preserves_previous_output_and_removes_partial_file(
     tmp_path.mkdir()
     target = tmp_path / "part.step"
     target.write_bytes(b"previous complete STEP")
-    part = base.BasePart()
+    part: base.BasePart[base.ModelShape] = base.BasePart()
     monkeypatch.setattr(part, "build", lambda: object())
     monkeypatch.setattr(part, "output_path", lambda: target)
 

@@ -5,6 +5,7 @@ https://openrouter.ai/docs/guides/best-practices/prompt-caching
 """
 
 import re
+from collections.abc import Sequence
 
 from physiclaw.provider.chat.history import CacheMarkers
 
@@ -35,11 +36,12 @@ class OpenAIPromptCacheMarkers(CacheMarkers):
 
     stub_count = 2
 
-    def mark_system(self, entry: dict) -> dict:
+    def mark_system(self, entry: dict[str, object]) -> dict[str, object]:
         field = "output" if entry.get("type") == "function_call_output" else "content"
         blocks = entry[field]
         if isinstance(blocks, str):
             blocks = [{"type": "text", "text": blocks}]
+        assert isinstance(blocks, Sequence)
         return {
             **entry,
             field: [
@@ -48,5 +50,5 @@ class OpenAIPromptCacheMarkers(CacheMarkers):
             ],
         }
 
-    def mark_stub(self, entry: dict) -> dict:
+    def mark_stub(self, entry: dict[str, object]) -> dict[str, object]:
         return self.mark_system(entry)

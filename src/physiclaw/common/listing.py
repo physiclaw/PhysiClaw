@@ -7,9 +7,9 @@ header is also quoted in the agent instructions and the peek tool description.
 
 import math
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal, get_args
+from typing import Any, Literal, Self, TypedDict, cast, get_args
 
 from physiclaw.common.bbox import Bbox, format_bbox
 
@@ -27,6 +27,16 @@ DetectionKinds = Sequence[ElementKind]
 KINDS: tuple[ElementKind, ...] = get_args(ElementKind)
 
 
+class ElementRecord(TypedDict):
+    """One element as transmitted in the JSON listing."""
+
+    id: int
+    kind: str
+    label: str
+    bbox: list[float]
+    conf: float
+
+
 def detection_kinds(detect: DetectionKinds) -> tuple[ElementKind, ...]:
     """Snapshot a selection in canonical order. Each detector runs at most once."""
     if (
@@ -38,7 +48,9 @@ def detection_kinds(detect: DetectionKinds) -> tuple[ElementKind, ...]:
     return tuple(kind for kind in KINDS if kind in detect)
 
 
-def format_row(id: int, kind: str, label: str, bbox, conf: float) -> str:
+def format_row(
+    id: int, kind: str, label: str, bbox: Sequence[float], conf: float
+) -> str:
     """One element as a listing row: `id [kind] "label" [l,t,r,b] conf`.
 
     `bbox` is the 0-1 `[left, top, right, bottom]` list; coordinates
@@ -47,7 +59,9 @@ def format_row(id: int, kind: str, label: str, bbox, conf: float) -> str:
     the same validation as every other composer path — one home for the
     grammar's rules, no back door.
     """
-    return Element(id=id, kind=kind, label=label, bbox=tuple(bbox), conf=conf).row()
+    return Element(
+        id=id, kind=kind, label=label, bbox=cast(Bbox, tuple(bbox)), conf=conf
+    ).row()
 
 
 # Prefix matcher — "is this line an element row?" (either kind).
@@ -123,7 +137,7 @@ class Element:
         object.__setattr__(self, "conf", conf)
 
     @classmethod
-    def from_dict(cls, d: dict) -> "Element":
+    def from_dict(cls, d: Mapping[str, Any]) -> Self:
         """Read an element from its JSON representation. A missing or null label
         becomes empty.
         """
@@ -135,7 +149,7 @@ class Element:
             conf=d["conf"],
         )
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> ElementRecord:
         """Return the element's JSON fields with the box coordinates in a list."""
         return {
             "id": self.id,

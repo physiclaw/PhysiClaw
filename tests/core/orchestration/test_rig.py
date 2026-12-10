@@ -13,6 +13,8 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
+from physiclaw.core.hardware.camera import NATIVE_CAMERA
+from physiclaw.core.hardware.grbl import NATIVE_SERIAL
 from physiclaw.core.orchestration import rig as rig_mod
 from physiclaw.core.orchestration.rig import HardwareRig
 
@@ -827,7 +829,7 @@ def test_connect_camera_seeds_bundle_focus_into_the_camera(mocker, cam_double) -
 
     r.connect_camera(0)
 
-    ctor.assert_called_once_with(0, focus_value=137.0, backend=rig_mod.NATIVE_CAMERA)
+    ctor.assert_called_once_with(0, focus_value=137.0, backend=NATIVE_CAMERA)
 
 
 def test_connect_camera_seeds_no_focus_without_a_bundle_value(
@@ -839,7 +841,7 @@ def test_connect_camera_seeds_no_focus_without_a_bundle_value(
 
     r.connect_camera(0)
 
-    ctor.assert_called_once_with(0, focus_value=None, backend=rig_mod.NATIVE_CAMERA)
+    ctor.assert_called_once_with(0, focus_value=None, backend=NATIVE_CAMERA)
 
 
 def test_acquire_with_wait_outlasts_short_contention(rig) -> None:
@@ -1079,7 +1081,7 @@ def test_regression_late_arm_open_closes_without_running_setup(mocker, arm_doubl
     arm = arm_double()
 
     def open_arm(*, backend):
-        assert backend is rig_mod.NATIVE_SERIAL
+        assert backend is NATIVE_SERIAL
         rig.shutdown(lock_timeout=0)
         return arm
 

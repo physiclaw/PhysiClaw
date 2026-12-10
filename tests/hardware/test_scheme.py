@@ -7,6 +7,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from hardware import scheme
+from tests.support.assertions import present
 
 # Stems drawn from the real convention's alphabet (lowercase family, digits,
 # underscores) — the space the filename builders and regexes must agree on.
@@ -32,6 +33,7 @@ def test_variants_are_exploded_and_assembled():
 def test_stem_re_parses_family_nn_descriptor():
     m = scheme.STEM_RE.match("belt_20_clamp")
 
+    assert m is not None
     assert (m["family"], m["nn"], m["descriptor"]) == ("belt", "20", "clamp")
 
 
@@ -135,7 +137,7 @@ def test_svg_name_re_parses_the_annotation_name(annotation):
         + (f"_annotated_{annotation}" if annotation else "")
         + ".svg"
     )
-    assert scheme.SVG_NAME_RE.fullmatch(name).groupdict() == {
+    assert present(scheme.SVG_NAME_RE.fullmatch(name)).groupdict() == {
         "stem": "belt_20_clamp",
         "variant": "assembled",
         "cam": "1",

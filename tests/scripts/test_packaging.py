@@ -28,6 +28,7 @@ def test_sdist_skips_local_artifacts_and_rebuilds_wheel(tmp_path, monkeypatch):
         "THIRD_PARTY_NOTICES.md",
         "licenses/GPL-3.0.txt",
         "src/physiclaw/__init__.py",
+        "src/physiclaw/py.typed",
         "src/physiclaw/agent/context/AGENT.md",
         *static_files,
     )
@@ -86,20 +87,25 @@ def test_sdist_skips_local_artifacts_and_rebuilds_wheel(tmp_path, monkeypatch):
     # The wheel must build from only the published sources, outside the checkout.
     monkeypatch.chdir(unpacked / root)
     wheel = output / build_wheel(str(output))
-    with zipfile.ZipFile(wheel) as archive:
-        members = set(archive.namelist())
+    with zipfile.ZipFile(wheel) as wheel_archive:
+        members = set(wheel_archive.namelist())
         assert "physiclaw/__init__.py" in members
+        assert "physiclaw/py.typed" in members
         assert "physiclaw/agent/context/AGENT.md" in members
         for name in static_files:
             assert (
-                archive.read(name.removeprefix("src/"))
+                wheel_archive.read(name.removeprefix("src/"))
                 == (REPO_ROOT / name).read_bytes()
             )
         metadata_root = f"physiclaw-{version}.dist-info"
         assert f"{metadata_root}/licenses/LICENSE" in members
-        metadata = BytesParser().parsebytes(archive.read(f"{metadata_root}/METADATA"))
+        metadata = BytesParser().parsebytes(
+            wheel_archive.read(f"{metadata_root}/METADATA")
+        )
         assert metadata["Name"] == "physiclaw"
         assert metadata["Version"] == version
-        entry_points = archive.read(f"{metadata_root}/entry_points.txt").decode("utf-8")
+        entry_points = wheel_archive.read(f"{metadata_root}/entry_points.txt").decode(
+            "utf-8"
+        )
         assert "physiclaw = physiclaw.cli:app" in entry_points
         assert not any("local-only.txt" in name for name in members)

@@ -4,6 +4,7 @@ This export inventory describes the nine CAD designs; the authored purchasing
 list remains documents/bom/bom.json. Tests check that their quantities agree.
 """
 
+from hardware.parts.base import BaseCustomPart
 from hardware.parts.custom.belt_clamp import BeltClamp
 from hardware.parts.custom.idler_mount_front import IdlerMountFront
 from hardware.parts.custom.idler_mount_motor import IdlerMountMotor
@@ -17,7 +18,7 @@ from hardware.parts.custom.xy_joint_right import XyJointRight
 # (class, qty to print, English name, 中文名). Quantities match the consolidated
 # BOM's "Custom parts" line (11 pieces across 9 designs). The STEP filename comes
 # from the part itself (BasePart.output_path()), so it isn't restated here.
-CUSTOM_PARTS: list[tuple[type, int, str, str]] = [
+CUSTOM_PARTS: list[tuple[type[BaseCustomPart], int, str, str]] = [
     (BeltClamp, 1, "Belt clamp", "同步带夹具"),
     (IdlerMountFront, 2, "Idler mount (front)", "惰轮支座（前）"),
     (IdlerMountMotor, 2, "Idler mount (motor)", "惰轮支座（电机侧）"),

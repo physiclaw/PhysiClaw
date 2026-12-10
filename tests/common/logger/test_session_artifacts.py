@@ -6,12 +6,12 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Barrier
+from types import MappingProxyType
 
 import pytest
 from freezegun import freeze_time
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
-from symlink_helpers import symlink_to
 
 from physiclaw.common.logger import session_artifacts as artifacts
 from physiclaw.common.logger.session_artifacts import (
@@ -20,6 +20,7 @@ from physiclaw.common.logger.session_artifacts import (
     image_filename,
     write_json_atomic,
 )
+from tests.symlink_helpers import symlink_to
 from tests.timing_helpers import WAIT_TIMEOUT
 
 
@@ -29,10 +30,20 @@ def test_append_stats_creates_then_appends_one_line_per_session(
     log_dir = tmp_path / "log"  # not pre-created — helper mkdirs
 
     append_stats(log_dir, {"sid": "a", "turns": 3})
-    append_stats(log_dir, {"sid": "b", "turns": 5})
+    append_stats(log_dir, MappingProxyType({"sid": "b", "turns": 5}))
 
     lines = (log_dir / "session-stats.jsonl").read_text(encoding="utf-8").splitlines()
     assert [json.loads(ln)["sid"] for ln in lines] == ["a", "b"]
+
+
+def test_nested_read_only_mappings_remain_json_objects(tmp_path: Path) -> None:
+    summary = MappingProxyType({"usage": MappingProxyType({"input_tokens": 3})})
+    path = tmp_path / "summary.json"
+    write_json_atomic(path, summary)
+    append_stats(tmp_path, summary)
+
+    for file in (path, tmp_path / "session-stats.jsonl"):
+        assert json.loads(file.read_text(encoding="utf-8")) == summary
 
 
 def test_write_json_atomic_leaves_no_tmp_file(tmp_path: Path) -> None:
@@ -314,7 +325,8 @@ def test_resolve_image_arbitrary_references_cannot_return_outside_files(
 # ---------- summary schema v1 parity ----------
 
 
-def test_build_summary_zero_input_tokens_yields_zero_pct() -> None:
+@pytest.mark.parametrize("with_details", [False, True])
+def test_build_summary_zero_input_tokens_yields_zero_pct(with_details) -> None:
     s = build_summary(
         sid="s",
         started_at="2026-04-28T10:00:00.000",
@@ -333,6 +345,9 @@ def test_build_summary_zero_input_tokens_yields_zero_pct() -> None:
         cache_read_tokens=0,
         cache_creation_tokens=0,
         tool_calls={},
+        tool_time_ms=0 if with_details else None,
+        walks=[] if with_details else None,
+        verdicts={} if with_details else None,
         errors={},
         stuck_events=0,
         images=0,
@@ -340,3 +355,15 @@ def test_build_summary_zero_input_tokens_yields_zero_pct() -> None:
     )
     assert s["usage"]["cache_hit_pct"] == 0.0
     assert "cost_usd" not in s
+    # Preserve the order of fields in the JSON and JSONL artifacts.
+    assert list(s)[-9:] == (
+        ["tool_time_ms", "usage", "tool_calls", "verdicts", "walks"]
+        if with_details
+        else [
+            "decision_calls",
+            "decision_time_ms",
+            "provider_time_ms",
+            "usage",
+            "tool_calls",
+        ]
+    ) + ["errors", "stuck_events", "images", "env"]

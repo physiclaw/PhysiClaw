@@ -17,8 +17,6 @@ the publishing workflow. This PEP 723 script runs independently of the
 PhysiClaw Python package; uv installs its declared build dependencies.
 """
 
-from __future__ import annotations
-
 import argparse
 import hashlib
 import io
@@ -32,9 +30,11 @@ import tempfile
 import time
 import urllib.request
 import zipfile
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager, redirect_stdout
+from http.client import HTTPResponse
 from pathlib import Path
+from typing import Never, NotRequired, TypedDict
 from urllib.error import HTTPError
 from urllib.parse import quote
 
@@ -105,7 +105,7 @@ def log(message: str, color: str = "cyan", *, error: bool = False) -> None:
     print(styled(message, color, error=error), file=stream, flush=True)
 
 
-def fail(message: str) -> None:
+def fail(message: str) -> Never:
     sys.exit(styled(f"error: {message}", "red", error=True))
 
 
@@ -178,7 +178,9 @@ def _download_once(url: str, dest: Path) -> None:
             raise ValueError("download has more bytes to fetch")
 
 
-def _response_size(response, offset: int) -> tuple[int | None, int | None]:
+def _response_size(
+    response: HTTPResponse, offset: int
+) -> tuple[int | None, int | None]:
     """Validate a resumed response before appending; return body and file sizes."""
     length = response.headers.get("Content-Length")
     expected = int(length) if length is not None else None
@@ -289,7 +291,9 @@ def image_capacities(partitions: bytes) -> dict[str, int]:
     return capacities
 
 
-def validate_image_sizes(files: dict[str, bytes], capacities: dict[str, int]) -> None:
+def validate_image_sizes(
+    files: Mapping[str, bytes], capacities: Mapping[str, int]
+) -> None:
     """Check each image before it can overwrite an adjacent flash region."""
     for name, data in files.items():
         size, capacity = len(data), capacities[name]
@@ -312,7 +316,7 @@ def build_littlefs(config: bytes, block_count: int, out: Path) -> None:
     out.write_bytes(bytes(fs.context.buffer))
 
 
-def write_bundle(files: dict[str, bytes], out: Path) -> None:
+def write_bundle(files: Mapping[str, bytes], out: Path) -> None:
     """Publish a complete deterministic zip, preserving any previous bundle on failure."""
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".physiclaw-fw-", dir=out.parent) as td:
@@ -327,13 +331,19 @@ def write_bundle(files: dict[str, bytes], out: Path) -> None:
         pending.replace(out)
 
 
+class _ReleaseAsset(TypedDict):
+    name: str
+    browser_download_url: str
+    size: int
+    digest: NotRequired[str | None]
+
+
 def resolve_release_assets(
     tag: str, *, posix_zip: Path | None = None, elf: Path | None = None
 ) -> tuple[Path, Path]:
     """Use supplied local assets, downloading only the inputs that were omitted."""
-    inputs = {f"fluidnc-{tag}-posix.zip": posix_zip, "esp32-noradio-firmware.elf": elf}
-    assets = {}
-    if None in inputs.values():
+    assets: dict[str, _ReleaseAsset] = {}
+    if posix_zip is None or elf is None:
         metadata = CACHE_DIR / tag / "release.json"
         if metadata.parent.is_symlink():
             fail(f"Cache release directory must not be a symlink: {metadata.parent}")
@@ -345,19 +355,20 @@ def resolve_release_assets(
             asset["name"]: asset
             for asset in json.loads(metadata.read_bytes())["assets"]
         }
-    for name, local in inputs.items():
+
+    def resolve(name: str, local: Path | None) -> Path:
         label = "POSIX" if name.endswith(".zip") else "ELF"
         if local is not None:
             log(f"• {label} · local input", "dim")
-            continue
+            return local
         if name not in assets:
             fail(
                 f"FluidNC {tag} has no {name}.\nCheck --tag and available assets at https://github.com/bdring/FluidNC/releases."
             )
         asset = assets[name]
-        digest = asset.get("digest") or ""
+        reported = asset.get("digest") or ""
         digest = (
-            digest.removeprefix("sha256:") if digest.startswith("sha256:") else None
+            reported.removeprefix("sha256:") if reported.startswith("sha256:") else None
         )
         if digest is not None and not re.fullmatch(r"[0-9a-f]{64}", digest):
             fail(f"Invalid GitHub SHA-256 checksum for {name}")
@@ -370,8 +381,11 @@ def resolve_release_assets(
         else:
             result = f"{'cached' if cached else 'downloaded'} · GitHub SHA-256 verified"
         log(f"✓ {label} · {dest.stat().st_size / 1048576:.1f} MiB · {result}", "green")
-        inputs[name] = dest
-    return inputs[f"fluidnc-{tag}-posix.zip"], inputs["esp32-noradio-firmware.elf"]
+        return dest
+
+    return resolve(f"fluidnc-{tag}-posix.zip", posix_zip), resolve(
+        "esp32-noradio-firmware.elf", elf
+    )
 
 
 def build_bundle(*, tag: str, posix_zip: Path, elf: Path, out: Path) -> None:
@@ -407,7 +421,7 @@ def build_bundle(*, tag: str, posix_zip: Path, elf: Path, out: Path) -> None:
     log(f"SHA-256 {file_sha256(out)}", "dim")
 
 
-def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     """Parse CLI options without downloading or importing image build tools."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
@@ -444,7 +458,7 @@ def _clean_output_dir() -> None:
 
 
 @contextmanager
-def build_workspace():
+def build_workspace() -> Iterator[None]:
     """One builder owns the output tree; OS locks release automatically on exit."""
     for directory in (OUTPUT_DIR, CACHE_DIR):
         if directory.is_symlink():
@@ -455,7 +469,7 @@ def build_workspace():
         fail(f"Remove the unexpected lock symlink: {lock_path}")
     with lock_path.open("a+b") as lock:
         try:
-            if os.name == "nt":
+            if sys.platform == "win32":
                 import msvcrt
 
                 if lock.tell() == 0:
@@ -476,7 +490,7 @@ def build_workspace():
         yield
 
 
-def main(argv: list[str] | None = None) -> None:
+def main(argv: Sequence[str] | None = None) -> None:
     """Clear managed outputs, resolve release inputs, and build the bundle."""
     args = parse_args(argv)
     resolved_out = args.out.resolve()

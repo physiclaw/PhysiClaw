@@ -15,6 +15,14 @@ from pcb.tools.inspection_views import (
     place_labels,
 )
 from pcb.tools.kicad_board import Footprint
+from tests.support.assertions import present
+
+type Box = tuple[float, float, float, float]
+
+
+def label_box(group: ET.Element) -> Box:
+    left, top, right, bottom = map(float, group.attrib["data-box"].split())
+    return left, top, right, bottom
 
 
 def test_reference_labels_respect_package_bodies_and_offset_connector(pcb_board):
@@ -37,8 +45,7 @@ def test_reference_labels_respect_package_bodies_and_offset_connector(pcb_board)
         footprint_boxes=bodies,
     )
     result = {
-        g.get("data-label"): tuple(map(float, g.get("data-box").split()))
-        for g in panel.findall(".//*[@data-label]")
+        g.attrib["data-label"]: label_box(g) for g in panel.findall(".//*[@data-label]")
     }
     assert set(result) == set(refs)
     for ref, box in result.items():
@@ -66,23 +73,23 @@ def test_component_map_labels_and_usb_bank(pcb_board, tmp_path):
     )
     svg = ET.parse(tmp_path / "component-reference.svg")
     groups = svg.findall(".//*[@data-label]")
-    labels = {g.get("data-label"): g for g in groups}
+    labels = {g.attrib["data-label"]: g for g in groups}
     assert len(labels) == len(groups)
     assert set(labels) == {
         fp.ref
         for fp in pcb_board.footprints
         if "board_only" not in fp.attributes and not fp.ref.startswith("TP")
     }
-    boxes = []
+    boxes: list[Box] = []
     for ref, group in labels.items():
         assert group.findtext(SVG + "text") == ref
-        assert group.findtext(SVG + "title").startswith(ref + " · ")
-        box = tuple(map(float, group.get("data-box").split()))
+        assert present(group.findtext(SVG + "title")).startswith(ref + " · ")
+        box = label_box(group)
         assert not any(boxes_overlap(box, other) for other in boxes), ref
         boxes.append(box)
     bank = [labels[ref].find(SVG + "text") for ref in ("C10", "C11", "C12")]
-    assert len({t.get("x") for t in bank}) == 1
-    top, middle, bottom = (float(t.get("y")) for t in bank)
+    assert len({present(t).get("x") for t in bank}) == 1
+    top, middle, bottom = (float(present(present(t).get("y"))) for t in bank)
     assert top < middle < bottom
 
 
@@ -193,7 +200,7 @@ class TestRoutingPad:
             assert f"fill-{ref}" not in self.by_id
             (label,) = self.by_id[f"caption-{ref}"]
             assert label.get("class") == "ref-label" and label.text == ref
-            assert abs(float(label.get("y")) - fp.xy[1]) <= 2
+            assert abs(float(present(label.get("y"))) - fp.xy[1]) <= 2
 
     def test_package_bodies_follow_the_fabrication_outline(self, subtests):
         polygon = SVG + 'polygon[@class="package-body"]'

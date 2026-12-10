@@ -2,8 +2,6 @@
 Playbook object.
 """
 
-from typing import Any
-
 from physiclaw.common import pack_format
 from physiclaw.conductor.route.compile import compile_route
 from physiclaw.conductor.spec import specfile
@@ -45,7 +43,7 @@ _PLAY_KEYS = {
 
 
 def parse_playbook_data(
-    data: Any, name: str, pack: Pack, parsed: dict[str, Playbook] | None = None
+    data: object, name: str, pack: Pack, parsed: dict[str, Playbook] | None = None
 ) -> Playbook:
     """Compile a playbook document against its pack and check its declared name and kind.
 
@@ -148,7 +146,7 @@ def playbook_by_id(
 
 
 def _parse_returns(
-    raw: Any, input_names: set[str], payloads: dict[str, tuple[str, ...]]
+    raw: object, input_names: set[str], payloads: dict[str, tuple[str, ...]]
 ) -> dict[str, str]:
     """`returns:` — field → template over the playbook's own refs, what
     a `run` of it yields (`{<run>.<field>}`) once its round ends."""
@@ -175,7 +173,7 @@ def _parse_returns(
     return out
 
 
-def _parse_inputs(raw: Any) -> tuple[PlaybookInput, ...]:
+def _parse_inputs(raw: object) -> tuple[PlaybookInput, ...]:
     """`inputs:` through the macro grammar's parser, the error class
     translated at this one seam."""
     try:

@@ -50,7 +50,7 @@ def _update_check_disabled() -> bool:
 
 def _run(
     cmd: list[str], *, timeout: int = _UV_WARM_TIMEOUT
-) -> subprocess.CompletedProcess | None:
+) -> subprocess.CompletedProcess[str] | None:
     """Run a uv subcommand, capturing UTF-8 output; None if it couldn't run at
     all (missing exe, timeout). Explicit UTF-8 because uv emits UTF-8 regardless
     of the console codepage, and non-UTF-8 Windows locales (cp936, cp1252) would

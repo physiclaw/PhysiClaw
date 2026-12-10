@@ -9,7 +9,6 @@ import asyncio
 import logging
 import time
 from collections.abc import Callable
-from typing import Any
 
 from physiclaw.common.config import CONFIG
 from physiclaw.common.log_style import console_text
@@ -25,7 +24,7 @@ from physiclaw.conductor.micro.decision import (
     Tap,
 )
 from physiclaw.conductor.micro.moves import reply_args
-from physiclaw.contract.chat import ChatProvider, SessionChatProvider
+from physiclaw.contract.chat import ChatCompletionProvider, ChatProvider
 from physiclaw.contract.content import turn_metadata_message
 from physiclaw.contract.dto import (
     USAGE_CALL_MICRO,
@@ -55,13 +54,13 @@ class MicroCaller:
         # The fail-open floor only ever answers `chat` — the structural
         # contract slice, so the seam can hand us the session provider
         # without the conductor demanding the full ChatProvider surface.
-        provider: SessionChatProvider,
+        provider: ChatCompletionProvider,
         *,
         confidence_floor: float,
         tr: "EventSink | None" = None,
         rlog: "WireSink | None" = None,
         owned_factory: "Callable[[], ChatProvider] | None" = None,
-    ):
+    ) -> None:
         self._provider = provider
         self._floor = confidence_floor
         self._tr = tr
@@ -90,7 +89,7 @@ class MicroCaller:
         caller._owned = provider
         return caller
 
-    def _live_provider(self) -> SessionChatProvider:
+    def _live_provider(self) -> ChatCompletionProvider:
         if self._owned_factory is not None:
             factory, self._owned_factory = self._owned_factory, None
             try:
@@ -201,7 +200,7 @@ class MicroCaller:
         messages: list[Message],
         asst: AssistantMessage,
         allowed: tuple[str, ...],
-        parsed: "tuple[str, str, float, dict[str, Any]] | None",
+        parsed: "tuple[str, str, float, dict[str, object]] | None",
         metadata: TurnMetadata | None,
     ) -> None:
         """One round-trip to the wire sink, whole — every message, an
@@ -286,7 +285,7 @@ def _picked_words(outcome: MicroOutcome | None) -> str | None:
 
 
 async def _chat(
-    provider: SessionChatProvider,
+    provider: ChatCompletionProvider,
     messages: list[Message],
     req: MicroRequest,
     metadata: TurnMetadata | None,

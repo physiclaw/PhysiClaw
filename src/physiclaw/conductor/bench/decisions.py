@@ -5,16 +5,19 @@ agreement, latency, and token usage.
 import base64
 import time
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TypedDict
 
 from physiclaw.common.logger.session_artifacts import mime_for, resolve_image
-from physiclaw.common.text import iter_jsonl
+from physiclaw.common.mcp_blocks import block_text
+from physiclaw.common.text import event_count, iter_jsonl
+from physiclaw.common.verdict import all_text
 from physiclaw.conductor.micro.answers import parse_reply
 from physiclaw.conductor.micro.calltable import SPECS
 from physiclaw.conductor.micro.moves import move_key, reply_args
-from physiclaw.contract.chat import SessionChatProvider
+from physiclaw.contract.chat import ChatCompletionProvider
 from physiclaw.contract.dto import (
     THINKING_LEVELS,
     USAGE_CALL_MICRO,
@@ -39,7 +42,7 @@ class Recorded:
     answer: str | None  # what the caller read; None = invalid reply
     confidence: float | None
     thinking: Thinking | None
-    args: dict[str, Any] | None = None  # a tool call's arguments, as read
+    args: dict[str, object] | None = None  # a tool call's arguments, as read
 
 
 @dataclass(frozen=True)
@@ -53,13 +56,20 @@ class Reply:
     output: int
     reasoning: int
     error: str = ""
-    args: dict[str, Any] | None = None
+    args: dict[str, object] | None = None
 
 
 @dataclass(frozen=True)
 class Row:
     recorded: Recorded
     replies: tuple[Reply, ...]
+
+
+def _optional_text(record: Mapping[str, object], key: str) -> str | None:
+    value = record.get(key)
+    if value is not None and not isinstance(value, str):
+        raise ValueError(f"{key} must be text or null")
+    return value
 
 
 def load(session_dir: Path, only: str | None = None) -> list[Recorded]:
@@ -81,20 +91,19 @@ def load(session_dir: Path, only: str | None = None) -> list[Recorded]:
             call = rec.get("call")
             if not isinstance(call, str) or call not in SPECS:
                 raise ValueError(f"unsupported micro call {call!r}")
-            for key in ("node", "answer"):
-                if rec.get(key) is not None and not isinstance(rec[key], str):
-                    raise ValueError(f"{key} must be text or null")
+            node = _optional_text(rec, "node")
+            answer = _optional_text(rec, "answer")
             confidence = rec.get("confidence")
             if confidence is not None and (
-                type(confidence) not in (int, float) or not 0 <= confidence <= 1
+                (type(confidence) is not int and type(confidence) is not float)
+                or not 0 <= confidence <= 1
             ):
                 raise ValueError("confidence must be a number between 0 and 1")
-            if (
-                rec.get("thinking") is not None
-                and rec["thinking"] not in THINKING_LEVELS
-            ):
+            thinking = rec.get("thinking")
+            if thinking is not None and thinking not in THINKING_LEVELS:
                 raise ValueError("thinking must be a supported level or null")
-            if rec.get("args") is not None and not isinstance(rec["args"], dict):
+            args = rec.get("args")
+            if args is not None and not isinstance(args, dict):
                 raise ValueError("args must be an object or null")
             allowed = rec.get("allowed")
             if (
@@ -106,13 +115,13 @@ def load(session_dir: Path, only: str | None = None) -> list[Recorded]:
             records.append(
                 Recorded(
                     call=call,
-                    node=rec.get("node") or "",
+                    node=node or "",
                     allowed=tuple(allowed),
                     messages=tuple(_messages(rec.get("request"), session_dir, frames)),
-                    answer=rec.get("answer"),
+                    answer=answer,
                     confidence=confidence,
-                    thinking=rec.get("thinking"),
-                    args=rec.get("args"),
+                    thinking=thinking,
+                    args=args,
                 )
             )
         except ValueError as error:
@@ -147,16 +156,7 @@ def _messages(
         if content is not None and not isinstance(content, (str, list)):
             raise ValueError("message content must be text, blocks, or null")
         if isinstance(content, str) or role != "user":
-            out.append(
-                message_of(
-                    role,
-                    "\n".join(
-                        b.get("text", "")
-                        for b in leaf_blocks(content)
-                        if b.get("type") == "text"
-                    ),
-                )
-            )
+            out.append(message_of(role, all_text(leaf_blocks(content))))
             continue
         blocks: list[ContentBlock] = []
         for b in leaf_blocks(content):
@@ -171,7 +171,7 @@ def _messages(
                 if frame is not None:
                     blocks.append(frame)
             elif b.get("type") == "text":
-                blocks.append(TextBlock(text=b.get("text", "")))
+                blocks.append(TextBlock(text=block_text(b)))
         texts = [b for b in blocks if isinstance(b, TextBlock)]
         if len(texts) == len(blocks):
             out.append(message_of(role, "\n".join(b.text for b in texts)))
@@ -193,7 +193,7 @@ def _frame(path: Path) -> ImageBlock | None:
 
 
 async def ask(
-    provider: SessionChatProvider,
+    provider: ChatCompletionProvider,
     rec: Recorded,
     *,
     thinking: Thinking | None = None,
@@ -328,20 +328,32 @@ class DecisionStats(_Cost):
     escalated: int = 0  # no outcome: invalid twice, under the floor, failed
     repaired: int = 0  # answered on the repair retry
     rows_max: int = 0
-    nodes: Counter = field(default_factory=Counter)
+    nodes: Counter[str] = field(default_factory=Counter)
 
     @property
     def n(self) -> int:
         return self.calls
 
 
-def session_decisions(session_dir: Path) -> list[dict[str, Any]]:
+class SessionDecision(TypedDict):
+    call: object
+    node: object
+    out: object
+    attempts: int
+    elapsed_ms: int
+    rows: int
+    output: int
+    reasoning: int
+    model: object
+
+
+def session_decisions(session_dir: Path) -> list[SessionDecision]:
     """Every decision a session made, each with its token buckets: the
     `micro_call` event joined to the `usage` events its attempts wrote
     just before it (the provider writes usage as a call returns; the
     caller writes the decision once it has read the reply)."""
-    out: list[dict[str, Any]] = []
-    pending: list[dict[str, Any]] = []
+    out: list[SessionDecision] = []
+    pending: list[Mapping[str, object]] = []
     for ev in iter_jsonl(session_dir / "events.jsonl", '"micro'):
         kind = ev.get("event")
         if kind == "usage" and ev.get("call") == USAGE_CALL_MICRO:
@@ -352,11 +364,11 @@ def session_decisions(session_dir: Path) -> list[dict[str, Any]]:
                     "call": ev.get("call"),
                     "node": ev.get("node"),
                     "out": ev.get("out"),
-                    "attempts": int(ev.get("attempts") or 0),
-                    "elapsed_ms": int(ev.get("elapsed_ms") or 0),
-                    "rows": int(ev.get("rows") or 0),
-                    "output": sum(int(u.get("output") or 0) for u in pending),
-                    "reasoning": sum(int(u.get("reasoning") or 0) for u in pending),
+                    "attempts": event_count(ev.get("attempts")),
+                    "elapsed_ms": event_count(ev.get("elapsed_ms")),
+                    "rows": event_count(ev.get("rows")),
+                    "output": sum(event_count(u.get("output")) for u in pending),
+                    "reasoning": sum(event_count(u.get("reasoning")) for u in pending),
                     "model": next((u.get("model") for u in pending), None),
                 }
             )

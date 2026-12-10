@@ -48,6 +48,7 @@ from build123d import (
     Plane,
     Polyline,
     RigidJoint,
+    Solid,
     Text,
     available_fonts,
     chamfer,
@@ -57,7 +58,7 @@ from build123d import (
 )
 
 from hardware.parts._fits import DRIVER_ROW_PITCH, HDR_PITCH, M3_NORMAL
-from hardware.parts.base import BaseStandardPart
+from hardware.parts.base import BaseStandardPart, built_part
 
 # ── PCB ───────────────────────────────────────────────────────────────────────
 board_x = 90 * MM  # long axis (left↔right, X)
@@ -109,7 +110,7 @@ COL_BLUE = Color(0.10, 0.22, 0.60)  # screw terminal
 COL_RED = Color(0.70, 0.10, 0.10)  # DIP switches
 
 
-def hole_locations(z: float = 0):
+def hole_locations(z: float = 0) -> list[tuple[float, float, float]]:
     """The four corner mounting-hole (x, y) centers, lifted to height z."""
     return [
         (sx, sy, z)
@@ -151,7 +152,7 @@ def _xh_header(n: int) -> Part:
                     4.0 * MM,
                     align=(Align.CENTER, Align.CENTER, Align.MIN),
                 )
-    return p.part
+    return built_part(p)
 
 
 def _female_header(n: int) -> Part:
@@ -174,7 +175,7 @@ def _female_header(n: int) -> Part:
                     align=(Align.CENTER, Align.CENTER, Align.MAX),
                     mode=Mode.SUBTRACT,
                 )
-    return p.part
+    return built_part(p)
 
 
 def _dc_jack() -> Part:
@@ -200,7 +201,7 @@ def _dc_jack() -> Part:
             Cylinder(
                 2.1 / 2 * MM, 7.0 * MM, align=(Align.CENTER, Align.CENTER, Align.MIN)
             )
-    return p.part
+    return built_part(p)
 
 
 def _usb_b() -> Part:
@@ -247,7 +248,7 @@ def _usb_b() -> Part:
                 6.0 * MM,
                 align=(Align.CENTER, Align.CENTER, Align.MIN),
             )
-    return p.part
+    return built_part(p)
 
 
 def _screw_terminal(poles: int = 2, pitch: float = 5.08 * MM) -> Part:
@@ -290,7 +291,7 @@ def _screw_terminal(poles: int = 2, pitch: float = 5.08 * MM) -> Part:
                     align=(Align.CENTER, Align.CENTER, Align.MAX),
                     mode=Mode.SUBTRACT,
                 )
-    return p.part
+    return built_part(p)
 
 
 def _esp32(side: float, notch: float) -> Part:
@@ -309,7 +310,7 @@ def _esp32(side: float, notch: float) -> Part:
                 align=(Align.MAX, Align.MIN, Align.MIN),
                 mode=Mode.SUBTRACT,
             )
-    return p.part
+    return built_part(p)
 
 
 def _dip3() -> Part:
@@ -317,7 +318,7 @@ def _dip3() -> Part:
     body_l, body_w, body_h = 10.0 * MM, 4.0 * MM, 3.0 * MM
     with BuildPart() as p:
         Box(body_l, body_w, body_h, align=(Align.CENTER, Align.CENTER, Align.MIN))
-    return p.part
+    return built_part(p)
 
 
 def _cap(dia: float, h: float) -> Part:
@@ -326,7 +327,7 @@ def _cap(dia: float, h: float) -> Part:
         Cylinder(dia / 2, h, align=(Align.CENTER, Align.CENTER, Align.MIN))
         top = p.faces().sort_by(Axis.Z)[-1]
         chamfer(top.edges(), length=0.5 * MM)
-    return p.part
+    return built_part(p)
 
 
 # ── Layout (board-frame placement of each component) ──────────────────────────
@@ -361,7 +362,7 @@ CAPS = [
 
 
 class MksBoard(BaseStandardPart):
-    def _build(self):
+    def _build(self) -> Compound:
         children = []
 
         # ── PCB ───────────────────────────────────────────────────────────────
@@ -381,12 +382,19 @@ class MksBoard(BaseStandardPart):
                 with Locations((label_cx, label_cy)):
                     Text(label_text, font_size=label_size, font=_label_font())
             extrude(amount=-label_depth, mode=Mode.SUBTRACT)
-        pcb_part = pcb.part
+        pcb_part = built_part(pcb)
         pcb_part.color = COL_PCB
         pcb_part.label = "pcb"
         children.append(pcb_part)
 
-        def place(part, x, y, rz=0, color=None, label=""):
+        def place(
+            part: Compound | Solid,
+            x: float,
+            y: float,
+            rz: float = 0,
+            color: Color | None = None,
+            label: str = "",
+        ) -> None:
             moved = part.moved(Location((x, y, pcb_th), (0, 0, rz)))
             if color is not None:
                 moved.color = color

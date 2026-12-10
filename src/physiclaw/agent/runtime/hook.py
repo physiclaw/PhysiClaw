@@ -41,7 +41,7 @@ _hooks_loaded = False
 _failures: dict[int, tuple[str, int]] = {}
 
 
-def register(fn: Hook) -> Hook:
+def register[H: Hook](fn: H) -> H:
     """Register a hook. Usable as a decorator or a plain call.
 
     The function may be sync or async and must take no arguments. It

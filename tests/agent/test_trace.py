@@ -32,8 +32,11 @@ from physiclaw.agent.trace import (
 )
 from physiclaw.agent.trace.store import Images
 from physiclaw.common import paths
+from physiclaw.common.config import CONFIG
 from physiclaw.contract import wire
+from physiclaw.contract.decision import DecisionValue
 from physiclaw.contract.dto import ImageBlock, TextBlock
+from physiclaw.contract.structured import OutputSpec
 
 
 @pytest.fixture(autouse=True)
@@ -349,7 +352,9 @@ def test_brief_content_multiple_blocks_joined_by_plus() -> None:
         ),
     ],
 )
-def test_summarize_event_dispatch(event: dict, expected_substr: str) -> None:
+def test_summarize_event_dispatch(
+    event: dict[str, object], expected_substr: str
+) -> None:
     out = trace.summarize_event(event)
 
     assert out is not None
@@ -371,6 +376,7 @@ def test_summarize_unknown_event_falls_back_to_compact_repr() -> None:
 def test_summarize_done_with_no_sentinel_uses_none_placeholder() -> None:
     out = trace.summarize_event({"event": "done", "recap": "ok"})
 
+    assert out is not None
     assert "(none)" in out
 
 
@@ -386,6 +392,7 @@ def test_summarize_tool_result_with_text_uses_format_call_result() -> None:
     )
 
     # `note` doesn't truncate at 80 — full text passes through.
+    assert out is not None
     assert "x" * 100 in out
 
 
@@ -400,6 +407,7 @@ def test_summarize_tool_result_without_text_uses_brief_content_on_blocks() -> No
         }
     )
 
+    assert out is not None
     assert "→ ok" in out
 
 
@@ -512,6 +520,23 @@ def test_rawlog_writes_session_start_line(_trace_dirs: Path) -> None:
     assert obj["output_schema"] == {"type": "object"}
 
 
+def test_rawlog_preserves_frozen_output_schema() -> None:
+    schema: dict[str, DecisionValue] = {
+        "type": "object",
+        "properties": {"answer": {"enum": ["yes", "no"]}},
+    }
+    spec = OutputSpec("answer", schema, str)
+    log = RawLog("frozen", Images("frozen"))
+    log.write_session_start(
+        provider="test", model="test", prompt_hash="abc", output_schema=spec.schema
+    )
+    log.close()
+
+    record = json.loads(log.path.read_text(encoding="utf-8"))
+    assert record["kind"] == "session_start"
+    assert record["output_schema"] == schema
+
+
 def test_rawlog_writes_request_with_turn_index(_trace_dirs: Path) -> None:
     log = RawLog("sess-B", Images("sess-B"))
     log.write_request(turn=3, messages=[{"role": "user", "content": "hi"}])
@@ -552,17 +577,26 @@ def test_rawlog_close_is_idempotent(_trace_dirs: Path) -> None:
 # ---------- the wire scrub codec, through the session's frame store ----------
 
 
-def _persist(log: RawLog):
+def _persist(log: RawLog) -> wire.PersistImage:
     """What `write_request` hands the scrubber: this log's store, at the
     turn the request is for (-1 outside a request)."""
     return lambda mime, b64: log._images.put(-1, mime, b64)
+
+
+def _scrubbed_content(
+    log: RawLog, messages: list[dict[str, object]]
+) -> list[dict[str, object]]:
+    (message,) = wire.scrub_messages(messages, _persist(log))
+    content = message["content"]
+    assert isinstance(content, list) and all(isinstance(b, dict) for b in content)
+    return content
 
 
 def test_rawlog_scrubs_openai_image_url_data_to_disk(_trace_dirs: Path) -> None:
     log = RawLog("sess-IMG", Images("sess-IMG"))
     raw_bytes = b"fake jpeg bytes"
     b64 = base64.b64encode(raw_bytes).decode()
-    messages = [
+    messages: list[dict[str, object]] = [
         {
             "role": "user",
             "content": [
@@ -575,11 +609,13 @@ def test_rawlog_scrubs_openai_image_url_data_to_disk(_trace_dirs: Path) -> None:
         }
     ]
 
-    out = wire.scrub_messages(messages, _persist(log))
+    content = _scrubbed_content(log, messages)
 
     # The image_url is replaced with a session-relative turn-tagged path
     # (turn defaults to -1 when scrubbing outside write_request).
-    img_url = out[0]["content"][1]["image_url"]["url"]
+    image = content[1]["image_url"]
+    assert isinstance(image, dict)
+    img_url = image["url"]
     assert img_url.startswith("images/") and img_url.endswith("_t-1.jpg")
     # The actual file was written inside the session dir.
     assert (_trace_dirs / "sessions" / "sess-IMG" / img_url).read_bytes() == raw_bytes
@@ -643,7 +679,7 @@ def test_rawlog_scrubs_anthropic_image_block_to_ref(_trace_dirs: Path) -> None:
     log = RawLog("sess-A", Images("sess-A"))
     raw_bytes = b"png data"
     b64 = base64.b64encode(raw_bytes).decode()
-    messages = [
+    messages: list[dict[str, object]] = [
         {
             "role": "user",
             "content": [
@@ -659,9 +695,10 @@ def test_rawlog_scrubs_anthropic_image_block_to_ref(_trace_dirs: Path) -> None:
         }
     ]
 
-    out = wire.scrub_messages(messages, _persist(log))
+    content = _scrubbed_content(log, messages)
 
-    src = out[0]["content"][0]["source"]
+    src = content[0]["source"]
+    assert isinstance(src, dict)
     assert src["type"] == "ref"
     assert src["ref"].endswith(".png")
     assert (_trace_dirs / "sessions" / "sess-A" / src["ref"]).read_bytes() == raw_bytes
@@ -671,7 +708,7 @@ def test_rawlog_scrubs_anthropic_tool_result_inner_content(_trace_dirs: Path) ->
     log = RawLog("sess-T", Images("sess-T"))
     raw_bytes = b"img"
     b64 = base64.b64encode(raw_bytes).decode()
-    messages = [
+    messages: list[dict[str, object]] = [
         {
             "role": "user",
             "content": [
@@ -694,48 +731,51 @@ def test_rawlog_scrubs_anthropic_tool_result_inner_content(_trace_dirs: Path) ->
         }
     ]
 
-    out = wire.scrub_messages(messages, _persist(log))
+    content = _scrubbed_content(log, messages)
 
-    inner = out[0]["content"][0]["content"]
+    inner = content[0]["content"]
+    assert isinstance(inner, list)
     assert inner[0] == {"type": "text", "text": "caption"}
     assert inner[1]["source"]["type"] == "ref"
 
 
 def test_rawlog_passes_through_non_data_image_url(_trace_dirs: Path) -> None:
     log = RawLog("s", Images("s"))
-    msg = {
+    msg: dict[str, object] = {
         "role": "user",
         "content": [
             {"type": "image_url", "image_url": {"url": "https://x/img.jpg"}},
         ],
     }
 
-    out = wire.scrub_messages([msg], _persist(log))
+    content = _scrubbed_content(log, [msg])
 
-    assert out[0]["content"][0]["image_url"]["url"] == "https://x/img.jpg"
+    assert isinstance(content[0]["image_url"], dict)
+    assert content[0]["image_url"]["url"] == "https://x/img.jpg"
 
 
 def test_rawlog_passes_through_non_base64_anthropic_image(
     _trace_dirs: Path,
 ) -> None:
     log = RawLog("s", Images("s"))
-    msg = {
+    msg: dict[str, object] = {
         "role": "user",
         "content": [
             {"type": "image", "source": {"type": "url", "url": "https://x/img"}},
         ],
     }
 
-    out = wire.scrub_messages([msg], _persist(log))
+    content = _scrubbed_content(log, [msg])
 
-    assert out[0]["content"][0]["source"]["type"] == "url"
+    assert isinstance(content[0]["source"], dict)
+    assert content[0]["source"]["type"] == "url"
 
 
 def test_rawlog_falls_back_to_byte_count_stub_on_decode_failure(
     _trace_dirs: Path,
 ) -> None:
     log = RawLog("s", Images("s"))
-    msg = {
+    msg: dict[str, object] = {
         "role": "user",
         "content": [
             {
@@ -749,12 +789,13 @@ def test_rawlog_falls_back_to_byte_count_stub_on_decode_failure(
         ],
     }
 
-    out = wire.scrub_messages([msg], _persist(log))
+    content = _scrubbed_content(log, [msg])
 
     # base64.b64decode with validate=False is permissive — won't raise
     # on most strings. Confirm we end up with either a ref or a stub
     # with a well-defined shape.
-    src = out[0]["content"][0]["source"]
+    src = content[0]["source"]
+    assert isinstance(src, dict)
     assert src["type"] in ("ref", "base64")
 
 
@@ -762,7 +803,7 @@ def test_rawlog_passes_through_messages_with_string_content(
     _trace_dirs: Path,
 ) -> None:
     log = RawLog("s", Images("s"))
-    msg = {"role": "user", "content": "plain string"}
+    msg: dict[str, object] = {"role": "user", "content": "plain string"}
 
     out = wire.scrub_messages([msg], _persist(log))
 
@@ -773,27 +814,31 @@ def test_rawlog_passes_through_unknown_block_types(
     _trace_dirs: Path,
 ) -> None:
     log = RawLog("s", Images("s"))
-    msg = {"role": "user", "content": [{"type": "tool_use", "name": "tap"}]}
+    msg: dict[str, object] = {
+        "role": "user",
+        "content": [{"type": "tool_use", "name": "tap"}],
+    }
 
-    out = wire.scrub_messages([msg], _persist(log))
+    content = _scrubbed_content(log, [msg])
 
-    assert out[0]["content"][0] == {"type": "tool_use", "name": "tap"}
+    assert content[0] == {"type": "tool_use", "name": "tap"}
 
 
 def test_rawlog_empty_data_field_returns_unreadable_stub(
     _trace_dirs: Path,
 ) -> None:
     log = RawLog("s", Images("s"))
-    msg = {
+    msg: dict[str, object] = {
         "role": "user",
         "content": [
             {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,"}},
         ],
     }
 
-    out = wire.scrub_messages([msg], _persist(log))
+    content = _scrubbed_content(log, [msg])
 
-    url = out[0]["content"][0]["image_url"]["url"]
+    assert isinstance(content[0]["image_url"], dict)
+    url = content[0]["image_url"]["url"]
     assert "unreadable" in url
 
 
@@ -805,7 +850,7 @@ def test_purge_old_returns_silently_when_dir_missing() -> None:
 # ---------- events.jsonl ----------
 
 
-def _events(log_dir: Path, sid: str) -> list[dict]:
+def _events(log_dir: Path, sid: str) -> list[dict[str, object]]:
     path = log_dir / "sessions" / sid / "events.jsonl"
     return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()]
 
@@ -834,6 +879,7 @@ def test_trace_events_jsonl_degrades_on_non_serializable_values(
     t.close()
 
     e = _events(_trace_dirs, "s1")[1]  # [0] is the env snapshot
+    assert isinstance(e["error"], str)
     assert "boom" in e["error"]  # default=repr kicked in
 
 
@@ -1076,7 +1122,7 @@ def test_close_appends_summary_line_to_durable_stats(_trace_dirs: Path) -> None:
 
 
 def test_zero_day_retention_keeps_current_trace_and_wire_log(monkeypatch):
-    monkeypatch.setattr(trace.store.CONFIG.retention, "trace_days", 0)
+    monkeypatch.setattr(CONFIG.retention, "trace_days", 0)
     old = paths.sessions_dir() / "previous"
     old.mkdir(parents=True)
     _age(old, 1)
@@ -1101,8 +1147,8 @@ def test_purge_old_removes_stale_session_dirs(_trace_dirs: Path) -> None:
     old.mkdir(parents=True)
     f = old / "events.jsonl"
     f.write_text("{}", encoding="utf-8")
-    _age(f, trace.store.CONFIG.retention.trace_days + 1)
-    _age(old, trace.store.CONFIG.retention.trace_days + 1)
+    _age(f, CONFIG.retention.trace_days + 1)
+    _age(old, CONFIG.retention.trace_days + 1)
     young = _trace_dirs / "sessions" / "20990101_000000"
     young.mkdir(parents=True)
     (young / "events.jsonl").write_text("{}", encoding="utf-8")
@@ -1120,9 +1166,9 @@ def test_purge_old_spares_session_dir_with_a_recent_file(_trace_dirs: Path) -> N
     d.mkdir(parents=True)
     old_f = d / "events.jsonl"
     old_f.write_text("{}", encoding="utf-8")
-    _age(old_f, trace.store.CONFIG.retention.trace_days + 1)
+    _age(old_f, CONFIG.retention.trace_days + 1)
     (d / "summary.json").write_text("{}", encoding="utf-8")  # fresh
-    _age(d, trace.store.CONFIG.retention.trace_days + 1)
+    _age(d, CONFIG.retention.trace_days + 1)
 
     trace.store._purge_old()
 
@@ -1160,6 +1206,7 @@ def test_first_event_of_every_session_is_the_env_snapshot(_trace_dirs: Path) -> 
     assert e["event"] == "env"
     for key in ("physiclaw", "python", "os", "platform", "host", "utc_offset"):
         assert e[key]
+    assert isinstance(e["config"], dict)
     assert "auto_exposure" in e["config"]["camera"]
     assert "max_image_edge_px" in e["config"]["compact"]
     assert "blur_threshold" in e["config"]["vision"]

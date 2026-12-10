@@ -7,14 +7,10 @@ judgment is engine-visible behavior. The turn driver's tests live in
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from types import SimpleNamespace
 
 import pytest
-from engine_fakes import (
-    FakeMcpClient,
-    _mk_run,
-    _tc,
-)
 
 from physiclaw.agent import layout
 from physiclaw.agent.engine.builtin_tool import LocalTool
@@ -22,6 +18,13 @@ from physiclaw.agent.engine.dispatch import dispatch
 from physiclaw.agent.engine.provenance import PluginBinding
 from physiclaw.agent.engine.session import Session
 from physiclaw.common.config import CONFIG
+from physiclaw.common.debug_script import USER
+from tests.agent.engine.engine_fakes import (
+    FakeMcpClient,
+    _mk_run,
+    _tc,
+    trace_events,
+)
 
 
 async def test_regression_debug_dispatch_preserves_aborted_channel_send(mocker):
@@ -73,7 +76,7 @@ async def test_regression_debug_dispatch_preserves_aborted_channel_send(mocker):
     assert "ABORTED" in text and "arm busy" in text
     assert "debug:" not in text
     assert vthread.load() == vthread.Thread(
-        bubbles=[vthread.Bubble(vthread.USER, "buy milk")], staged=["ok"]
+        bubbles=[vthread.Bubble(USER, "buy milk")], staged=["ok"]
     )
     assert "channel/send" in session.failed_macros
 
@@ -264,9 +267,7 @@ async def test_logging_failure_preserves_the_executed_tool_result(mocker, kind, 
     else:
         handler.assert_awaited_once()
     assert "completed" in str(result.content)
-    assert not any(
-        c.args[0]["event"] == "tool_error" for c in run.tr.write.call_args_list
-    )
+    assert not any(event["event"] == "tool_error" for event in trace_events(run))
 
 
 @pytest.mark.parametrize("tool_fails", [False, True])
@@ -347,9 +348,7 @@ async def test_rejected_result_image_preserves_the_completed_action(mocker, loca
     receipt = session.facts.events[0]
     assert receipt.executed and not receipt.is_error
     assert receipt.result_text == action and receipt.changed is True
-    assert not any(
-        c.args[0]["event"] == "tool_error" for c in run.tr.write.call_args_list
-    )
+    assert not any(event["event"] == "tool_error" for event in trace_events(run))
 
 
 async def test_debug_transform_failure_retains_the_real_action_result(mocker):
@@ -422,7 +421,7 @@ async def test_tool_outcomes_preserve_useful_notices_without_success_dumps(
         mcp=mocker.Mock(call_tool=mocker.AsyncMock(return_value=blocks)),
         schema_by_name={name: {}},
     )
-    observer = SimpleNamespace(observe=mocker.Mock(return_value=None))
+    observer = mocker.Mock(observe=mocker.Mock(return_value=None))
     run.policies.result_observers = [observer]
     session = Session()
     call = _tc(name)
@@ -439,10 +438,9 @@ async def test_tool_outcomes_preserve_useful_notices_without_success_dumps(
     assert result.is_error is False
     assert action in str(result.content)
     event = next(
-        c.args[0]
-        for c in run.tr.write.call_args_list
-        if c.args[0]["event"] == "tool_result"
+        entry for entry in trace_events(run) if entry["event"] == "tool_result"
     )
+    assert isinstance(event["blocks"], str)
     assert action in event["blocks"]
     assert event["is_error"] is False
     observer.observe.assert_called_once_with(
@@ -487,7 +485,7 @@ async def test_macro_outcome_metadata_preserves_normal_reply_and_factual_receipt
 
     action = "Macro result | screen: changed"
     blocks = [{"type": "text", "text": action, "_meta": {MACRO_OK_META: macro_ok}}]
-    observer = SimpleNamespace(observe=mocker.Mock(return_value=None))
+    observer = mocker.Mock(observe=mocker.Mock(return_value=None))
     run = _mk_run(
         mcp=mocker.Mock(call_tool=mocker.AsyncMock(return_value=blocks)),
         schema_by_name={"run_macro": {}},
@@ -506,7 +504,9 @@ async def test_macro_outcome_metadata_preserves_normal_reply_and_factual_receipt
     assert receipt.executed
     assert receipt.changed is True
     assert receipt.result_text == action
-    assert receipt.result_blocks[0]["_meta"][MACRO_OK_META] is macro_ok
+    metadata = receipt.result_blocks[0]["_meta"]
+    assert isinstance(metadata, Mapping)
+    assert metadata[MACRO_OK_META] is macro_ok
 
 
 @pytest.mark.asyncio
@@ -565,6 +565,7 @@ async def test_regression_invalid_nested_arguments_never_reach_mcp(prop, value) 
 
     assert result.is_error is True
     assert result.tool_call_id == call.id
+    assert isinstance(result.content, str)
     assert result.content.startswith("invalid arguments for probe:")
     assert mcp.tool_calls == []
 
@@ -638,7 +639,7 @@ async def test_dispatch_local_blocks_traced_like_mcp_result() -> None:
 
     await dispatch(run, Session(), _tc("run_macro"), 0)
 
-    traced = [c.args[0] for c in run.tr.write.call_args_list]
+    traced = trace_events(run)
     # The event carries the content as the model receives it — a lone
     # text block rides as its bare string.
     assert any(
@@ -658,7 +659,7 @@ async def test_dispatch_local_text_event_carries_elapsed_without_verdict() -> No
 
     await dispatch(run, Session(), _tc("note"), 0)
 
-    traced = [c.args[0] for c in run.tr.write.call_args_list]
+    traced = trace_events(run)
     ev = next(e for e in traced if e.get("event") == "tool_result")
     assert isinstance(ev["elapsed_ms"], int) and ev["elapsed_ms"] >= 0
     assert "changed" not in ev  # no screen semantics on a local text tool
@@ -677,7 +678,7 @@ async def test_dispatch_tool_error_event_carries_call_identity_and_elapsed() -> 
     call = _tc("physiclaw__tap", {"bbox": [0.1, 0.2, 0.3, 0.4]})
     await dispatch(run, Session(), call, 0)
 
-    traced = [c.args[0] for c in run.tr.write.call_args_list]
+    traced = trace_events(run)
     ev = next(e for e in traced if e.get("event") == "tool_error")
     assert isinstance(ev["elapsed_ms"], int) and ev["elapsed_ms"] >= 0
     assert ev["id"] == call.id
@@ -777,7 +778,7 @@ class VerdictMcpClient:
     ):
         self.text = text
         self.listing = listing
-        self.tool_calls: list[tuple] = []
+        self.tool_calls: list[tuple[str, dict[str, object]]] = []
 
     async def call_tool(self, name, arguments, *, expires_at=None):
         self.tool_calls.append((name, arguments))
@@ -817,7 +818,7 @@ async def test_dispatch_gesture_event_carries_elapsed_and_verdict(
 
     await dispatch(run, Session(), _tc("tap", {"bbox": _STEPPER}), 0)
 
-    traced = [c.args[0] for c in run.tr.write.call_args_list]
+    traced = trace_events(run)
     ev = next(e for e in traced if e.get("event") == "tool_result")
     assert isinstance(ev["elapsed_ms"], int) and ev["elapsed_ms"] >= 0
     assert ev["changed"] is expected
@@ -983,6 +984,7 @@ async def test_plan_gate_block_does_not_feed_guard() -> None:
             _tc("tap", {"bbox": list(_STEPPER)}),
             CONFIG.engine.plan_required_after,
         )
+        assert isinstance(result.content, str)
         assert result.content.startswith("BLOCKED")
 
     assert session.guard.should_block("tap", {"bbox": list(_STEPPER)}) is None
@@ -1021,6 +1023,7 @@ async def test_dispatch_error_repeat_warns_and_blocks() -> None:
         _tc("tap", {"bbox": list(_STEPPER)}),
         0,
     )
+    assert isinstance(blocked.content, str)
     assert blocked.content.startswith("BLOCKED")
     assert "failed" in blocked.content
 
@@ -1110,6 +1113,7 @@ async def test_dispatch_blocks_sequence_on_layout_lint(mocker) -> None:
     )
 
     assert result.is_error is True
+    assert isinstance(result.content, str)
     assert result.content.startswith("BLOCKED")
     assert mcp.tool_calls == []  # never actuated
 

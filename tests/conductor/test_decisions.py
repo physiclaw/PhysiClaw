@@ -5,21 +5,23 @@ decision calls loaded, re-asked, judged, and folded."""
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
+from pathlib import Path
 
 import pytest
-from conductor_fakes import ScriptedProvider, agent_reply
-from symlink_helpers import symlink_to
 from typer.testing import CliRunner
 
 from physiclaw.cli.playbooks import playbooks_app
 from physiclaw.common import paths
 from physiclaw.conductor.bench import decisions
+from tests.conductor.conductor_fakes import ScriptedProvider, agent_reply
+from tests.symlink_helpers import symlink_to
 
 SID = "20260907-203014-ecae27"
 
 
-def _micro_record(**over) -> dict:
-    rec = {
+def _micro_record(**over: object) -> dict[str, object]:
+    rec: dict[str, object] = {
         "t": "2026-09-07T20:32:42.622",
         "kind": "micro",
         "call": "agent_fields",
@@ -41,7 +43,7 @@ def _micro_record(**over) -> dict:
     return rec
 
 
-def _session(records: list[dict], events: list[dict] | None = None):
+def _session(records: Iterable[object], events: Iterable[object] | None = None) -> Path:
     d = paths.sessions_dir() / SID
     d.mkdir(parents=True, exist_ok=True)
     (d / "model.jsonl").write_text(

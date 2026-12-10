@@ -13,13 +13,22 @@ see how the MCP tools, HTTP routes and devices are connected.
 * ``vision`` detects screen elements and measures image quality and change.
 """
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from physiclaw.core.orchestration import PhysiClaw
+
 __all__ = ["PhysiClaw"]
 
 
-def __getattr__(name: str):
+def _load_attribute(name: str) -> "type[PhysiClaw]":
     # Defer the camera and serial imports until a caller requests the action API.
     if name == "PhysiClaw":
         from physiclaw.core.orchestration import PhysiClaw as _P
 
         return _P
     raise AttributeError(f"module 'physiclaw.core' has no attribute {name!r}")
+
+
+if not TYPE_CHECKING:
+    __getattr__ = _load_attribute

@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import asyncio
 import builtins
+import signal as launcher_signal
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -16,6 +18,7 @@ from physiclaw.agent.runtime.launcher import (
     engine_label,
     resolve,
 )
+from physiclaw.port import processes as process_port
 
 
 def test_engine_label_for_chat_provider() -> None:
@@ -183,13 +186,13 @@ def _stub_asyncio_run(mocker, *, raise_kbd_interrupt: bool = False):
         if raise_kbd_interrupt:
             raise KeyboardInterrupt
 
-    return mocker.patch.object(launcher.asyncio, "run", side_effect=_run)
+    return mocker.patch.object(asyncio, "run", side_effect=_run)
 
 
 def test_launch_exits_cleanly_when_no_model_configured(
     mocker,
     monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """First-run UX: runtime subprocess shouldn't dump a Python stack
     trace into the parent shell when no model is set — print a friendly
@@ -237,7 +240,7 @@ def test_missing_credentials_stop_runtime_without_traceback_or_retries(
             asyncio.CancelledError(),
         ],
     )
-    mocker.patch.object(runtime.asyncio, "sleep")
+    mocker.patch.object(asyncio, "sleep")
 
     with pytest.raises(SystemExit) as error:
         launcher.launch()
@@ -364,7 +367,7 @@ async def test_native_preload_before_managed_reader(
     from physiclaw.port.backends import posix, windows
 
     mocker.patch.object(
-        launcher.process_port, "_native", windows if platform == "win32" else posix
+        process_port, "_native", windows if platform == "win32" else posix
     )
     events = []
     real_import = builtins.__import__
@@ -376,7 +379,7 @@ async def test_native_preload_before_managed_reader(
         return real_import(name, *args, **kwargs)
 
     mocker.patch.object(builtins, "__import__", new=importing)
-    thread = mocker.patch.object(launcher.threading, "Thread")
+    thread = mocker.patch.object(threading, "Thread")
     thread.return_value.start.side_effect = lambda: events.append("control")
     runtime = mocker.Mock()
 
@@ -391,7 +394,7 @@ async def test_native_preload_before_managed_reader(
 async def test_native_preload_failure_surfaces_before_managed_startup(mocker):
     from physiclaw.port.backends import windows
 
-    mocker.patch.object(launcher.process_port, "_native", windows)
+    mocker.patch.object(process_port, "_native", windows)
     failure = ImportError("numpy initialization failed")
     real_import = builtins.__import__
 
@@ -401,8 +404,8 @@ async def test_native_preload_failure_surfaces_before_managed_startup(mocker):
         return real_import(name, *args, **kwargs)
 
     mocker.patch.object(builtins, "__import__", new=importing)
-    thread = mocker.patch.object(launcher.threading, "Thread")
-    signal = mocker.patch.object(launcher.signal, "signal")
+    thread = mocker.patch.object(threading, "Thread")
+    signal = mocker.patch.object(launcher_signal, "signal")
     runtime = mocker.Mock(start=mocker.AsyncMock())
 
     with pytest.raises(ImportError) as error:

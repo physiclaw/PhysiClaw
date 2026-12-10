@@ -10,6 +10,8 @@ the end), and the clipboard-timeout partial failure.
 from __future__ import annotations
 
 import logging
+import random
+import time
 from unittest.mock import MagicMock
 
 import cv2
@@ -56,7 +58,7 @@ def test_verify_assistive_touch_raises_when_at_unset(mocker) -> None:
 
 
 def test_verify_assistive_touch_generates_nonce_when_none_is_stored(mocker) -> None:
-    mocker.patch.object(at_verify_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     nonce = [1] * 64
     mocker.patch.object(at_verify_mod, "generate_nonce", return_value=nonce)
     arm = MagicMock()
@@ -80,7 +82,7 @@ def test_verify_assistive_touch_generates_nonce_when_none_is_stored(mocker) -> N
 def test_verify_assistive_touch_returns_failed_dict_on_screenshot_timeout(
     mocker,
 ) -> None:
-    mocker.patch.object(at_verify_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     arm = MagicMock()
     at = MagicMock()
     at.at_screen = (0.05, 0.1)
@@ -100,7 +102,9 @@ def test_verify_assistive_touch_returns_failed_dict_on_screenshot_timeout(
 
     assert out["passed"] is False
     assert out["reason"] == "screenshot_timeout"
+    assert isinstance(out["screenshot"], dict)
     assert out["screenshot"]["passed"] is False
+    assert isinstance(out["clipboard"], dict)
     assert out["clipboard"]["fetched"] is False
     bridge.wait_screenshot.assert_called_once_with(timeout=5.0)
 
@@ -108,7 +112,7 @@ def test_verify_assistive_touch_returns_failed_dict_on_screenshot_timeout(
 def test_verify_assistive_touch_screenshot_timeout_carries_connectivity_hint(
     mocker, caplog: pytest.LogCaptureFixture
 ) -> None:
-    mocker.patch.object(at_verify_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     arm = MagicMock()
     at = MagicMock()
     at.at_screen = (0.05, 0.1)
@@ -136,7 +140,7 @@ def test_verify_assistive_touch_screenshot_timeout_carries_connectivity_hint(
 
 
 def test_verify_assistive_touch_returns_failed_dict_on_decode_error(mocker) -> None:
-    mocker.patch.object(at_verify_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     arm = MagicMock()
     at = MagicMock()
     at.at_screen = (0.05, 0.1)
@@ -159,7 +163,7 @@ def test_verify_assistive_touch_returns_failed_dict_on_decode_error(mocker) -> N
 def test_at_rejects_oversized_metadata_before_pixel_decode(monkeypatch, mocker) -> None:
     from physiclaw.common import image
 
-    mocker.patch.object(at_verify_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     ok, encoded = cv2.imencode(".png", np.zeros((20, 20, 3), dtype=np.uint8))
     assert ok
     monkeypatch.setattr(image, "MAX_IMAGE_PIXELS", 100)
@@ -178,7 +182,7 @@ def test_at_rejects_oversized_metadata_before_pixel_decode(monkeypatch, mocker) 
 
 
 def test_verify_assistive_touch_raises_when_viewport_shift_unset(mocker) -> None:
-    mocker.patch.object(at_verify_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     arm = MagicMock()
     at = MagicMock()
     at.at_screen = (0.05, 0.1)
@@ -196,9 +200,9 @@ def test_verify_assistive_touch_raises_when_viewport_shift_unset(mocker) -> None
 
 
 def test_verify_assistive_touch_full_success_path(mocker) -> None:
-    mocker.patch.object(at_verify_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     mocker.patch.object(
-        at_verify_mod.random,
+        random,
         "randbytes",
         return_value=b"\xab\xcd\xef",
     )
@@ -231,7 +235,9 @@ def test_verify_assistive_touch_full_success_path(mocker) -> None:
     )
 
     assert out["passed"] is True
+    assert isinstance(out["screenshot"], dict)
     assert out["screenshot"]["passed"] is True
+    assert isinstance(out["clipboard"], dict)
     assert out["clipboard"]["fetched"] is True
     assert out["clipboard"]["text"].startswith("PhysiClaw-")
 
@@ -239,9 +245,9 @@ def test_verify_assistive_touch_full_success_path(mocker) -> None:
 def test_verify_assistive_touch_shows_clipboard_confirmation_on_phone(mocker) -> None:
     # On the clipboard sub-step the phone flips to bridge mode and the clip
     # text is queued, so the page shows it then the "copied" confirmation.
-    mocker.patch.object(at_verify_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     mocker.patch.object(at_verify_mod, "generate_nonce", return_value=[1] * 64)
-    mocker.patch.object(at_verify_mod.random, "randbytes", return_value=b"\xab\xcd\xef")
+    mocker.patch.object(random, "randbytes", return_value=b"\xab\xcd\xef")
     arm = MagicMock()
     at = MagicMock()
     at.at_screen = (0.05, 0.1)
@@ -286,8 +292,8 @@ def test_verify_assistive_touch_clipboard_timeout(mocker, caplog) -> None:
     from physiclaw.common.log_style import ConsoleFilter, TaggedFormatter
 
     caplog.set_level(logging.INFO)
-    mocker.patch.object(at_verify_mod.time, "sleep")
-    mocker.patch.object(at_verify_mod.random, "randbytes", return_value=b"\x01\x02\x03")
+    mocker.patch.object(time, "sleep")
+    mocker.patch.object(random, "randbytes", return_value=b"\x01\x02\x03")
     arm = MagicMock()
     at = MagicMock()
     at.at_screen = (0.05, 0.1)
@@ -319,7 +325,9 @@ def test_verify_assistive_touch_clipboard_timeout(mocker, caplog) -> None:
 
     # Screenshot passed but clipboard didn't → overall failure.
     assert out["passed"] is False
+    assert isinstance(out["screenshot"], dict)
     assert out["screenshot"]["passed"] is True
+    assert isinstance(out["clipboard"], dict)
     assert out["clipboard"]["fetched"] is False
     normal = "\n".join(
         TaggedFormatter("physiclaw", False, verbose=False).format(r)
@@ -336,6 +344,7 @@ def test_verify_assistive_touch_clipboard_timeout(mocker, caplog) -> None:
 def _render_nonce(phone: PageState) -> bytes:
     nonce = phone.get_state()["nonce"]
     image = np.zeros((800, 400, 3), np.uint8)
+    assert isinstance(nonce, dict)
     for i, color in enumerate(nonce["colors"]):
         x = nonce["x"] + i % nonce["cols"] * nonce["size"]
         y = nonce["y"] + i // nonce["cols"] * nonce["size"]
@@ -346,7 +355,7 @@ def _render_nonce(phone: PageState) -> bytes:
 
 
 def _real_at_setup(mocker):
-    mocker.patch.object(at_verify_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     mocker.patch.object(
         at_verify_mod, "generate_nonce", side_effect=[[1] * 64, [0] * 64]
     )
@@ -399,7 +408,9 @@ def test_manual_copy_does_not_verify_clipboard_shortcut(mocker):
         MagicMock(), at, bridge, cal, _identity_pct_to_grbl(), phone
     )
 
+    assert isinstance(result["screenshot"], dict)
     assert result["screenshot"]["passed"]
+    assert isinstance(result["clipboard"], dict)
     assert not result["clipboard"]["fetched"]
     assert not result["passed"]
 
@@ -421,6 +432,7 @@ def test_clipboard_timeout_resolves_fetch_and_retirement_atomically(
         MagicMock(), at, bridge, cal, _identity_pct_to_grbl(), phone
     )
 
+    assert isinstance(result["clipboard"], dict)
     assert result["clipboard"]["fetched"] is fetched_at_timeout
     assert result["passed"] is fetched_at_timeout
     assert bridge.fetch_text() is None
@@ -447,6 +459,7 @@ def test_clipboard_diagnostics_record_gesture_wait_and_actual_outcome(mocker, fe
     assert press["at_screen"] == at.at_screen
     assert press["strike_seconds"] == 0.75
     assert wait["fetched"] is fetched
+    assert isinstance(result["clipboard"], dict)
     assert result["clipboard"]["fetched"] is fetched
     assert wait["timeout_seconds"] == 10.0
     bridge.wait_clipboard.assert_called_once_with(timeout=wait["timeout_seconds"])

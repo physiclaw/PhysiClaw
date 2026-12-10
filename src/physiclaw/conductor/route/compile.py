@@ -2,9 +2,8 @@
 landing, and recovery checks.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Container
 from dataclasses import dataclass, field
-from typing import Any
 
 from physiclaw.common.pack_format import (
     PACK_FILENAME,
@@ -150,13 +149,13 @@ class CompiledRoute:
 
 
 def compile_route(
-    raw: Any,
+    raw: object,
     *,
     playbook: str,
     input_names: set[str],
     pack: Pack,
     resolve_playbook: Callable[[str], Playbook] | None = None,
-    pages: Any = None,
+    pages: object = None,
 ) -> CompiledRoute:
     """`route:` → the compiled route (see `CompiledRoute`): the shape
     prepass first (every rule about WHERE an entry may sit), then one
@@ -232,7 +231,7 @@ def _declare_hand(scope: Scope, wp: Waypoint, recovers: dict[str, Recovery]) -> 
 
 
 def _shape(
-    raw: Any, pack: Pack, own_names: set[str]
+    raw: object, pack: Pack, own_names: set[str]
 ) -> tuple[list[Line | Waypoint], str]:
     """The route's shape, proved before any move is compiled: a
     non-empty list whose first page is the start contract, at most one
@@ -335,7 +334,7 @@ def _check_move_name(
     seen[name] = pos
 
 
-def _classify_line(i: int, entry: Any) -> tuple[str, str, dict]:
+def _classify_line(i: int, entry: object) -> tuple[str, str, dict[str, object]]:
     """(kind, name, entry) for one route line — the kind is its leading
     key, the value the name; exactly one kind key, and only that kind's
     field vocabulary beside it."""
@@ -358,7 +357,7 @@ def _classify_line(i: int, entry: Any) -> tuple[str, str, dict]:
     return kind, require_str(entry.get(kind), f"{where}: `{kind}`"), entry
 
 
-def _own_pages(raw: Any, pack: Pack) -> dict[str, dict]:
+def _own_pages(raw: object, pack: Pack) -> dict[str, dict[str, object]]:
     """A route's `pages:` block — the manifest's page shape, this
     route's ownership — as page name → its recovery fields ({} when it
     declares none): the names seed `_shape`'s declared set, the fields
@@ -367,7 +366,7 @@ def _own_pages(raw: Any, pack: Pack) -> dict[str, dict]:
         return {}
     if not isinstance(raw, dict):
         raise PlaybookError("`pages` must be a mapping of page name → spec")
-    own: dict[str, dict] = {}
+    own: dict[str, dict[str, object]] = {}
     for name, spec in raw.items():
         name = str(name)
         where = f"route page {name!r}"
@@ -378,7 +377,7 @@ def _own_pages(raw: Any, pack: Pack) -> dict[str, dict]:
     return own
 
 
-def _check_decl(where: str, page: str, decl: Any, pack: Pack) -> None:
+def _check_decl(where: str, page: str, decl: object, pack: Pack) -> None:
     """A page declaration's CONTENT, checked at the text door
     (`parse_playbook` — tests, tooling) with the page grammar the pack
     door runs via `collect_page_decls`, so a playbook green at one door
@@ -392,7 +391,9 @@ def _check_decl(where: str, page: str, decl: Any, pack: Pack) -> None:
         raise PlaybookError(f"{where}: {e}") from e
 
 
-def _waypoint_id(pos: int, name: str, entry: dict, pack: Pack, declared: set) -> str:
+def _waypoint_id(
+    pos: int, name: str, entry: dict[str, object], pack: Pack, declared: Container[str]
+) -> str:
     """One page waypoint's id. Three spellings: a bare name is a page
     THIS route declares (in its `pages:` block, or beside a waypoint —
     there, and at every later waypoint); `app.pages.<name>` is the manifest's; the

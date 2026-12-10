@@ -3,8 +3,8 @@
 import asyncio
 import dataclasses
 import logging
-from collections.abc import Callable
-from typing import TYPE_CHECKING, cast
+from collections.abc import Callable, Mapping
+from typing import TYPE_CHECKING
 
 import numpy as np
 from starlette.requests import Request
@@ -29,7 +29,6 @@ from physiclaw.core.calibration.calibrate import (
     verify_assistive_touch,
 )
 from physiclaw.core.calibration.state import Calibration
-from physiclaw.core.calibration.transforms import ViewportShift
 from physiclaw.core.calibration.validate import summarize_validation
 from physiclaw.core.setup.errors import ManualPositionRequired
 from physiclaw.core.setup.hardware_handlers import (
@@ -44,7 +43,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
-def _ok(payload: dict) -> JSONResponse:
+def _ok(payload: Mapping[str, object]) -> JSONResponse:
     return JSONResponse({"status": "ok", **payload})
 
 
@@ -67,10 +66,10 @@ def _err(message: str, status_code: int = 500) -> JSONResponse:
 
 async def _run_locked_step(
     rig: "HardwareRig",
-    do: Callable[[], dict],
+    do: Callable[[], Mapping[str, object]],
     *,
     step: str,
-    parameters: dict | None = None,
+    parameters: dict[str, object] | None = None,
     precheck: Callable[[], None] | None = None,
     on_failure: Callable[[], None] | None = None,
     park_on_failure: bool = True,
@@ -86,7 +85,7 @@ async def _run_locked_step(
     stylus stays where the operator expects it.
     """
 
-    def _step() -> dict:
+    def _step() -> Mapping[str, object]:
         if precheck is not None:
             precheck()
         with rig.locked():
@@ -165,7 +164,7 @@ async def handle_measure_viewport_shift(
     def _precheck() -> None:
         require_screen_dimension(calib)
 
-    def _do() -> dict:
+    def _do() -> Mapping[str, object]:
         previous = rig.calibration.viewport_shift
         phone.set_mode("calibrate", phase="screenshot_cal")
         result = measure_viewport_shift(calib, bridge, fresh=fresh)
@@ -274,7 +273,7 @@ async def handle_calibrate_arm(
 
     borrowed = False
 
-    def _do() -> dict:
+    def _do() -> Mapping[str, object]:
         nonlocal borrowed
         arm = rig.arm
         if arm is None:  # prechecked; re-narrow under the lock
@@ -339,7 +338,7 @@ async def handle_calibrate_camera_frame(
         if rig.cam is None:
             raise PreconditionError("Camera not connected")
 
-    def _do() -> dict:
+    def _do() -> Mapping[str, object]:
         cam = rig.cam
         if cam is None:  # prechecked; re-narrow under the lock
             raise PreconditionError("Camera not connected")
@@ -359,11 +358,13 @@ async def handle_calibrate_camera_frame(
 # ─── Camera mapping: screen → camera (Mapping B) ─────
 
 
-def _require_camera_rotation(rig: "HardwareRig") -> None:
-    if rig.calibration.cam_rotation is None:
+def _require_camera_rotation(rig: "HardwareRig") -> int:
+    rotation = rig.calibration.cam_rotation
+    if rotation is None:
         raise PreconditionError(
             "Run camera frame calibration to measure rotation first"
         )
+    return rotation
 
 
 async def handle_compute_camera_mapping(
@@ -378,11 +379,11 @@ async def handle_compute_camera_mapping(
         require_screen_dimension(phone.cal)
         _require_camera_rotation(rig)
 
-    def _do() -> dict:
+    def _do() -> Mapping[str, object]:
         cam = rig.cam
         if cam is None:  # prechecked; re-narrow under the lock
             raise PreconditionError("Camera not connected")
-        rotation = cast(int, rig.calibration.cam_rotation)
+        rotation = _require_camera_rotation(rig)
         rig.park()
         invalidate_camera_mapping(rig)
         phone.set_mode("calibrate")
@@ -433,7 +434,7 @@ async def handle_validate_calibration(
         _require_camera_rotation(rig)
         _require_pinned_origin(rig)
 
-    def _do() -> dict:
+    def _do() -> Mapping[str, object]:
         cal_state = rig.calibration
         # Prechecked; the re-reads narrow arm/camera/mappings and
         # re-verify the state under the lock.
@@ -448,6 +449,7 @@ async def handle_validate_calibration(
             or cal_state.cam_size is None
         ):
             raise PreconditionError("Run arm calibration and camera-mapping first")
+        rotation = _require_camera_rotation(rig)
         rig.unmark_ready()
         cal_state.begin_validation()
         phone.set_mode("calibrate")
@@ -455,7 +457,7 @@ async def handle_validate_calibration(
             arm,
             cam,
             calib,
-            cast(int, cal_state.cam_rotation),
+            rotation,
             cal_state.pct_to_grbl,
             cal_state.pct_to_cam,
             cam_size=cal_state.cam_size,
@@ -504,7 +506,7 @@ async def handle_trace_edge(
             raise PreconditionError("Arm not connected")
         _require_pinned_origin(rig)
 
-    def _do() -> dict:
+    def _do() -> Mapping[str, object]:
         # rig.transforms is rebuilt per access — re-fetch and re-check the
         # prechecked value so the locals are narrowed under the lock.
         arm, transforms = rig.arm, rig.transforms
@@ -536,9 +538,9 @@ async def handle_show_assistive_touch(
     def _precheck() -> None:
         require_viewport_shift(calib)
 
-    def _do() -> dict:
+    def _do() -> Mapping[str, object]:
         nonce = generate_nonce()
-        shift = cast(ViewportShift, calib.viewport_shift)
+        shift = require_viewport_shift(calib)
         rig.unmark_ready()
         rig.calibration.retire_shortcut_verification()
         try:
@@ -586,7 +588,7 @@ async def handle_verify_assistive_touch(
             "calibrate", phase="assistive_touch", nonce_bits=generate_nonce()
         )
 
-    def _do() -> dict:
+    def _do() -> Mapping[str, object]:
         # Prechecked; the re-reads narrow and re-verify under the lock.
         arm = rig.arm
         if arm is None:

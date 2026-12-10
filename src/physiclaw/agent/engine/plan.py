@@ -4,6 +4,7 @@ The plan lives in session state. Rendering it for a request leaves the stored
 conversation unchanged.
 """
 
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
 from physiclaw.common.config import CONFIG
@@ -100,7 +101,7 @@ class Plan:
         *,
         user_said: str | None = None,
         understanding: str | None = None,
-        steps: list[dict] | None = None,
+        steps: Iterable[Mapping[str, str]] | None = None,
     ) -> None:
         if user_said is None and understanding is None and steps is None:
             raise ValueError(

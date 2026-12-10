@@ -7,8 +7,9 @@ inputs are resolved separately when the macro runs.
 
 import io
 import re
+import sys
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
 
 from physiclaw.common import paths
 from physiclaw.common.text import read_text, write_text
@@ -24,6 +25,8 @@ PLACEHOLDER_VALUES_FILENAME = "placeholders.yml"
 # YAML 1.2 safe handler for the values file — this module's one
 # instance (the `specfile.yaml_loader` pattern, one layer down).
 _yaml = safe_yaml()
+# Wrapping a quoted scalar after an escape can insert a space on reload.
+_yaml.width = sys.maxsize
 # Every key/value is literal text. Quoting also avoids the emitter's invalid
 # flow scalars for values such as `?Alice`.
 _yaml.default_style = '"'  # type: ignore[assignment]  # ruamel infers this as None
@@ -34,7 +37,7 @@ def find_placeholders(text: str) -> list[str]:
     return list(dict.fromkeys(PLACEHOLDER_RE.findall(text)))
 
 
-def fill_placeholders(text: str, values: dict[str, str]) -> str:
+def fill_placeholders(text: str, values: Mapping[str, str]) -> str:
     """Substitute `<<TOKEN>>` occurrences from `values`, leaving unknown
     tokens in place (`resolve_placeholders` rejects survivors) — the
     sigil's one writer, beside its one reader above."""
@@ -75,7 +78,7 @@ def placeholder_values() -> dict[str, str]:
 
 
 def write_placeholder_values(
-    values: dict[str, str], *, path: Path | None = None
+    values: Mapping[str, str], *, path: Path | None = None
 ) -> None:
     """Write the full `playbooks/placeholders.yml` map — the reader
     above's one counterpart, so the file shape never drifts. Installers
@@ -113,8 +116,8 @@ def resolve_placeholders(
 
 
 def resolve_data_placeholders(
-    data: Any, error_cls: type[Exception], values: dict[str, str] | None = None
-) -> Any:
+    data: object, error_cls: type[Exception], values: dict[str, str] | None = None
+) -> object:
     """Fill string keys and values AFTER parsing a YAML document.
 
     A contact's quotes, backslashes, colons, or numeric spelling are
@@ -123,7 +126,7 @@ def resolve_data_placeholders(
     """
     values = _load_values(values, error_cls)
 
-    def fill(value: Any) -> Any:
+    def fill(value: object) -> object:
         if isinstance(value, str):
             return resolve_placeholders(value, error_cls, values)
         if isinstance(value, list):

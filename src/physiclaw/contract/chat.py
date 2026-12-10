@@ -5,7 +5,7 @@ schemas, and cannot close the host's client. ChatProvider adds owned lifetime
 and model identity. Neither interface exposes wire encoding or agent policy.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from typing import Literal, Protocol
 
 from physiclaw.contract.dto import (
@@ -18,8 +18,26 @@ from physiclaw.contract.dto import (
 from physiclaw.contract.structured import OutputSpec, StructuredCompletion
 from physiclaw.contract.turn import TurnMetadata
 
+type ToolSchemas = Sequence[Mapping[str, object]]
+type RequestObserver = Callable[[dict[str, object]], None]
 
-class SessionChatProvider(Protocol):
+
+class ChatCompletionProvider(Protocol):
+    """A borrowed provider for callers that only request chat completions."""
+
+    async def chat(
+        self,
+        history: Sequence[Message],
+        tools: ToolSchemas,
+        *,
+        metadata: TurnMetadata | None = None,
+        purpose: UsageCall = USAGE_CALL_TURN,
+        thinking: Thinking | None = None,
+        on_request: RequestObserver | None = None,
+    ) -> AssistantMessage: ...
+
+
+class SessionChatProvider(ChatCompletionProvider, Protocol):
     """Stateless generation over caller-owned messages and output schemas.
 
     Providers choose the API representation; callers own context, retries and
@@ -33,30 +51,19 @@ class SessionChatProvider(Protocol):
         """Adapter-selected transport, exposed for diagnostics only."""
         ...
 
-    async def chat(
-        self,
-        history: list[Message],
-        tools: list[dict],
-        *,
-        metadata: TurnMetadata | None = None,
-        purpose: UsageCall = USAGE_CALL_TURN,
-        thinking: Thinking | None = None,
-        on_request: Callable[[dict], None] | None = None,
-    ) -> AssistantMessage: ...
-
     async def generate_structured[T](
         self,
-        history: list[Message],
+        history: Sequence[Message],
         output_spec: OutputSpec[T],
         *,
         metadata: TurnMetadata | None = None,
         purpose: UsageCall = USAGE_CALL_TURN,
         thinking: Thinking | None = None,
-        on_request: Callable[[dict], None] | None = None,
+        on_request: RequestObserver | None = None,
     ) -> StructuredCompletion[T]: ...
 
     def validate_output_spec(
-        self, output_spec: OutputSpec, *, thinking: Thinking | None = None
+        self, output_spec: OutputSpec[object], *, thinking: Thinking | None = None
     ) -> None: ...
 
 
@@ -72,6 +79,6 @@ class ChatProvider(SessionChatProvider, Protocol):
 class ModelCatalog(Protocol):
     """Owned model-discovery client, independent of a selected chat model."""
 
-    async def list_models(self) -> list[dict]: ...
+    async def list_models(self) -> list[dict[str, object]]: ...
 
     async def aclose(self) -> None: ...

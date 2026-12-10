@@ -60,7 +60,7 @@ OVERLAY_PAD = 0.08
 # `TIME_TOKEN` is named because `reads_as_cover` tests a row against it:
 # one spelling, so the tokenizer and its reader cannot drift apart.
 TIME_TOKEN = "<TIME>"
-_NORM_SUBS: tuple[tuple[re.Pattern, str], ...] = (
+_NORM_SUBS: tuple[tuple[re.Pattern[str], str], ...] = (
     (PRICE_RE, "<PRICE>"),
     (re.compile(r"\b\d{1,2}:\d{2}\b"), TIME_TOKEN),
     (re.compile(r"\d+"), "<NUM>"),

@@ -65,13 +65,13 @@ def test_git_utf8_output_with_python_utf8_mode_disabled(tmp_path):
 def test_failed_local_clone_cleanup_preserves_source_object_permissions(tmp_path):
     source = tmp_path / "source.git"
     subprocess.run(["git", "init", "--bare", "-q", str(source)], check=True)
-    result = subprocess.run(
+    hashed = subprocess.run(
         ["git", "--git-dir", str(source), "hash-object", "-w", "--stdin"],
         input=b"test-owned object",
         capture_output=True,
         check=True,
     )
-    sha = result.stdout.decode("ascii").strip()
+    sha = hashed.stdout.decode("ascii").strip()
     object_path = source / "objects" / sha[:2] / sha[2:]
     permissions = stat.S_IMODE(object_path.stat().st_mode)
 

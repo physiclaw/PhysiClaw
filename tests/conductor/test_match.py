@@ -4,7 +4,6 @@ tiers, scoring, and the open-set decision."""
 from __future__ import annotations
 
 import pytest
-from conductor_fakes import make_learned, make_print, make_screen
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -12,6 +11,7 @@ from physiclaw.common.bbox import BANDS
 from physiclaw.common.listing import LISTING_HEADER, Screen
 from physiclaw.conductor.spec import match as m
 from physiclaw.conductor.spec.pages import AnchorDecl, PageDecl, PagePrint, parse_pages
+from tests.conductor.conductor_fakes import make_learned, make_print, make_screen
 
 _learned = make_learned
 _print = make_print

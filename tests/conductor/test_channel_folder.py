@@ -8,7 +8,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from conductor_fakes import channel_root, write_active, write_channel
 from typer.testing import CliRunner
 
 from physiclaw.cli import app
@@ -18,6 +17,8 @@ from physiclaw.conductor.load import prints, scaffold
 from physiclaw.conductor.load.channel import load_channel
 from physiclaw.conductor.spec.model import PlaybookError
 from physiclaw.conductor.spec.reply import INCOMING_LEFT, incoming_box
+from tests.conductor.conductor_fakes import channel_root, write_active, write_channel
+from tests.support.assertions import present
 
 runner = CliRunner()
 
@@ -33,7 +34,7 @@ def test_one_im_folder_is_the_channel_with_no_active_file() -> None:
     write_channel()
 
     assert paths.pack_root("channel") == channel_root()
-    assert load_channel().im == "wechat"  # the IM: `incoming_box` keys on it
+    assert present(load_channel()).im == "wechat"  # the IM: `incoming_box` keys on it
 
 
 def test_active_txt_picks_among_several_folders() -> None:
@@ -79,7 +80,7 @@ def test_no_pack_declares_a_thread_section() -> None:
     # channel folder its manifest's `app:` names), never a manifest
     # field — a leftover `thread:` block is an unknown key, loudly, in
     # the channel pack as in any other.
-    from conductor_fakes import write_pack
+    from tests.conductor.conductor_fakes import write_pack
 
     write_channel()
     for root in (write_pack("demo"), channel_root()):
@@ -107,7 +108,7 @@ def test_init_channel_takes_the_im_name() -> None:
 
     assert root == paths.playbooks_dir() / "channel" / "telegram"
     assert (root / "APP.yml").exists() and (root / "boot" / "PLAYBOOK.yml").exists()
-    assert load_channel().im == "telegram"  # the stub parses as a channel
+    assert present(load_channel()).im == "telegram"  # the stub parses as a channel
 
 
 def test_install_keeps_an_im_folder_under_channel(tmp_path: Path) -> None:

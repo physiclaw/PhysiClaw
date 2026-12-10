@@ -2,8 +2,7 @@
 its call.
 """
 
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Callable, Mapping
 
 from physiclaw.common.bbox import parse_box
 from physiclaw.common.text import json_span
@@ -24,7 +23,7 @@ from physiclaw.conductor.spec.calls import (
 
 def parse_reply(
     text: str, allowed: tuple[str, ...], call: str = PARSE_TASK
-) -> tuple[tuple[str, str, float, dict[str, Any]] | None, str]:
+) -> tuple[tuple[str, str, float, dict[str, object]] | None, str]:
     """Return a validated reply and an empty error string, or None and a repair
     message.
 
@@ -70,11 +69,11 @@ def parse_reply(
 MISSING = "missing"
 
 
-def _check_label(value: Any, allowed: tuple[str, ...]) -> str:
+def _check_label(value: object, allowed: tuple[str, ...]) -> str:
     return "" if isinstance(value, str) and value.strip() else MISSING
 
 
-def _check_box(value: Any, allowed: tuple[str, ...]) -> str:
+def _check_box(value: object, allowed: tuple[str, ...]) -> str:
     if not isinstance(value, list):
         return MISSING
     try:
@@ -84,15 +83,15 @@ def _check_box(value: Any, allowed: tuple[str, ...]) -> str:
     return ""
 
 
-def _check_direction(value: Any, allowed: tuple[str, ...]) -> str:
+def _check_direction(value: object, allowed: tuple[str, ...]) -> str:
     return "" if isinstance(value, str) and value in SCROLL_ARMS else MISSING
 
 
-def _check_macro(value: Any, allowed: tuple[str, ...]) -> str:
+def _check_macro(value: object, allowed: tuple[str, ...]) -> str:
     return "" if isinstance(value, str) and macro_key(value) in allowed else MISSING
 
 
-_ARG_CHECKS: dict[str, tuple[str, Callable[[Any, tuple[str, ...]], str]]] = {
+_ARG_CHECKS: dict[str, tuple[str, Callable[[object, tuple[str, ...]], str]]] = {
     LABEL: (
         "what the box is — its on-screen text, or a short description",
         _check_label,
@@ -103,7 +102,9 @@ _ARG_CHECKS: dict[str, tuple[str, Callable[[Any, tuple[str, ...]], str]]] = {
 }
 
 
-def _check_action(action: str, args: dict, allowed: tuple[str, ...]) -> str:
+def _check_action(
+    action: str, args: Mapping[str, object], allowed: tuple[str, ...]
+) -> str:
     """A tool call's args against its tool: every key `TOOL_ARGS` lists,
     present and fitting. Extra keys are ignored. "" when the args fit."""
     for key in TOOL_ARGS.get(action, ()):

@@ -2,6 +2,7 @@
 
 import logging
 import time
+from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from typing import TYPE_CHECKING
 
@@ -31,7 +32,7 @@ AUTO_PICK_BRIDGE_SETTLE = CONFIG.auto_pick.bridge_settle_seconds
 
 
 @contextmanager
-def _camera_for(index: int, connected: Camera | None):
+def _camera_for(index: int, connected: Camera | None) -> Iterator[Camera]:
     """Reuse the connected camera if its index matches. Close only cameras opened here."""
     if connected is not None and connected.index == index:
         yield connected

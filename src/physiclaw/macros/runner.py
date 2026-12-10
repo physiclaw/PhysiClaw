@@ -11,11 +11,12 @@ stale or missing views when recovery fails.
 
 import logging
 import time
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import Any
 
 from physiclaw.common import gesture_vocab, verdict
 from physiclaw.common.listing import is_header
+from physiclaw.common.mcp_blocks import McpBlock, block_text
 from physiclaw.macros import runlog, stats, store
 from physiclaw.macros.inputs import resolve_inputs
 from physiclaw.macros.model import (
@@ -44,7 +45,7 @@ log = logging.getLogger(__name__)
 class MacroRunResult:
     """Tool-result blocks and execution details for one macro replay."""
 
-    blocks: list[dict]
+    blocks: list[McpBlock]
     ok: bool
     aborted_step: int | None = None  # 1-based; None on success
     reason: str | None = None
@@ -60,7 +61,7 @@ class MacroRunResult:
 
 async def run_and_record(
     spec: Macro,
-    provided: dict[str, Any],
+    provided: Mapping[str, object],
     mcp: McpCaller,
     caller: str = "engine",
     start_at: str = "",
@@ -106,22 +107,18 @@ async def run_and_record(
     finally:
         rlog.close()
     # The debugger receives blocks alone and must distinguish a full replay from a range.
-    blocks = [
-        {
-            **result.blocks[0],
-            "_meta": {
-                verdict.MACRO_OK_META: result.ok,
-                verdict.MACRO_COMPLETE_META: result.complete,
-            },
-        },
-        *result.blocks[1:],
-    ]
+    first = result.blocks[0].copy()
+    first["_meta"] = {
+        verdict.MACRO_OK_META: result.ok,
+        verdict.MACRO_COMPLETE_META: result.complete,
+    }
+    blocks = [first, *result.blocks[1:]]
     return replace(result, run_id=rlog.run_id, blocks=blocks)
 
 
 async def run(
     spec: Macro,
-    provided: dict[str, Any],
+    provided: Mapping[str, object],
     mcp: McpCaller,
     rlog: "runlog.RunLogger | None" = None,
     start_at: str = "",
@@ -574,7 +571,7 @@ async def _aborted(
 
 async def _current_view(
     ctx: RunContext, *, stale: bool = False
-) -> tuple[list[dict], str]:
+) -> tuple[list[McpBlock], str]:
     """Return screen blocks and a description of their freshness.
 
     Reuse a current image or try one recovery peek. If the peek fails, return
@@ -610,25 +607,26 @@ async def _current_view(
 def _compose(
     header: str,
     log_lines: list[str],
-    last_view: list[dict],
+    last_view: Sequence[McpBlock],
     last_verdict: bool | None,
-) -> list[dict]:
+) -> list[McpBlock]:
     """Stamp the last gesture's verdict on the step log in the first block.
 
     Keep the exact listing paired with its image so its hash stays valid.
     Normalize verdict markers in the other retained text blocks.
     """
     text = "\n".join([header, *log_lines])
-    out: list[dict] = [{"type": "text", "text": verdict.attach(text, last_verdict)}]
+    out: list[McpBlock] = [{"type": "text", "text": verdict.attach(text, last_verdict)}]
     for index, block in enumerate(last_view):
-        if block.get("type") == "text":
-            block_text = block.get("text") or ""
+        if "type" in block and block["type"] == "text":
+            content = block_text(block)
             is_listing = (
                 index > 0
                 and last_view[index - 1].get("type") == "image"
-                and is_header(next(iter(block_text.splitlines()), ""))
+                and is_header(next(iter(content.splitlines()), ""))
             )
             if not is_listing:
-                block = {**block, "text": verdict.defang(block_text)}
+                block = block.copy()
+                block["text"] = verdict.defang(content)
         out.append(block)
     return out

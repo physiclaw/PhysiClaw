@@ -2,6 +2,7 @@
 
 import json
 import logging
+from collections.abc import Mapping
 from enum import StrEnum
 from pathlib import Path
 
@@ -46,7 +47,7 @@ def record(
     reason: str = "",
     micros: int = 0,
     rescues: int = 0,
-    values: dict | None = None,
+    values: Mapping[str, object] | None = None,
     paid_by_currency: dict[str, float] | None = None,
 ) -> None:
     """Append one walk's terminal line. Best-effort: a write failure logs

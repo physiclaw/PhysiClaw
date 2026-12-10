@@ -22,13 +22,14 @@ because they appear verbatim in the cached system prompt.
 """
 
 import io
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import replace
-from typing import Any
 
 from ruamel.yaml.error import YAMLError
 
 from physiclaw.common import bbox, gesture_vocab
+from physiclaw.common.bbox import Bbox
 from physiclaw.common.pack_format import KIND_MACRO, header_gap
 from physiclaw.common.placeholders import resolve_data_placeholders
 from physiclaw.common.yaml import safe_yaml
@@ -55,7 +56,6 @@ from physiclaw.macros.model import (
     WAIT,
     WAIT_SECONDS_ARG,
     WITH,
-    Bbox,
     Clause,
     Macro,
     MacroError,
@@ -112,19 +112,23 @@ MacroResolver = Callable[[str], Macro]
 _RUN_STEP_KEYS = frozenset({RUN, WITH, "when", "skip_when"})
 
 
-def _press_object(tool: str, obj: Any, where: str, step: dict) -> dict:
+def _press_object(
+    tool: str, obj: object, where: str, step: Mapping[str, object]
+) -> dict[str, object]:
     args = {OBJECT_ARG[tool]: obj}
     checked_readings(args, where, _require_str, MacroError)
     return args
 
 
-def _swipe_object(tool: str, obj: Any, where: str, step: dict) -> dict:
+def _swipe_object(
+    tool: str, obj: object, where: str, step: Mapping[str, object]
+) -> dict[str, object]:
     if obj not in gesture_vocab.SWIPE_DIRECTIONS:
         raise MacroError(
             f"{where}: `swipe` takes a direction "
             f"({' / '.join(gesture_vocab.SWIPE_DIRECTIONS)}), got {obj!r}"
         )
-    args = {OBJECT_ARG[tool]: obj}
+    args: dict[str, object] = {OBJECT_ARG[tool]: obj}
     for name, ladder in _SWIPE_LADDER.items():
         if name in step:
             if step[name] not in ladder:
@@ -136,12 +140,21 @@ def _swipe_object(tool: str, obj: Any, where: str, step: dict) -> dict:
     return args
 
 
-def _clipboard_object(tool: str, obj: Any, where: str, step: dict) -> dict:
+def _clipboard_object(
+    tool: str, obj: object, where: str, step: Mapping[str, object]
+) -> dict[str, object]:
     return {OBJECT_ARG[tool]: _require_str(obj, f"{where}: `{tool}`")}
 
 
-def _wait_object(tool: str, obj: Any, where: str, step: dict) -> dict:
+def _wait_object(
+    tool: str, obj: object, where: str, step: Mapping[str, object]
+) -> dict[str, object]:
     return {OBJECT_ARG[tool]: _wait_seconds(obj, where, "expect" in step)}
+
+
+type _ObjectParser = Callable[
+    [str, object, str, Mapping[str, object]], dict[str, object]
+]
 
 
 # One record per object-taking verb: how its object (and, for a swipe,
@@ -149,7 +162,7 @@ def _wait_object(tool: str, obj: Any, where: str, step: dict) -> dict:
 # is spelled — for the error that asks for one. Keyed exactly like
 # `OBJECT_ARG`, which names the wire key; the pin below keeps the two
 # tables the same set of verbs.
-_OBJECTS: dict[str, tuple[Callable[[str, Any, str, dict], dict], str]] = {
+_OBJECTS: dict[str, tuple[_ObjectParser, str]] = {
     **{
         t: (_press_object, f'`- {t}: "Paste"` with `at: [...]`')
         for t in gesture_vocab.PRESS_TOOLS
@@ -190,6 +203,7 @@ def parse_macro(
         raise MacroError("a macro file must be a YAML mapping (key: value pairs)")
 
     data = resolve_data_placeholders(data, MacroError, values)
+    assert isinstance(data, dict)  # Substitution preserves the root container.
 
     # The header before any other key, so a file in the wrong folder or
     # the wrong grammar is named for what it IS rather than refused for
@@ -233,7 +247,7 @@ _INLINE_KEYS = frozenset(_TOP_KEYS) - _FILE_ONLY_KEYS
 
 
 def parse_inline_macro(
-    data: Any,
+    data: object,
     name: str,
     pages: PageResolver | None = None,
     macros: MacroResolver | None = None,
@@ -271,7 +285,7 @@ def parse_inline_macro(
 # ---------- inputs ----------
 
 
-def parse_inputs(raw: Any) -> tuple[MacroInput, ...]:
+def parse_inputs(raw: object) -> tuple[MacroInput, ...]:
     """`inputs:` → declared inputs — the one authoring grammar a macro
     and a playbook share (the conductor delegates here and translates
     the error class at its seam)."""
@@ -308,7 +322,7 @@ def parse_inputs(raw: Any) -> tuple[MacroInput, ...]:
 
 
 def _parse_steps(
-    raw: Any,
+    raw: object,
     input_names: set[str],
     pages: PageResolver | None,
     macros: MacroResolver | None,
@@ -331,7 +345,7 @@ def _parse_steps(
 
 def _parse_step(
     i: int,
-    step: Any,
+    step: object,
     input_names: set[str],
     pages: PageResolver | None,
     macros: MacroResolver | None,
@@ -397,12 +411,14 @@ def _parse_step(
             "them into two steps."
         )
     if tool == WAIT:
+        seconds = args[WAIT_SECONDS_ARG]
+        assert isinstance(seconds, int)  # Validated by _wait_object.
         return WaitStep(
             name=name,
             guard=guard,
             skip_when=skip_when,
             when=when,
-            seconds=int(args[WAIT_SECONDS_ARG]),
+            seconds=seconds,
             expect=expect,
             hint=hint,
         )
@@ -429,7 +445,9 @@ def _argless(i: int, verb: str) -> Step:
     return GestureStep(name=step_handle(i, verb, {}), mcp_tool=verb)
 
 
-def _step_args(tool: str, step: dict, where: str, input_names: set[str]) -> dict:
+def _step_args(
+    tool: str, step: Mapping[str, object], where: str, input_names: set[str]
+) -> dict[str, object]:
     """The verb's object and `at:` → the wire arguments, validated per
     verb: a press wants a label (one string or readings of ONE target)
     with `at`; a swipe a direction with `at`; the clipboard its text;
@@ -477,7 +495,7 @@ def _example(tool: str) -> str:
 
 
 def _parse_skip_when(
-    step: dict, where: str, input_names: set[str]
+    step: Mapping[str, object], where: str, input_names: set[str]
 ) -> tuple[Clause | None, Clause | None]:
     """`skip_when` / `when` → the step's two conditions, at most one of
     them written: `skip_when: X` skips the step while X shows, `when: X`
@@ -499,7 +517,7 @@ def _parse_skip_when(
 
 
 def _parse_guard(
-    step: dict, where: str, input_names: set[str], hint: str
+    step: Mapping[str, object], where: str, input_names: set[str], hint: str
 ) -> MacroGuard | None:
     """`require` / `forbid` beside the verb → the pre-step gate, the step's
     `hint` riding it."""
@@ -519,7 +537,7 @@ def _parse_guard(
 
 
 def _parse_expect(
-    step: dict, tool: str, where: str, input_names: set[str]
+    step: Mapping[str, object], tool: str, where: str, input_names: set[str]
 ) -> Clause | None:
     """`expect`, a wait step's post-sleep check."""
     if "expect" not in step:
@@ -538,7 +556,7 @@ def _parse_expect(
     return _parse_check(step["expect"], f"{where}: `expect`", input_names)
 
 
-def _wait_seconds(raw: Any, where: str, has_expect: bool) -> int:
+def _wait_seconds(raw: object, where: str, has_expect: bool) -> int:
     """`wait` is the one step the MCP server never sees, so nothing
     downstream will reject a malformed one — validate it here or it fails
     on the rig mid-run."""
@@ -561,7 +579,12 @@ def _wait_seconds(raw: Any, where: str, has_expect: bool) -> int:
 # ---------- the jump ----------
 
 
-def _parse_jump(i: int, step: dict, keys: set[str], pages: PageResolver | None) -> Step:
+def _parse_jump(
+    i: int,
+    step: Mapping[str, object],
+    keys: AbstractSet[str],
+    pages: PageResolver | None,
+) -> Step:
     """One of the jump's two lines. `- if_page: <name>` / `goto:
     <mark>` reads a page of the macro's pack and names the mark it
     skips to; `- mark: <mark>` names itself. Nothing else may sit on
@@ -595,7 +618,7 @@ def _parse_jump(i: int, step: dict, keys: set[str], pages: PageResolver | None) 
     return GotoStep(name=handle(i, GOTO, mark), page=page, mark=mark)
 
 
-def _mark_name(raw: Any, where: str) -> str:
+def _mark_name(raw: object, where: str) -> str:
     """A mark's name: the macro-name grammar, so it slugs into a handle
     and reads in a log; never a placeholder."""
     name = _require_str(raw, where)
@@ -608,7 +631,7 @@ def _mark_name(raw: Any, where: str) -> str:
 
 def _parse_run(
     i: int,
-    step: dict,
+    step: Mapping[str, object],
     keys: set[str],
     input_names: set[str],
     macros: MacroResolver | None,
@@ -763,7 +786,7 @@ def _check_wait_budget(steps: list[Step]) -> None:
 # ---------- checks and the clause grammar ----------
 
 
-def _parse_check(raw: Any, where: str, input_names: set[str]) -> Clause:
+def _parse_check(raw: object, where: str, input_names: set[str]) -> Clause:
     """THE check shape — `require`, `forbid`, `expect`, `when`, `skip_when`
     all take exactly one clause, so there is nothing positional to remember. Parses
     the clause expression, then runs the leaf-level validation passes.
@@ -784,7 +807,7 @@ def _parse_check(raw: Any, where: str, input_names: set[str]) -> Clause:
 
 
 def _clause_expr(
-    v: Any, where: str, scope: Bbox | None = None, depth: int = 0
+    v: object, where: str, scope: Bbox | None = None, depth: int = 0
 ) -> Clause:
     """The recursive clause production, in one of five forms:
 
@@ -865,7 +888,9 @@ def _clause_expr(
     return _region_clause(v, where, scope)
 
 
-def _region_clause(raw: dict, where: str, scope: Bbox | None = None) -> Clause:
+def _region_clause(
+    raw: Mapping[str, object], where: str, scope: Bbox | None = None
+) -> Clause:
     unknown = sorted(map(str, raw.keys() - {"text", "within"}))
     if unknown:
         raise MacroError(
@@ -884,7 +909,7 @@ def _region_clause(raw: dict, where: str, scope: Bbox | None = None) -> Clause:
     return _any_of([TextClause(text=t, within=within) for t in readings], where)
 
 
-def _any_of(kids: list[Clause], where: str) -> Clause:
+def _any_of(kids: Sequence[Clause], where: str) -> Clause:
     """A list of alternates → the one clause that means any of them: the
     child itself when there is one, else `or`."""
     if not kids:
@@ -892,7 +917,7 @@ def _any_of(kids: list[Clause], where: str) -> Clause:
     return kids[0] if len(kids) == 1 else OrClause(children=tuple(kids))
 
 
-def _within(value: Any, where: str) -> Bbox:
+def _within(value: object, where: str) -> Bbox:
     """A check's `within:` — a band name or a box, read by the one
     shared parser (`common.bbox.parse_within`)."""
     try:
@@ -901,7 +926,7 @@ def _within(value: Any, where: str) -> Bbox:
         raise MacroError(f"{where}: {e}") from e
 
 
-def _box(value: Any, where: str) -> Bbox:
+def _box(value: object, where: str) -> Bbox:
     try:
         return bbox.parse_box(value)
     except (ValueError, TypeError) as e:
@@ -959,7 +984,7 @@ def _check_clause_placeholders(
 # ---------- placeholder validation for step arguments ----------
 
 
-def _check_placeholders(value: Any, input_names: set[str], where: str) -> None:
+def _check_placeholders(value: object, input_names: set[str], where: str) -> None:
     """Validate placeholders in strings, list items, and mapping values.
 
     Report undeclared inputs and flag unquoted placeholders that YAML parsed as
@@ -1003,7 +1028,7 @@ def _names_in(text: str, where: str) -> set[str]:
 # ---------- scalar terminals and YAML strictness ----------
 
 
-def _require_str(value: Any, where: str) -> str:
+def _require_str(value: object, where: str) -> str:
     """A string-position value. Non-string scalars get the quoting hint:
     the YAML 1.2 loader already keeps yes/no/on/off as strings, but
     unquoted true/false and bare numbers still coerce — this check turns
@@ -1018,13 +1043,13 @@ def _require_str(value: Any, where: str) -> str:
     )
 
 
-def _opt_str(value: Any, where: str) -> str | None:
+def _opt_str(value: object, where: str) -> str | None:
     if value is None:
         return None
     return _require_str(value, where)
 
 
-def _prose(value: Any, where: str) -> str:
+def _prose(value: object, where: str) -> str:
     """A human-readable field rendered into the agent's SYSTEM prompt —
     `description` and input `description` / `example`.
 
@@ -1053,13 +1078,13 @@ def _prose(value: Any, where: str) -> str:
     return text
 
 
-def _opt_prose(value: Any, where: str) -> str | None:
+def _opt_prose(value: object, where: str) -> str | None:
     """`_prose`, but absent is allowed (input `example`)."""
     return None if value is None else _prose(value, where)
 
 
 def reject_aliases(
-    value: Any, seen: dict[int, Any] | None = None, path: str = ""
+    value: object, seen: dict[int, object] | None = None, path: str = ""
 ) -> None:
     """Reject shared or recursive lists and dictionaries in inline macro data.
 

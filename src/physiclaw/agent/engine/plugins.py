@@ -8,6 +8,7 @@ still run.
 import importlib
 import logging
 import os
+from typing import cast
 
 from physiclaw.agent.engine.provenance import PluginBinding
 from physiclaw.agent.engine.runspec import DebugIntercept
@@ -104,4 +105,4 @@ def load_debug_intercept() -> DebugIntercept | None:
         "thread after a successful full replay of channel/open or channel/send, "
         "or when a peek recognizes the thread."
     )
-    return intercept
+    return cast(DebugIntercept, intercept)

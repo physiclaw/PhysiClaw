@@ -14,8 +14,9 @@ from pathlib import Path
 from physiclaw.common import gesture_vocab
 from physiclaw.common.listing import is_header, is_screen
 from physiclaw.common.logger.session_artifacts import mime_for, resolve_image
+from physiclaw.common.mcp_blocks import McpBlock
 from physiclaw.common.text import iter_jsonl
-from physiclaw.studio.session import unpublished, view_reply
+from physiclaw.studio.session import ClientJob, ViewReply, unpublished, view_reply
 
 # What the mock publishes: the gesture vocabulary, the camera view, and
 # the clipboard. Not `screenshot` — a recording holds no phone capture,
@@ -30,9 +31,9 @@ class Frame:
     image: Path
     listing: str | None
 
-    def blocks(self) -> list[dict]:
+    def blocks(self) -> list[McpBlock]:
         data = base64.b64encode(self.image.read_bytes()).decode()
-        reply = [
+        reply: list[McpBlock] = [
             {"type": "image", "mime_type": mime_for(self.image.name), "data": data}
         ]
         if self.listing is not None:
@@ -91,7 +92,7 @@ class MockSession:
     via `drive` — a stepped playbook node — walks the frames the way a
     session's actions once did."""
 
-    def __init__(self, frames: list[Frame], label: str):
+    def __init__(self, frames: list[Frame], label: str) -> None:
         if not frames:
             raise ValueError(f"{label}: no screen views recorded")
         self.frames = frames
@@ -109,18 +110,20 @@ class MockSession:
     def mcp_url(self) -> str:
         return f"mock:{self.label}"
 
-    def state(self) -> dict:
+    def state(self) -> dict[str, object]:
         return {"connected": True, "mcp_url": self.mcp_url, "tools": sorted(MOCK_TOOLS)}
 
-    async def act(self, tool: str, args: dict) -> dict:
+    async def act(self, tool: str, args: dict[str, object]) -> ViewReply:
         async with self._lock:
             return view_reply(await self.call_tool(tool, args))
 
-    async def drive(self, job):
+    async def drive[T](self, job: ClientJob[T]) -> T:
         async with self._lock:
             return await job(self)
 
-    async def call_tool(self, tool: str, args: dict | None = None) -> list[dict]:
+    async def call_tool(
+        self, tool: str, args: dict[str, object] | None = None
+    ) -> list[McpBlock]:
         args = args or {}
         if tool not in MOCK_TOOLS:
             raise unpublished(tool)

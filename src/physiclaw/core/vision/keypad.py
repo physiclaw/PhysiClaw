@@ -1,6 +1,8 @@
 """Locate digits on the iPhone passcode keypad from OCR results."""
 
+from collections.abc import Sequence
 from itertools import combinations
+from typing import TypedDict
 
 from physiclaw.common.bbox import bbox_on_screen
 
@@ -49,7 +51,14 @@ def _infer_box(
     return box if bbox_on_screen(box) else None
 
 
-def find_numpad_digit(elements: list[dict], digit: str) -> list[float] | None:
+class KeypadLabel(TypedDict):
+    label: str
+    bbox: list[float]
+
+
+def find_numpad_digit(
+    elements: Sequence[KeypadLabel], digit: str
+) -> list[float] | None:
     """Return the digit's normalized screen box, or None if it cannot be located.
 
     Require two distinct digits in the keypad area. Prefer the observed box.

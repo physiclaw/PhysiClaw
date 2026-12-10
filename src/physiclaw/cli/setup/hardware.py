@@ -10,8 +10,9 @@ import sys
 import tempfile
 import time
 import webbrowser
+from collections.abc import Callable
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any, TypeGuard, overload
 from urllib.parse import urlsplit
 
 import typer
@@ -25,7 +26,14 @@ from physiclaw.common.ready import STATUS_PATH, ready_from_status
 BASE = config.server_url().rstrip("/")
 
 
-def api(method, path, body=None, timeout=60):
+# Discovery, calibration, and error responses have different fields.
+type _Response = dict[str, Any]
+type _FailureMessage = str | Callable[[_Response | None], str]
+
+
+def api(
+    method: str, path: str, body: object = None, timeout: float = 60
+) -> _Response | None:
     """Call this wizard's server; return a JSON object or None on failure."""
     response = _http.api(BASE, method, path, body=body, timeout=timeout)
     return response if isinstance(response, dict) else None
@@ -37,22 +45,22 @@ def _base_port() -> int:
     return urlsplit(BASE).port or 8048
 
 
-def ok(r):
+def ok(r: object) -> TypeGuard[_Response]:
     return isinstance(r, dict) and r.get("status") == "ok"
 
 
-def _msg(r, fallback="no response"):
+def _msg(r: _Response | None, fallback: str = "no response") -> str:
     """Server error string from a response, with a fallback when absent."""
-    return (r or {}).get("message") or (r or {}).get("error") or fallback
+    return str((r or {}).get("message") or (r or {}).get("error") or fallback)
 
 
-def lan_ip():
+def lan_ip() -> str:
     from physiclaw.core.bridge.lan import get_lan_ip
 
     return get_lan_ip()
 
 
-def wait(msg):
+def wait(msg: str) -> None:
     input(f"  {msg} [Enter] ")
 
 
@@ -82,7 +90,7 @@ def _camera_aim_adjust(prompt: str) -> None:
         platform.quit_camera_aim_app()
 
 
-def ask(msg, auto):
+def ask(msg: str, auto: bool) -> bool:
     # Prompt label matches `wait()`'s `[Enter]` for visual consistency.
     # `q` quits the whole wizard — every ask() gates a mandatory step, so
     # declining one and continuing would only print a false "OK".
@@ -94,13 +102,44 @@ def ask(msg, auto):
     return True
 
 
-def calibrate(step, timeout=60, body=None):
+def calibrate(step: str, timeout: float = 60, body: object = None) -> _Response | None:
     return api("POST", f"/api/calibrate/{step}", body=body, timeout=timeout)
 
 
+@overload
 def calibrate_retry(
-    step, fail_msg, retry_prompt, auto, predicate=None, timeout=30, body=None
-):
+    step: str,
+    fail_msg: _FailureMessage,
+    retry_prompt: str,
+    auto: bool,
+    predicate: Callable[[_Response | None], TypeGuard[_Response]] | None = None,
+    timeout: float = 30,
+    body: object = None,
+) -> _Response: ...
+
+
+@overload
+def calibrate_retry(
+    step: str,
+    fail_msg: _FailureMessage,
+    retry_prompt: str,
+    auto: bool,
+    predicate: Callable[[_Response | None], object],
+    timeout: float = 30,
+    body: object = None,
+) -> _Response | None: ...
+
+
+def calibrate_retry(
+    step: str,
+    fail_msg: _FailureMessage,
+    retry_prompt: str,
+    auto: bool,
+    predicate: Callable[[_Response | None], object] | None = None,
+    timeout: float = 30,
+    body: object = None,
+) -> _Response | None:
+    """Prompt to retry failed calibration, or exit in automatic mode."""
     if predicate is None:
         predicate = ok
     while True:
@@ -114,15 +153,15 @@ def calibrate_retry(
         ask(retry_prompt, auto=False)
 
 
-def _done(msg="OK"):
+def _done(msg: str = "OK") -> None:
     print(step_ok(msg))
 
 
-def _fail(msg):
+def _fail(msg: str) -> None:
     print(step_fail(msg))
 
 
-def _warn(msg):
+def _warn(msg: str) -> None:
     print(step_warn(msg))
 
 
@@ -139,7 +178,7 @@ def _poll_bridge(seconds: float = 15.0) -> bool:
     return False
 
 
-def _step_connect_phone(status, auto: bool) -> None:
+def _step_connect_phone(status: _Response, auto: bool) -> None:
     print("\n── 1. Connect phone ──")
     if status.get("bridge") is True:
         _done("Phone connected")
@@ -196,7 +235,7 @@ def _step_connect_camera(auto: bool) -> int:
     print("  them (keep /bridge open + awake).")
     r = api("POST", "/api/connect-camera", {"index": "auto"}, timeout=60)
     if ok(r):
-        cam = r.get("index", 0)
+        cam: int = r.get("index", 0)
         _done(f"Camera {cam} connected")
     else:
         cam = 0 if auto else _choose_camera()
@@ -277,7 +316,7 @@ def _step_calibrate_arm(auto: bool) -> None:
     print("  The arm taps 18 points to learn how its motion lines up with the screen.")
     ask("Don't touch the rig. Ready?", auto)
 
-    def _arm_fail(resp):
+    def _arm_fail(resp: _Response | None) -> str:
         return (
             "Couldn't calibrate: "
             f"{_msg(resp)} — "
@@ -365,7 +404,7 @@ def _step_verify_assistive_touch(auto: bool) -> None:
     if not auto:
         wait("Drag the AssistiveTouch button over the orange circle")
 
-    def _at_fail(resp):
+    def _at_fail(resp: _Response | None) -> str:
         msg = (
             "Couldn't verify — re-position the AssistiveTouch button over the circle "
             "and check the iOS Shortcuts"
@@ -375,12 +414,15 @@ def _step_verify_assistive_touch(auto: bool) -> None:
             msg += f" (clipboard fetched: {clip.get('text')!r})"
         return msg
 
+    def _passed(resp: _Response | None) -> TypeGuard[_Response]:
+        return resp is not None and resp.get("passed") is True
+
     r = calibrate_retry(
         "assistive-touch/verify",
         _at_fail,
         "Adjust AT position. Retry?",
         auto,
-        predicate=lambda resp: resp and resp.get("passed") is True,
+        predicate=_passed,
         timeout=60,
     )
     if r.get("clipboard", {}).get("fetched"):

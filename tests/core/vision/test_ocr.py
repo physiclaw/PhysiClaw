@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, Mock
 
 import numpy as np
 import pytest
@@ -33,14 +33,14 @@ def test_text_result_holds_fields() -> None:
 
 
 def _ocr_result(boxes, txts, scores):
-    return SimpleNamespace(boxes=boxes, txts=txts, scores=scores)
+    from rapidocr.utils.output import RapidOCROutput
+
+    return RapidOCROutput(boxes=boxes, txts=txts, scores=scores)
 
 
 def _new_reader(mocker, ocr_callable):
     """Construct OCRReader with rapidocr stubbed out."""
-    fake_module = MagicMock()
-    fake_module.RapidOCR = MagicMock(return_value=ocr_callable)
-    mocker.patch.dict("sys.modules", {"rapidocr": fake_module})
+    mocker.patch("rapidocr.RapidOCR", return_value=ocr_callable)
     return OCRReader()
 
 
@@ -70,6 +70,25 @@ def test_read_returns_empty_when_boxes_none(mocker) -> None:
     out = reader.read(np.zeros((10, 10, 3), dtype=np.uint8))
 
     assert out == []
+
+
+def test_read_accepts_partial_ocr_results_without_text_regions(mocker) -> None:
+    from rapidocr.ch_ppocr_cls import TextClsOutput
+    from rapidocr.ch_ppocr_det import TextDetOutput
+    from rapidocr.ch_ppocr_rec import TextRecOutput
+
+    frame = np.zeros((10, 10, 3), dtype=np.uint8)
+    engine = MagicMock(
+        side_effect=[
+            TextClsOutput(),
+            TextDetOutput(boxes=np.zeros((1, 4, 2))),
+            TextRecOutput(txts=("text",)),
+            _ocr_result(np.zeros((1, 4, 2)), ("text",), None),
+        ]
+    )
+    reader = _new_reader(mocker, engine)
+    for _ in range(4):
+        assert reader.read(frame) == []
 
 
 def test_read_returns_text_results_sorted(mocker) -> None:
@@ -373,7 +392,7 @@ def test_ocr_initialization_failure_preserves_process_logging(mocker, monkeypatc
 
 @given(shear=st.sampled_from([-1.0, -0.5, 0.5, 1.0]))
 def test_results_to_elements_encloses_all_affine_corners(shear):
-    transforms = SimpleNamespace(
+    transforms = Mock(
         pixel_to_pct=lambda x, y: (0.5 + (x - 50 + shear * (y - 50)) / 100, y / 100)
     )
     results = [TextResult("tilted", (40, 40, 60, 60), 0.9)]
@@ -416,3 +435,15 @@ def test_read_invalid_model_region_keeps_valid_neighbor(mocker, point, score):
     results = reader.read(frame)
 
     assert [r.text for r in results] == ["good"]
+
+
+def test_read_accepts_compatible_backend_result(mocker):
+    result = SimpleNamespace(
+        boxes=[[(1, 2), (3, 2), (3, 4), (1, 4)]],
+        txts=["text"],
+        scores=[0.9],
+    )
+    reader = _new_reader(mocker, MagicMock(return_value=result))
+    assert reader.read(np.zeros((10, 10, 3), dtype=np.uint8)) == [
+        TextResult("text", (1, 2, 3, 4), 0.9)
+    ]

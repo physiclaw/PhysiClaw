@@ -117,7 +117,7 @@ class ActionEvent:
     changed: bool | None
     observation_id: str | None
     result_text: str | None
-    result_blocks: tuple[Mapping[str, DecisionValue], ...] = ()
+    result_blocks: tuple[Mapping[str, object], ...] = ()
     executed: bool = True
     notices: tuple[str, ...] = ()
 

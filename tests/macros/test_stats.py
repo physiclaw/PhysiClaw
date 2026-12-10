@@ -336,6 +336,7 @@ for _ in range(12):
                     text=True,
                 )
                 processes.append(process)
+                assert process.stdout is not None
                 assert (
                     reader.submit(process.stdout.readline)
                     .result(timeout=PROCESS_TIMEOUT)

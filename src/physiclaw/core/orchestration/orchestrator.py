@@ -6,10 +6,10 @@ navigation gestures share the ``_execute`` dispatcher.
 """
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from typing import Literal, assert_never
 
-from physiclaw.common.bbox import validate_bbox
+from physiclaw.common.bbox import Bbox, validate_bbox
 from physiclaw.common.gesture_vocab import STEP_ARG, STEP_TOOL
 from physiclaw.common.listing import KINDS, ElementKind
 from physiclaw.core.orchestration import gestures, unlock
@@ -35,7 +35,7 @@ class PhysiClaw:
     Target boxes use [left, top, right, bottom] coordinates from 0 to 1.
     """
 
-    def __init__(self, *, rig: HardwareRig | None = None):
+    def __init__(self, *, rig: HardwareRig | None = None) -> None:
         self.rig = HardwareRig() if rig is None else rig
         self.perception = Perception(self.rig)
         self.enabled_detectors: tuple[ElementKind, ...] = KINDS
@@ -103,7 +103,7 @@ class PhysiClaw:
             log.info("ready setup skipped: %s", exc)
             return False
 
-    def shutdown(self):
+    def shutdown(self) -> None:
         """Shut down the rig, releasing the stylus and parking it when possible."""
         self.rig.shutdown()
 
@@ -117,6 +117,7 @@ class PhysiClaw:
         """
         with self.rig.engaged(wait_seconds=TOOL_LOCK_WAIT_SECONDS):
             grab = self._observer.peek_frame()
+            assert grab.frame is not None and grab.report is not None
             jpeg, listing = self._observer.render_view(
                 grab.frame, detect=self.enabled_detectors
             )
@@ -151,7 +152,7 @@ class PhysiClaw:
     # ─── Gesture primitives ────────────────────────────────────
 
     def _press(
-        self, bbox: list[float], gesture: Literal["tap", "double_tap", "long_press"]
+        self, bbox: Sequence[float], gesture: Literal["tap", "double_tap", "long_press"]
     ) -> None:
         """Press the target center after checking it clears the AssistiveTouch button."""
         self._validator.require_no_at_overlap(bbox, gesture)
@@ -224,24 +225,21 @@ class PhysiClaw:
 
     # ─── Public gestures (with lock) ─────────────────────────
 
-    def tap(self, bbox: list[float]) -> GestureResult:
+    def tap(self, bbox: list[float] | Bbox) -> GestureResult:
         """Single tap at the center of a bbox."""
-        validate_bbox(bbox)
-        return self._run_gesture(gestures.Tap(bbox))
+        return self._run_gesture(gestures.Tap(validate_bbox(bbox)))
 
-    def double_tap(self, bbox: list[float]) -> GestureResult:
+    def double_tap(self, bbox: list[float] | Bbox) -> GestureResult:
         """Double tap at the center of a bbox."""
-        validate_bbox(bbox)
-        return self._run_gesture(gestures.DoubleTap(bbox))
+        return self._run_gesture(gestures.DoubleTap(validate_bbox(bbox)))
 
-    def long_press(self, bbox: list[float]) -> GestureResult:
+    def long_press(self, bbox: list[float] | Bbox) -> GestureResult:
         """Press and hold at the center of the target box."""
-        validate_bbox(bbox)
-        return self._run_gesture(gestures.LongPress(bbox))
+        return self._run_gesture(gestures.LongPress(validate_bbox(bbox)))
 
     def swipe(
         self,
-        bbox: list[float],
+        bbox: list[float] | Bbox,
         direction: gestures.Direction,
         size: gestures.Size = "m",
         speed: gestures.Speed = "medium",
@@ -280,11 +278,11 @@ class PhysiClaw:
         with self.rig.engaged(wait_seconds=TOOL_LOCK_WAIT_SECONDS):
             return self._send_to_clipboard(text)
 
-    def _run_step(self, tool: str, arg) -> str:
+    def _run_step(self, tool: object, arg: object) -> str:
         """Validate one sequence step immediately before executing it under the lock."""
         return self._execute(self._validator.parse_step(tool, arg))
 
-    def sequence(self, steps: list[dict]) -> GestureResult:
+    def sequence(self, steps: Sequence[Mapping[str, object]]) -> GestureResult:
         """Run steps under one rig lock and return the final view when available.
 
         Each step is validated just before it runs. If a step fails,

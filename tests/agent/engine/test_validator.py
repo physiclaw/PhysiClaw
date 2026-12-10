@@ -21,7 +21,6 @@ Numeric regressions include non-finite values and bool/number equality.
 from __future__ import annotations
 
 import json
-from typing import Any
 
 import pytest
 from hypothesis import given
@@ -36,7 +35,7 @@ from physiclaw.agent.engine.validator import ValidationError, validate_arguments
     "bad",
     ["a string", ["list", "item"], None, 42, True, 3.14],
 )
-def test_top_level_non_dict_raises(bad: Any) -> None:
+def test_top_level_non_dict_raises(bad: object) -> None:
     with pytest.raises(ValidationError, match=r"^arguments must be a JSON object"):
         validate_arguments(bad, {"type": "object", "properties": {}})
 
@@ -119,7 +118,7 @@ def test_unknown_property_does_not_short_circuit_later_known_validation() -> Non
         {"l": 0, "t": 0, "r": 1, "b": 1},  # dict, not list
     ],
 )
-def test_bbox_wrong_shape_raises_with_anchored_message(bbox: Any) -> None:
+def test_bbox_wrong_shape_raises_with_anchored_message(bbox: object) -> None:
     with pytest.raises(
         ValidationError,
         match=r"^bbox: must be \[left, top, right, bottom\]; got",
@@ -136,7 +135,7 @@ def test_bbox_wrong_shape_raises_with_anchored_message(bbox: Any) -> None:
         [0.1, 0.2, 0.3, [0.4]],
     ],
 )
-def test_bbox_non_number_coord_raises_with_anchored_message(bbox: list[Any]) -> None:
+def test_bbox_non_number_coord_raises_with_anchored_message(bbox: list[object]) -> None:
     with pytest.raises(ValidationError, match=r"^bbox: each coord must be a number;"):
         validate_arguments({"bbox": bbox}, {"type": "object", "properties": {}})
 
@@ -236,7 +235,7 @@ def test_string_value_with_numeric_minimum_in_schema_does_not_apply_bound() -> N
 
 
 @pytest.mark.parametrize("value", [0, 5, 10, 5.5])
-def test_number_within_inclusive_bounds_passes(value: int | float) -> None:
+def test_number_within_inclusive_bounds_passes(value: float) -> None:
     schema = {
         "type": "object",
         "properties": {"n": {"type": "number", "minimum": 0, "maximum": 10}},
@@ -298,7 +297,7 @@ def test_string_at_maxLength_boundary_passes() -> None:
         ("null", None),
     ],
 )
-def test_type_match_passes(type_str: str, value: Any) -> None:
+def test_type_match_passes(type_str: str, value: object) -> None:
     schema = {"type": "object", "properties": {"v": {"type": type_str}}}
 
     validate_arguments({"v": value}, schema)
@@ -316,7 +315,7 @@ def test_type_match_passes(type_str: str, value: Any) -> None:
         ("null", 0),
     ],
 )
-def test_type_mismatch_raises(type_str: str, bad_value: Any) -> None:
+def test_type_mismatch_raises(type_str: str, bad_value: object) -> None:
     schema = {"type": "object", "properties": {"v": {"type": type_str}}}
 
     with pytest.raises(ValidationError, match=rf"^v: expected {type_str}, got"):
@@ -324,7 +323,7 @@ def test_type_mismatch_raises(type_str: str, bad_value: Any) -> None:
 
 
 @pytest.mark.parametrize("value", ["abc", None])
-def test_type_list_accepts_either_member(value: Any) -> None:
+def test_type_list_accepts_either_member(value: object) -> None:
     schema = {
         "type": "object",
         "properties": {"v": {"type": ["string", "null"]}},
@@ -543,7 +542,7 @@ _PRIMITIVE = st.one_of(
 
 @given(args=st.dictionaries(st.text(min_size=1), _PRIMITIVE, max_size=8))
 def test_arbitrary_dict_against_empty_schema_never_raises(
-    args: dict[str, Any],
+    args: dict[str, object],
 ) -> None:
     # `bbox` may be drawn as a non-list/short-list value; the special
     # path will reject those legitimately — Hypothesis would shrink to

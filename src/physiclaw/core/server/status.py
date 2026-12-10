@@ -8,9 +8,8 @@ from starlette.responses import JSONResponse
 from physiclaw.common.ready import STATUS_PATH
 
 if TYPE_CHECKING:
-    from mcp.server.mcpserver import MCPServer
-
     from physiclaw.core.orchestration import HardwareRig
+    from physiclaw.core.server.planes import RouteRegistrar
 
 
 async def handle_status(request: Request, rig: "HardwareRig") -> JSONResponse:
@@ -18,7 +17,7 @@ async def handle_status(request: Request, rig: "HardwareRig") -> JSONResponse:
     return JSONResponse(rig.status())
 
 
-def register(mcp: "MCPServer", rig: "HardwareRig") -> None:
+def register(mcp: "RouteRegistrar", rig: "HardwareRig") -> None:
     @mcp.custom_route(STATUS_PATH, methods=["GET"])
     async def status(request: Request) -> JSONResponse:
         return await handle_status(request, rig)

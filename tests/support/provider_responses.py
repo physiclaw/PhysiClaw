@@ -77,3 +77,9 @@ def response(vendor, value, index, *, finish=None):
         ],
         "usage": {"prompt_tokens": 10, "completion_tokens": 20},
     }
+
+
+def decode_object(value: object) -> dict[str, object]:
+    if not isinstance(value, dict) or not all(isinstance(key, str) for key in value):
+        raise ValueError("Expected a JSON object")
+    return dict(value)

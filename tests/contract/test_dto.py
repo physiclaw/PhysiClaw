@@ -15,7 +15,6 @@ the test for a type alias.
 
 from __future__ import annotations
 
-import dataclasses
 import typing
 
 import pytest
@@ -33,6 +32,7 @@ from physiclaw.contract.dto import (
     Usage,
     UserMessage,
 )
+from tests.support.assertions import assert_frozen
 
 
 @pytest.mark.parametrize(
@@ -69,8 +69,7 @@ def test_finish_reason_value_equals_string_form(
     ],
 )
 def test_dto_frozen_dataclass_rejects_mutation(instance, attr, value) -> None:
-    with pytest.raises(dataclasses.FrozenInstanceError):
-        setattr(instance, attr, value)
+    assert_frozen(instance, attr, value)
 
 
 def test_assistant_message_is_not_frozen() -> None:
@@ -103,7 +102,7 @@ def test_assistant_message_default_factories_not_shared_between_instances() -> N
     b = AssistantMessage(content="", tool_calls=[], finish_reason=FinishReason.STOP)
 
     a.raw["mutated"] = True
-    a.vendor_extra["x"] = 1
+    a.vendor_extra["x"] = {"value": 1}
 
     assert b.raw == {}
     assert b.vendor_extra == {}

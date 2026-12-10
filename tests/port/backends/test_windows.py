@@ -6,10 +6,12 @@ regressions also exercise the real Windows API when available.
 
 from __future__ import annotations
 
+import os
 import socket
 import stat
 import subprocess
 import sys
+import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock, call
 
@@ -26,9 +28,9 @@ def test_tree_cleanup_does_not_override_other_permissions_or_follow_links(
     mocker, attributes
 ):
     mocker.patch.object(
-        windows.os, "lstat", return_value=SimpleNamespace(st_file_attributes=attributes)
+        os, "lstat", return_value=SimpleNamespace(st_file_attributes=attributes)
     )
-    chmod = mocker.patch.object(windows.os, "chmod")
+    chmod = mocker.patch.object(os, "chmod")
     remove = mocker.Mock()
     error = PermissionError("not an owned readonly file")
 
@@ -52,6 +54,7 @@ def test_pid_alive_checks_exit_while_process_handle_remains_open(exit_code):
     ) as child:
         try:
             assert windows.pid_alive(child.pid)
+            assert child.stdin is not None
             child.stdin.close()
             assert child.wait(timeout=PROCESS_TIMEOUT) == exit_code
 
@@ -90,9 +93,11 @@ def test_trust_proxy_env_is_false_on_windows() -> None:
     assert windows.TRUST_PROXY_ENV is False
 
 
-def test_ensure_camera_permission_is_noop() -> None:
+def test_ensure_camera_permission_is_a_noop(mocker) -> None:
     # Access is managed through Windows privacy settings.
-    assert windows.ensure_camera_permission() is None
+    launch = mocker.patch("subprocess.Popen")
+    windows.ensure_camera_permission()
+    launch.assert_not_called()
 
 
 def test_local_hostname_returns_short_name(mocker) -> None:
@@ -117,7 +122,7 @@ def test_local_hostname_returns_none_on_failure(mocker) -> None:
 
 
 def test_open_camera_aim_app_runs_camera_uri(mocker) -> None:
-    spy = mocker.patch.object(windows.subprocess, "run")
+    spy = mocker.patch.object(subprocess, "run")
 
     windows.open_camera_aim_app()
 
@@ -128,8 +133,8 @@ def test_open_camera_aim_app_runs_camera_uri(mocker) -> None:
 
 
 def test_quit_camera_aim_app_runs_taskkill_and_settles(mocker) -> None:
-    run_spy = mocker.patch.object(windows.subprocess, "run")
-    sleep_spy = mocker.patch.object(windows.time, "sleep")
+    run_spy = mocker.patch.object(subprocess, "run")
+    sleep_spy = mocker.patch.object(time, "sleep")
 
     windows.quit_camera_aim_app()
 
@@ -141,7 +146,7 @@ def test_quit_camera_aim_app_runs_taskkill_and_settles(mocker) -> None:
 
 
 def test_open_image_files_calls_startfile_for_each(mocker) -> None:
-    spy = mocker.patch.object(windows.os, "startfile", create=True)
+    spy = mocker.patch.object(os, "startfile", create=True)
 
     windows.open_image_files(["a.jpg", "b.jpg"])
 
@@ -150,14 +155,14 @@ def test_open_image_files_calls_startfile_for_each(mocker) -> None:
 
 def test_open_image_files_swallows_oserror_when_startfile_available(mocker) -> None:
     fake_startfile = MagicMock(side_effect=OSError)
-    mocker.patch.object(windows.os, "startfile", fake_startfile, create=True)
+    mocker.patch.object(os, "startfile", fake_startfile, create=True)
 
     windows.open_image_files(["missing.jpg"])
 
 
 def test_open_image_files_noop_on_empty_list(mocker) -> None:
     spy = MagicMock()
-    mocker.patch.object(windows.os, "startfile", spy, create=True)
+    mocker.patch.object(os, "startfile", spy, create=True)
 
     windows.open_image_files([])
 

@@ -6,8 +6,9 @@ writes are logged.
 """
 
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, NotRequired, TypedDict
 
 from physiclaw.common import daylog
 from physiclaw.conductor.walk import money, walklog
@@ -18,6 +19,19 @@ if TYPE_CHECKING:
     from physiclaw.conductor.spec.match import Verdict
 
 log = logging.getLogger(__name__)
+
+
+class _RunFields(TypedDict):
+    app: str
+    playbook: str
+    outcome: Outcome
+    node: str | None
+    idx: int
+    nodes: int
+    reason: str
+    micros: int
+    rescues: int
+    paid_by_currency: NotRequired[dict[str, float]]
 
 
 @dataclass
@@ -47,7 +61,7 @@ class Record:
         reason: str = "",
         micros: int = 0,
         rescues: int = 0,
-        values: dict | None = None,
+        values: Mapping[str, object] | None = None,
         paid_by_currency: dict[str, float] | None = None,
     ) -> None:
         """The walk's one runs.jsonl line — first terminal moment wins.
@@ -58,7 +72,7 @@ class Record:
         self.outcome = outcome
         # One set of fields, two readers: the session's event and the
         # runs row (which adds its stamp and the input values).
-        fields: dict[str, Any] = {
+        fields: _RunFields = {
             "app": self.app,
             "playbook": self.playbook,
             "outcome": outcome,
@@ -92,7 +106,7 @@ class Record:
             },
         )
 
-    def _event(self, name: str, fields: dict[str, Any]) -> None:
+    def _event(self, name: str, fields: Mapping[str, object]) -> None:
         """One event into the session's stream, when one is listening —
         fail-open."""
         if self.events is None:

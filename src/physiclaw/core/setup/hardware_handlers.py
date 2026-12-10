@@ -150,12 +150,13 @@ async def handle_connect_camera(
             return cam.index
 
     try:
+        parameters: dict[str, object] = {"index": "auto" if index is None else index}
         connected_index = await asyncio.to_thread(
             run_setup_step,
             rig,
             "camera.connect",
             _do,
-            parameters={"index": "auto" if index is None else index},
+            parameters=parameters,
         )
         return JSONResponse(
             {

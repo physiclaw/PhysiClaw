@@ -21,8 +21,6 @@ Live session transfer additionally requires --share-session-data. A nonzero
 exit status indicates at least one failed check in the current invocation.
 """
 
-from __future__ import annotations
-
 import argparse
 import asyncio
 import base64
@@ -30,42 +28,76 @@ import json
 import logging
 import time
 from collections import Counter
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import asdict
 from functools import cache
 from hashlib import sha256
 from pathlib import Path
+from typing import (
+    TYPE_CHECKING,
+    NotRequired,
+    Protocol,
+    TypedDict,
+    TypeGuard,
+    runtime_checkable,
+)
 
 from physiclaw.common import paths
 from physiclaw.common.text import append_text
 from physiclaw.contract.dto import (
     AssistantMessage,
+    ContentBlock,
     FinishReason,
     ImageBlock,
+    Message,
     OutputResultMessage,
     SystemMessage,
     TextBlock,
+    Thinking,
     ToolCall,
     ToolResultMessage,
+    ToolSchema,
     Usage,
     UserMessage,
 )
 from physiclaw.contract.structured import OutputSpec
-from physiclaw.contract.turn import TurnMetadata
+from physiclaw.contract.turn import TurnMetadata, TurnOutput
 from physiclaw.contract.wire import image_ref
+from physiclaw.provider.catalog import model_id
+from physiclaw.provider.chat.base import BaseChatProvider
 from physiclaw.provider.services.factory import (
     make_chat_provider,
     make_decision_provider,
 )
 from physiclaw.provider.services.registry import chat_provider_ids
+from physiclaw.provider.vendors.openrouter.chat import OpenRouterChatProvider
+
+if TYPE_CHECKING:
+    import httpx
+
+type _JsonObject = dict[str, object]
 
 
-def rows(path: Path) -> list[dict]:
-    return [
-        json.loads(line)
-        for line in path.read_text(encoding="utf-8").splitlines()
-        if line.strip()
-    ]
+class _RecordedRequest(TypedDict):
+    turn: int
+    messages: list[object]
+    attempt: NotRequired[object]
+
+
+def _is_request(
+    row: _JsonObject, turn: int | None = None
+) -> TypeGuard[_RecordedRequest]:
+    if row["kind"] != "request" or (turn is not None and row["turn"] != turn):
+        return False
+    if not isinstance(row["turn"], int) or not isinstance(row["messages"], list):
+        raise ValueError("invalid recorded request")
+    return True
+
+
+def rows(path: Path) -> list[_JsonObject]:
+    with path.open(encoding="utf-8") as stream:
+        return [json.loads(line) for line in stream if line.strip()]
 
 
 @cache
@@ -73,7 +105,7 @@ def encoded_image(path: Path) -> str:
     return base64.b64encode(path.read_bytes()).decode()
 
 
-def restore_images(value, session: Path):
+def restore_images(value: object, session: Path) -> object:
     if isinstance(value, list):
         return [restore_images(v, session) for v in value]
     if not isinstance(value, dict):
@@ -95,10 +127,18 @@ def restore_images(value, session: Path):
     }
 
 
-def content_dto(content):
+class _ContentBlock(TypedDict):
+    type: str
+    text: NotRequired[str]
+    image_url: NotRequired[str | Mapping[str, str]]
+
+
+def content_dto(
+    content: str | Iterable[_ContentBlock] | None,
+) -> str | list[ContentBlock]:
     if isinstance(content, str):
         return content
-    result = []
+    result: list[ContentBlock] = []
     for block in content or []:
         if block.get("type") in {"text", "input_text", "output_text"}:
             result.append(TextBlock(block["text"]))
@@ -114,7 +154,7 @@ def content_dto(content):
     return result
 
 
-def text_of(content) -> str:
+def text_of(content: str | Iterable[ContentBlock]) -> str:
     return (
         content
         if isinstance(content, str)
@@ -123,49 +163,36 @@ def text_of(content) -> str:
 
 
 @cache
-def session_records(session: Path):
+def session_records(session: Path) -> list[_JsonObject]:
     return rows(session / "model.jsonl")
 
 
 @cache
-def session_output_spec(session: Path):
+def session_output_spec(session: Path) -> OutputSpec[TurnOutput]:
     """Compile each immutable recorded schema once per replay run."""
     from physiclaw.agent.engine.output import ActionCatalog
 
     header = next(r for r in session_records(session) if r["kind"] == "session_start")
-    schema = header["output_schema"]
-    tools = []
-    for branch in schema["properties"]["action"]["oneOf"]:
-        ((name, arguments),) = branch["properties"].items()
-        arguments = dict(arguments)
-        tools.append(
-            {
-                "name": name,
-                "description": arguments.pop("description", ""),
-                "input_schema": arguments,
-            }
-        )
-    catalog = ActionCatalog.compile(
-        tools, [], max_scratchpad=schema["properties"]["scratchpad"]["maxLength"]
-    )
-    if catalog.schema != schema:
-        raise ValueError("recorded output schema no longer matches the decoder")
-    return catalog.spec()
+    return ActionCatalog.from_recorded_schema(header["output_schema"]).spec()
 
 
-def load_snapshot(session: Path, turn: int, *, native: bool, record=None):
+def load_snapshot(
+    session: Path,
+    turn: int,
+    *,
+    native: bool,
+    record: Mapping[str, object] | None = None,
+) -> tuple[list[Message], OutputSpec[TurnOutput]]:
     """Rebuild logical structured history; target adapter owns the wire shape.
 
     Historical reasoning/signatures belong to the original model and are not
     portable. Live continuation checks below exercise native opaque-state replay.
     """
-    records = session_records(session)
     if record is None:
-        record = next(
-            r for r in records if r["kind"] == "request" and r["turn"] == turn
-        )
+        record = next(r for r in session_records(session) if _is_request(r, turn))
     wire = restore_images(record["messages"], session)
-    history = []
+    assert isinstance(wire, list)
+    history: list[Message] = []
     replies = {}
     previous = None
     for entry in wire:
@@ -202,8 +229,11 @@ def load_snapshot(session: Path, turn: int, *, native: bool, record=None):
             if text.startswith("Structured output result") and previous is not None:
                 # Retain block boundaries while removing the transport label.
                 if isinstance(content, list):
-                    first = content[0].text.partition(":")[2].lstrip("\n")
-                    content = ([TextBlock(first)] if first else []) + content[1:]
+                    first_block = content[0]
+                    if not isinstance(first_block, TextBlock):
+                        raise ValueError("expected a text label on structured output")
+                    first = first_block.text.partition(":")[2].lstrip("\n")
+                    content = [TextBlock(first), *content[1:]] if first else content[1:]
                 else:
                     content = content.partition(":")[2].lstrip("\n")
                 history.append(
@@ -233,29 +263,56 @@ def load_snapshot(session: Path, turn: int, *, native: bool, record=None):
     return history, spec
 
 
-def request_cache_facts(payload):
+class _CachePrefix(TypedDict):
+    index: int
+    hash: str
+    marked: bool
+
+
+class _CacheFacts(TypedDict):
+    request_hash: str
+    prefixes: list[_CachePrefix]
+    cache_options: object
+    tool_choice: object
+    identical_to_previous: NotRequired[bool]
+    preserved_previous_markers: NotRequired[list[int]]
+
+
+_CACHE_KEYS = ("cache_control", "prompt_cache_breakpoint")
+
+
+def _count_cache_markers(value: object) -> int:
+    if isinstance(value, dict):
+        marked = any(key in value for key in _CACHE_KEYS)
+        return int(marked) + sum(_count_cache_markers(v) for v in value.values())
+    if isinstance(value, list):
+        return sum(_count_cache_markers(v) for v in value)
+    return 0
+
+
+def request_cache_facts(payload: Mapping[str, object]) -> _CacheFacts:
     """Local byte fingerprints are diagnostics; only API usage proves a hit."""
 
-    def marker_keys(value):
+    def marker_keys(value: Mapping[str, object]) -> tuple[str, ...]:
         # Only wire content blocks carry our cache annotations. A tool schema
         # can legitimately define a property named cache_control; that is part
         # of the prompt and must remain in its fingerprint.
         if value.get("type") in ("text", "input_text", "tool_result"):
-            return {"cache_control", "prompt_cache_breakpoint"}
-        return set()
+            return _CACHE_KEYS
+        return ()
 
-    def clean(value):
+    def clean(value: object) -> object:
         if isinstance(value, dict):
             ignored = marker_keys(value)
             return {k: clean(v) for k, v in value.items() if k not in ignored}
         return [clean(v) for v in value] if isinstance(value, list) else value
 
-    def encode(value):
+    def encode(value: object) -> bytes:
         return json.dumps(
             value, ensure_ascii=False, separators=(",", ":"), allow_nan=False
         ).encode("utf-8")
 
-    def marked(value):
+    def marked(value: object) -> bool:
         if isinstance(value, dict):
             return any(k in value for k in marker_keys(value)) or any(
                 marked(v) for v in value.values()
@@ -267,14 +324,17 @@ def request_cache_facts(payload):
     }
     state = sha256(encode(clean(configuration)))
     state.update(b"\x00" + encode(clean(payload.get("system"))))
-    prefixes = [
+    prefixes: list[_CachePrefix] = [
         {
             "index": -1,
             "hash": state.hexdigest(),
             "marked": marked(payload.get("system")),
         }
     ]
-    for i, entry in enumerate(payload.get("input", payload.get("messages", []))):
+    entries = payload.get("input", payload.get("messages", []))
+    if not isinstance(entries, Iterable):
+        raise TypeError("request input must be iterable")
+    for i, entry in enumerate(entries):
         state.update(b"\x00" + encode(clean(entry)))
         prefixes.append(
             {"index": i, "hash": state.hexdigest(), "marked": marked(entry)}
@@ -287,10 +347,10 @@ def request_cache_facts(payload):
     }
 
 
-def raw_usage(raw: dict, provider_id: str) -> Usage:
+def raw_usage(raw: Mapping[str, object], provider_id: str) -> Usage:
     """Independent accounting oracle; no adapter parsing helpers."""
 
-    def reported(value):
+    def reported(value: object) -> int | None:
         if type(value) is int:
             return value if value >= 0 else None
         if isinstance(value, str):
@@ -301,10 +361,10 @@ def raw_usage(raw: dict, provider_id: str) -> Usage:
                 pass
         return None
 
-    def count(value):
+    def count(value: object) -> int:
         return reported(value) or 0
 
-    def mapping(value):
+    def mapping(value: object) -> Mapping[str, object]:
         return value if isinstance(value, dict) else {}
 
     u = mapping(raw.get("usage"))
@@ -340,12 +400,16 @@ def raw_usage(raw: dict, provider_id: str) -> Usage:
             "cache_write_tokens", details.get("cache_creation_input_tokens")
         )
     if provider_id == "google":
-        source = [
+        prompt_count, completion_count, total_count = (
             reported(u.get(key))
             for key in ("prompt_tokens", "completion_tokens", "total_tokens")
-        ]
-        if all(value is not None for value in source):
-            missing = max(0, source[2] - source[0] - source[1])
+        )
+        if (
+            prompt_count is not None
+            and completion_count is not None
+            and total_count is not None
+        ):
+            missing = max(0, total_count - prompt_count - completion_count)
             output += missing
             reasoning = max(reasoning, missing)
     return Usage(
@@ -357,18 +421,22 @@ def raw_usage(raw: dict, provider_id: str) -> Usage:
     )
 
 
-def audit(session: Path) -> dict:
+def audit(session: Path) -> dict[str, object]:
     records = rows(session / "model.jsonl")
     events = rows(session / "events.jsonl")
     header = next(r for r in records if r["kind"] == "session_start")
     pid = header["provider"]
+    if not isinstance(pid, str):
+        raise ValueError("invalid recorded provider")
     accounts = [e for e in events if e["event"] == "usage" and e["call"] == "turn"]
     by_id = {e["response_id"]: e for e in accounts}
-    total = Counter()
+    total: Counter[str] = Counter()
     mismatches = []
     responses = [r for r in records if r["kind"] == "response"]
     for record in responses:
         raw = record["raw"]
+        if not isinstance(raw, dict):
+            raise ValueError("invalid recorded response")
         usage = raw_usage(raw, pid).buckets()
         total.update(usage)
         event = by_id.get(raw["id"])
@@ -390,23 +458,55 @@ def audit(session: Path) -> dict:
 
 
 class Sink:
-    def __init__(self):
-        self.events = []
+    def __init__(self) -> None:
+        self.events: list[dict[str, object]] = []
 
-    def write(self, event):
+    def write(self, event: dict[str, object]) -> bool:
         self.events.append(event)
+        return True
+
+
+def _chat_adapter(
+    pid: str, model: str, *, usage_sink: Sink | None = None
+) -> BaseChatProvider:
+    """Replay uses the adapter's build_request method to inspect the outgoing payload."""
+    provider = make_chat_provider(pid, model, usage_sink=usage_sink)
+    assert isinstance(provider, BaseChatProvider)
+    return provider
+
+
+@runtime_checkable
+class _HasHttpClient(Protocol):
+    @property
+    def _client(self) -> "httpx.AsyncClient": ...
+
+
+def _probe_spec(name: str, decode: Callable[[object], object]) -> OutputSpec[object]:
+    return OutputSpec(
+        name,
+        {
+            "type": "object",
+            "properties": {
+                "answer": {"type": "string"},
+                "count": {"type": "integer"},
+            },
+            "required": ["answer", "count"],
+            "additionalProperties": False,
+        },
+        decode,
+    )
 
 
 class Runner:
-    def __init__(self, args):
+    def __init__(self, args: argparse.Namespace) -> None:
         self.args = args
         self.output = Path(args.output)
         self.output.mkdir(parents=True, exist_ok=True)
         self.failed = False
-        self.exhausted_providers = set()
-        self.previous_requests = {}
+        self.exhausted_providers: set[str] = set()
+        self.previous_requests: dict[str, _CacheFacts] = {}
 
-    def record(self, value):
+    def record(self, value: dict[str, object]) -> None:
         self.failed = self.failed or value.get("status") in {"fail", "error"}
         append_text(
             self.output / "results.jsonl",
@@ -421,17 +521,19 @@ class Runner:
 
     async def call(
         self,
-        provider,
-        name,
-        history,
+        provider: BaseChatProvider,
+        name: str,
+        history: list[Message],
         *,
-        spec=None,
-        thinking="off",
-        tools=None,
-        metadata=None,
-        details=None,
-    ):
-        before = len(provider.usage_sink.events)
+        spec: OutputSpec[object] | None = None,
+        thinking: Thinking | None = "off",
+        tools: list[dict[str, object]] | None = None,
+        metadata: TurnMetadata | None = None,
+        details: Mapping[str, object] | None = None,
+    ) -> tuple[AssistantMessage | None, dict[str, object]]:
+        sink = provider.usage_sink
+        assert isinstance(sink, Sink)
+        before = len(sink.events)
         started = time.perf_counter()
         result = {
             "model": provider.ref,
@@ -440,7 +542,7 @@ class Runner:
             **(details or {}),
         }
 
-        def observe(payload):
+        def observe(payload: Mapping[str, object]) -> None:
             facts = request_cache_facts(payload)
             previous = self.previous_requests.get(provider.ref)
             facts["identical_to_previous"] = bool(
@@ -526,7 +628,7 @@ class Runner:
             ):
                 self.exhausted_providers.add(provider.PROVIDER_ID)
                 result["quota_exhausted"] = True
-        accounts = provider.usage_sink.events[before:]
+        accounts = sink.events[before:]
         result["event_count"] = len(accounts)
         if len(accounts) != 1:
             result["status"] = "fail"
@@ -541,14 +643,14 @@ class Runner:
         self.record(result)
         return reply, result
 
-    async def chat(self, ref):
+    async def chat(self, ref: str) -> None:
         pid, model = ref.split("/", 1)
-        provider = make_chat_provider(pid, model, usage_sink=Sink())
-        provider.max_output_tokens = self.args.max_output_tokens
-        catalog = self.output / "openrouter-models.json"
-        if pid == "openrouter" and catalog.exists():
-            provider._catalog = {m["id"]: m for m in rows_json(catalog)}
+        provider = _chat_adapter(pid, model, usage_sink=Sink())
         try:
+            provider.max_output_tokens = self.args.max_output_tokens
+            catalog = self.output / "openrouter-models.json"
+            if isinstance(provider, OpenRouterChatProvider) and catalog.exists():
+                provider._catalog = {model_id(m): m for m in rows_json(catalog)}
             if self.args.contract_only:
                 await self.contract(provider)
                 return
@@ -566,14 +668,12 @@ class Runner:
             )
             for sid in self.args.sessions:
                 session = paths.sessions_dir() / sid
-                requests = [
-                    r for r in session_records(session) if r["kind"] == "request"
-                ]
+                records = session_records(session)
                 selected = (
-                    requests
+                    [r for r in records if _is_request(r)]
                     if self.args.all_turns
                     else [
-                        next(r for r in requests if r["turn"] == turn)
+                        next(r for r in records if _is_request(r, turn))
                         for turn in self.args.turns
                     ]
                 )
@@ -632,7 +732,7 @@ class Runner:
         finally:
             await provider.aclose()
 
-    async def contract(self, provider):
+    async def contract(self, provider: BaseChatProvider) -> None:
         """Compile public tool definitions without constructing real hardware."""
         from unittest.mock import MagicMock
 
@@ -643,7 +743,7 @@ class Runner:
 
         server = MCPServer("provider-contract-test")
         register(server, MagicMock())
-        tools = [
+        tools: list[ToolSchema] = [
             {
                 "name": tool.name,
                 "description": tool.description or "",
@@ -666,7 +766,7 @@ class Runner:
             }
         )
         catalog = ActionCatalog.compile(tools, [], max_scratchpad=256)
-        history = [
+        history: list[Message] = [
             UserMessage(
                 'This is a synthetic schema validation fixture. No actions will be executed. Return summary="Synthetic validation", scratchpad=null, and action={"wait":{"seconds":1}}.'
             )
@@ -680,15 +780,15 @@ class Runner:
                 thinking=thinking,
             )
 
-    async def serialize(self, ref):
+    async def serialize(self, ref: str) -> None:
         pid, model = ref.split("/", 1)
-        provider = make_chat_provider(pid, model)
+        provider = _chat_adapter(pid, model)
         count = 0
         try:
             for sid in self.args.sessions:
                 session = paths.sessions_dir() / sid
                 for row in session_records(session):
-                    if row["kind"] != "request":
+                    if not _is_request(row):
                         continue
                     history, spec = load_snapshot(
                         session,
@@ -704,19 +804,7 @@ class Runner:
                         raise AssertionError("serialization mutated the corpus history")
                     count += 1
 
-                    def markers(value):
-                        if isinstance(value, dict):
-                            return int(
-                                "cache_control" in value
-                                or "prompt_cache_breakpoint" in value
-                            ) + sum(markers(v) for v in value.values())
-                        return (
-                            sum(markers(v) for v in value)
-                            if isinstance(value, list)
-                            else 0
-                        )
-
-                    if markers(payload) > 4:
+                    if _count_cache_markers(payload) > 4:
                         raise AssertionError("more than four cache breakpoints")
             self.record(
                 {
@@ -740,7 +828,7 @@ class Runner:
         finally:
             await provider.aclose()
 
-    async def cache(self, provider):
+    async def cache(self, provider: BaseChatProvider) -> None:
         """Production compaction and feedback flow with entirely public fixtures."""
         import cv2
         import numpy as np
@@ -760,25 +848,13 @@ class Runner:
             )
         )
 
-        def decode(value):
+        def decode(value: object) -> object:
             if value != {"answer": "OK", "count": 7}:
                 raise ValueError("expected OK and 7")
             return value
 
-        spec = OutputSpec(
-            "CacheProbe",
-            {
-                "type": "object",
-                "properties": {
-                    "answer": {"type": "string"},
-                    "count": {"type": "integer"},
-                },
-                "required": ["answer", "count"],
-                "additionalProperties": False,
-            },
-            decode,
-        )
-        history = [
+        spec = _probe_spec("CacheProbe", decode)
+        history: list[Message] = [
             SystemMessage(system),
             UserMessage("Run the synthetic seven-container inspection."),
             UserMessage(compact.SUMMARY_INITIAL),
@@ -789,7 +865,7 @@ class Runner:
         collapsed_once = False
         observations = []
         for turn in range(10):
-            request = [
+            request: list[Message] = [
                 *history,
                 UserMessage(f"Step {turn}: submit answer=OK, count=7."),
             ]
@@ -822,7 +898,7 @@ class Runner:
             )
             ok, encoded = cv2.imencode(".png", frame)
             assert ok
-            content = [
+            content: list[ContentBlock] = [
                 TextBlock(
                     f'Screen step {turn}: seven containers confirmed.\nid [kind] "label" [left,top,right,bottom] conf\n0 [text] "Continue" [0.1,0.6,0.9,0.8] 0.99'
                 ),
@@ -838,7 +914,7 @@ class Runner:
                 collapsed_once=collapsed_once,
             )
             collapsed_once = collapsed_once or folded
-        total = Counter()
+        total: Counter[str] = Counter()
         for usage in observations:
             total.update(usage)
         self.record(
@@ -858,8 +934,8 @@ class Runner:
             }
         )
 
-    async def smoke(self, provider):
-        history = [
+    async def smoke(self, provider: BaseChatProvider) -> None:
+        history: list[Message] = [
             SystemMessage("Follow the user's instructions precisely."),
             UserMessage("Reply with exactly OK."),
         ]
@@ -876,28 +952,12 @@ class Runner:
                 }
             )
 
-        def decode(value):
-            if (
-                not isinstance(value, dict)
-                or set(value) != {"answer", "count"}
-                or value != {"answer": "OK", "count": 7}
-            ):
+        def decode(value: object) -> object:
+            if not isinstance(value, dict) or value != {"answer": "OK", "count": 7}:
                 raise ValueError("expected exact semantic values")
             return value
 
-        spec = OutputSpec(
-            "Probe",
-            {
-                "type": "object",
-                "properties": {
-                    "answer": {"type": "string"},
-                    "count": {"type": "integer"},
-                },
-                "required": ["answer", "count"],
-                "additionalProperties": False,
-            },
-            decode,
-        )
+        spec = _probe_spec("Probe", decode)
         for thinking in ("off", "low"):
             await self.call(
                 provider,
@@ -952,7 +1012,7 @@ class Runner:
                 }
             )
 
-        tool = {
+        tool: dict[str, object] = {
             "name": "probe_echo",
             "description": "A test echo function. Call it exactly once with value=7 when asked.",
             "input_schema": {
@@ -1013,7 +1073,7 @@ class Runner:
                 {"model": provider.ref, "case": "tool/start/assert", "status": "fail"}
             )
 
-    async def decision(self, ref):
+    async def decision(self, ref: str) -> None:
         from dataclasses import replace
 
         import cv2
@@ -1029,17 +1089,15 @@ class Runner:
         )
 
         pid, model = ref.split("/", 1)
-        provider = make_decision_provider(pid, model)
         responses = []
 
-        async def capture(response):
+        async def capture(response: "httpx.Response") -> None:
             await response.aread()
             try:
                 responses.append(response.json())
             except ValueError:
                 responses.append({})
 
-        provider._client.event_hooks["response"].append(capture)
         request = DecisionRequest(
             "provider-e2e",
             DecisionContext(
@@ -1081,7 +1139,13 @@ class Runner:
         )
         ok, image = cv2.imencode(".jpg", frame)
         assert ok
+        provider = make_decision_provider(pid, model)
         try:
+            if not isinstance(provider, _HasHttpClient):
+                raise TypeError(
+                    "Decision diagnostics require an HTTP client with response hooks"
+                )
+            provider._client.event_hooks["response"].append(capture)
             names = (
                 ("cache", "cache/repeat")
                 if self.args.cache_only
@@ -1189,11 +1253,12 @@ class Runner:
             await provider.aclose()
 
 
-def rows_json(path):
-    return json.loads(path.read_text(encoding="utf-8"))
+def rows_json(path: Path) -> list[_JsonObject]:
+    entries: list[_JsonObject] = json.loads(path.read_text(encoding="utf-8"))
+    return entries
 
 
-async def main(args):
+async def main(args: argparse.Namespace) -> int:
     if args.timeout <= 0 or args.max_output_tokens < 1:
         raise SystemExit("Timeout and output-token budget must be positive.")
     if args.phase == "chat":
@@ -1232,8 +1297,8 @@ async def main(args):
         raise SystemExit("Network phases require --live (paid API calls).")
     if args.phase == "discover":
 
-        async def discover(pid):
-            provider = make_chat_provider(pid, "discovery")
+        async def discover(pid: str) -> None:
+            provider = _chat_adapter(pid, "discovery")
             try:
                 async with asyncio.timeout(args.timeout):
                     models = await provider.list_models()
@@ -1267,11 +1332,11 @@ async def main(args):
     if not refs:
         raise SystemExit("Supply explicit --models provider/model references.")
     # One worker per vendor avoids cross-model bursts against a single quota.
-    groups = {}
+    groups: dict[str, list[str]] = {}
     for ref in refs:
         groups.setdefault(ref.split("/", 1)[0], []).append(ref)
 
-    async def group(refs):
+    async def group(refs: Sequence[str]) -> None:
         for ref in refs:
             if ref.split("/", 1)[0] in runner.exhausted_providers:
                 runner.record(

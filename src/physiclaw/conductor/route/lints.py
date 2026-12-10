@@ -4,7 +4,7 @@ Invalid route structures and payment or resume rules can prevent compilation.
 Additional authoring warnings are reported separately.
 """
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from itertools import pairwise
 
 from physiclaw.common.bbox import center_of
@@ -31,7 +31,7 @@ from physiclaw.conductor.spec.pages import PageDecl, PagePrint
 # ---------- the route's whole-shape checks ----------
 
 
-def unrun_playbooks(specs: list[Playbook]) -> list[str]:
+def unrun_playbooks(specs: Sequence[Playbook]) -> list[str]:
     """`playbooks check`'s line for a playbook no `run:` of its entry
     names — the boot never offers one, so nothing walks it and it is
     dead until a `run:` does."""
@@ -104,7 +104,7 @@ def check_resume(nodes: Sequence[Node]) -> None:
             )
 
 
-def check_money(nodes: list[Node]) -> None:
+def check_money(nodes: Sequence[Node]) -> None:
     """A payment move (a do OR an agent episode) runs only as the
     fall-through of an `ask` with `approve: payment`. Adjacency, not
     just reachability — the route is linear, so adjacency IS the only
@@ -127,7 +127,7 @@ def check_money(nodes: list[Node]) -> None:
             )
 
 
-def check_boot(nodes: list[Node]) -> None:
+def check_boot(nodes: Sequence[Node]) -> None:
     """The boot's shape: it ends in exactly one `select` (the baton
     IS its ending), and it never speaks to the user — before the request
     is even read, an ask would hold for a reply to nothing and a tell
@@ -462,7 +462,7 @@ def _gate_word_warnings(spec: Playbook) -> list[str]:
     return out
 
 
-def menu_warnings(entries: dict[str, Playbook]) -> list[str]:
+def menu_warnings(entries: Mapping[str, Playbook]) -> list[str]:
     """Across packs: two enabled playbooks whose descriptions read the
     same would sit on the activation menu as two identical lines under
     different refs — the model could only tell them apart by the ref,

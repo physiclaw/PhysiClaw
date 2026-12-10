@@ -5,7 +5,6 @@ folder and adds its own name to the entry ID, separated by a dot.
 """
 
 from collections.abc import Mapping
-from typing import Any
 
 # APP.yml identifies a pack. Only PLAYBOOK.yml entries are offered at
 # boot. Sibling playbooks run through `run:` and share the entry's
@@ -37,7 +36,7 @@ FILE_KINDS = tuple(KIND_HOMES)
 PACK_SCHEMA = 1
 
 
-def schema_gap(declared: Any) -> str | None:
+def schema_gap(declared: object) -> str | None:
     """Return a diagnostic if the declared schema version is missing or unsupported."""
     reads = f"and this physiclaw reads `schema: {PACK_SCHEMA}`"
     if declared is None:
@@ -51,7 +50,7 @@ def schema_gap(declared: Any) -> str | None:
     return None
 
 
-def header_gap(data: Mapping[str, Any], want: str) -> str | None:
+def header_gap(data: Mapping[str, object], want: str) -> str | None:
     """Return the first pack header error, or None when the header is valid.
 
     Check the schema first because another version may interpret the kind differently.
@@ -59,7 +58,7 @@ def header_gap(data: Mapping[str, Any], want: str) -> str | None:
     return schema_gap(data.get("schema")) or kind_gap(data.get("kind"), want)
 
 
-def kind_gap(declared: Any, want: str) -> str | None:
+def kind_gap(declared: object, want: str) -> str | None:
     """Return a diagnostic if the file kind is missing, unknown, or wrong for its location."""
     if declared is None:
         return f"no `kind:` — a file here starts `kind: {want}`"

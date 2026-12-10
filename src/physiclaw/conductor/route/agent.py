@@ -2,8 +2,8 @@
 agent step.
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any
 
 from physiclaw.conductor.route.fields import (
     irreversible_class,
@@ -126,7 +126,7 @@ def _guard_grants(
                 )
 
 
-def _never_tap(entry: dict, where: str) -> tuple[AnchorDecl, ...]:
+def _never_tap(entry: Mapping[str, object], where: str) -> tuple[AnchorDecl, ...]:
     """`never_tap:` — the targets an episode's taps may never land on.
     Each item is a reading, alternate readings of ONE target, or a
     mapping with `label:` and an optional `within:` band — the target
@@ -164,12 +164,15 @@ class _Context:
 
     prompt: str
     given: dict[str, str]
-    memory: dict[str, Any]
+    memory: dict[str, object]
     landmarks: dict[str, str]
 
 
 def _parse_context(
-    scope: Scope, where: str, entry: dict, payloads: dict[str, tuple[str, ...]]
+    scope: Scope,
+    where: str,
+    entry: Mapping[str, object],
+    payloads: dict[str, tuple[str, ...]],
 ) -> _Context:
     """An agent's `context:` — everything the call is built from, in one
     block: `prompt:` the APP brief, `given:` what it may name (`<name>:
@@ -297,7 +300,7 @@ def _parse_context(
     return _Context(prompt=prompt, given=given, memory=dict(parts), landmarks=landmarks)
 
 
-def grant(scope: Scope, value: Any, where: str, nid: str) -> Macro:
+def grant(scope: Scope, value: object, where: str, nid: str) -> Macro:
     """One macro in a `tools:` list: `macros.<name>` for this route's own
     hand, `app.macros.<name>` for the pack's — argument-less, like every
     helper hand, and never spelled like a fixed answer (`done`,
@@ -342,7 +345,7 @@ def parse_agent(scope: Scope, line: Line) -> AgentNode:
     # than a macro body; the bodies ride beside, for the grant guard.
     by_name: dict[str, Macro] = {}
 
-    def _one_tool(t: Any) -> str:
+    def _one_tool(t: object) -> str:
         if isinstance(t, str) and t in AGENT_TOOLS:
             return t
         macro = grant(scope, t, f"{where}: `tools` entry", nid)

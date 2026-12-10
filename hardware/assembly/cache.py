@@ -23,24 +23,27 @@ import platform
 import re
 import shutil
 import tomllib
+from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Set as AbstractSet
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
+from typing import NotRequired, TypedDict
 
-from hardware.assembly.annotation.specs import figure_names
+from hardware.assembly.annotation.specs import figure_names as figure_names
 from hardware.assembly.discovery import predecessor_module
+from hardware.scheme import ANNOTATION_DIR as ANNOTATION_DIR
 from hardware.scheme import (
-    ANNOTATION_DIR,
     BOM_DIR,
-    CACHE_DIR,
     PROCEDURES_DIR,
-    RENDER_WORK_DIR,
     REPO_ROOT,
-    STEP_DIR,
-    SVG_DIR,
     VARIANTS,
     annotated_svg_re,
-    raw_svg_re,
 )
+from hardware.scheme import CACHE_DIR as CACHE_DIR
+from hardware.scheme import RENDER_WORK_DIR as RENDER_WORK_DIR
+from hardware.scheme import STEP_DIR as STEP_DIR
+from hardware.scheme import SVG_DIR as SVG_DIR
+from hardware.scheme import raw_svg_re as raw_svg_re
 
 _SOURCE_KEY = "source.key"
 _ANNOTATION_KEY = "annotation.key"
@@ -141,7 +144,7 @@ def _kernel_version() -> str:
         return "unknown"
 
 
-def _hash_files(h: hashlib._Hash, files) -> None:
+def _hash_files(h: hashlib._Hash, files: Iterable[Path]) -> None:
     for f in sorted(files, key=lambda p: str(p)):
         h.update(str(f.relative_to(REPO_ROOT)).encode())
         h.update(b"\0")
@@ -160,6 +163,20 @@ def _cad_toolchain() -> bytes:
     project_path = REPO_ROOT / "pyproject.toml"
     lock_path = REPO_ROOT / "uv.lock"
     return _parsed_cad_toolchain(project_path.read_bytes(), lock_path.read_bytes())
+
+
+class _Dependency(TypedDict):
+    name: str
+
+
+_LockedPackage = TypedDict(
+    "_LockedPackage",
+    {
+        "name": str,
+        "dependencies": NotRequired[list[_Dependency]],
+        "optional-dependencies": NotRequired[dict[str, list[_Dependency]]],
+    },
+)
 
 
 @functools.lru_cache(maxsize=8)
@@ -183,7 +200,8 @@ def _parsed_cad_toolchain(project_source: bytes, lock_source: bytes) -> bytes:
 
     cad = sorted(requirements("cad"))
     lock = tomllib.loads(lock_source.decode("utf-8"))
-    packages: dict[str, list[dict]] = {}
+    # The cache key includes lockfile fields that dependency traversal never reads.
+    packages: dict[str, list[_LockedPackage]] = {}
     for package in lock.get("package", []):
         packages.setdefault(package["name"], []).append(package)
     pending = [re.split(r"[\s\[<>=!~;@]", req, maxsplit=1)[0] for req in cad]
@@ -275,7 +293,7 @@ def _shown(path: Path) -> str:
     )
 
 
-def _file_inputs(paths) -> dict[str, str]:
+def _file_inputs(paths: Iterable[Path]) -> dict[str, str]:
     return {_shown(p): _sha256_file(p) for p in paths}
 
 
@@ -306,7 +324,9 @@ def _annotation_inputs(stem: str) -> dict[str, str]:
     }
 
 
-def _changed_inputs(stem: str, key_file: str, current_inputs) -> list[str]:
+def _changed_inputs(
+    stem: str, key_file: str, current_inputs: Callable[[str], dict[str, str]]
+) -> list[str]:
     try:
         previous = json.loads((_entry(stem) / key_file).read_text(encoding="utf-8"))[
             "inputs"
@@ -377,7 +397,7 @@ def _is_annotation(stem: str, name: str) -> bool:
     )
 
 
-def _svgs(stem: str, pat: re.Pattern) -> list[Path]:
+def _svgs(stem: str, pat: re.Pattern[str]) -> list[Path]:
     return [p for p in SVG_DIR.glob(f"{stem}_*_cam*.svg") if pat.match(p.name)]
 
 
@@ -420,7 +440,7 @@ def clear_outputs(stem: str) -> None:
         f.unlink()
 
 
-def _restore(files) -> None:
+def _restore(files: Iterable[tuple[Path, str]]) -> None:
     for f, sha in files:
         dest = _dest_dir(f.name)
         dest.mkdir(parents=True, exist_ok=True)
@@ -445,11 +465,11 @@ def _store_layer(
     stem: str,
     *,
     key_file: str,
-    current_key,
-    inputs,
-    expected_key=None,
-    belongs,
-    outputs,
+    current_key: Callable[[str], str],
+    inputs: Callable[[str], dict[str, str]],
+    expected_key: str | None = None,
+    belongs: Callable[[str], object],
+    outputs: Iterable[Path],
 ) -> None:
     """Replace one layer of ``stem``'s entry: drop its old files (the layer's
     key + everything it ``belongs`` to), copy in the current ``outputs``, then
@@ -521,7 +541,7 @@ def _read_layer(stem: str, key_file: str) -> tuple[str | None, dict[str, str]]:
 
 
 def _entry_intact(
-    stem: str, files: dict[str, str], reasons: list[str] | None = None
+    stem: str, files: Mapping[str, str], reasons: list[str] | None = None
 ) -> bool:
     """Every manifested file is present in the entry with its recorded hash.
     The expensive check (it reads each stored file), so callers run the cheap
@@ -580,7 +600,7 @@ def source_cached(
     *,
     want_bom: bool,
     want_delta: bool = False,
-    expected_svgs: set[str] | None = None,
+    expected_svgs: AbstractSet[str] | None = None,
     expected_key: str | None = None,
     reasons: list[str] | None = None,
 ) -> bool:
@@ -666,7 +686,7 @@ def restore_annotations(stem: str) -> None:
     )
 
 
-def prune(valid_stems) -> int:
+def prune(valid_stems: Iterable[str]) -> int:
     """Drop cache entries for stems not in ``valid_stems``. Returns count."""
     if not CACHE_DIR.is_dir():
         return 0

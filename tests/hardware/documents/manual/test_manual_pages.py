@@ -5,6 +5,8 @@ import pytest
 from hardware.documents import BuildError
 from hardware.documents.bom import loader as bom
 from hardware.documents.manual import pages as manual_pages
+from hardware.documents.manual.assets import ExternalAssets
+from hardware.documents.manual.paginate import assign_page_numbers, paginate_bom_pages
 
 
 def test_load_pages_concatenates_content_files_in_filename_order(tmp_path, monkeypatch):
@@ -189,8 +191,8 @@ def test_optional_null_header_and_inset_still_render(tmp_path):
     chapter.write_text(json.dumps([page]), encoding="utf-8")
     loaded = manual_pages.load_chapter(chapter)
     assert loaded == [page]
-    build.assign_page_numbers(loaded)
-    html = build.render_document(loaded, "", build.Ctx("en", build.ExternalAssets()))
+    assign_page_numbers(loaded)
+    html = build.render_document(loaded, "", build.Ctx("en", ExternalAssets()))
     assert 'src="assets/part.svg"' in html
     assert 'class="fig inset"' not in html
 
@@ -217,13 +219,13 @@ def test_valid_bom_headers_survive_pagination_and_rendering(tmp_path, head):
     )
     pages = manual_pages.load_chapter(chapter)
 
-    build.paginate_bom_pages(pages)
-    build.assign_page_numbers(pages)
+    paginate_bom_pages(pages)
+    assign_page_numbers(pages)
 
     assert len(pages) > 1
     assert pages[0]["head"] == head
     for lang, title in (("en", "Parts (cont.)"), ("zh", "Parts（续）")):
-        html = build.render_document(pages, "", build.Ctx(lang, build.ExternalAssets()))
+        html = build.render_document(pages, "", build.Ctx(lang, ExternalAssets()))
         if head:
             assert title in html
         else:

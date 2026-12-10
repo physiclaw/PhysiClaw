@@ -5,15 +5,19 @@ single-verdict result composition, and the run+record fold."""
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from typing import Any
+
 import pytest
-from jump_fakes import JUMP, pages
 
 from physiclaw.common import verdict
 from physiclaw.common.listing import LISTING_HEADER, format_row
+from physiclaw.common.mcp_blocks import McpBlock, McpImage, McpText
 from physiclaw.contract.observation import read_observation
 from physiclaw.macros import runner as runner_mod
 from physiclaw.macros import stats as macro_stats
 from physiclaw.macros.model import (
+    MAX_RUN_SECONDS,
     NO_GESTURES_NOTE,
     REASON_BAD_INPUT,
     REASON_EXPECT_FAILED,
@@ -25,19 +29,22 @@ from physiclaw.macros.model import (
 )
 from physiclaw.macros.parse import parse_macro
 from physiclaw.macros.runner import _step_index, run, run_and_record
+from tests.macros.jump_fakes import JUMP, pages
 
-IMAGE = {"type": "image", "mime_type": "image/jpeg", "data": "aGk="}
+IMAGE: McpImage = {"type": "image", "mime_type": "image/jpeg", "data": "aGk="}
 
 
 class FakeCaller:
     """Scripted MCP caller: pops one reply (or exception) per call and
     records `(name, args)` pairs."""
 
-    def __init__(self, replies: list):
+    def __init__(self, replies: Iterable[list[McpBlock] | Exception]) -> None:
         self.replies = list(replies)
-        self.calls: list[tuple[str, dict]] = []
+        self.calls: list[tuple[str, dict[str, object]]] = []
 
-    async def call_tool(self, name: str, args: dict | None = None) -> list[dict]:
+    async def call_tool(
+        self, name: str, args: dict[str, object] | None = None
+    ) -> list[McpBlock]:
         self.calls.append((name, args or {}))
         reply = self.replies.pop(0)
         if isinstance(reply, Exception):
@@ -45,10 +52,19 @@ class FakeCaller:
         return reply
 
 
+def _log_text(result: runner_mod.MacroRunResult) -> str:
+    first = result.blocks[0]
+    assert first["type"] == "text"
+    return first["text"]
+
+
 def _gesture(
     text: str, *, changed: bool | None = True, listing: str = ""
-) -> list[dict]:
-    blocks = [{"type": "text", "text": verdict.attach(text, changed)}, IMAGE]
+) -> list[McpBlock]:
+    blocks: list[McpBlock] = [
+        {"type": "text", "text": verdict.attach(text, changed)},
+        IMAGE,
+    ]
     if listing:
         blocks.append({"type": "text", "text": listing})
     return blocks
@@ -136,7 +152,7 @@ async def test_run_success_result_reports_all_steps() -> None:
 
     assert result.ok is True
     assert result.aborted_step is None
-    log = result.blocks[0]["text"]
+    log = _log_text(result)
     assert "all 2 steps completed" in log
     assert "✓ 1. home_screen" in log
     assert "✓ 2. send_to_clipboard 'hello'" in log
@@ -162,7 +178,7 @@ async def test_run_attaches_last_verdict_to_first_block_only() -> None:
 
     result = await run(_spec(TWO_STEPS), {"msg": "hello"}, mcp)
 
-    assert verdict.parse(result.blocks[0]["text"]) is False
+    assert verdict.parse(_log_text(result)) is False
     later = "\n".join(b["text"] for b in result.blocks[1:] if b["type"] == "text")
     assert verdict.parse(later) is None  # retained view is defanged
 
@@ -174,7 +190,7 @@ async def test_run_step_log_marks_changed_and_no_change() -> None:
 
     result = await run(_spec(TWO_STEPS), {"msg": "hello"}, mcp)
 
-    log = result.blocks[0]["text"]
+    log = _log_text(result)
     assert "✓ 1. home_screen" in log and "(changed)" in log
     assert "(no change)" in log
 
@@ -208,7 +224,7 @@ async def test_run_guard_abort_carries_hint_for_the_agent() -> None:
 
     result = await run(_guarded(GUARDED), {}, mcp)
 
-    assert "(hint: open it manually)" in result.blocks[0]["text"]
+    assert "(hint: open it manually)" in _log_text(result)
     assert "(hint: open it manually)" in result.detail
 
 
@@ -217,10 +233,12 @@ async def test_run_guard_failure_result_carries_previous_view() -> None:
 
     result = await run(_guarded(GUARDED), {}, mcp)
 
-    log = result.blocks[0]["text"]
+    log = _log_text(result)
     assert "ABORTED at step 2/2" in log
     assert "✗ 2. tap 't'" in log
-    assert any("Settings only" in b.get("text", "") for b in result.blocks[1:])
+    assert any(
+        "Settings only" in b["text"] for b in result.blocks[1:] if b["type"] == "text"
+    )
 
 
 GUARD_ANY = 'require: {or: ["微信", "WeChat"]}'
@@ -349,9 +367,9 @@ async def test_zero_gesture_abort_counts_none_and_marks_retry_safe() -> None:
     result = await run(_spec(GUARD_FIRST), {}, mcp)
 
     assert result.gestures == 0
-    assert NO_GESTURES_NOTE in result.blocks[0]["text"]
-    assert "re-run is safe" in result.blocks[0]["text"]
-    assert "Do NOT re-run" not in result.blocks[0]["text"]
+    assert NO_GESTURES_NOTE in _log_text(result)
+    assert "re-run is safe" in _log_text(result)
+    assert "Do NOT re-run" not in _log_text(result)
 
 
 async def test_acted_abort_counts_gestures_and_keeps_the_no_rerun_steer() -> None:
@@ -360,7 +378,7 @@ async def test_acted_abort_counts_gestures_and_keeps_the_no_rerun_steer() -> Non
     result = await run(_guarded(GUARDED), {}, mcp)
 
     assert result.gestures == 1  # home_screen actuated before the guard miss
-    assert "Do NOT re-run" in result.blocks[0]["text"]
+    assert "Do NOT re-run" in _log_text(result)
 
 
 async def test_run_guard_checks_once_and_does_not_poll() -> None:
@@ -389,8 +407,8 @@ async def test_wait_step_sleeps_and_calls_no_tool(mocker) -> None:
     assert result.ok is True
     sleep.assert_awaited_once_with(3)
     assert [name for name, _ in mcp.calls] == ["home_screen", "peek"]
-    assert "wait 3s" in result.blocks[0]["text"]
-    assert "waited 3s" in result.blocks[0]["text"]
+    assert "wait 3s" in _log_text(result)
+    assert "waited 3s" in _log_text(result)
 
 
 async def test_a_trailing_wait_does_not_ship_the_pre_wait_frame_as_current(
@@ -412,8 +430,8 @@ async def test_a_trailing_wait_does_not_ship_the_pre_wait_frame_as_current(
     result = await run(_spec(WAIT_STEPS), {}, mcp)
 
     assert result.ok is True
-    assert "fresh `peek` of the current screen" in result.blocks[0]["text"]
-    shipped = "\n".join(b.get("text", "") for b in result.blocks[1:])
+    assert "fresh `peek` of the current screen" in _log_text(result)
+    shipped = "\n".join(b["text"] for b in result.blocks[1:] if b["type"] == "text")
     assert "AFTER the wait" in shipped
     assert "BEFORE the wait" not in shipped
 
@@ -517,7 +535,7 @@ async def test_run_skips_step_whose_postcondition_holds() -> None:
 
     assert result.ok is True
     assert [name for name, _ in mcp.calls] == ["home_screen", "send_to_clipboard"]
-    assert "↷ 2. tap 't' — skipped (already satisfied)" in (result.blocks[0]["text"])
+    assert "↷ 2. tap 't' — skipped (already satisfied)" in _log_text(result)
 
 
 async def test_run_executes_step_when_postcondition_not_met() -> None:
@@ -577,7 +595,7 @@ async def test_run_skipped_step_bypasses_its_guard() -> None:
     ids=["success", "failure"],
 )
 async def test_run_dispatched_call_counts_even_if_it_raises(
-    step: str, gestures: int, reply: list[dict] | RuntimeError
+    step: str, gestures: int, reply: list[McpBlock] | RuntimeError
 ) -> None:
     spec = _spec(f"name: demo\ndescription: d\nsteps:\n  - {step}\n")
     mcp = FakeCaller([reply, _gesture("recovery")])
@@ -596,7 +614,7 @@ async def test_run_tool_error_aborts_with_detail() -> None:
     assert result.aborted_step == 2
     assert result.reason == REASON_TOOL_ERROR
     assert result.detail == "arm busy"
-    assert "arm busy" in result.blocks[0]["text"]
+    assert "arm busy" in _log_text(result)
 
 
 async def test_run_tool_error_on_first_step_returns_log_only() -> None:
@@ -616,7 +634,7 @@ async def test_run_first_step_abort_header_admits_no_view() -> None:
 
     result = await run(_spec(TWO_STEPS), {"msg": "x"}, mcp)
 
-    log = result.blocks[0]["text"]
+    log = _log_text(result)
     assert "no steps executed by this run" in log
     assert "no view available (recovery `peek` failed)" in log
     assert "view below" not in log
@@ -629,7 +647,7 @@ async def test_run_abort_header_steers_against_rerun() -> None:
 
     result = await run(_guarded(GUARDED), {}, mcp)
 
-    log = result.blocks[0]["text"]
+    log = _log_text(result)
     assert "steps 1-1 already executed" in log
     assert "Do NOT re-run the macro" in log
     assert "the view below is the current screen" in log
@@ -641,16 +659,18 @@ async def test_run_abort_header_steers_against_rerun() -> None:
 async def test_run_success_with_text_only_last_step_peeks_for_view() -> None:
     # send_to_clipboard returns no view — the runner must fetch one so the
     # agent never spends a turn peeking after a macro.
-    text_only = [{"type": "text", "text": "text staged on clipboard"}]
+    text_only: list[McpBlock] = [{"type": "text", "text": "text staged on clipboard"}]
     peek_view = _gesture("current screen", changed=None, listing="fresh listing")
     mcp = FakeCaller([_gesture("went home"), text_only, peek_view])
 
     result = await run(_spec(TWO_STEPS), {"msg": "x"}, mcp)
 
     assert mcp.calls[-1] == ("peek", {})
-    assert "fresh `peek` of the current screen" in result.blocks[0]["text"]
+    assert "fresh `peek` of the current screen" in _log_text(result)
     assert any(b["type"] == "image" for b in result.blocks)
-    assert any("fresh listing" in b.get("text", "") for b in result.blocks[1:])
+    assert any(
+        "fresh listing" in b["text"] for b in result.blocks[1:] if b["type"] == "text"
+    )
 
 
 async def test_run_success_with_fused_view_does_not_peek_again() -> None:
@@ -659,7 +679,7 @@ async def test_run_success_with_fused_view_does_not_peek_again() -> None:
     result = await run(_spec(TWO_STEPS), {"msg": "x"}, mcp)
 
     assert [name for name, _ in mcp.calls] == ["home_screen", "send_to_clipboard"]
-    assert "the view below is the current screen" in result.blocks[0]["text"]
+    assert "the view below is the current screen" in _log_text(result)
 
 
 async def test_run_tool_error_abort_peeks_because_view_may_be_stale() -> None:
@@ -669,8 +689,10 @@ async def test_run_tool_error_abort_peeks_because_view_may_be_stale() -> None:
     result = await run(_spec(TWO_STEPS), {"msg": "x"}, mcp)
 
     assert mcp.calls[-1] == ("peek", {})
-    assert "fresh `peek` of the current screen" in result.blocks[0]["text"]
-    assert any("post-failure" in b.get("text", "") for b in result.blocks[1:])
+    assert "fresh `peek` of the current screen" in _log_text(result)
+    assert any(
+        "post-failure" in b["text"] for b in result.blocks[1:] if b["type"] == "text"
+    )
 
 
 async def test_run_guard_abort_keeps_current_view_without_peeking() -> None:
@@ -680,7 +702,7 @@ async def test_run_guard_abort_keeps_current_view_without_peeking() -> None:
     result = await run(_guarded(GUARDED), {}, mcp)
 
     assert [name for name, _ in mcp.calls] == ["home_screen"]
-    assert "the view below is the current screen" in result.blocks[0]["text"]
+    assert "the view below is the current screen" in _log_text(result)
 
 
 async def test_run_tool_error_with_failed_peek_marks_view_stale() -> None:
@@ -690,7 +712,7 @@ async def test_run_tool_error_with_failed_peek_marks_view_stale() -> None:
 
     result = await run(_spec(TWO_STEPS), {"msg": "x"}, mcp)
 
-    assert "may be STALE" in result.blocks[0]["text"]
+    assert "may be STALE" in _log_text(result)
 
 
 # ---------- input errors ----------
@@ -726,7 +748,7 @@ async def test_run_preserves_the_bound_listing_and_its_screen_text(
     row = format_row(0, "text", verdict.SCREEN_UNCHANGED, [0.1, 0.2, 0.3, 0.4], 0.9)
     listing = separator.join((LISTING_HEADER, row))
     view = observation_blocks(listing=listing)
-    action = {"type": "text", "text": verdict.attach("copied", True)}
+    action: McpText = {"type": "text", "text": verdict.attach("copied", True)}
     mcp = FakeCaller([_gesture("went home"), [action, *view]])
 
     result = await run(_spec(TWO_STEPS), {"msg": "x"}, mcp)
@@ -741,13 +763,13 @@ async def test_run_no_verdict_when_no_gesture_reported_one() -> None:
 
     result = await run(_spec(TWO_STEPS), {"msg": "x"}, mcp)
 
-    assert verdict.parse(result.blocks[0]["text"]) is None
+    assert verdict.parse(_log_text(result)) is None
 
 
 # ---------- run log emission (through run_and_record) ----------
 
 
-def _logged_events() -> list[dict]:
+def _logged_events() -> list[dict[str, Any]]:
     import json
 
     from physiclaw.common import paths
@@ -779,7 +801,7 @@ async def test_run_and_record_stamps_the_run_id_into_the_header() -> None:
     result = await run_and_record(_spec(TWO_STEPS), {"msg": "hi"}, mcp)
 
     run_id = _logged_events()[0]["run"]
-    assert f"[{run_id}]" in result.blocks[0]["text"]
+    assert f"[{run_id}]" in _log_text(result)
 
 
 async def test_run_and_record_logs_guard_failure_with_screen_text() -> None:
@@ -809,7 +831,7 @@ async def test_run_without_rlog_stays_silent() -> None:
     result = await run(_spec(TWO_STEPS), {"msg": "hi"}, mcp)
 
     assert not paths.macros_log_dir().exists()
-    assert "[macro-run-" not in result.blocks[0]["text"]
+    assert "[macro-run-" not in _log_text(result)
 
 
 async def test_run_and_record_success_folds_into_stats() -> None:
@@ -853,7 +875,7 @@ async def test_run_and_record_corrupt_stats_preserves_the_completed_result() -> 
     assert result.ok
     assert result.gestures == 2
     assert result.run_id
-    assert "all 2 steps completed" in result.blocks[0]["text"]
+    assert "all 2 steps completed" in _log_text(result)
 
 
 async def test_run_and_record_abort_folds_into_stats() -> None:
@@ -946,7 +968,7 @@ async def test_clipboard_step_does_not_blind_the_next_guard() -> None:
 
     result = await run(_spec(CLIPBOARD_THEN_GUARD), {}, mcp)
 
-    assert result.ok, result.blocks[0]["text"]
+    assert result.ok, _log_text(result)
     # And it cost nothing: the retained listing answered the guard for free.
     assert [name for name, _ in mcp.calls].count("peek") == 0
 
@@ -972,7 +994,7 @@ async def test_step_one_skip_peek_is_adopted_not_discarded() -> None:
 
     result = await run(_spec(SKIP_THEN_GUARD), {}, mcp)
 
-    assert result.ok, result.blocks[0]["text"]
+    assert result.ok, _log_text(result)
     assert [name for name, _ in mcp.calls] == ["peek", "tap"]  # exactly one peek
 
 
@@ -1001,7 +1023,7 @@ async def test_guard_retries_once_when_the_camera_hiccups(mocker) -> None:
 
     result = await run(_spec(GUARDED_FIRST_STEP), {}, mcp)
 
-    assert result.ok, result.blocks[0]["text"]
+    assert result.ok, _log_text(result)
 
 
 @pytest.mark.asyncio
@@ -1075,7 +1097,7 @@ steps:
     ids=["image-only", "empty-detections", "icons-only"],
 )
 async def test_absence_check_requires_screen_text(listing):
-    view = [IMAGE]
+    view: list[McpBlock] = [IMAGE]
     if listing is not None:
         view.append({"type": "text", "text": listing})
     mcp = FakeCaller([view] * 4)
@@ -1092,7 +1114,10 @@ async def test_camera_notice_cannot_satisfy_text_check(flattened):
     listing = LISTING_HEADER + "\n" + format_row(0, "text", "Home", [0, 0, 1, 1], 0.9)
     notice = "Camera quality: open Settings to adjust exposure"
     texts = [f"Tapped\n{listing}\n{notice}"] if flattened else [listing, notice]
-    mcp = FakeCaller([[IMAGE, *({"type": "text", "text": t} for t in texts)]] * 3)
+    view: list[McpBlock] = [IMAGE]
+    for text in texts:
+        view.append({"type": "text", "text": text})
+    mcp = FakeCaller([view] * 3)
 
     result = await run(_spec(GUARDED_FIRST_STEP), {}, mcp)
 
@@ -1156,7 +1181,7 @@ async def test_start_at_skips_the_prefix_without_executing_it() -> None:
     assert result.ok
     # home_screen and the app tap must NOT have fired — the caller did those.
     assert [name for name, _ in mcp.calls] == ["peek", "tap"]
-    assert "↷ 1-2. skipped" in result.blocks[0]["text"]
+    assert "↷ 1-2. skipped" in _log_text(result)
 
 
 @pytest.mark.asyncio
@@ -1182,7 +1207,7 @@ async def test_start_at_abort_counts_from_the_entry_step_not_from_one() -> None:
 
     result = await run(_spec(RESUMABLE), {}, mcp, start_at="idx3-tap-t")
 
-    assert "no steps executed by this run" in result.blocks[0]["text"]
+    assert "no steps executed by this run" in _log_text(result)
 
 
 @pytest.mark.asyncio
@@ -1206,7 +1231,7 @@ async def test_stop_after_runs_through_the_named_step_and_no_further() -> None:
 
     assert result.ok
     assert [name for name, _ in mcp.calls] == ["home_screen", "tap"]
-    text = result.blocks[0]["text"]
+    text = _log_text(result)
     assert "↷ 3-3. not run (stop_after 'idx2-tap-t')" in text
     assert "steps 1-2 completed" in text and "not run, stop_after" in text
 
@@ -1268,7 +1293,7 @@ async def test_start_at_unguarded_entry_step_says_it_was_unverified() -> None:
     result = await run(_spec(RESUMABLE), {}, mcp, start_at="idx2-tap-t")
 
     assert result.ok
-    assert "NOT verified" in result.blocks[0]["text"]
+    assert "NOT verified" in _log_text(result)
 
 
 @pytest.mark.asyncio
@@ -1280,8 +1305,8 @@ async def test_no_start_at_runs_the_whole_macro() -> None:
     result = await run(_spec(RESUMABLE), {}, mcp)
 
     assert result.ok
-    assert "all 3 steps completed" in result.blocks[0]["text"]
-    assert "skipped" not in result.blocks[0]["text"]
+    assert "all 3 steps completed" in _log_text(result)
+    assert "skipped" not in _log_text(result)
 
 
 # Per-request timeouts miss cumulative gesture time, even with no
@@ -1306,9 +1331,10 @@ async def test_run_aborts_once_the_wall_clock_budget_is_spent(mocker) -> None:
 
     assert not result.ok
     assert result.reason == REASON_TIMEOUT
-    assert f"{runner_mod.MAX_RUN_SECONDS}s budget" in result.detail
+    assert f"{MAX_RUN_SECONDS}s budget" in result.detail
     # Stopped BETWEEN steps, so the phone is in a known state and the count
     # of fired gestures matches what the abort report claims.
+    assert result.aborted_step is not None
     assert len(mcp.calls) == result.aborted_step - 1
     assert result.gestures == len(mcp.calls)
 
@@ -1324,7 +1350,7 @@ async def test_timeout_before_first_gesture_preserves_retry_permission(mocker) -
 
     assert result.reason == REASON_TIMEOUT
     assert result.gestures == 0
-    assert NO_GESTURES_NOTE in result.blocks[0]["text"]
+    assert NO_GESTURES_NOTE in _log_text(result)
     assert mcp.calls == [("peek", {})]
 
 
@@ -1373,7 +1399,7 @@ async def test_a_wait_step_counts_against_the_run_budget(mocker) -> None:
 
     assert not result.ok
     assert result.reason == REASON_TIMEOUT
-    assert f"{runner_mod.MAX_RUN_SECONDS}s budget" in result.detail
+    assert f"{MAX_RUN_SECONDS}s budget" in result.detail
 
 
 # ---------- expect (postcondition) ----------
@@ -1434,7 +1460,7 @@ async def test_expect_failure_replaces_the_step_line_not_appends(mocker) -> None
 
     result = await run(_spec(WAIT_EXPECT), {}, mcp)
 
-    log = result.blocks[0]["text"]
+    log = _log_text(result)
     assert "✗ 2. " in log
     assert "✓ 2. " not in log
 
@@ -1539,7 +1565,7 @@ async def test_when_withholds_the_step_on_an_unreadable_screen() -> None:
 
     assert result.ok
     assert not [c for c in mcp.calls if c[0] == "tap"]
-    assert "the screen could not be read" in result.blocks[0]["text"]
+    assert "the screen could not be read" in _log_text(result)
 
 
 # ---------- the label target: annotation, never a correction ----------
@@ -1567,7 +1593,7 @@ async def test_a_press_fires_the_recorded_box_even_when_its_text_sits_elsewhere(
 
     assert result.ok
     assert mcp.calls[1] == ("tap", {"bbox": [0.4, 0.4, 0.5, 0.44]})
-    assert "heal" not in result.blocks[0]["text"]
+    assert "heal" not in _log_text(result)
 
 
 async def test_the_label_never_reaches_the_wire() -> None:
@@ -1639,7 +1665,7 @@ async def test_a_taken_jump_skips_the_span_and_lands_past_the_mark() -> None:
     assert result.ok is True
     assert result.complete is True
     assert [name for name, _ in mcp.calls] == ["peek", "send_to_clipboard"]
-    text = result.blocks[0]["text"]
+    text = _log_text(result)
     assert "↷ 1. if page thread → goto type — goto type — page thread shows" in text
     assert "↷ 2-3. skipped — goto type — page thread shows" in text
     assert "· 4. mark type — landed" in text
@@ -1666,7 +1692,7 @@ async def test_a_jump_not_taken_walks_the_span_and_the_mark_checks_it() -> None:
         "tap",
         "send_to_clipboard",
     ]
-    text = result.blocks[0]["text"]
+    text = _log_text(result)
     assert "· 1. if page thread → goto type — not on it, walking on" in text
     assert "· 4. mark type — page thread shows" in text
 
@@ -1704,9 +1730,8 @@ async def test_an_unreadable_view_never_reads_as_the_page() -> None:
     result = await run(_jump_spec(), {}, mcp)
 
     assert result.ok is True
-    assert (
-        "· 1. if page thread → goto type — view unreadable, walking on"
-        in (result.blocks[0]["text"])
+    assert "· 1. if page thread → goto type — view unreadable, walking on" in (
+        _log_text(result)
     )
     assert [name for name, _ in mcp.calls] == [
         "peek",
@@ -1723,7 +1748,7 @@ async def test_a_stop_after_inside_a_skipped_span_ends_the_run_at_the_jump() -> 
 
     assert result.ok is True
     assert [name for name, _ in mcp.calls] == ["peek"]
-    text = result.blocks[0]["text"]
+    text = _log_text(result)
     assert "↷ 2-2. skipped — goto type — page thread shows" in text
     assert "↷ 3-5. not run (stop_after 'idx2-home_screen')" in text
 
@@ -1760,7 +1785,7 @@ async def test_two_jumps_in_sequence_are_judged_one_after_the_other() -> None:
         "tap",
         "send_to_clipboard",
     ]
-    text = result.blocks[0]["text"]
+    text = _log_text(result)
     assert "· 4. mark type — page thread shows" in text
     assert "↷ 7-7. skipped — goto sent — page thread shows" in text
     assert "· 8. mark sent — landed" in text
@@ -1776,7 +1801,7 @@ async def test_starting_at_a_mark_verifies_the_entry_like_a_guard() -> None:
     result = await run(_jump_spec(), {}, mcp, start_at="idx4-mark-type")
 
     assert result.ok is True
-    text = result.blocks[0]["text"]
+    text = _log_text(result)
     assert "entry state was NOT verified" not in text
     assert "· 4. mark type — page thread shows" in text
     assert [name for name, _ in mcp.calls] == ["peek", "send_to_clipboard"]
@@ -1841,7 +1866,7 @@ async def test_a_run_step_walks_its_macro_in_the_same_run() -> None:
         "send_to_clipboard",
     ]
     assert result.gestures == 3  # the callee's gestures count for the burn rule
-    text = result.blocks[0]["text"]
+    text = _log_text(result)
     assert "all 2 steps completed" in text
     assert "✓ 1. run open — 2 steps" in text
     assert "  ✓ 1.1. home_screen" in text
@@ -1860,7 +1885,7 @@ async def test_a_callee_abort_is_the_run_steps_abort_with_its_step_named() -> No
     assert result.aborted_step == 1 and result.reason == REASON_GUARD_FAILED
     assert result.detail.startswith("open step 2: require 'Chats' not on screen")
     assert "open WeChat by hand" in result.detail
-    text = result.blocks[0]["text"]
+    text = _log_text(result)
     assert "ABORTED at step 1/2 (guard_failed)" in text
     assert "✗ 1. run open — aborted at its step 2" in text
     assert "  ✗ 1.2. tap 'Search' — guard: require 'Chats' not on screen" in text
@@ -1881,9 +1906,7 @@ async def test_a_run_steps_when_gates_the_whole_macro() -> None:
 
     assert result.ok is True
     assert [name for name, _ in mcp.calls] == ["peek", "send_to_clipboard"]
-    assert (
-        "↷ 1. run open — skipped (its `when` does not hold)" in result.blocks[0]["text"]
-    )
+    assert "↷ 1. run open — skipped (its `when` does not hold)" in _log_text(result)
 
 
 @pytest.mark.parametrize("contact", ["", "   ", " x "])

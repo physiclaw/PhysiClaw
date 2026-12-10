@@ -6,13 +6,16 @@ import logging
 import threading
 import webbrowser
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 
 from physiclaw.cli._format import exit_error
 from physiclaw.common.ready import START_HINT
 from physiclaw.studio.session import Session
+
+if TYPE_CHECKING:
+    from physiclaw.studio.mock import MockSession
 
 log = logging.getLogger(__name__)
 
@@ -158,7 +161,7 @@ def _session_dir(ref: str) -> Path:
     return resolve_session_dir(ref)
 
 
-def _recorded_session(ref: str):
+def _recorded_session(ref: str) -> "MockSession":
     """A `MockSession` over a session directory."""
     from physiclaw.studio.mock import MockSession, session_frames
 

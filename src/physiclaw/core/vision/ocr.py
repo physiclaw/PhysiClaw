@@ -18,13 +18,19 @@ Usage:
 
 import dataclasses
 import logging
+from collections.abc import Iterable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import cv2
 import numpy as np
 
 from physiclaw.common.image import read_image, write_image
+from physiclaw.common.listing import ElementRecord
 from physiclaw.core.vision.preprocess import resize_to_max_edge
+
+if TYPE_CHECKING:
+    from physiclaw.core.calibration.transforms import ScreenTransforms
 
 log = logging.getLogger(__name__)
 
@@ -41,7 +47,7 @@ class TextResult:
 class OCRReader:
     """Read text from phone screen images using RapidOCR."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         try:
             from rapidocr import RapidOCR
         except ImportError:
@@ -82,15 +88,15 @@ class OCRReader:
         work_h, work_w = image.shape[:2]
 
         result = self._ocr(image)
-
-        if result.boxes is None or result.txts is None:
+        # Detection, recognition, and classification may produce partial results.
+        boxes: Iterable[np.ndarray] | None = getattr(result, "boxes", None)
+        labels: Iterable[str] | None = getattr(result, "txts", None)
+        scores: Iterable[float] | None = getattr(result, "scores", None)
+        if boxes is None or labels is None or scores is None:
             return []
 
         texts = []
-        # Valid outputs are aligned; preserve truncation for malformed results.
-        for points, text, score in zip(
-            result.boxes, result.txts, result.scores, strict=False
-        ):
+        for points, text, score in zip(boxes, labels, scores, strict=False):
             if not np.isfinite(points).all() or not np.isfinite(score) or score < 0:
                 continue
             xs = [p[0] for p in points]
@@ -126,12 +132,14 @@ class OCRReader:
         return " ".join(r.text for r in results)
 
 
-def results_to_elements(results: list[TextResult], transforms) -> list[dict]:
+def results_to_elements(
+    results: Iterable[TextResult], transforms: "ScreenTransforms"
+) -> list[ElementRecord]:
     """Convert camera-pixel text boxes to normalized phone-screen element boxes.
 
     Detections outside the phone can have coordinates outside the 0 to 1 range.
     """
-    elements = []
+    elements: list[ElementRecord] = []
     for i, r in enumerate(results):
         x1, y1, x2, y2 = r.bbox
         corners = [
@@ -157,7 +165,7 @@ def results_to_elements(results: list[TextResult], transforms) -> list[dict]:
     return elements
 
 
-def annotate(frame: np.ndarray, results: list[TextResult]) -> np.ndarray:
+def annotate(frame: np.ndarray, results: Iterable[TextResult]) -> np.ndarray:
     """Draw text bounding boxes and labels on a frame. Returns a copy."""
     out = frame.copy()
     for r in results:

@@ -3,8 +3,7 @@ during a run.
 """
 
 import re
-from collections.abc import Iterator
-from typing import Any
+from collections.abc import Iterator, Mapping
 
 from physiclaw.conductor.spec import specfile
 from physiclaw.conductor.spec.model import INPUTS_ROOT, AgentNode, Node, PlaybookError
@@ -21,7 +20,7 @@ REF, NAME = 1, 2  # TOKEN_RE's groups: which spelling a brace pair holds
 BARE_REF_RE = re.compile(_REF)
 
 
-def field_name(name: Any, what: str) -> str:
+def field_name(name: object, what: str) -> str:
     """The one naming rule for the values `{x.y}` refs read — an agent's
     return fields, spelled like the inputs they sit beside."""
     if not isinstance(name, str) or not specfile.INPUT_NAME_RE.match(name):
@@ -128,7 +127,7 @@ def check_refs(
 
 
 def check_arg_refs(
-    value: Any,
+    value: object,
     input_names: set[str],
     payloads: dict[str, tuple[str, ...]],
     where: str,
@@ -145,7 +144,9 @@ def check_arg_refs(
             check_arg_refs(v, input_names, payloads, where)
 
 
-def fill_args(args: dict, values: dict[str, str], where: str) -> dict[str, Any]:
+def fill_args(
+    args: Mapping[str, object], values: dict[str, str], where: str
+) -> dict[str, object]:
     """A move's `with:` block filled — each value through `fill_refs`,
     named "<where> `with.<key>`" in any error."""
     return {
@@ -153,7 +154,7 @@ def fill_args(args: dict, values: dict[str, str], where: str) -> dict[str, Any]:
     }
 
 
-def fill_refs(value: Any, values: dict[str, str], where: str) -> Any:
+def fill_refs(value: object, values: dict[str, str], where: str) -> object:
     """A `with:` value with its refs resolved from `values` — the runtime
     half of the ref grammar, beside TOKEN_RE so no consumer re-derives
     the braces. `values` is keyed by the dotted ref spellings themselves

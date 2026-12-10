@@ -11,14 +11,47 @@ import httpx
 import pytest
 
 from physiclaw.contract.dto import (
+    AssistantMessage,
     FinishReason,
     ImageBlock,
+    Message,
     OutputResultMessage,
     TextBlock,
+    ToolCall,
     ToolResultMessage,
     UserMessage,
 )
 from physiclaw.provider.vendors.openai.chat import OpenAIChatProvider
+from physiclaw.provider.vendors.openai.responses import encode_message
+from tests.support.provider_responses import decode_object
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        None,
+        {"model": "test-model", "output": []},
+        {"model": "test-model", "output": [None]},
+        {"model": "test-model", "output": [{}]},
+    ],
+)
+def test_damaged_native_history_replays_normalized_message(metadata):
+    message = AssistantMessage(
+        content="retained",
+        tool_calls=[ToolCall("call-1", "peek", {})],
+        finish_reason=FinishReason.TOOL_CALLS,
+        vendor_extra={"openai": metadata},
+    )
+
+    assert encode_message(message, model="test-model") == [
+        {"role": "assistant", "content": "retained"},
+        {
+            "type": "function_call",
+            "call_id": "call-1",
+            "name": "peek",
+            "arguments": "{}",
+        },
+    ]
 
 
 def response(text="{}", *, commentary=None, **extra):
@@ -76,7 +109,7 @@ async def test_native_structured_output_uses_final_phase_and_replays_all_items(
             "required": ["ok"],
             "additionalProperties": False,
         },
-        dict,
+        decode_object,
     )
     try:
         result = await provider.generate_structured([UserMessage("test")], spec)
@@ -118,7 +151,7 @@ async def test_valid_commentary_cannot_replace_a_malformed_final_answer(
     raw["usage"] = {"input_tokens": 100, "output_tokens": 40}
     respx_mock.route(method="POST").respond(json=raw)
     provider = OpenAIChatProvider(model="gpt-6-luna")
-    spec = OutputSpec("sample", {"type": "object", "properties": {}}, dict)
+    spec = OutputSpec("sample", {"type": "object", "properties": {}}, decode_object)
     try:
         result = await provider.generate_structured([UserMessage("test")], spec)
         assert result.failure is not None
@@ -147,7 +180,10 @@ def test_base_url_pinned() -> None:
 
 def test_tool_images_stay_in_paired_responses_receipt():
     provider = OpenAIChatProvider(model="gpt-5")
-    content = [TextBlock("observed"), ImageBlock("image/jpeg", "aW1hZ2U=")]
+    content: list[TextBlock | ImageBlock] = [
+        TextBlock("observed"),
+        ImageBlock("image/jpeg", "aW1hZ2U="),
+    ]
     result = ToolResultMessage("original-call", content)
     assert provider.serialize_history([result]) == [
         {
@@ -231,8 +267,8 @@ async def test_native_output_keeps_prefix_stable_and_options_call_local(respx_mo
     from physiclaw.contract.structured import OutputSpec
 
     provider = OpenAIChatProvider(model="gpt-6.1-sol")
-    spec = OutputSpec("example", {"type": "object", "properties": {}}, dict)
-    history = [SystemMessage("Host instructions"), UserMessage("begin")]
+    spec = OutputSpec("example", {"type": "object", "properties": {}}, decode_object)
+    history: list[Message] = [SystemMessage("Host instructions"), UserMessage("begin")]
     route = respx_mock.post("https://api.openai.com/v1/responses").respond(
         json=response("{}")
     )
@@ -248,7 +284,9 @@ async def test_native_output_keeps_prefix_stable_and_options_call_local(respx_mo
         await provider.aclose()
 
     assert result.value == {} and result.reply.tool_calls == []
+    assert isinstance(second["input"], list)
     assert first["input"][0] == second["input"][0]
+    assert isinstance(second["text"], dict)
     assert first["text"]["format"] == second["text"]["format"]
     assert all(
         m.get("role") != "tool" and "tool_calls" not in m for m in second["input"]
@@ -269,7 +307,7 @@ async def test_cache_prefix_survives_screens_retries_and_compaction(structured):
     from physiclaw.contract.turn import TurnMetadata
 
     provider = OpenAIChatProvider(model="gpt-6.1-terra")
-    history = [
+    history: list[Message] = [
         SystemMessage("stable instructions"),
         UserMessage("task"),
         UserMessage(compact.SUMMARY_INITIAL),
@@ -300,7 +338,7 @@ async def test_cache_prefix_survives_screens_retries_and_compaction(structured):
                 ToolCall(f"note-{turn}", "note", {"summary": f"observed {turn}"})
             ]
             # Mix screen and bookkeeping turns; native replay has multiple items.
-            content = (
+            content: str | list[TextBlock | ImageBlock] = (
                 "noted"
                 if turn % 3 == 1
                 else [TextBlock(f"screen {turn}"), ImageBlock("image/jpeg", "aW1hZ2U=")]
@@ -318,7 +356,7 @@ async def test_cache_prefix_survives_screens_retries_and_compaction(structured):
                 collapsed_once=folds > 0,
             )
             folds += folded
-            request = [*history, UserMessage(f"scratchpad {turn}")]
+            request: list[Message] = [*history, UserMessage(f"scratchpad {turn}")]
             original = deepcopy(request)
             metadata = TurnMetadata("test-session", turn, None, 20 - turn)
             wire = provider.serialize_history(request, metadata=metadata)
@@ -329,7 +367,9 @@ async def test_cache_prefix_survives_screens_retries_and_compaction(structured):
             boundaries = []
             image_index = None
             for i, item in enumerate(wire):
-                for block in item.get("output", item.get("content", [])):
+                blocks = item.get("output", item.get("content", []))
+                assert isinstance(blocks, list)
+                for block in blocks:
                     if block["type"] == "input_image":
                         image_index = i
                     if "prompt_cache_breakpoint" in block:
@@ -382,6 +422,7 @@ def test_cache_protocol_matches_model_and_preserves_write_accounting(model):
     assert "cache_control" not in json.dumps(body)
     if explicit:
         assert body["prompt_cache_options"] == {"mode": "explicit"}
+        assert isinstance(body["input"], list)
         assert "prompt_cache_breakpoint" not in json.dumps(body["input"][-1])
     from physiclaw.provider.vendors.openai.responses import parse_usage
 
@@ -408,7 +449,9 @@ async def test_native_schema_failure_does_not_fall_back_to_tools(respx_mock):
     from physiclaw.contract.structured import OutputSpec
 
     provider = OpenAIChatProvider(model="gpt-6.1-sol")
-    spec = OutputSpec("example", {"type": "object", "additionalProperties": True}, dict)
+    spec = OutputSpec(
+        "example", {"type": "object", "additionalProperties": True}, decode_object
+    )
     try:
         with pytest.raises(ProviderConfigurationError, match="additional properties"):
             await provider.generate_structured([], spec)
@@ -448,7 +491,7 @@ async def test_replays_opaque_items_only_to_same_model_and_keeps_usage(respx_moc
     try:
         completion = await provider.generate_structured(
             [UserMessage("start")],
-            OutputSpec("sample", {"type": "object", "properties": {}}, dict),
+            OutputSpec("sample", {"type": "object", "properties": {}}, decode_object),
         )
         reply = completion.reply
         followup = provider.serialize_history(
@@ -497,10 +540,12 @@ async def test_incomplete_never_accepts_even_valid_json(reason, kind, respx_mock
     )
     try:
         result = await provider.generate_structured(
-            [], OutputSpec("sample", {"type": "object", "properties": {}}, dict)
+            [],
+            OutputSpec("sample", {"type": "object", "properties": {}}, decode_object),
         )
     finally:
         await provider.aclose()
+    assert result.failure is not None
     assert result.value is None and result.failure.kind == kind
     assert result.reply.usage.completion_tokens == 20
     assert not result.reply.vendor_extra
@@ -533,10 +578,12 @@ async def test_malformed_response_never_becomes_valid_turn(payload, respx_mock):
     route = respx_mock.post("https://api.openai.com/v1/responses").respond(json=payload)
     try:
         result = await provider.generate_structured(
-            [], OutputSpec("sample", {"type": "object", "properties": {}}, dict)
+            [],
+            OutputSpec("sample", {"type": "object", "properties": {}}, decode_object),
         )
     finally:
         await provider.aclose()
+    assert result.failure is not None
     assert result.value is None and result.failure.kind == "format"
     assert route.call_count == 1
 
@@ -559,7 +606,10 @@ async def test_failed_generation_accounts_paid_usage(respx_mock):
     try:
         with pytest.raises(ProviderTransientError):
             await provider.generate_structured(
-                [], OutputSpec("sample", {"type": "object", "properties": {}}, dict)
+                [],
+                OutputSpec(
+                    "sample", {"type": "object", "properties": {}}, decode_object
+                ),
             )
     finally:
         await provider.aclose()
@@ -641,10 +691,12 @@ async def test_refusal_after_malformed_content_still_stops_generation(respx_mock
     respx_mock.post("https://api.openai.com/v1/responses").respond(json=raw)
     try:
         result = await provider.generate_structured(
-            [], OutputSpec("sample", {"type": "object", "properties": {}}, dict)
+            [],
+            OutputSpec("sample", {"type": "object", "properties": {}}, decode_object),
         )
     finally:
         await provider.aclose()
     assert result.value is None
+    assert result.failure is not None
     assert result.failure.kind == "refusal"
     assert result.reply.decode_error

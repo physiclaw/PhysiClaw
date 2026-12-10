@@ -5,15 +5,14 @@ the first-terminal-moment latch, and the fail-open sink."""
 
 from __future__ import annotations
 
-from conductor_fakes import Sink
-
 from physiclaw.conductor.bench import runs
 from physiclaw.conductor.walk.record import Record
 from physiclaw.conductor.walk.walklog import Outcome
+from tests.conductor.conductor_fakes import Sink
 
 
 class _Broken:
-    def write(self, event: dict) -> bool:
+    def write(self, event: dict[str, object]) -> bool:
         raise OSError("disk gone")
 
 
@@ -98,10 +97,9 @@ def test_a_failing_sink_never_stops_the_record() -> None:
 
 
 def test_a_reading_is_an_event_beside_its_tool_result() -> None:
-    from conductor_fakes import Sink
-
     from physiclaw.conductor.spec.match import Reading, Verdict
     from physiclaw.conductor.walk.record import Record
+    from tests.conductor.conductor_fakes import Sink
 
     sink = Sink()
     verdict = Verdict(

@@ -10,6 +10,8 @@ from collections.abc import Iterator
 
 from physiclaw.common.logger.evidence import record_event
 from physiclaw.core.bridge import CalibrationState
+from physiclaw.core.bridge.calib import Touch
+from physiclaw.core.geometry import ViewportShift
 from physiclaw.core.hardware.arm import StylusArm
 
 log = logging.getLogger(__name__)
@@ -19,15 +21,17 @@ class PreconditionError(RuntimeError):
     """A setup prerequisite is missing. Calibration handlers report HTTP 409."""
 
 
-def require_viewport_shift(cal) -> None:
+def require_viewport_shift(cal: CalibrationState) -> ViewportShift:
     """Require the offset that maps a viewport position to the screenshot."""
-    if cal.viewport_shift is None:
+    shift = cal.viewport_shift
+    if shift is None:
         raise PreconditionError(
             "Viewport shift not measured — run the pre-cal step first"
         )
+    return shift
 
 
-def require_screen_dimension(cal) -> None:
+def require_screen_dimension(cal: CalibrationState) -> None:
     """Require the phone dimensions before converting viewport coordinates."""
     if cal.screen_dimension is None:
         raise PreconditionError(
@@ -68,7 +72,7 @@ def _tap_and_read(
     gx: float,
     gy: float,
     max_retries: int = 3,
-) -> dict | None:
+) -> Touch | None:
     """Move to the arm coordinates in millimeters and return the last touch reported for a tap.
 
     Discard old events before each attempt. If the phone reports no touch,

@@ -16,6 +16,7 @@ import struct
 import subprocess
 import zipfile
 from pathlib import Path
+from typing import Literal
 
 import pytest
 import typer
@@ -112,7 +113,7 @@ class InstallerIO:
         self.responses[RELEASE_URL] = archive()
         self.responses[WEIGHTS_URL] = b"fresh weights"
         self.commands = []
-        self.output = BUILT
+        self.output: bytes | Literal["directory"] | None = BUILT
         self.returncode = 0
         self.export_error = None
 

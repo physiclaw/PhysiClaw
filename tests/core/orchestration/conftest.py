@@ -81,7 +81,7 @@ def _fake_transforms(*, swipe_end=(0.5, 0.6)):
     return t
 
 
-def _wire_rig(rig, *, transforms=None):
+def _wire_rig(rig, *, transforms=None) -> tuple[MagicMock, MagicMock]:
     """Wire spec'd arm/cam doubles + a fake calibration into `rig`."""
     rig._arm = _arm_double()
     rig._arm.MOVE_DIRECTIONS = {"up": "x"}
@@ -97,6 +97,7 @@ def _wire_rig(rig, *, transforms=None):
     rig.calibration.pct_to_grbl = None
     rig.calibration.pct_to_grbl_mm.return_value = (5.0, 6.0)
     rig._origin_pinned = True  # a wired rig models a resumed/calibrated session
+    return rig._arm, rig._cam
 
 
 @pytest.fixture

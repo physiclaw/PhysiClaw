@@ -75,6 +75,13 @@ def test_regression_write_placeholder_question_prefix_round_trips() -> None:
     assert placeholder_values() == {"CONTACT": "?Alice"}
 
 
+def test_escaped_path_near_yaml_wrap_boundary_round_trips() -> None:
+    values = {"PATH": "a" * 71 + r"\file name"}
+    write_placeholder_values(values)
+
+    assert placeholder_values() == values
+
+
 # This checks a filesystem round trip, not a 200ms disk-latency guarantee.
 @settings(deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
 @given(st.dictionaries(st.text(), st.text(), max_size=5))

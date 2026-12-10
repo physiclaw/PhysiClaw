@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from physiclaw import port as platform
 from physiclaw.cli._doctor_report import DoctorReport, error, info, ok, warn
 from physiclaw.common import terminal
 from tests.terminal_fakes import Console
@@ -34,7 +35,7 @@ def console(monkeypatch):
         # Native VT handling is covered by test_portable_output; exercise
         # doctor's use of the returned capability, including plain fallback.
         monkeypatch.setattr(
-            terminal.platform, "enable_terminal_color", lambda stream: mode != "no_vt"
+            platform, "enable_terminal_color", lambda stream: mode != "no_vt"
         )
         return stream
 

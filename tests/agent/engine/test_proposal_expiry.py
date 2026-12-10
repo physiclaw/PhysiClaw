@@ -1,9 +1,21 @@
 """Proposal expiry is generic start permission, never cancellation of an action."""
 
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import pytest
-from engine_fakes import (
+
+from physiclaw.agent.engine import dispatch as dispatch_module
+from physiclaw.agent.engine import loop, mcp_tool
+from physiclaw.agent.engine.builtin_tool import LocalTool
+from physiclaw.agent.engine.builtin_tool import schemas as _schemas
+from physiclaw.agent.engine.policy import Policies
+from physiclaw.agent.engine.provenance import PluginBinding
+from physiclaw.agent.engine.session import Session
+from physiclaw.agent.runtime.sentinel import DONE
+from physiclaw.contract.dto import UserMessage
+from physiclaw.contract.plugin import ProposedTurn
+from tests.agent.engine.engine_fakes import (
     FakeProvider,
     _arbitration_run,
     _asst,
@@ -11,21 +23,12 @@ from engine_fakes import (
     _mk_run,
     _registry,
     _reply,
-    _schemas,
     _tc,
     _turn_metadata,
+    mcp_calls,
     patch_loop_tails,
+    trace_events,
 )
-
-from physiclaw.agent.engine import dispatch as dispatch_module
-from physiclaw.agent.engine import loop, mcp_tool
-from physiclaw.agent.engine.builtin_tool import LocalTool
-from physiclaw.agent.engine.policy import Policies
-from physiclaw.agent.engine.provenance import PluginBinding
-from physiclaw.agent.engine.session import Session
-from physiclaw.agent.runtime.sentinel import DONE
-from physiclaw.contract.dto import UserMessage
-from physiclaw.contract.plugin import ProposedTurn
 
 
 @pytest.fixture
@@ -59,10 +62,11 @@ async def test_expired_proposal_falls_through_with_same_input_and_metadata(
 
     result = await loop._advance(run, Session(), metadata)
 
+    assert result is not None
     assert result.message.tool_names() == ["note", "peek"] and result.expires_at is None
     assert llm_advance.call_args.args[0] is plugin.advance.call_args.args[0]
     assert llm_advance.call_args.kwargs["metadata"] is metadata
-    assert not run.mcp.tool_calls
+    assert not mcp_calls(run)
 
 
 async def test_expiry_during_response_logging_refuses_tool_and_reaches_llm(
@@ -92,6 +96,7 @@ async def test_expiry_during_response_logging_refuses_tool_and_reaches_llm(
             clock.now = 101.0
         return True
 
+    assert isinstance(run.tr.write, Mock)
     run.tr.write.side_effect = trace
     await loop.drive(run, session)
 
@@ -108,10 +113,7 @@ async def test_expiry_during_response_logging_refuses_tool_and_reaches_llm(
         and "expired" in str(message.content)
         for message in _llm(run).messages
     )
-    assert any(
-        call.args[0]["event"] == "tool_blocked_expired"
-        for call in run.tr.write.call_args_list
-    )
+    assert any(event["event"] == "tool_blocked_expired" for event in trace_events(run))
 
 
 async def test_expiry_between_calls_keeps_first_result_and_refuses_remaining_calls(
@@ -136,6 +138,7 @@ async def test_expiry_between_calls_keeps_first_result_and_refuses_remaining_cal
     )
 
     assert successful == calls[:1]
+    assert isinstance(handler, AsyncMock)
     handler.assert_awaited_once()
     assert [event.call_id for event in session.facts.events] == [
         call.id for call in calls
@@ -174,7 +177,7 @@ async def test_reconnect_expiry_is_an_unexecuted_refusal_not_a_tool_failure(
     mocker, clock
 ):
     client = mcp_tool.McpClient("http://127.0.0.1:1")
-    sdk = SimpleNamespace(call_tool=mocker.AsyncMock())
+    sdk = mocker.Mock(call_tool=mocker.AsyncMock())
     client._session = sdk
     client._reconnect_pending = True
 
@@ -182,7 +185,7 @@ async def test_reconnect_expiry_is_an_unexecuted_refusal_not_a_tool_failure(
         clock.now = 101.0
 
     mocker.patch.object(client, "_reconnect", side_effect=reconnect)
-    observer = SimpleNamespace(observe=mocker.Mock(return_value=None))
+    observer = mocker.Mock(observe=mocker.Mock(return_value=None))
     run = _mk_run(
         mcp=client,
         schema_by_name={"tap": {}},
@@ -198,5 +201,5 @@ async def test_reconnect_expiry_is_an_unexecuted_refusal_not_a_tool_failure(
     sdk.call_tool.assert_not_awaited()
     observer.observe.assert_not_called()
     assert result.is_error and not session.facts.events[0].executed
-    events = [call.args[0]["event"] for call in run.tr.write.call_args_list]
+    events = [entry["event"] for entry in trace_events(run)]
     assert "tool_blocked_expired" in events and "tool_error" not in events

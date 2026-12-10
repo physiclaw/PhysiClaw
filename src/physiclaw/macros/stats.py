@@ -9,6 +9,7 @@ import datetime as dt
 import json
 import logging
 from pathlib import Path
+from typing import NotRequired, TypedDict
 
 from physiclaw.common import paths
 from physiclaw.common.logger import write_json_atomic
@@ -18,7 +19,18 @@ from physiclaw.port.locks import FileLockBusy, exclusive_file_lock
 
 log = logging.getLogger(__name__)
 
-_COUNTERS = {
+
+class MacroStats(TypedDict):
+    total_runs: int
+    total_successes: int
+    total_aborts: int
+    consecutive_aborts: int
+    last_run_at: NotRequired[object]
+    last_success_at: NotRequired[object]
+    last_abort: NotRequired[dict[str, object]]
+
+
+_COUNTERS: MacroStats = {
     "total_runs": 0,
     "total_successes": 0,
     "total_aborts": 0,
@@ -31,7 +43,7 @@ def stats_file() -> Path:
     return paths.macros_dir() / "stats.json"
 
 
-def load() -> dict[str, dict]:
+def load() -> dict[str, MacroStats]:
     """Recorded stats with mapping entries and nonnegative integer counters.
 
     Normalize at the read boundary so both recording and the CLI can use
@@ -88,7 +100,7 @@ def record(
                 for k, v in data.items()
                 if k in known_names or k == name or "/" in k
             }
-            entry = data.setdefault(name, dict(_COUNTERS))
+            entry = data.setdefault(name, _COUNTERS.copy())
             now = dt.datetime.now().isoformat(timespec="seconds")
             entry["total_runs"] += 1
             entry["last_run_at"] = now

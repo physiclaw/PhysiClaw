@@ -15,12 +15,13 @@ from physiclaw.core.vision.blobs import (
     find_all_hsv_blobs,
     find_largest_hsv_blob,
 )
+from tests.support.assertions import present
 
 
 def test_contour_centroid_of_square() -> None:
     cnt = np.array([[[0, 0]], [[10, 0]], [[10, 10]], [[0, 10]]], dtype=np.int32)
 
-    cx, cy = contour_centroid(cnt)
+    cx, cy = present(contour_centroid(cnt))
 
     assert cx == 5.0 and cy == 5.0
 
@@ -33,7 +34,7 @@ def test_contour_centroid_none_for_degenerate_contour() -> None:
 
 
 def _draw_rect(
-    img: np.ndarray, x1: int, y1: int, x2: int, y2: int, color_bgr: tuple
+    img: np.ndarray, x1: int, y1: int, x2: int, y2: int, color_bgr: tuple[int, int, int]
 ) -> None:
     img[y1:y2, x1:x2] = color_bgr
 
@@ -55,7 +56,7 @@ def test_find_largest_hsv_blob_returns_centroid_of_solid_square() -> None:
     _draw_rect(img, 50, 60, 150, 140, (0, 0, 255))  # red square
     lower, upper = _red_lower_upper()
 
-    cx, cy = find_largest_hsv_blob(img, lower, upper)
+    cx, cy = present(find_largest_hsv_blob(img, lower, upper))
 
     # Center should be ~(100, 100) within a few pixels of OpenCV moments.
     assert 95 < cx < 105
@@ -68,7 +69,7 @@ def test_find_largest_hsv_blob_picks_the_larger_of_two_blobs() -> None:
     _draw_rect(img, 200, 100, 280, 180, (0, 0, 255))  # big (80×80)
     lower, upper = _red_lower_upper()
 
-    cx, cy = find_largest_hsv_blob(img, lower, upper)
+    cx, cy = present(find_largest_hsv_blob(img, lower, upper))
 
     # Centroid lands inside the big blob, not the small one.
     assert 200 < cx < 280

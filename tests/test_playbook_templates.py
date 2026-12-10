@@ -10,6 +10,7 @@ never be able to drive a phone or spend money).
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -40,12 +41,14 @@ def _pack_files(pack: str) -> list[Path]:
     return sorted((TEMPLATES_ROOT / pack).rglob("*.yml"))
 
 
-def _manifest(pack: str) -> dict:
+def _manifest(pack: str) -> dict[str, Any]:
     from ruamel.yaml import YAML
 
-    return YAML(typ="safe", pure=True).load(
+    manifest = YAML(typ="safe", pure=True).load(
         read_text(TEMPLATES_ROOT / pack / "APP.yml")
     )
+    assert isinstance(manifest, dict)
+    return manifest
 
 
 def test_templates_exist() -> None:

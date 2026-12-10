@@ -81,7 +81,7 @@ def test_calibrate_camera_frame_returns_diagnostic_dict(
 
 
 def _draw_marker(
-    frame: np.ndarray, cx: int, cy: int, color_bgr: tuple, size: int = 30
+    frame: np.ndarray, cx: int, cy: int, color_bgr: tuple[int, int, int], size: int = 30
 ) -> None:
     """Draw a saturated swatch at (cx, cy). Size 30 → area 900 ≥ min_area=500."""
     s = size // 2
@@ -180,10 +180,10 @@ def test_missing_marker(color, missing):
 
 
 def test_pick_rotation_detects_red_at_high_hue_end() -> None:
-    red_hi = tuple(
-        int(c)
-        for c in cv2.cvtColor(np.uint8([[[175, 200, 200]]]), cv2.COLOR_HSV2BGR)[0, 0]
-    )
+    b, g, r = cv2.cvtColor(
+        np.array([[[175, 200, 200]]], dtype=np.uint8), cv2.COLOR_HSV2BGR
+    )[0, 0]
+    red_hi = (int(b), int(g), int(r))
     img = np.zeros((600, 800, 3), dtype=np.uint8)
     _draw_marker(img, 400, 100, (255, 100, 0))  # blue UP
     _draw_marker(img, 500, 300, red_hi)  # red RIGHT, high-hue end
@@ -217,6 +217,7 @@ def test_camera_frame_finds_quarter_turn_for_rolled_phone(capture_rotation, expe
         offset = (np.array(viewport_pct) - 0.5) * (390, 700)
         return tuple(np.rint(rotation @ offset + 450).astype(int))
 
+    assert isinstance(markers, dict)
     frame = _frame_with_up_and_right(
         camera_point(markers["up"]), camera_point(markers["right"]), shape=(900, 900, 3)
     )

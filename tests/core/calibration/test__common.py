@@ -4,8 +4,8 @@ generator every calibration step rebuilds the grid from."""
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-from unittest.mock import MagicMock
+import time
+from unittest.mock import MagicMock, Mock
 
 from physiclaw.core.bridge.calib import CalibrationState
 from physiclaw.core.calibration import _common as common_mod
@@ -38,7 +38,7 @@ def test_tap_once_uses_calibration_contact_duration() -> None:
 
 
 def test_tap_and_read_succeeds_first_attempt(mocker) -> None:
-    mocker.patch.object(common_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     arm = MagicMock()
     cal = MagicMock()
     cal.flush_touches.side_effect = [[], [{"x": 0.5, "y": 0.5}]]
@@ -50,7 +50,7 @@ def test_tap_and_read_succeeds_first_attempt(mocker) -> None:
 
 
 def test_tap_and_read_refires_on_miss(mocker) -> None:
-    mocker.patch.object(common_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     arm = MagicMock()
     cal = MagicMock()
     cal.flush_touches.side_effect = [
@@ -67,7 +67,7 @@ def test_tap_and_read_refires_on_miss(mocker) -> None:
 
 
 def test_tap_and_read_returns_none_after_max_retries(mocker) -> None:
-    mocker.patch.object(common_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     arm = MagicMock()
     cal = MagicMock()
     cal.flush_touches.return_value = []  # always miss
@@ -79,7 +79,7 @@ def test_tap_and_read_returns_none_after_max_retries(mocker) -> None:
 
 
 def test_grid_positions_yields_col_then_row_with_inner_col_outer_row() -> None:
-    cal = SimpleNamespace(
+    cal = Mock(
         GRID_ROWS_PCT=[0.1, 0.5, 0.9],
         GRID_COLS_PCT=[0.2, 0.5, 0.8],
     )
@@ -95,7 +95,7 @@ def test_grid_positions_yields_col_then_row_with_inner_col_outer_row() -> None:
 
 
 def test_grid_positions_yields_full_cartesian_product() -> None:
-    cal = SimpleNamespace(
+    cal = Mock(
         GRID_ROWS_PCT=[0.1, 0.5, 0.9],
         GRID_COLS_PCT=[0.2, 0.5, 0.8],
     )
@@ -104,6 +104,6 @@ def test_grid_positions_yields_full_cartesian_product() -> None:
 
 
 def test_grid_positions_empty_when_either_axis_is_empty() -> None:
-    cal = SimpleNamespace(GRID_ROWS_PCT=[], GRID_COLS_PCT=[0.5])
+    cal = Mock(GRID_ROWS_PCT=[], GRID_COLS_PCT=[0.5])
 
     assert list(grid_positions(cal)) == []

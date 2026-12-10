@@ -13,6 +13,7 @@ from build123d import Axis, Compound, Location
 
 from hardware.assembly.base import ASSEMBLED_CAM0, EXPLODED_CAM0, BaseAssembly
 from hardware.assembly.projection import FRONT_LEFT_HIGH
+from hardware.parts.base import ModelShape
 from hardware.parts.custom.idler_mount_motor import (
     IdlerMountMotor,
     front_hole_center_z,
@@ -46,7 +47,7 @@ TOP_NUT_LIFT = 44  # mm — exploded: block top face → top-pocket nut center, 
 
 # One shoulder-screw column: ``(x, shoulder_len, stack)``, with ``stack``
 # the bottom→top build recipe as ``(part_factory, axial_height)`` pairs.
-Column = tuple[float, float, list[tuple[Callable, float]]]
+type Column = tuple[float, float, list[tuple[Callable[[], ModelShape], float]]]
 
 
 class ID10Lu(BaseAssembly):
@@ -59,7 +60,7 @@ class ID10Lu(BaseAssembly):
     views = [EXPLODED_CAM0, ASSEMBLED_CAM0]
 
     @staticmethod
-    def _idler():
+    def _idler() -> ModelShape:
         """Smooth (untoothed) idler pulley — stacked by every column recipe."""
         return Pulley2GT20T(kind="idler", toothed=False).build()
 
@@ -68,7 +69,7 @@ class ID10Lu(BaseAssembly):
         ``_build`` (screw placement, captive nuts, explode conventions)
         is shared."""
 
-        def ring():
+        def ring() -> ModelShape:
             return Ring(RING_SPEC).build()
 
         ring_h = RING_SPECS[RING_SPEC]["height"]
@@ -119,13 +120,15 @@ class ID10Lu(BaseAssembly):
         # heights differing only by (LEFT - RIGHT) shoulder length.
         if self.exploded:
             thread_tip_z = max(column_tops) + SCREW_GAP
+            shoulder_base_z = thread_tip_z + thread_len
+            frame_underhead_z = thread_tip_z + FRAME_BHCS_LEN
+        else:
+            shoulder_base_z = block_top_z
+            frame_underhead_z = block_top_z - top_counterbore_depth
 
         for x, shoulder_len, _ in columns:
             screw = Screw("SHOULDER", "M4", shoulder_len).build()
-            if self.exploded:
-                underhead_z = thread_tip_z + thread_len + shoulder_len
-            else:
-                underhead_z = block_top_z + shoulder_len
+            underhead_z = shoulder_base_z + shoulder_len
             screw.move(Location((x, 0, underhead_z)))
             placed.append(screw)
 
@@ -135,10 +138,6 @@ class ID10Lu(BaseAssembly):
         # (frame not modelled here). In exploded view the shank tip
         # joins the shared shoulder-screw line.
         frame_screw = Screw("BHCS", "M5", FRAME_BHCS_LEN).build()
-        if self.exploded:
-            frame_underhead_z = thread_tip_z + FRAME_BHCS_LEN
-        else:
-            frame_underhead_z = block_top_z - top_counterbore_depth
         frame_screw.move(Location((0, 0, frame_underhead_z)))
         placed.append(frame_screw)
 

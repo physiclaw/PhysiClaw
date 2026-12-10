@@ -2,8 +2,9 @@
 
 import logging
 import threading
+from typing import Unpack
 
-from physiclaw.core.bridge.calib import CalibrationState
+from physiclaw.core.bridge.calib import CalibrationState, PhaseOptions
 from physiclaw.core.bridge.state import CAL_UPLOAD_WINDOW_SECONDS, BridgeState
 
 log = logging.getLogger(__name__)
@@ -16,13 +17,15 @@ class PageState:
     The server controls which mode is active.
     """
 
-    def __init__(self, bridge: BridgeState, cal: CalibrationState):
+    def __init__(self, bridge: BridgeState, cal: CalibrationState) -> None:
         self.bridge = bridge
         self.cal = cal
         self.lock = threading.Lock()
         self.mode: str = "bridge"  # "calibrate" or "bridge"
 
-    def set_mode(self, mode: str, phase: str | None = None, **phase_kwargs):
+    def set_mode(
+        self, mode: str, phase: str | None = None, **phase_kwargs: Unpack[PhaseOptions]
+    ) -> None:
         with self.lock:
             if mode == "calibrate" and phase:
                 # Validate the phase BEFORE flipping the mode: set_phase
@@ -48,7 +51,7 @@ class PageState:
                 # rest of the server's life.
                 self.cal.set_phase("idle")
 
-    def get_state(self) -> dict:
+    def get_state(self) -> dict[str, object]:
         """Unified state for the phone page poll."""
         with self.lock:
             mode = self.mode

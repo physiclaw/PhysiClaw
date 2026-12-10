@@ -4,17 +4,17 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import time
 from contextlib import contextmanager
 from functools import partial
 from types import SimpleNamespace
-from typing import Any
-from unittest.mock import MagicMock, call
+from unittest.mock import MagicMock, Mock, call
 
 import numpy as np
 import pytest
 
 from physiclaw.core.bridge import BridgeState, CalibrationState, PageState
-from physiclaw.core.calibration import validate as validate_mod
+from physiclaw.core.calibration.state import Calibration
 from physiclaw.core.calibration.transforms import ViewportShift
 from physiclaw.core.orchestration import rig as rig_mod
 from physiclaw.core.setup import calibration_handlers as handler
@@ -32,28 +32,9 @@ from physiclaw.core.setup.calibration_handlers import (
     handle_verify_assistive_touch,
 )
 from physiclaw.core.setup.hardware_handlers import handle_disconnect_camera
-from tests.core.conftest import stream_request, wire_locked
-
-
-def _rig_mock() -> MagicMock:
-    """A MagicMock rig whose ``locked()`` delegates to ``acquire()`` /
-    ``release()`` (see ``wire_locked``), so the handler tests assert the real
-    lock bracket (acquire → park-on-failure → release) rather than an inert
-    context-manager mock."""
-    rig = wire_locked(MagicMock(name="rig"))
-    rig.setup_recording = None  # server assembly injects a recorder separately
-    return rig
-
-
-def _fake_request(json_obj: Any = None, *, body_bytes: bytes | None = None):
-    if body_bytes is not None:
-        return stream_request(body_bytes)
-    data = b"" if json_obj is None else json.dumps(json_obj).encode()
-    return stream_request(data)
-
-
-def _read_json(response) -> dict:
-    return json.loads(bytes(response.body).decode())
+from tests.core.conftest import rig_mock as _rig_mock
+from tests.support.http import fake_request as _fake_request
+from tests.support.http import read_json as _read_json
 
 
 def test_ok_wraps_payload() -> None:
@@ -134,7 +115,7 @@ def _viewport_shift() -> ViewportShift:
 @pytest.mark.asyncio
 async def test_handle_measure_viewport_shift_happy_path(mocker) -> None:
     rig = _rig_mock()
-    rig.calibration = handler.Calibration()
+    rig.calibration = Calibration()
     calib = MagicMock()
     bridge = MagicMock()
     phone = MagicMock()
@@ -291,7 +272,7 @@ async def test_handle_calibrate_arm_from_park_without_bundle_requests_position(
     rig = _rig_mock()
     rig.arm = MagicMock()
     rig.calibration = SimpleNamespace(pct_to_grbl=None)
-    mocker.patch.object(handler.Calibration, "load", return_value=None)
+    mocker.patch.object(Calibration, "load", return_value=None)
     cal_arm = mocker.patch.object(handler, "calibrate_arm")
 
     with caplog.at_level("INFO", logger=handler.__name__):
@@ -339,7 +320,7 @@ async def test_handle_calibrate_arm_failed_probe_borrow_lifecycle(
         viewport_shift=ViewportShift(0, 0, 1, 100, 100),
     )
     mocker.patch.object(
-        handler.Calibration,
+        Calibration,
         "load",
         return_value=SimpleNamespace(
             pct_to_grbl=_identity_pct_to_grbl(),
@@ -382,7 +363,7 @@ async def test_handle_calibrate_arm_borrow_undone_when_centering_fails(
         viewport_shift=ViewportShift(0, 0, 1, 100, 100),
     )
     mocker.patch.object(
-        handler.Calibration,
+        Calibration,
         "load",
         return_value=SimpleNamespace(
             pct_to_grbl=_identity_pct_to_grbl(),
@@ -408,7 +389,7 @@ async def test_failed_probe_and_cleanup_preserve_original_error_and_release_lock
     rig, cal, bridge, phone = _active_setup(mocker)
     prior = dataclasses.replace(rig.calibration)
     rig.uninstall_arm_calibration()
-    mocker.patch.object(handler.Calibration, "load", return_value=prior)
+    mocker.patch.object(Calibration, "load", return_value=prior)
     mocker.patch.object(
         handler, "calibrate_arm", side_effect=RuntimeError("probe failed")
     )
@@ -447,7 +428,7 @@ async def test_handle_calibrate_arm_confirmed_affine_survives_park_failure(
         viewport_shift=ViewportShift(0, 0, 1, 100, 100),
     )
     mocker.patch.object(
-        handler.Calibration,
+        Calibration,
         "load",
         return_value=SimpleNamespace(
             pct_to_grbl=_identity_pct_to_grbl(),
@@ -661,7 +642,7 @@ async def test_validation_saves_only_a_complete_round_with_three_or_more_hits(
 ) -> None:
     rig = _rig_mock()
     rig.arm = MagicMock()
-    cal = rig.calibration = handler.Calibration(
+    cal = rig.calibration = Calibration(
         pct_to_grbl=_identity_pct_to_grbl(),
         pct_to_cam=np.eye(3),
         cam_size=(1920, 1080),
@@ -680,7 +661,7 @@ async def test_validation_saves_only_a_complete_round_with_three_or_more_hits(
         assert not cal.validated
 
     save = mocker.patch.object(
-        handler.Calibration, "save", autospec=True, side_effect=check_saved
+        Calibration, "save", autospec=True, side_effect=check_saved
     )
 
     resp = await handle_validate_calibration(_fake_request(), rig, calib, phone)
@@ -806,7 +787,7 @@ async def test_handle_trace_edge_releases_on_failure(mocker) -> None:
 async def test_handle_show_assistive_touch_happy_path(mocker) -> None:
     rig = _rig_mock()
     rig.assistive_touch.compute_at_screen_pos.return_value = (0.1, 0.2)
-    calib = SimpleNamespace(viewport_shift=_viewport_shift())
+    calib = Mock(viewport_shift=_viewport_shift())
     phone = MagicMock()
     mocker.patch.object(handler, "generate_nonce", return_value=[1, 0, 1])
 
@@ -834,7 +815,7 @@ async def test_handle_show_assistive_touch_happy_path(mocker) -> None:
 @pytest.mark.asyncio
 async def test_handle_show_assistive_touch_requires_viewport_shift() -> None:
     rig = _rig_mock()
-    calib = SimpleNamespace(viewport_shift=None)
+    calib = Mock(viewport_shift=None)
 
     resp = await handle_show_assistive_touch(
         _fake_request(),
@@ -863,7 +844,7 @@ async def test_handle_verify_assistive_touch_happy_path(mocker) -> None:
         "verify_assistive_touch",
         return_value={"passed": True},
     )
-    save = mocker.patch.object(handler.Calibration, "save", autospec=True)
+    save = mocker.patch.object(Calibration, "save", autospec=True)
 
     resp = await handle_verify_assistive_touch(
         _fake_request(),
@@ -1092,7 +1073,7 @@ async def test_regression_camera_frame_change_cannot_reuse_old_fit(mocker) -> No
 async def test_regression_accurate_fallback_taps_do_not_save_calibration(
     mocker,
 ) -> None:
-    mocker.patch.object(validate_mod.time, "sleep")
+    mocker.patch.object(time, "sleep")
     rig, calib = _real_ready_rig(mocker)
     rig.cam.raw_frame.return_value = None
 
@@ -1118,10 +1099,10 @@ async def test_regression_accurate_fallback_taps_do_not_save_calibration(
 def load_saved_calibration(tmp_path, mocker):
     """Point both the setup worker and the simulated restart at the same bundle."""
     path = tmp_path / "bundle.json"
-    save = handler.Calibration.save
-    load = partial(handler.Calibration.load, path)
-    mocker.patch.object(handler.Calibration, "save", lambda self: save(self, path))
-    mocker.patch.object(handler.Calibration, "load", side_effect=load)
+    save = Calibration.save
+    load = partial(Calibration.load, path)
+    mocker.patch.object(Calibration, "save", lambda self: save(self, path))
+    mocker.patch.object(Calibration, "load", side_effect=load)
     return load
 
 
@@ -1202,7 +1183,7 @@ async def test_failed_shortcut_check_remains_pending_after_status_refresh(
     rig, cal, bridge, phone = _active_setup(mocker)
     saved = dataclasses.replace(rig.calibration)
     save = mocker.patch.object(saved, "save")
-    mocker.patch.object(handler.Calibration, "load", return_value=saved)
+    mocker.patch.object(Calibration, "load", return_value=saved)
 
     def failed_clipboard_check(*args):
         phone.set_mode("bridge")
@@ -1271,16 +1252,19 @@ async def test_restart_between_validation_and_shortcut_confirmation(
 async def _invoke_setup(route, rig, cal, bridge, phone, body=None):
     request = _fake_request(body)
     calls = {
-        "arm": (handle_calibrate_arm, (request, rig, cal, phone)),
-        "viewport": (handle_measure_viewport_shift, (request, rig, cal, bridge, phone)),
-        "show": (handle_show_assistive_touch, (request, rig, cal, phone)),
-        "camera": (handle_compute_camera_mapping, (request, rig, phone)),
-        "validate": (handle_validate_calibration, (request, rig, cal, phone)),
-        "trace": (handle_trace_edge, (request, rig, phone)),
-        "verify": (handle_verify_assistive_touch, (request, rig, cal, bridge, phone)),
+        "arm": lambda: handle_calibrate_arm(request, rig, cal, phone),
+        "viewport": lambda: handle_measure_viewport_shift(
+            request, rig, cal, bridge, phone
+        ),
+        "show": lambda: handle_show_assistive_touch(request, rig, cal, phone),
+        "camera": lambda: handle_compute_camera_mapping(request, rig, phone),
+        "validate": lambda: handle_validate_calibration(request, rig, cal, phone),
+        "trace": lambda: handle_trace_edge(request, rig, phone),
+        "verify": lambda: handle_verify_assistive_touch(
+            request, rig, cal, bridge, phone
+        ),
     }
-    function, args = calls[route]
-    return await function(*args)
+    return await calls[route]()
 
 
 @pytest.mark.asyncio
@@ -1468,7 +1452,7 @@ async def test_auto_failed_borrow_parks_before_discarding_provisional_coordinate
     rig, cal, bridge, phone = _active_setup(mocker)
     prior = dataclasses.replace(rig.calibration)
     rig.uninstall_arm_calibration()
-    mocker.patch.object(handler.Calibration, "load", return_value=prior)
+    mocker.patch.object(Calibration, "load", return_value=prior)
     mocker.patch.object(
         handler, "calibrate_arm", side_effect=RuntimeError("probe failed")
     )
@@ -1519,7 +1503,7 @@ async def test_aiming_camera_in_fresh_setup_retires_only_its_saved_fit(
     rig, _ = _real_ready_rig(mocker)
     rig.calibration.cam_index = saved_index
     rig.calibration.save()
-    rig.calibration = handler.Calibration(cam_index=released_index)
+    rig.calibration = Calibration(cam_index=released_index)
     rig.cam.index = released_index
 
     def close():
@@ -1599,7 +1583,7 @@ async def test_changed_viewport_retires_all_dependent_geometry_after_parking(moc
     measured = dataclasses.replace(cal.viewport_shift, offset_y=20)
     saved = dataclasses.replace(rig.calibration)
     save = mocker.patch.object(saved, "save")
-    mocker.patch.object(handler.Calibration, "load", return_value=saved)
+    mocker.patch.object(Calibration, "load", return_value=saved)
     mocker.patch.object(handler, "measure_viewport_shift", return_value=measured)
 
     response = await _invoke_setup("viewport", rig, cal, bridge, phone)
@@ -1714,7 +1698,7 @@ async def test_manual_page_failure_cannot_park_using_hand_positioned_stale_frame
 async def test_missing_auto_calibration_preserves_current_page_and_touches(mocker):
     rig, cal, bridge, phone = _active_setup(mocker)
     rig.uninstall_arm_calibration()
-    mocker.patch.object(handler.Calibration, "load", return_value=None)
+    mocker.patch.object(Calibration, "load", return_value=None)
 
     response = await _invoke_setup("arm", rig, cal, bridge, phone, {"from_park": True})
 

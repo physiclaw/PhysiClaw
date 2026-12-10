@@ -6,6 +6,7 @@ runtime's suspension checkpoint alone.
 """
 
 import asyncio
+from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
 from physiclaw.common import gesture_vocab
@@ -29,7 +30,12 @@ from physiclaw.conductor.micro.decision import MicroRequest, MicroResult
 from physiclaw.conductor.spec.limits import REHEARSE_MAX_TURNS
 from physiclaw.conductor.walk.surface import Paused
 from physiclaw.conductor.walk.walklog import Outcome
-from physiclaw.contract.dto import SystemMessage, ToolResultMessage, UserMessage
+from physiclaw.contract.dto import (
+    Message,
+    SystemMessage,
+    ToolResultMessage,
+    UserMessage,
+)
 
 if TYPE_CHECKING:
     from physiclaw.conductor.micro.channel import MicroCaller
@@ -60,7 +66,7 @@ async def walk(
     caller: str = "cli",
     *,
     transform: Transform | None = None,
-    macro_opts: dict | None = None,
+    macro_opts: Mapping[str, str] | None = None,
     verbose: bool = False,
     observe: Observe | None = None,
     raw: bool = False,
@@ -80,7 +86,7 @@ async def walk(
     # A rehearsal can record real actions, but has no future wake. Never
     # touch the runtime's checkpoint, even while closing or on interruption.
     program.persist_suspension = False
-    history: list = [
+    history: list[Message] = [
         SystemMessage(content="rehearsal"),
         UserMessage(content="rehearse the armed walk"),
     ]
@@ -122,7 +128,7 @@ async def walk(
             if act.name == "end_session":
                 return _closed(program)
             emit(f"    → {act.name}({args_text(act.arguments)})")
-            run_opts: dict = {}
+            run_opts: dict[str, str] = {}
             if opts and act.name == gesture_vocab.RUN_MACRO:
                 run_opts, opts = opts, {}  # the first macro run only
             text, is_error = await dispatch(

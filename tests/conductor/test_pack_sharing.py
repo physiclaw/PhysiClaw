@@ -6,7 +6,6 @@ before the second task arrives, proved on a fixture pack."""
 from __future__ import annotations
 
 import pytest
-from conductor_fakes import PACK_MACRO, write_local_macro, write_playbook
 
 from physiclaw.common import paths
 from physiclaw.common.placeholders import write_placeholder_values
@@ -15,7 +14,19 @@ from physiclaw.conductor.drive import setup as conductor_setup
 from physiclaw.conductor.load import pack as pb
 from physiclaw.conductor.load.pack import discover, load_spec, qualified_all
 from physiclaw.conductor.load.prints import prints_for_app
-from physiclaw.conductor.spec.model import PlaybookError, RecoverHand, resolve_inputs
+from physiclaw.conductor.spec.model import (
+    AgentNode,
+    DoNode,
+    PlaybookError,
+    RecoverHand,
+    TellNode,
+    resolve_inputs,
+)
+from tests.conductor.conductor_fakes import (
+    PACK_MACRO,
+    write_local_macro,
+    write_playbook,
+)
 
 MANIFEST = """\
 kind: manifest
@@ -159,13 +170,19 @@ def test_shared_macros_placeholders_and_landmarks_reach_every_file(shop) -> None
     specs = {e.name: e.spec for e in pb.scan_playbooks("shop", pack)}
 
     # Both routes start with the same recorded hand, by name.
+    assert specs["buy"] is not None
+    assert isinstance(specs["buy"].nodes[0], DoNode)
     assert specs["buy"].nodes[0].macro == "launch"
+    assert specs["track"] is not None
+    assert isinstance(specs["track"].nodes[0], DoNode)
     assert specs["track"].nodes[0].macro == "launch"
     # The one dispatch table a walk of this pack needs: both directory
     # macros, and no inline bodies since neither file embedded one.
     assert set(qualified_all("shop", pack)) == {"shop/launch", "shop/search"}
     # The placeholder filled at load, in a prompt and in a message.
+    assert isinstance(specs["buy"].nodes[2], AgentNode)
     assert "pick for Alice" in specs["buy"].nodes[2].prompt
+    assert isinstance(specs["track"].nodes[2], TellNode)
     assert specs["track"].nodes[2].message.startswith("Alice,")
     # The landmark granted by name in one file is the manifest's.
     assert specs["buy"].nodes[2].landmarks == {"dismiss": "dismiss"}
@@ -252,6 +269,7 @@ def test_activation_menu_is_one_line_per_playbook_and_check_flags_twins(shop) ->
         pack = pb.load_pack(app)
         for e in pb.scan_playbooks(app, pack):
             if e.name == "buy":
+                assert e.spec is not None
                 entries[f"{app}/buy"] = (e.spec, pack)
 
     menu = activation.Activation(entries=entries, channel=None)._menu()
@@ -294,6 +312,7 @@ def test_a_playbook_macro_file_resolves_by_bare_name_under_the_inline_spelling()
     assert buy is not None
     # The route names it bare; it dispatches as the route's own, exactly
     # like an inline body, and joins the pack's dispatch table.
+    assert isinstance(buy.nodes[1], DoNode)
     assert buy.nodes[1].macro == "buy.search-own"
     assert buy.inline_macros["buy.search-own"].name == "buy.search-own"
     assert set(qualified_all("shop", pack)) == {
@@ -322,7 +341,9 @@ def test_a_bare_name_is_the_playbooks_own_file_even_when_the_pack_has_one() -> N
     pack = pb.load_pack("shop")
     (buy,) = (e.spec for e in pb.scan_playbooks("shop", pack) if e.name == "buy")
 
-    assert buy is not None and buy.nodes[1].macro == "buy.search"
+    assert buy is not None
+    assert isinstance(buy.nodes[1], DoNode)
+    assert buy.nodes[1].macro == "buy.search"
 
 
 def test_two_playbooks_may_each_own_a_macro_of_the_same_name() -> None:
@@ -338,7 +359,11 @@ def test_two_playbooks_may_each_own_a_macro_of_the_same_name() -> None:
     pack = pb.load_pack("shop")
     specs = {e.name: e.spec for e in pb.scan_playbooks("shop", pack)}
 
+    assert specs["buy"] is not None
+    assert isinstance(specs["buy"].nodes[1], DoNode)
     assert specs["buy"].nodes[1].macro == "buy.search-own"
+    assert specs["track"] is not None
+    assert isinstance(specs["track"].nodes[1], DoNode)
     assert specs["track"].nodes[1].macro == "track.search-own"
 
 
@@ -448,7 +473,7 @@ def test_ambiguity_is_judged_by_the_matcher_not_by_text_sets() -> None:
 def test_a_manifest_pages_on_fail_is_inherited_and_a_route_may_override() -> None:
     # `on_fail` is a page's word like its hands: declared once in the
     # manifest it reaches every route; a route may say its own.
-    from conductor_fakes import PAGES, write_pack
+    from tests.conductor.conductor_fakes import PAGES, write_pack
 
     pages = PAGES.replace(
         '  anchors: ["综合"]\n', '  anchors: ["综合"]\n  on_fail: stop\n'
@@ -473,5 +498,7 @@ route:
     pack = pb.load_pack("demo")
     specs = {e.name: e.spec for e in pb.scan_playbooks("demo", pack)}
 
+    assert specs["inherits"] is not None
     assert specs["inherits"].recovers["results"].on_fail == "stop"
+    assert specs["overrides"] is not None
     assert specs["overrides"].recovers["results"].on_fail == "handover"

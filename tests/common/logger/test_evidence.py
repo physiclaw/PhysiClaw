@@ -114,3 +114,24 @@ async def test_scope_reaches_worker_thread():
         await asyncio.to_thread(record_event, "worker")
 
     assert sink.records == [("event", "worker", {})]
+
+
+def test_record_event_preserves_read_only_reference():
+    from types import MappingProxyType
+
+    reference = MappingProxyType({"frame_id": "first"})
+
+    class ReadOnlySink(Sink):
+        def event(self, event, **fields):
+            return reference
+
+    with evidence_scope(ReadOnlySink()):
+        assert record_event("sample") is reference
+
+
+def test_record_event_ignores_a_malformed_reference(mocker) -> None:
+    sink = Sink()
+    mocker.patch.object(sink, "event", return_value="not a reference")
+
+    with evidence_scope(sink):
+        assert record_event("sample") is None

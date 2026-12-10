@@ -268,7 +268,7 @@ def test_discovered_names_equal_the_actually_registered_tool_set(mocker) -> None
 
     mcp = RecorderMcp()
     mocker.patch.object(tools_mod, "save_tool_call")
-    tools_mod.register(mcp, MagicMock())
+    tools_mod.register(MagicMock(tool=mcp.tool), MagicMock())
 
     discovered = {t["name"] for t in mcp_inventory.discover_mcp_tools()}
     assert discovered == mcp.names

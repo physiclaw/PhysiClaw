@@ -13,7 +13,7 @@ import socket
 import subprocess
 import sys
 import threading
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, Mock
 
 import pytest
 import typer
@@ -102,7 +102,7 @@ def test_spawn_runtime_logs_label(
 # ---------- ready-line watcher ----------
 
 
-def _run_ready_watcher(mocker, caplog, polls) -> list:
+def _run_ready_watcher(mocker, caplog, polls) -> list[logging.LogRecord]:
     """Drive `_announce_ready_when_up` with `check_ready_once` outcomes
     scripted (an Exception instance = probe fails; a bool = its return)
     and the watcher thread's target run inline. The script must end on
@@ -321,12 +321,10 @@ def test_server_no_setup_hardware_skips_wizard(
     open_spy.assert_not_called()
     msgs = " ".join(r.getMessage() for r in caplog.records)
     assert "physiclaw setup hardware" in msgs
-    assert (
-        next(
-            r for r in caplog.records if "physiclaw setup hardware" in r.getMessage()
-        ).console
-        is True
+    record = next(
+        r for r in caplog.records if "physiclaw setup hardware" in r.getMessage()
     )
+    assert vars(record)["console"] is True
 
 
 def test_server_logs_version_first(mocker, caplog) -> None:
@@ -1002,7 +1000,7 @@ def test_server_warm_start_starts_thread(mocker) -> None:
 # ---------- already-running guard ----------
 
 
-def _server_kwargs() -> dict:
+def _server_kwargs() -> dict[str, str | int | bool | None]:
     return {
         "port": 8048,
         "host": "127.0.0.1",
@@ -1199,10 +1197,15 @@ def test_regression_setup_wizard_dials_configured_bind(mocker):
     _patch_server_runtime_deps(mocker)
     opened = mocker.patch("webbrowser.open")
     targets = []
+
+    def capture_thread(**kw):
+        targets.append(kw["target"])
+        return mocker.Mock()
+
     mocker.patch.object(
         server_mod.threading,
         "Thread",
-        side_effect=lambda **kw: targets.append(kw["target"]) or mocker.Mock(),
+        side_effect=capture_thread,
     )
 
     server_mod.server(port=8048, host="192.0.2.10", no_runtime=True)
@@ -1672,6 +1675,7 @@ def test_server_defaults_spawn_runtime_with_info_logging(mocker):
     server_mod.server(port=8048, no_setup_hardware=True)
 
     server_mod._spawn_runtime.assert_called_once()
+    assert isinstance(logger.setup_logging, Mock)
     assert logger.setup_logging.call_args.args[1] == logging.INFO
     assert logger.setup_logging.call_args.kwargs["file_dir"] == paths.LOG_DIR
     assert logger.setup_logging.call_args.kwargs["file_prefix"] == "server"

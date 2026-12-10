@@ -5,6 +5,7 @@ A macro rehearsal applies the macro's guards without a playbook's page checks.
 """
 
 from dataclasses import asdict
+from typing import NotRequired, TypedDict
 
 from physiclaw.conductor.drive import exchange
 from physiclaw.conductor.drive.hooks import Emit, McpCaller, Observe
@@ -16,8 +17,26 @@ from physiclaw.macros.model import Macro, MacroError
 from physiclaw.macros.steps import Step as MacroStep
 
 
-def _macro_item(name: str, source: str, spec: Macro | None, error: str | None) -> dict:
-    item: dict = {
+class MacroItem(TypedDict):
+    name: str
+    source: str
+    enabled: bool
+    error: str | None
+    description: NotRequired[str]
+    inputs: NotRequired[list[dict[str, str | None]]]
+    steps: NotRequired[list[dict[str, str]]]
+
+
+class MacroResult(TypedDict):
+    ok: bool
+    message: str
+    run_id: str
+
+
+def _macro_item(
+    name: str, source: str, spec: Macro | None, error: str | None
+) -> MacroItem:
+    item: MacroItem = {
         "name": name,
         "source": source,
         "enabled": bool(spec and spec.live),
@@ -59,7 +78,7 @@ def _pack_macros(app: str) -> tuple[dict[str, Macro], dict[str, str]]:
     return qualified_all(app, pack), errors
 
 
-def macro_catalog() -> list[dict]:
+def macro_catalog() -> list[MacroItem]:
     """List user and pack macros with their inputs, steps, and any load errors."""
     from physiclaw.conductor.load.pack import list_apps
     from physiclaw.macros import store as macro_store
@@ -118,7 +137,7 @@ async def run_macro(
     observe: Observe | None = None,
     caller: str = "cli",
     record_as: str = "",
-) -> dict:
+) -> MacroResult:
     """Run the requested gesture range and return its success flag, message, and run ID.
 
     Emit the step log and pass the result blocks to the optional observer. Use

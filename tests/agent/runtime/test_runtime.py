@@ -17,6 +17,7 @@ from physiclaw.agent.runtime import hook, runtime
 from physiclaw.agent.runtime.contract import SessionOutcome
 from physiclaw.agent.runtime.hook import Trigger
 from physiclaw.agent.runtime.runtime import Runtime, _check_ready, _maybe_await
+from physiclaw.common.config import CONFIG
 
 
 @pytest.fixture(autouse=True)
@@ -32,7 +33,8 @@ def _reset(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.asyncio
 async def test_maybe_await_returns_sync_value_unchanged() -> None:
     assert await _maybe_await("plain") == "plain"
-    assert await _maybe_await(None) is None
+    value: object = None
+    assert await _maybe_await(value) is None
 
 
 @pytest.mark.asyncio
@@ -115,7 +117,7 @@ def _stop_after_n(rt, n: int):
 
 @pytest.mark.asyncio
 async def test_start_ready_calls_react_when_triggers_fire(mocker) -> None:
-    react_calls: list = []
+    react_calls: list[Trigger] = []
 
     rt = runtime.Runtime(
         react=_record_triggers(react_calls), interval=0.01, label="qwen"
@@ -286,7 +288,7 @@ async def test_unproductive_sessions_back_off_the_wake_cadence(mocker) -> None:
 
     await rt.start()
 
-    base = runtime.CONFIG.engine.react_cooldown_seconds
+    base = CONFIG.engine.react_cooldown_seconds
     cooldowns = [s for s in sleeps if s >= base]
     # streak 1 → base*2, streak 2 → base*4, DONE → reset to base.
     assert cooldowns == [base * 2, base * 4, base]
@@ -330,7 +332,7 @@ async def test_session_without_a_close_backs_off(mocker) -> None:
     await rt.start()
 
     assert rt._streak == 1
-    assert max(sleeps) == 2 * runtime.CONFIG.engine.react_cooldown_seconds
+    assert max(sleeps) == 2 * CONFIG.engine.react_cooldown_seconds
 
 
 async def _run_failures(mocker, count, cooldown):
@@ -355,10 +357,11 @@ async def _run_failures(mocker, count, cooldown):
     mocker.patch.object(runtime, "load_hooks")
     mocker.patch.object(runtime, "check_ready", side_effect=ready)
     mocker.patch.object(rt, "_sleep", side_effect=sleep)
-    mocker.patch.object(runtime.CONFIG.engine, "react_cooldown_seconds", cooldown)
+    mocker.patch.object(CONFIG.engine, "react_cooldown_seconds", cooldown)
     try:
         await rt.start()
     finally:
+        assert runtime._client is not None
         await runtime._client.aclose()
     return sleeps
 
@@ -382,8 +385,8 @@ async def test_regression_long_failure_streak_keeps_every_cooldown(
 
 @pytest.mark.asyncio
 async def test_regression_invalid_hook_result_cannot_starve_a_valid_trigger(mocker):
-    received = []
-    hook.register(lambda: False)
+    received: list[Trigger] = []
+    hook.register(lambda: False)  # type: ignore[type-var]  # Exercise rejection of non-trigger results.
     hook.register(lambda: Trigger(description="valid", source="test"))
     rt = Runtime(_record_triggers(received), interval=0.01)
     sleeper, _ = _stop_after_n(rt, 1)
@@ -412,7 +415,7 @@ def test_runtime_accepts_finite_non_negative_poll_interval(interval):
 @pytest.mark.asyncio
 async def test_start_preserves_readiness_across_blips_and_resumes(mocker, caplog):
     polls = [False, True, OSError("offline"), OSError("still offline"), True]
-    received = []
+    received: list[Trigger] = []
     hook.register(lambda: Trigger(description="wake", source="phone"))
     rt = Runtime(_record_triggers(received), interval=0.125)
     sleeper, _ = _stop_after_n(rt, 7)
@@ -422,6 +425,7 @@ async def test_start_preserves_readiness_across_blips_and_resumes(mocker, caplog
 
     with caplog.at_level(logging.DEBUG, logger=runtime.__name__):
         await rt.start()
+    assert runtime._client is not None
     await runtime._client.aclose()
 
     assert ready.call_count == 5
@@ -446,7 +450,7 @@ async def test_fresh_runtime_polls_with_its_cached_http_client(
     route = respx_mock.get("http://test.host:8048/api/status").respond(
         json={"ready": True}
     )
-    received = []
+    received: list[Trigger] = []
     hook.register(lambda: Trigger(description="wake", source="phone"))
     rt = state["Runtime"](_record_triggers(received), interval=0.125)
     sleeper, _ = _stop_after_n(rt, 4)

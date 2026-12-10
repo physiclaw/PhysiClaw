@@ -1,14 +1,18 @@
 """Fresh-process fixture for test_managed_startup.py; no hardware or APIs."""
 
 import asyncio
+import os
 import signal
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 
 async def main():
+    from physiclaw.agent.engine.mcp_tool import close_mcp
     from physiclaw.agent.hooks import poll
-    from physiclaw.agent.runtime import launcher
+    from physiclaw.agent.runtime import Runtime, launcher
+    from physiclaw.agent.runtime.runtime import close_status_client
     from physiclaw.common.image import image_dimensions
 
     # Neither startup hooks nor launcher imports may warm up the native stack
@@ -23,14 +27,14 @@ async def main():
     handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
     closed = []
     control_reading = asyncio.Event()
-    real_read = launcher.os.read
+    real_read = os.read
 
     def read(fd, size):
         if fd == sys.stdin.fileno():
             loop.call_soon_threadsafe(control_reading.set)
         return real_read(fd, size)
 
-    launcher.os.read = read
+    patch.object(os, "read", read).start()
 
     def track_close(name, close):
         async def tracked():
@@ -40,11 +44,13 @@ async def main():
 
         return tracked
 
-    launcher.close_mcp = track_close("mcp", launcher.close_mcp)
-    launcher.close_status_client = track_close("status", launcher.close_status_client)
-    poll.close_client = track_close("watch", poll.close_client)
+    patch.object(launcher, "close_mcp", track_close("mcp", close_mcp)).start()
+    patch.object(
+        launcher, "close_status_client", track_close("status", close_status_client)
+    ).start()
+    patch.object(poll, "close_client", track_close("watch", poll.close_client)).start()
 
-    class ImageRuntime:
+    class ImageRuntime(Runtime):
         def __init__(self):
             self.stopped = asyncio.Event()
 

@@ -18,7 +18,7 @@ from build123d import (
     sweep,
 )
 
-from hardware.parts.base import BaseStandardPart
+from hardware.parts.base import BaseStandardPart, built_part
 
 # ── Parameters ────────────────────────────────────────────────────────────────
 outer_w = 15 * MM  # X, on XZ plane
@@ -85,7 +85,7 @@ wire_z = -outer_h / 2 + 4 * MM  # height up from the shell bottom
 
 
 class Solenoid(BaseStandardPart):
-    def _build(self):
+    def _build(self) -> Compound:
         with BuildPart() as p:
             # Outer body: 15 × 30 sketch on XZ, extruded 13 mm along the normal.
             with BuildSketch(Plane.XZ):
@@ -155,6 +155,7 @@ class Solenoid(BaseStandardPart):
                         radius=bottom_rod_radius - groove_depth,
                         height=groove_width,
                     )
+        part = built_part(p)
 
         # Helical spring between shell top and ring bottom. Built as a separate
         # solid in a Compound — fusing it into the main BuildPart breaks the
@@ -170,6 +171,7 @@ class Solenoid(BaseStandardPart):
             with BuildSketch(Plane(origin=spring_path @ 0, z_dir=spring_path % 0)):
                 Circle(wire_r)
             sweep(path=spring_path)
+        spring_part = built_part(spring)
 
         # Bushing ring just below the shell — separate solid so its inner
         # subtract doesn't carve into the bottom rod (id > rod diameter).
@@ -181,6 +183,7 @@ class Solenoid(BaseStandardPart):
                     height=bottom_ring_thick,
                     mode=Mode.SUBTRACT,
                 )
+        bottom_ring_part = built_part(bottom_ring)
 
         # Two lead wires: circles drawn on the XZ plane (offset back to the
         # coil's Y center so each wire roots *inside* the coil) and extruded
@@ -206,10 +209,11 @@ class Solenoid(BaseStandardPart):
                 (wire_x_offset, tip_y, wire_z),
             ):
                 Sphere(radius=wire_radius)
+        wires_part = built_part(wires)
 
         body = Compound(
             label="Solenoid",
-            children=[p.part, spring.part, bottom_ring.part, wires.part],
+            children=[part, spring_part, bottom_ring_part, wires_part],
         )
 
         # Mating joint: the bottom rod tip. Identity orientation so a partner

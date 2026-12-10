@@ -14,7 +14,7 @@ from pathlib import Path
 import httpx
 import uvicorn
 from starlette.responses import JSONResponse
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from physiclaw.agent.engine import job_store, jobs
 from physiclaw.cli.runtime_process import ManagedRuntime
@@ -25,6 +25,7 @@ from physiclaw.common.logger import (
     setup_logging,
     write_json_atomic,
 )
+from physiclaw.common.logger.session_artifacts import SessionSummary
 from physiclaw.common.ready import STATUS_PATH
 from physiclaw.core.hardware.camera import CameraBackend
 from physiclaw.core.orchestration.rig import HardwareRig
@@ -73,7 +74,7 @@ class _ControlApp:
                 return
         await self.control(scope, receive, send)
 
-    async def _watch(self, send: Send, message: dict) -> None:
+    async def _watch(self, send: Send, message: Message) -> None:
         if message["type"] == "http.response.body":
             result = json.loads(message["body"])
             if result.get("reason") == "ema initialized":
@@ -262,7 +263,9 @@ async def _check_session(
         raise DryRunError(f"Timed out during {source} session {stage}") from exc
 
 
-def _verify_session(summary: dict, source: str, model: ModelStub, phone: Phone) -> None:
+def _verify_session(
+    summary: SessionSummary, source: str, model: ModelStub, phone: Phone
+) -> None:
     outcome = summary["outcome"]
     if outcome["sentinel"] != "DONE":
         raise DryRunError(f"Agent ended with {outcome['sentinel']}: {outcome['recap']}")

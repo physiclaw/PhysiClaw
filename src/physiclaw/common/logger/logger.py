@@ -11,12 +11,12 @@ import logging
 import os
 import sys
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from functools import wraps
 from io import TextIOWrapper
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from typing import Any, TextIO, cast
+from typing import TextIO, cast
 
 from physiclaw.common.log_style import PLAYBOOK_ACCENT as PLAYBOOK_ACCENT
 from physiclaw.common.log_style import (
@@ -69,7 +69,7 @@ class _ServiceFileHandler(RotatingFileHandler):
     before releasing it, so another process can rotate the file on Windows.
     """
 
-    def __init__(self, dir: Path, prefix: str, tag: str):
+    def __init__(self, dir: Path, prefix: str, tag: str) -> None:
         from physiclaw.common.config import CONFIG
 
         self._archive_dir = dir / "archive"
@@ -142,7 +142,7 @@ class _ServiceFileHandler(RotatingFileHandler):
                 )
         except Exception:
             self.handleError(record)
-        return handled
+        return bool(handled)
 
     def emit(self, record: logging.LogRecord) -> None:
         try:
@@ -228,13 +228,13 @@ def setup_logging(
         )
 
 
-class _SessionCaptureHandler(logging.StreamHandler):
+class _SessionCaptureHandler(logging.StreamHandler[TextIO]):
     """DEBUG mirror of the process log into one flat per-session file
     (LF newlines, uncolored). Owns its file handle so it closes cleanly
     when detached (a bare StreamHandler would leave the file open). The
     runtime process is the only caller, so the tag is fixed."""
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path) -> None:
         self._file = _open_log_file(path)
         super().__init__(self._file)
         self.setFormatter(_TaggedFormatter("runtime", color=False, diagnostic=True))
@@ -335,7 +335,7 @@ class SessionLogSidecars:
     active-session marker that directs server diagnostics to `server.log`
     in this session's directory. One home for both so they can't drift."""
 
-    def __init__(self, session_dir: Path):
+    def __init__(self, session_dir: Path) -> None:
         self._sid = session_dir.name
         self._runtime = attach_session_log(session_dir / "runtime.log")
         _publish_active_session(self._sid)
@@ -448,7 +448,7 @@ class LineLogStream:
     formatter re-colours) and blank lines dropped (they'd render as an empty
     tagged prefix)."""
 
-    def __init__(self, logger: logging.Logger):
+    def __init__(self, logger: logging.Logger) -> None:
         self._logger = logger
         self._buf = ""
 
@@ -473,7 +473,7 @@ class LineLogStream:
 _MAX_ARG_LOG_LEN = 80
 
 
-def _format_args(fn_name: str, kwargs: dict) -> str:
+def _format_args(fn_name: str, kwargs: Mapping[str, object]) -> str:
     """Redact clipboard text (IM bodies, search queries, anything pasted)
     and summarize sequence steps to tool names only, since a step may
     itself be a send_to_clipboard."""
@@ -483,7 +483,7 @@ def _format_args(fn_name: str, kwargs: dict) -> str:
         # The schema's single param is a LIST of step dicts:
         # actions=[{...}, ...] — scanning kwargs.values() for dicts finds
         # nothing and logged every batch as "0 steps".
-        actions = kwargs.get("actions") or []
+        actions = cast(Iterable[object], kwargs.get("actions") or [])
         names = [
             s.get("tool_name", "?") if isinstance(s, dict) else "?" for s in actions
         ]
@@ -494,7 +494,7 @@ def _format_args(fn_name: str, kwargs: dict) -> str:
     return arg_str
 
 
-def logged[AsyncFn: Callable[..., Awaitable[Any]]](fn: AsyncFn) -> AsyncFn:
+def logged[**P, R](fn: Callable[P, Awaitable[R]]) -> Callable[P, Awaitable[R]]:
     """Wrap an async MCP tool to log its start and completion.
 
     Success timings use DEBUG. Exceptions use WARNING with a traceback and
@@ -503,7 +503,7 @@ def logged[AsyncFn: Callable[..., Awaitable[Any]]](fn: AsyncFn) -> AsyncFn:
     """
 
     @wraps(fn)
-    async def wrapper(*args, **kwargs):
+    async def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
         t0 = time.monotonic()
         try:
             if log.isEnabledFor(logging.INFO):
@@ -530,11 +530,14 @@ def logged[AsyncFn: Callable[..., Awaitable[Any]]](fn: AsyncFn) -> AsyncFn:
         _log_completion(fn.__name__, kwargs, t0)
         return result
 
-    return cast(AsyncFn, wrapper)
+    return wrapper
 
 
 def _log_completion(
-    name: str, kwargs: dict, started: float, error: Exception | None = None
+    name: str,
+    kwargs: Mapping[str, object],
+    started: float,
+    error: Exception | None = None,
 ) -> None:
     try:
         level = logging.WARNING if error is not None else logging.DEBUG

@@ -8,10 +8,11 @@ from build123d import (
     Hole,
     Locations,
     Mode,
+    Part,
     chamfer,
 )
 
-from hardware.parts.base import BaseStandardPart
+from hardware.parts.base import BaseStandardPart, BomKey, built_part
 
 # ── Parameters ────────────────────────────────────────────────────────────────
 body_side = 42 * MM
@@ -54,21 +55,21 @@ body_chamfer = 5 * MM
 
 
 class Nema17Motor(BaseStandardPart):
-    def __init__(self, height: float = default_height, qty: int = 1):
+    def __init__(self, height: float = default_height, qty: int = 1) -> None:
         super().__init__(qty=qty)
         self.height = height
 
     def name_suffix(self) -> str:
         return f"_{int(self.height)}mm_x{self.qty}"
 
-    def bom_key(self):
+    def bom_key(self) -> BomKey:
         return ("Nema17Motor", int(self.height))
 
     def geom_key(self) -> tuple[str, float]:
         # BOM labels use whole millimeters; geometry retains the full dimension.
         return ("Nema17Motor", self.height)
 
-    def _build(self):
+    def _build(self) -> Part:
         with BuildPart() as p:
             Box(body_side, body_side, self.height)
 
@@ -140,8 +141,7 @@ class Nema17Motor(BaseStandardPart):
                 and abs(abs(e.center().Y) - half) < 0.1
             ]
             chamfer(cube_corners, length=body_chamfer)
-
-        return p.part
+        return built_part(p)
 
 
 if __name__ == "__main__":

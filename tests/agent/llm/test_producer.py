@@ -20,6 +20,7 @@ from physiclaw.common.provider_errors import ProviderTransientError
 from physiclaw.contract.dto import AssistantMessage, OutputResultMessage, UserMessage
 from physiclaw.contract.turn import ActionEvent, TurnInput, TurnMetadata
 from physiclaw.provider.services.registry import provider_class
+from tests.support.assertions import present
 from tests.support.provider_responses import response
 
 VENDORS = [
@@ -84,7 +85,9 @@ def harness(monkeypatch, mocker, observation_blocks, mcp_schemas):
 
     def make(vendor="deepseek", model="deepseek-flash", *, fail=False, collapse=None):
         monkeypatch.setenv(f"{vendor.upper()}_API_KEY", "fixture")
-        adapter = provider_class(vendor)(model=model, base_url="https://fixture.test")
+        adapter = present(provider_class(vendor))(
+            model=model, base_url="https://fixture.test"
+        )
         bundle = assemble.build_prompt_bundle(vendor, mcp_schemas=mcp_schemas)
         sink = Sink()
         adapter.usage_sink = sink

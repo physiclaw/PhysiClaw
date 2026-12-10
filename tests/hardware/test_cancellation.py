@@ -6,6 +6,7 @@ import signal
 import subprocess
 import sys
 import time
+from typing import cast
 
 import pytest
 
@@ -33,7 +34,7 @@ def test_regression_cli_normalizes_interrupted_child_status(
 
 
 def _running(pid):
-    if os.name == "nt":
+    if sys.platform == "win32":
         import ctypes
         from ctypes import wintypes
 
@@ -137,7 +138,7 @@ raise SystemExit(cli.main(['build']))
         stderr=subprocess.STDOUT,
         text=True,
     ) as owner:
-        process = owner.process
+        process = cast(subprocess.Popen[str], owner.process)  # text=True above.
         try:
             deadline = time.monotonic() + 60
             while len(list(control.glob("*.worker"))) < expected_workers:
@@ -146,10 +147,15 @@ raise SystemExit(cli.main(['build']))
                         "Workers did not start: " + process.communicate(timeout=1)[0]
                     )
                 time.sleep(0.02)
+
             # The wrapper forwards cancellation to its privately owned tree.
-            process.send_signal(
-                signal.CTRL_BREAK_EVENT
-            ) if os.name == "nt" else os.killpg(process.pid, signal.SIGINT)
+            def interrupt() -> None:
+                if sys.platform == "win32":
+                    process.send_signal(signal.CTRL_BREAK_EVENT)
+                else:
+                    os.killpg(process.pid, signal.SIGINT)
+
+            interrupt()
             if stubborn:
                 deadline = time.monotonic() + PROCESS_TIMEOUT
                 # Observe the handler without changing the cancellation protocol.
@@ -161,9 +167,7 @@ raise SystemExit(cli.main(['build']))
                         "first interrupt was not handled"
                     )
                     time.sleep(0.01)
-                process.send_signal(
-                    signal.CTRL_BREAK_EVENT
-                ) if os.name == "nt" else os.killpg(process.pid, signal.SIGINT)
+                interrupt()
             # The CLI allows 10s for dispatcher cleanup, then 1s for SIGTERM.
             # Leave scheduling headroom on busy CI runners.
             terminal, _ = process.communicate(input="\n", timeout=PROCESS_TIMEOUT)
@@ -174,7 +178,7 @@ raise SystemExit(cli.main(['build']))
             ]
         finally:
             owner.stop(timeout=0)
-            if os.name != "nt":
+            if sys.platform != "win32":
                 for marker in control.glob("*.worker"):
                     try:
                         os.killpg(int(marker.stem), signal.SIGKILL)
@@ -456,6 +460,7 @@ raise SystemExit(cli.main([{command!r}]))
         text=True,
     ) as owner:
         stdout, stderr = owner.process.communicate(timeout=PROCESS_TIMEOUT)
+        assert isinstance(stdout, str) and isinstance(stderr, str)
         assert owner.process.returncode == 130, stdout + stderr
         assert ready.exists()
         # Check before the harness cleans up the process group. A fixed delay

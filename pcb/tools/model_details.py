@@ -2,6 +2,7 @@
 
 import sys
 from pathlib import Path
+from typing import Any
 
 from build123d import (
     Axis,
@@ -16,6 +17,7 @@ from build123d import (
     Polygon,
     Pos,
     Rot,
+    Shape,
     Shell,
     Solid,
     Sphere,
@@ -37,13 +39,16 @@ from OCP.TDocStd import TDocStd_Document
 from OCP.XCAFDoc import XCAFDoc_DocumentTool
 
 
-def finish(shape, label, rgb):
+# Different CAD primitives wrap different native OCCT types.
+def finish[ShapeT: Shape[Any]](
+    shape: ShapeT, label: str, rgb: tuple[float, float, float]
+) -> ShapeT:
     shape.label = label
     shape.color = Color(*rgb)
     return shape
 
 
-def shield_font():
+def shield_font() -> str:
     regular = {f.name for f in available_fonts() if FontStyle.REGULAR in f.styles}
     for name in ("Arial", "Liberation Sans", "DejaVu Sans"):
         if name in regular:
@@ -53,7 +58,7 @@ def shield_font():
     )
 
 
-def esp32_appearance(module):
+def esp32_appearance(module: Compound) -> Compound:
     (top,) = (
         f
         for f in module.faces()
@@ -86,17 +91,17 @@ def esp32_appearance(module):
     )
     coax = Pos(14.732, 16.129)
     rim = coax * revolve(profile, axis=Axis.Z)
-    dome = Sphere(0.256, arc_size1=0, align=None) - Sphere(0.25)
+    dome = Sphere(0.256, arc_size1=0, align=None) - Sphere(0.25)  # type: ignore[arg-type]  # build123d accepts an unaligned hemisphere.
     gold = (0.80, 0.61, 0.24)
     pieces.append(finish(rim, "Plated coax shell", gold))
     pieces.append(finish(coax * Pos(0, 0, 1.8349) * dome, "Plated coax contact", gold))
     return Compound(children=pieces, label="ESP32-WROOM-32UE surface detail")
 
 
-def jack_metalwork(jack):
+def jack_metalwork(jack: Compound) -> Compound:
     front, body = sorted(jack.solids(), key=lambda solid: solid.volume)
     rear_cap = Plane((4.6, 0, 0), z_dir=(1, 0, 0))
-    faces = []
+    faces: list[Face] = []
     for face in body.faces():
         bounds = face.bounding_box()
         flat = face.geom_type == GeomType.PLANE and face.area > 100
@@ -119,7 +124,9 @@ def jack_metalwork(jack):
             )
             panel = Face(face.outer_wire(), [window])
             face = panel if panel.normal_at().dot(face.normal_at()) > 0 else -panel
-        faces.extend(face.split(rear_cap, keep=Keep.BOTTOM).faces())
+        cut = face.split(rear_cap, keep=Keep.BOTTOM)
+        assert isinstance(cut, Face)
+        faces.extend(cut.faces())
     jacket = Solid.thicken(Shell(faces), 0.018)
     (rim,) = (
         f
@@ -145,7 +152,7 @@ def jack_metalwork(jack):
     )
 
 
-def remove_catalog_marking(source, target, surface):
+def remove_catalog_marking(source: Path, target: Path, surface: Plane) -> None:
     """Remove the raised print flush with its face, retaining the STEP face colors."""
     doc = TDocStd_Document(TCollection_ExtendedString("XCAF"))
     reader = STEPCAFControl_Reader()
@@ -159,7 +166,7 @@ def remove_catalog_marking(source, target, surface):
         raise ValueError(f"Expected one connector in {source.name}")
     root = roots.Value(1)
     kept = []
-    for solid in Compound(shapes.GetShape_s(root)).solids():
+    for solid in Shape.cast(shapes.GetShape_s(root)).solids():
         bounds = surface.to_local_coords(solid.bounding_box())
         if bounds.min.Z >= -1e-6:
             continue  # The USB-C lettering is separate from the metal shell.
@@ -168,7 +175,9 @@ def remove_catalog_marking(source, target, surface):
             label = TDF_Label()
             if not shapes.FindSubShape(root, solid.wrapped, label):
                 raise ValueError(f"Missing housing label in {source.name}")
-            solid = solid.split(surface, keep=Keep.BOTTOM).clean()
+            bottom = solid.split(surface, keep=Keep.BOTTOM)
+            assert isinstance(bottom, Solid)
+            solid = bottom.clean()
             shapes.SetShape(label, solid.wrapped)
         kept.append(solid)
     shapes.SetShape(root, Compound(kept).wrapped)
@@ -181,7 +190,7 @@ def remove_catalog_marking(source, target, surface):
         raise RuntimeError(f"Could not export {target.name}")
 
 
-def generate(models, output):
+def generate(models: Path, output: Path) -> None:
     for name, suffix, build in (
         ("ESP32-WROOM-32UE", "appearance", esp32_appearance),
         ("HRO-DC-053D-25A", "metalwork", jack_metalwork),

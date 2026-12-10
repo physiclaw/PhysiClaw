@@ -43,7 +43,7 @@ help:
 	@echo "  mutate MOD=path       - mutmut on a path (e.g. MOD=src/physiclaw/agent/engine/validator.py)"
 	@echo "  lint                  - ruff check + format check (repository Python files)"
 	@echo "  fmt                   - ruff format (repository Python files)"
-	@echo "  typecheck             - mypy on application and hardware port (scope in [tool.mypy])"
+	@echo "  typecheck             - mypy on all Python sources and tests"
 	@echo "  loc                   - Total = Code + Test + PCB + Text (NO_COLOR=1 for plain output)"
 	@echo "  pcb-check             - run the PCB Python tests without KiCad"
 	@echo "  pcb-build             - check PCB and generate JLC files and 3D views (ARGS=--no-3d to skip rendering)"
@@ -119,7 +119,7 @@ fmt:
 
 # Scope and settings live in [tool.mypy] in pyproject.toml.
 typecheck:
-	$(PY) mypy
+	$(PY) --locked --group typecheck mypy --config-file pyproject.toml
 
 # Standalone report; uv installs only the small counting / display dependencies.
 loc:

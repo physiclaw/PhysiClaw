@@ -10,17 +10,19 @@ metadata for tool continuations. They stay out of public assistant text.
 
 import logging
 import uuid
-from collections.abc import Callable
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
-from typing import Any
+from typing import TYPE_CHECKING, cast
 
 from physiclaw.common.provider_errors import (
     ProviderConfigurationError,
     ProviderPermanentError,
     ProviderTransientError,
 )
+from physiclaw.contract.chat import RequestObserver, ToolSchemas
 from physiclaw.contract.dto import (
     AssistantMessage,
+    ContentBlock,
     FinishReason,
     Message,
     OutputResultMessage,
@@ -44,6 +46,11 @@ from physiclaw.provider.chat.wire import (
 from physiclaw.provider.client.configuration import configured_base_url
 from physiclaw.provider.client.http_errors import describe, retry_after_seconds
 
+if TYPE_CHECKING:
+    from anthropic import AsyncAnthropic
+    from anthropic.types import Message as AnthropicMessage
+    from anthropic.types.message_create_params import MessageCreateParamsNonStreaming
+
 # `anthropic` SDK is lazy-imported inside `_build_client` and `_chat` so
 # `physiclaw --help` (and any session that doesn't pick this provider)
 # avoids loading the ~3MB SDK + transitive deps.
@@ -57,7 +64,7 @@ _DEFAULT_MAX_TOKENS = 8192
 # Anthropic rejects empty content arrays; this is the canonical
 # fallback for both the content encoder and assistant blocks.
 # Treat as immutable — never mutate.
-_EMPTY_TEXT_BLOCK = {"type": "text", "text": ""}
+_EMPTY_TEXT_BLOCK: dict[str, object] = {"type": "text", "text": ""}
 _EMPTY_CONTENT = [_EMPTY_TEXT_BLOCK]
 
 _STOP_REASON_MAP: dict[str, FinishReason] = {
@@ -75,10 +82,10 @@ class AnthropicCacheMarkers(CacheMarkers):
     System content is marked separately in build_request().
     """
 
-    def mark_stub(self, entry: dict) -> dict:
+    def mark_stub(self, entry: dict[str, object]) -> dict[str, object]:
         return _mark_tool_result(entry)
 
-    def mark_tail(self, entry: dict) -> dict:
+    def mark_tail(self, entry: dict[str, object]) -> dict[str, object]:
         return _mark_tool_result(entry)
 
 
@@ -90,9 +97,12 @@ class AnthropicCompatibleProvider(BaseChatProvider):
     BaseChatProvider owns generation entry points and usage accounting.
     """
 
+    _client: "AsyncAnthropic"
     CACHE_MARKERS: CacheMarkers = AnthropicCacheMarkers()
 
-    def _build_client(self, key: str, *, timeout: float, base_url: str | None):
+    def _build_client(
+        self, key: str, *, timeout: float, base_url: str | None
+    ) -> "AsyncAnthropic":
         """Override: use Anthropic's official async SDK instead of httpx
         directly. Lazy-imported so non-anthropic sessions don't pay the
         SDK load cost.
@@ -120,7 +130,7 @@ class AnthropicCompatibleProvider(BaseChatProvider):
         # AsyncAnthropic uses .close(), not .aclose() like httpx.
         await self._client.close()
 
-    async def list_models(self) -> list[dict]:
+    async def list_models(self) -> list[dict[str, object]]:
         """Anthropic exposes models via `client.models.list()`. Each
         entry surfaces `id`, `display_name`, `created_at`. Iterated (not
         awaited once) so the SDK auto-paginates: a single await yields
@@ -137,7 +147,7 @@ class AnthropicCompatibleProvider(BaseChatProvider):
 
     # ---------- serialize_history hooks (called by BaseChatProvider) ----------
 
-    def _encode_message(self, msg: Message) -> dict | None:
+    def _encode_message(self, msg: Message) -> dict[str, object] | None:
         if isinstance(msg, OutputResultMessage):
             return self._encode_message(output_result_to_message(msg))
         if isinstance(msg, SystemMessage):
@@ -165,7 +175,7 @@ class AnthropicCompatibleProvider(BaseChatProvider):
 
     # ---------- request flow ----------
 
-    def thinking_params(self, thinking: Thinking) -> dict[str, Any]:
+    def thinking_params(self, thinking: Thinking) -> dict[str, object]:
         """Extended thinking is a token budget; `max_tokens` grows by it
         so the answer keeps its whole allowance. "off" sends no block —
         thinking is off unless asked for."""
@@ -177,28 +187,32 @@ class AnthropicCompatibleProvider(BaseChatProvider):
             "max_tokens": _DEFAULT_MAX_TOKENS + budget,
         }
 
-    def _output_tool_choice(self, name: str, *, thinking: Thinking | None) -> dict:
+    def _output_tool_choice(
+        self, name: str, *, thinking: Thinking | None
+    ) -> dict[str, object]:
         params = self.thinking_params(thinking) if thinking is not None else {}
-        mode = params.get("thinking", {}).get("type")
+        config = params.get("thinking", {})
+        assert isinstance(config, Mapping)
+        mode = config.get("type")
         if mode not in (None, "disabled"):
             return {"type": "auto", "disable_parallel_tool_use": True}
         return {"type": "tool", "name": name, "disable_parallel_tool_use": True}
 
     def build_request(
         self,
-        history: list[Message],
-        tools: list[dict],
+        history: Sequence[Message],
+        tools: ToolSchemas,
         *,
         metadata: TurnMetadata | None = None,
         thinking: Thinking | None = None,
-        output_spec: OutputSpec | None = None,
-    ) -> dict:
+        output_spec: OutputSpec[object] | None = None,
+    ) -> dict[str, object]:
         if output_spec is not None:
             self.validate_output_spec(output_spec, thinking=thinking)
             history = self._structured_history(history, output_spec)
         am_messages = self.serialize_history(history, metadata=metadata)
         system = _extract_system_text(history)
-        payload: dict = {
+        payload: dict[str, object] = {
             "model": self.model,
             "max_tokens": _DEFAULT_MAX_TOKENS,
             "messages": am_messages,
@@ -207,8 +221,10 @@ class AnthropicCompatibleProvider(BaseChatProvider):
             payload.update(self.thinking_params(thinking))
         if self.max_output_tokens is not None:
             payload["max_tokens"] = self.max_output_tokens
-        budget = payload.get("thinking", {}).get("budget_tokens", 0)
-        if budget >= payload["max_tokens"]:
+        config = payload.get("thinking", {})
+        max_tokens = payload["max_tokens"]
+        assert isinstance(config, Mapping) and isinstance(max_tokens, int)
+        if config.get("budget_tokens", 0) >= max_tokens:
             raise ProviderConfigurationError(
                 "max_output_tokens must exceed the thinking budget"
             )
@@ -238,13 +254,13 @@ class AnthropicCompatibleProvider(BaseChatProvider):
 
     async def _chat(
         self,
-        history: list[Message],
-        tools: list[dict],
+        history: Sequence[Message],
+        tools: ToolSchemas,
         *,
         metadata: TurnMetadata | None = None,
         thinking: Thinking | None = None,
-        output_spec: OutputSpec | None = None,
-        on_request: Callable[[dict], None] | None = None,
+        output_spec: OutputSpec[object] | None = None,
+        on_request: RequestObserver | None = None,
     ) -> AssistantMessage:
         from anthropic import (
             APIConnectionError,
@@ -263,7 +279,9 @@ class AnthropicCompatibleProvider(BaseChatProvider):
         self._notify_request(payload, on_request)
 
         try:
-            resp = await self._client.messages.create(**payload)
+            # build_request always supplies model, messages and max_tokens and never streams.
+            params = cast("MessageCreateParamsNonStreaming", payload)
+            resp = await self._client.messages.create(**params)
         except (APIConnectionError, APITimeoutError) as e:
             raise ProviderTransientError(f"transport: {describe(e)}") from e
         except RateLimitError as e:
@@ -309,7 +327,7 @@ class AnthropicCompatibleProvider(BaseChatProvider):
             reply = AssistantMessage(
                 "",
                 [],
-                _STOP_REASON_MAP.get(raw.get("stop_reason"), FinishReason.STOP),
+                _STOP_REASON_MAP.get(raw.get("stop_reason", ""), FinishReason.STOP),
                 refused=raw.get("stop_reason") == "refusal",
                 usage=_parse_anthropic_usage(resp),
                 response_id=str(raw.get("id") or ""),
@@ -326,14 +344,16 @@ class AnthropicCompatibleProvider(BaseChatProvider):
 # ---------- request translation (DTO → Anthropic blocks) ----------
 
 
-def _mark_tool_result(entry: dict) -> dict:
+def _mark_tool_result(entry: Mapping[str, object]) -> dict[str, object]:
     """Copy the wrapper and marked block without mutating the history."""
-    content = entry["content"].copy()
+    blocks = entry["content"]
+    assert isinstance(blocks, list)
+    content = blocks.copy()
     content[-1] = {**content[-1], "cache_control": EPHEMERAL_CACHE_CONTROL}
     return {**entry, "content": content}
 
 
-def _extract_system_text(history: list[Message]) -> str:
+def _extract_system_text(history: Sequence[Message]) -> str:
     """Concatenate all `SystemMessage` content into the single string
     Anthropic's top-level `system` field expects. Empty when no system
     messages are present."""
@@ -342,7 +362,9 @@ def _extract_system_text(history: list[Message]) -> str:
     )
 
 
-def _content_to_anthropic(content) -> str | list[dict]:
+def _content_to_anthropic(
+    content: str | list[ContentBlock] | None,
+) -> str | list[dict[str, object]]:
     """User / tool-result content (`str` or list of `ContentBlock`) →
     Anthropic content (string or block list). Block dispatch is the
     shared `wire.encode_content`; only the image part shape and the
@@ -355,13 +377,14 @@ def _content_to_anthropic(content) -> str | list[dict]:
     )
 
 
-def _assistant_blocks(msg: AssistantMessage) -> list[dict]:
+def _assistant_blocks(msg: AssistantMessage) -> list[dict[str, object]]:
     """`AssistantMessage` (text + tool_calls) → Anthropic content blocks."""
-    if content := msg.vendor_extra.get("anthropic", {}).get("content"):
+    content = msg.vendor_extra.get("anthropic", {}).get("content")
+    if isinstance(content, (list, tuple)) and content:
         # Preserve signed blocks and their order, including redacted thinking.
         # https://platform.claude.com/docs/en/build-with-claude/thinking
-        return deepcopy(content)
-    blocks: list[dict] = []
+        return deepcopy(list(content))
+    blocks: list[dict[str, object]] = []
     if msg.content:
         blocks.append({"type": "text", "text": msg.content})
     for tc in msg.tool_calls:
@@ -379,7 +402,7 @@ def _assistant_blocks(msg: AssistantMessage) -> list[dict]:
     return blocks
 
 
-def _tool_to_anthropic(tool: dict) -> dict:
+def _tool_to_anthropic(tool: Mapping[str, object]) -> dict[str, object]:
     """Local tool schema → Anthropic `tools=` entry. The shape happens to
     match our local format almost verbatim — `input_schema` is the same key."""
     return {
@@ -393,7 +416,7 @@ def _tool_to_anthropic(tool: dict) -> dict:
 # ---------- response translation (Anthropic → AssistantMessage) ----------
 
 
-def _from_anthropic_response(resp) -> AssistantMessage:
+def _from_anthropic_response(resp: "AnthropicMessage") -> AssistantMessage:
     """Anthropic `Message` (Pydantic model) → `AssistantMessage`.
 
     Public text and tool calls are normalized; signed thinking stays in
@@ -443,7 +466,7 @@ def _from_anthropic_response(resp) -> AssistantMessage:
     refused = stop_raw == "refusal" or any(b.get("type") == "refusal" for b in content)
     if not (any(text_parts) or tool_calls or refused) and finish == FinishReason.STOP:
         raise ProviderTransientError("invalid response: missing assistant output")
-    vendor_extra = {}
+    vendor_extra: dict[str, dict[str, object]] = {}
     if any(b.get("type") in ("thinking", "redacted_thinking") for b in content):
         vendor_extra["anthropic"] = {"content": deepcopy(content)}
 
@@ -460,7 +483,7 @@ def _from_anthropic_response(resp) -> AssistantMessage:
     )
 
 
-def _parse_anthropic_usage(resp) -> Usage:
+def _parse_anthropic_usage(resp: object) -> Usage:
     """Anthropic's `usage` block → normalized `Usage`.
 
     Anthropic reports the three input components disjointly:

@@ -6,13 +6,13 @@ that judges a callee's taps."""
 from __future__ import annotations
 
 import pytest
-from conductor_fakes import PACK_MACRO, write_local_macro, write_pack
 
 from physiclaw.conductor.load import channel, scaffold
 from physiclaw.conductor.load import pack as pb
 from physiclaw.conductor.route import playbook
 from physiclaw.conductor.spec.live import disabled_macros
 from physiclaw.conductor.spec.model import PlaybookError
+from tests.conductor.conductor_fakes import PACK_MACRO, write_local_macro, write_pack
 
 SEND = """\
 kind: macro
@@ -84,8 +84,8 @@ def test_a_playbook_folder_macro_runs_the_packs_shared_hand() -> None:
     (buy,) = (e.spec for e in pb.scan_playbooks("demo", pack) if e.name == "buy")
 
     assert buy is not None and not pack.local["buy"].macros.errors
-    own = buy.inline_macros["buy.own"]
-    assert own.callees()[0] is pack.macros["open-app"]
+    macro = buy.inline_macros["buy.own"]
+    assert macro.callees()[0] is pack.macros["open-app"]
 
 
 def test_a_playbook_folder_macro_named_like_a_pack_hand_is_its_own() -> None:
@@ -108,8 +108,8 @@ def test_a_playbook_folder_macro_named_like_a_pack_hand_is_its_own() -> None:
     assert buy is not None, next(
         e.error for e in pb.scan_playbooks("demo", pack) if e.name == "buy"
     )
-    own = buy.inline_macros["buy.own"]
-    assert own.callees()[0] is pack.macros["open-app"]
+    macro = buy.inline_macros["buy.own"]
+    assert macro.callees()[0] is pack.macros["open-app"]
 
 
 def test_an_inline_macro_runs_a_pack_hand() -> None:
@@ -132,7 +132,7 @@ def test_an_inline_macro_runs_a_pack_hand() -> None:
 def test_never_tap_judges_a_callees_taps_too() -> None:
     # The fixture's every macro taps "t"; a granted macro that only RUNS
     # one still presses it, so the grant is refused the same way.
-    from test_playbook import VALID
+    from tests.conductor.test_playbook import VALID
 
     root = write_pack("demo")
     (root / "macros" / "send.yml").write_text(SEND, encoding="utf-8")

@@ -11,6 +11,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from physiclaw import port as platform
 from physiclaw.core.bridge import lan
 
 
@@ -18,7 +19,7 @@ def test_get_lan_ip_returns_local_ip_on_success(mocker) -> None:
     fake_sock = MagicMock()
     fake_sock.__enter__.return_value = fake_sock
     fake_sock.getsockname.return_value = ("192.168.1.42", 12345)
-    mocker.patch.object(lan.socket, "socket", return_value=fake_sock)
+    mocker.patch.object(socket, "socket", return_value=fake_sock)
 
     assert lan.get_lan_ip() == "192.168.1.42"
 
@@ -27,7 +28,7 @@ def test_get_lan_ip_falls_back_to_loopback_on_socket_error(mocker) -> None:
     fake_sock = MagicMock()
     fake_sock.__enter__.return_value = fake_sock
     fake_sock.connect.side_effect = OSError("network unreachable")
-    mocker.patch.object(lan.socket, "socket", return_value=fake_sock)
+    mocker.patch.object(socket, "socket", return_value=fake_sock)
 
     assert lan.get_lan_ip() == "127.0.0.1"
 
@@ -36,7 +37,7 @@ def test_get_lan_ip_falls_back_to_loopback_on_timeout(mocker) -> None:
     fake_sock = MagicMock()
     fake_sock.__enter__.return_value = fake_sock
     fake_sock.connect.side_effect = TimeoutError()
-    mocker.patch.object(lan.socket, "socket", return_value=fake_sock)
+    mocker.patch.object(socket, "socket", return_value=fake_sock)
 
     assert lan.get_lan_ip() == "127.0.0.1"
 
@@ -44,34 +45,34 @@ def test_get_lan_ip_falls_back_to_loopback_on_timeout(mocker) -> None:
 def test_get_mdns_host_returns_lowercased_local_when_platform_provides_name(
     mocker,
 ) -> None:
-    mocker.patch.object(lan.platform, "local_hostname", return_value="My-Mac")
+    mocker.patch.object(platform, "local_hostname", return_value="My-Mac")
     mocker.patch.object(socket, "gethostbyname", return_value="192.168.1.5")
 
     assert lan.get_mdns_host() == "my-mac.local"
 
 
 def test_get_mdns_host_returns_none_when_platform_returns_none(mocker) -> None:
-    mocker.patch.object(lan.platform, "local_hostname", return_value=None)
+    mocker.patch.object(platform, "local_hostname", return_value=None)
 
     assert lan.get_mdns_host() is None
 
 
 def test_get_mdns_host_returns_none_when_resolution_fails(mocker) -> None:
-    mocker.patch.object(lan.platform, "local_hostname", return_value="my-mac")
+    mocker.patch.object(platform, "local_hostname", return_value="my-mac")
     mocker.patch.object(socket, "gethostbyname", side_effect=socket.gaierror)
 
     assert lan.get_mdns_host() is None
 
 
 def test_get_mdns_host_returns_none_when_resolution_times_out(mocker) -> None:
-    mocker.patch.object(lan.platform, "local_hostname", return_value="my-mac")
+    mocker.patch.object(platform, "local_hostname", return_value="my-mac")
     mocker.patch.object(socket, "gethostbyname", side_effect=socket.timeout)
 
     assert lan.get_mdns_host() is None
 
 
 def test_get_mdns_host_restores_default_socket_timeout(mocker) -> None:
-    mocker.patch.object(lan.platform, "local_hostname", return_value="my-mac")
+    mocker.patch.object(platform, "local_hostname", return_value="my-mac")
     mocker.patch.object(socket, "gethostbyname", return_value="10.0.0.1")
     prev = socket.getdefaulttimeout()
     try:
@@ -151,7 +152,7 @@ def test_lan_probe_releases_socket_on_success_and_failure(mocker, failure):
             return "192.168.1.42", 12345
 
     sock = ProbeSocket()
-    mocker.patch.object(lan.socket, "socket", return_value=sock)
+    mocker.patch.object(socket, "socket", return_value=sock)
     expected = {
         None: "192.168.1.42",
         "settimeout": "127.0.0.1",

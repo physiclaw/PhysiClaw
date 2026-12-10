@@ -1,23 +1,14 @@
 """P2 checkpoint: real arbitration/dispatch with host-owned plugin grants."""
 
 import asyncio
+import importlib
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
-from engine_fakes import (
-    FakeProvider,
-    _arbitration_run,
-    _asst,
-    _mk_run,
-    _registry,
-    _reply,
-    _schemas,
-    _settings,
-    _tc,
-    _turn_metadata,
-)
 
 from physiclaw.agent.engine import engine, plugins
+from physiclaw.agent.engine.builtin_tool import schemas as _schemas
 from physiclaw.agent.engine.dispatch import dispatch
 from physiclaw.agent.engine.loop import _advance, _call_producer, drive
 from physiclaw.agent.engine.policy import PlanGate, Policies, StuckBlock
@@ -25,14 +16,28 @@ from physiclaw.agent.engine.provenance import PluginBinding
 from physiclaw.agent.engine.session import Session
 from physiclaw.agent.runtime.hook import Trigger
 from physiclaw.agent.runtime.sentinel import DONE, STUCK
+from physiclaw.common.config import CONFIG
 from physiclaw.contract.dto import (
     AssistantMessage,
     FinishReason,
+    Message,
     ToolCall,
     UserMessage,
 )
 from physiclaw.contract.plugin import PluginRegistration, ProposedTurn, SessionSetup
 from physiclaw.macros.parse import parse_macro
+from tests.agent.engine.engine_fakes import (
+    FakeProvider,
+    _arbitration_run,
+    _asst,
+    _mk_run,
+    _registry,
+    _reply,
+    _settings,
+    _tc,
+    _turn_metadata,
+    mcp_calls,
+)
 
 
 def events(trace, name):
@@ -191,7 +196,7 @@ async def test_invalid_macro_contribution_cannot_reserve_another_plugins_name(
     provenance_run, mocker
 ):
     state = provenance_run
-    invalid = plugin(mocker, contribution=SessionSetup({"demo/leg": object()}))
+    invalid = plugin(mocker, contribution=SessionSetup({"demo/leg": object()}))  # type: ignore[dict-item]  # Simulate a malformed plugin response.
     state.load_plugins.return_value = (
         PluginBinding("invalid", invalid, name="test"),
         PluginBinding(
@@ -313,11 +318,9 @@ def test_registered_identity_is_stable_and_names_do_not_grant_permissions(
     second_registration = PluginRegistration(
         "physiclaw.decision", "Decision", lambda: second
     )
-    monkeypatch.setattr(
-        plugins.CONFIG.agent, "plugins", "test.plugin:first,test.plugin:second"
-    )
+    monkeypatch.setattr(CONFIG.agent, "plugins", "test.plugin:first,test.plugin:second")
     mocker.patch.object(
-        plugins.importlib,
+        importlib,
         "import_module",
         return_value=SimpleNamespace(
             first=lambda: first_registration, second=lambda: second_registration
@@ -332,9 +335,7 @@ def test_registered_identity_is_stable_and_names_do_not_grant_permissions(
     ]
     assert [b.plugin for b in bindings] == [first, second]
     assert all(b.presentation == "plugin" and not b.private_macros for b in bindings)
-    monkeypatch.setattr(
-        plugins.CONFIG.agent, "plugins", "test.plugin:second,test.plugin:first"
-    )
+    monkeypatch.setattr(CONFIG.agent, "plugins", "test.plugin:second,test.plugin:first")
     assert [b.id for b in plugins.load_plugins()] == [
         "physiclaw.decision",
         "physiclaw.playbook",
@@ -367,7 +368,7 @@ async def test_all_sources_still_hit_physical_stuck_guard(kind, mocker):
 
     assert result.is_error and result.content == "blocked physical action"
     guard.assert_called_once()
-    assert run.mcp.tool_calls == []
+    assert mcp_calls(run) == []
 
 
 @pytest.mark.parametrize(
@@ -397,7 +398,7 @@ async def test_shared_guard_applies_regardless_of_producer_identity(
     result = await dispatch(run, session, _tc("peek"), 0)
 
     assert result.is_error is blocked
-    assert len(run.mcp.tool_calls) == (0 if blocked else 1)
+    assert len(mcp_calls(run)) == (0 if blocked else 1)
 
 
 async def test_plugin_turns_share_global_turn_budget_without_fabricating_notes(mocker):
@@ -407,7 +408,7 @@ async def test_plugin_turns_share_global_turn_budget_without_fabricating_notes(m
     registry = _registry()
     provider = FakeProvider([])
     session = Session()
-    history = []
+    history: list[Message] = []
     run = _mk_run(
         provider,
         local_registry=registry,
@@ -502,7 +503,7 @@ async def test_provider_cannot_bypass_turn_output_with_raw_producer_metadata():
             id="missing-call-id",
         ),
         pytest.param(
-            _asst(tool_calls=[ToolCall(id="bad", name="peek", arguments="invalid")]),
+            _asst(tool_calls=[ToolCall(id="bad", name="peek", arguments="invalid")]),  # type: ignore[arg-type]  # Simulate a malformed plugin response.
             id="non-object-arguments",
         ),
         pytest.param(
@@ -537,6 +538,7 @@ async def test_invalid_plugin_output_falls_back_and_provider_retry_does_not_rear
         _turn_metadata(),
     )
 
+    assert result is not None
     assert (
         result.message.tool_names() == ["note", "peek"]
         and result.binding.id == "physiclaw.llm"
@@ -571,6 +573,7 @@ async def test_declining_plugin_latency_is_not_charged_to_main_llm(mocker):
     response = events(run.tr, "response")[0]
     assert response["elapsed_ms"] == 500
     assert response["arbitration_elapsed_ms"] == 2500
+    assert isinstance(run.rlog.write_response, Mock)
     assert run.rlog.write_response.call_args.kwargs["elapsed_ms"] == 500
 
 
@@ -596,6 +599,7 @@ async def test_bound_macro_proposal_requires_its_own_grant_before_winning_arbitr
     session = Session()
     session.facts.observe(observation_blocks(), tool="peek")
     source = plugin(mocker)
+    assert session.facts.observation is not None
     source.advance.side_effect = [
         ProposedTurn(
             _asst(tool_calls=[_tc("run_macro", {"name": name})]),
@@ -660,10 +664,10 @@ async def test_optional_producer_configuration_error_preserves_llm_fallback(mock
     assert [event["producer"]["plugin_id"] for event in events(run.tr, "response")] == [
         "physiclaw.llm"
     ]
-    assert run.mcp.tool_calls == []
+    assert mcp_calls(run) == []
 
 
-@pytest.mark.parametrize("proposal", [None, ProposedTurn(object())])
+@pytest.mark.parametrize("proposal", [None, ProposedTurn(object())])  # type: ignore[arg-type]  # Simulate a malformed plugin response.
 async def test_no_usable_proposal_stops_without_dispatch_or_consuming_turn_budget(
     mocker, proposal
 ):
@@ -678,6 +682,6 @@ async def test_no_usable_proposal_stops_without_dispatch_or_consuming_turn_budge
     assert session.sentinel_status == STUCK
     assert session.sentinel_recap == "no producer supplied an executable turn"
     source.advance.assert_awaited_once()
-    assert run.mcp.tool_calls == []
+    assert mcp_calls(run) == []
     assert events(run.tr, "response") == []
     assert session.active_plugin is None

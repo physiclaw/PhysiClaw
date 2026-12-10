@@ -4,12 +4,11 @@ Records are grouped by turn. Images use session-relative paths so Studio and
 exported sessions can display the same page.
 """
 
-from __future__ import annotations
-
 import json
 import re
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any
+from typing import NotRequired, Required, TypedDict
 
 from physiclaw.agent.trace.format import (
     CALL_WORDS,
@@ -24,7 +23,7 @@ from physiclaw.agent.trace.trace import WARNING_EVENTS, WARNING_WORDS
 from physiclaw.common.assets import STATIC_DIR
 from physiclaw.common.logger.session_artifacts import iso_now
 from physiclaw.common.text import json_object, read_text, write_text_atomic
-from physiclaw.contract.wire import image_ref, leaf_blocks, reply_gist
+from physiclaw.contract.wire import ReplyGist, image_ref, leaf_blocks, reply_gist
 
 VIEWER_FILE = "session.html"
 _TEMPLATE = STATIC_DIR / "trace" / "viewer.html"
@@ -32,9 +31,61 @@ _TURN_LINE = re.compile(r"\bturn (\d+)\b")
 _NARRATIVE = ("notes.md", "runtime.log", "server.log", "summary.json")
 
 
+class _Record(TypedDict, total=False):
+    src: Required[str]
+    line: Required[int]
+    rec: Required[dict[str, object]]
+    at: str
+    warn: bool
+    words: str
+    summary: str
+    title: str
+    frames: list[str]
+    note: str
+    reason: str
+    gist: ReplyGist
+    unformatted: bool
+    new_from: int
+    carried: int
+
+
+class _TurnGroup(TypedDict):
+    turn: int | None
+    records: list[_Record]
+    t: str
+    t_end: NotRequired[str]
+
+
+class _DisplayGroup(_TurnGroup):
+    runtime: list[str]
+
+
+class _FileEntry(TypedDict):
+    name: str
+    bytes: int
+
+
+class _Words(TypedDict):
+    calls: dict[str, str]
+    sentinels: dict[str, dict[str, str]]
+    tokens: dict[str, str]
+
+
+class ViewerModel(TypedDict):
+    sid: str
+    generated_at: str
+    summary: dict[str, object] | None
+    files: list[_FileEntry]
+    groups: list[_DisplayGroup]
+    narrative: dict[str, str]
+    sessions: list[dict[str, object]] | None
+    words: _Words
+    review_url: NotRequired[str]
+
+
 def load(
-    session_dir: Path, sessions: list[dict[str, Any]] | None = None
-) -> dict[str, Any]:
+    session_dir: Path, sessions: list[dict[str, object]] | None = None
+) -> ViewerModel:
     """The viewer's model of one session dir: both streams merged by time
     and grouped by turn, each record stamped with its words (`_stamp`);
     `sessions` is the served page's picker (None for the static copy)."""
@@ -45,7 +96,7 @@ def load(
     # both in file order, so a turn's request precedes its response.
     records.sort(key=lambda r: r["at"])
     _mark_request_deltas(records)
-    groups: dict[int | None, dict[str, Any]] = {}
+    groups: dict[int | None, _TurnGroup] = {}
     current: int | None = None
     for r in records:
         turn = r["rec"].get("turn")
@@ -92,7 +143,7 @@ def load(
     }
 
 
-def recent(sessions_root: Path, limit: int = 50) -> list[dict[str, Any]]:
+def recent(sessions_root: Path, limit: int = 50) -> list[dict[str, object]]:
     """The picker's rows: the newest sessions' ids and outcomes."""
     return [
         {"sid": s["sid"], "outcome": s.get("outcome") or {}}
@@ -100,7 +151,7 @@ def recent(sessions_root: Path, limit: int = 50) -> list[dict[str, Any]]:
     ]
 
 
-def render(model: dict[str, Any]) -> str:
+def render(model: ViewerModel | dict[str, object]) -> str:
     """The viewer page with `model` embedded — the JSON is escaped so no
     record text can close the script block."""
     # ASCII escapes also preserve lone surrogates from a damaged JSON string
@@ -117,7 +168,7 @@ def write(session_dir: Path) -> Path:
     return out
 
 
-def _stamp(r: dict[str, Any]) -> None:
+def _stamp(r: _Record) -> None:
     """The words and frames the page shows for this record, from the
     modules that own them — the page carries no vocabulary of its own."""
     rec = r["rec"]
@@ -130,11 +181,14 @@ def _stamp(r: dict[str, Any]) -> None:
         if line:
             r["summary"] = line
         if name == "tool_result":
-            args = (
-                rec.get("arguments") if isinstance(rec.get("arguments"), dict) else {}
-            )
+            args = rec.get("arguments")
+            if not isinstance(args, dict):
+                args = {}
             r["title"] = describe_call(str(rec.get("name", "?")), args)
-            r["frames"] = [p for p in rec.get("images") or [] if isinstance(p, str)]
+            images = rec.get("images") or []
+            if not isinstance(images, list):
+                raise ValueError("tool result images must be a list")
+            r["frames"] = [p for p in images if isinstance(p, str)]
             if rec.get("name") == "note":
                 r["note"] = note_text(args)
         return
@@ -150,8 +204,8 @@ def _stamp(r: dict[str, Any]) -> None:
             for b in leaf_blocks(m.get("content", m.get("output")))
             if (ref := image_ref(b))
         ]
-    if kind in ("response", "micro") and isinstance(rec.get("raw"), dict):
-        gist = reply_gist(rec["raw"])
+    if kind in ("response", "micro") and isinstance(raw := rec.get("raw"), dict):
+        gist = reply_gist(raw)
         if gist is not None:
             r["gist"] = gist
         reason = rec.get("reason")
@@ -159,12 +213,12 @@ def _stamp(r: dict[str, Any]) -> None:
             r["reason"] = str(reason)
 
 
-def _records(path: Path, src: str) -> list[dict[str, Any]]:
+def _records(path: Path, src: str) -> list[_Record]:
     """Every line of one stream as `{src, line, rec}`; a line that is not
     JSON stays in as `{"unparsed": ...}` rather than vanishing. `at` is
     the sort key: the record's own stamp, or its predecessor's for a
     line without one, so it keeps its place in the file."""
-    out: list[dict[str, Any]] = []
+    out: list[_Record] = []
     if not _session_file(path, path.parent):
         return out
     at = ""
@@ -184,14 +238,14 @@ def _records(path: Path, src: str) -> list[dict[str, Any]]:
     return out
 
 
-def _mark_request_deltas(records: list[dict[str, Any]]) -> None:
+def _mark_request_deltas(records: Iterable[_Record]) -> None:
     """Mark each wire request with `new_from`, the index of its first
     message that differs from the previous request's, and `carried`, how
     many the previous request had. `new_from == carried` is the usual
     turn (the old array plus the news); less means the history itself
     changed from there (compaction, a stub for an old frame). Cache
     breakpoints move every turn and are not a change."""
-    prev: list = []
+    prev: list[object] = []
     for r in records:
         rec = r["rec"]
         if r["src"] != "wire" or rec.get("kind") != "request":
@@ -209,7 +263,7 @@ def _mark_request_deltas(records: list[dict[str, Any]]) -> None:
         prev = cur
 
 
-def _without_cache_marks(message: Any) -> Any:
+def _without_cache_marks(message: object) -> object:
     if not isinstance(message, dict):
         return message
     field = "output" if message.get("type") == "function_call_output" else "content"
@@ -242,8 +296,8 @@ def _runtime_by_turn(text: str) -> dict[int | None, list[str]]:
     return out
 
 
-def _inventory(session_dir: Path) -> list[dict[str, Any]]:
-    files: list[dict[str, Any]] = []
+def _inventory(session_dir: Path) -> list[_FileEntry]:
+    files: list[_FileEntry] = []
     for p in sorted(session_dir.rglob("*")):
         try:
             if p.name != VIEWER_FILE and _session_file(p, session_dir):
@@ -275,4 +329,4 @@ def _session_file(path: Path, directory: Path) -> bool:
         return False
 
 
-__all__ = ["VIEWER_FILE", "load", "recent", "render", "write"]
+__all__ = ["VIEWER_FILE", "ViewerModel", "load", "recent", "render", "write"]

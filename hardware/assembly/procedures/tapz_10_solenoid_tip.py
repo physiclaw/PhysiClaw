@@ -4,7 +4,7 @@ In the exploded view the solid outline shows the tip below the rod,
 and the dashed outline shows its final position on the grooved end.
 """
 
-from build123d import Compound, Location
+from build123d import Compound, Location, RigidJoint
 
 from hardware.assembly.base import (
     ASSEMBLED_CAM1,
@@ -27,7 +27,9 @@ class TZ10SolenoidTip(BaseAssembly):
     def _build(self) -> Compound:
         solenoid = Solenoid().build()
         seated = Tip().build()
-        solenoid.joints["tip_mount"].connect_to(seated.joints["solenoid_mount"])
+        mount, tip = solenoid.joints["tip_mount"], seated.joints["solenoid_mount"]
+        assert isinstance(mount, RigidJoint) and isinstance(tip, RigidJoint)
+        mount.connect_to(tip)
 
         if not self.exploded:
             return Compound(label="tapz_10_solenoid_tip", children=[solenoid, seated])
@@ -35,7 +37,9 @@ class TZ10SolenoidTip(BaseAssembly):
         # Exploded: a second tip in prep position becomes the solid layer;
         # the seated tip becomes the ghost destination marker.
         prep = Tip().build()
-        solenoid.joints["tip_mount"].connect_to(prep.joints["solenoid_mount"])
+        tip = prep.joints["solenoid_mount"]
+        assert isinstance(tip, RigidJoint)
+        mount.connect_to(tip)
         prep.move(Location((0, 0, PREP_OFFSET_Z)))
         return Compound(
             label="tapz_10_solenoid_tip",

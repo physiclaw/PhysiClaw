@@ -13,6 +13,7 @@ from types import ModuleType
 from typing import TextIO
 
 from physiclaw.port.backends.exposure_units import ticks_from_log2_seconds
+from physiclaw.port.capture import CaptureMutex, CaptureProperties
 
 log = logging.getLogger(__name__)
 
@@ -148,7 +149,9 @@ def camera_reset_controls() -> None:
     """No separately cached control channel to clear."""
 
 
-def camera_capture_lock(*, timeout_error=TimeoutError):
+def camera_capture_lock(
+    *, timeout_error: type[Exception] = TimeoutError
+) -> CaptureMutex:
     """Keep V4L2's continuous reader from starving queued device controls."""
     from physiclaw.port.backends.v4l2 import CaptureLock
 
@@ -164,14 +167,14 @@ def camera_focus_search_range(index: int) -> tuple[int, int, int] | None:
     return focus_range(index)
 
 
-def camera_set_auto_exposure(cap) -> None:
+def camera_set_auto_exposure(cap: CaptureProperties) -> None:
     """Request automatic exposure from V4L2. Verify the effect from frame brightness."""
     import cv2
 
     cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 3)
 
 
-def camera_set_manual_exposure(cap, exposure: int) -> None:
+def camera_set_manual_exposure(cap: CaptureProperties, exposure: int) -> None:
     """Request a fixed exposure, converting log2 seconds to 100-microsecond UVC ticks.
 
     The driver can clamp the request to its device range or frame interval. Callers
@@ -190,7 +193,7 @@ def camera_focus_lockable() -> bool:
     return True
 
 
-def camera_lock_focus(cap) -> bool:
+def camera_lock_focus(cap: CaptureProperties) -> bool:
     """Disable AF without moving the lens to a stale manual-focus register.
 
     UGREEN reports the last MF write even when AF has moved the physical lens.
@@ -202,7 +205,7 @@ def camera_lock_focus(cap) -> bool:
     return bool(cap.set(cv2.CAP_PROP_AUTOFOCUS, 0))
 
 
-def camera_unlock_focus(cap) -> bool:
+def camera_unlock_focus(cap: CaptureProperties) -> bool:
     """Request continuous AF and report whether the driver confirms it."""
     import cv2
 
@@ -220,7 +223,7 @@ def camera_unlock_focus(cap) -> bool:
     return restored
 
 
-def camera_read_focus(cap) -> float | None:
+def camera_read_focus(cap: CaptureProperties) -> float | None:
     """Manual-focus register, including zero; not the lens position during AF.
 
     OpenCV's V4L2 backend returns -1 for a failed/unsupported control read
@@ -232,7 +235,7 @@ def camera_read_focus(cap) -> float | None:
     return cur if math.isfinite(cur) and cur >= 0 else None
 
 
-def camera_apply_focus(cap, value: float) -> bool:
+def camera_apply_focus(cap: CaptureProperties, value: float) -> bool:
     """Drive the lens to a caller-supplied absolute position. AF off
     FIRST — the kernel defines manual focus writes as
     undefined/ignored while FOCUS_AUTO is on."""

@@ -66,28 +66,25 @@ def uninstall(
         data = True
 
     # Pick a target. --data wins over --config when both are passed (superset).
+    selection: tuple[Path, str] | None = None
     if data:
-        target: Path | None = home
-        label = f"all PhysiClaw data ({home})"
+        selection = home, f"all PhysiClaw data ({home})"
     elif config:
-        target = cfg_path
-        label = f"config file ({cfg_path})"
+        selection = cfg_path, f"config file ({cfg_path})"
     else:
         # Interactive: discover by asking.
         if not home.exists():
             typer.echo(f"No PhysiClaw data found at {home}.")
-            target = None
         else:
             typer.echo(f"PhysiClaw data location: {home}")
             typer.echo(
                 "Contents: calibration, memory, downloaded models, config, logs."
             )
             if typer.confirm("Remove everything?", default=False):
-                target, label = home, f"all PhysiClaw data ({home})"
-            else:
-                target = None
+                selection = home, f"all PhysiClaw data ({home})"
 
-    if target is not None:
+    if selection is not None:
+        target, label = selection
         if not target.exists():
             typer.echo(f"{target} does not exist; nothing to remove.")
         elif dry_run:

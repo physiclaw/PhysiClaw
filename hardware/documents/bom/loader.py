@@ -5,15 +5,18 @@ This is separate from hardware.assembly.bom, which collects parts from CAD build
 
 import json
 from collections import Counter
+from collections.abc import Sequence
 from pathlib import Path
+from typing import cast
 
 from hardware.documents import BuildError
+from hardware.documents.bom import PurchasingRow
 from hardware.documents.dimensions import resolve_dimensions
 
 BOM_FILE = Path(__file__).resolve().parent / "bom.json"
 
 
-def read_bom_rows() -> list:
+def read_bom_rows() -> list[object]:
     """Read the shared list; leave row validation to builders or the static gate."""
     try:
         rows = json.loads(BOM_FILE.read_text(encoding="utf-8"))
@@ -24,7 +27,7 @@ def read_bom_rows() -> list:
     return resolve_dimensions(rows, source=str(BOM_FILE))
 
 
-def bom_row_findings(rows: list) -> list[str]:
+def bom_row_findings(rows: Sequence[object]) -> list[str]:
     """Validate the join keys without assuming every authored row is well formed."""
     if not rows:
         return ["no purchasing BOM rows"]
@@ -42,9 +45,9 @@ def bom_row_findings(rows: list) -> list[str]:
     return findings
 
 
-def load_bom_rows() -> list[dict]:
+def load_bom_rows() -> list[PurchasingRow]:
     """Return validated purchasing rows in their authored order."""
     rows = read_bom_rows()
     if findings := bom_row_findings(rows):
         raise BuildError("\n".join(findings))
-    return rows
+    return cast(list[PurchasingRow], rows)

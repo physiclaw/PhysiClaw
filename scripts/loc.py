@@ -17,6 +17,7 @@ import os
 import subprocess
 import sys
 import tokenize
+from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePath
 
 from pygments.lexers import find_lexer_class_for_filename
@@ -196,7 +197,7 @@ def terminal_text(text: str, console: Console) -> str:
         )
 
 
-def show_report(console: Console, counts: dict[str, int], name: str) -> None:
+def show_report(console: Console, counts: Mapping[str, int], name: str) -> None:
     total = sum(counts.values())
     number_width = len(f"{total:,}")
     title = Text("  ")
@@ -221,7 +222,7 @@ def show_report(console: Console, counts: dict[str, int], name: str) -> None:
     console.print()
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     argparse.ArgumentParser(description=__doc__).parse_args(argv)
     # Disable styling as well as color when plain output is requested.
     force_terminal = False if "NO_COLOR" in os.environ else None

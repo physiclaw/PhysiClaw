@@ -9,6 +9,7 @@ from build123d import (
     Hole,
     Locations,
     Mode,
+    Part,
     Plane,
     Rectangle,
     extrude,
@@ -16,7 +17,7 @@ from build123d import (
 )
 
 from hardware.parts._fits import M4_CLOSE, M4_NUT_T, M4_NUT_W, M5_NORMAL
-from hardware.parts.base import BaseCustomPart
+from hardware.parts.base import BaseCustomPart, built_part
 
 # ── Block dimensions ──────────────────────────────────────────────────────────
 length = 20 * MM
@@ -52,7 +53,7 @@ back_corner_fillet_radius = 2 * MM  # 2 outer vertical corners of the back face
 class IdlerMountFront(BaseCustomPart):
     """Front idler block with a slotted frame mount and a pocket for the axle nut."""
 
-    def _build(self):
+    def _build(self) -> Part:
         with BuildPart() as my_part:
             Box(length, width, thickness)
 
@@ -107,8 +108,7 @@ class IdlerMountFront(BaseCustomPart):
                 back_face.edges().filter_by(Axis.Z).group_by(Edge.length)[-1]
             )
             fillet(back_outer_edges, radius=back_corner_fillet_radius)
-
-        return my_part.part
+        return built_part(my_part)
 
 
 if __name__ == "__main__":

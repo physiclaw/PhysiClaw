@@ -5,8 +5,10 @@ adapter. Other OpenAI-compatible vendors keep their own wire protocol.
 """
 
 import re
-from typing import Any, Literal, cast
+from collections.abc import Sequence
+from typing import Literal
 
+from physiclaw.contract.chat import ToolSchemas
 from physiclaw.contract.decision import decision_json
 from physiclaw.contract.dto import AssistantMessage, Message, Thinking
 from physiclaw.contract.structured import OutputSpec
@@ -50,26 +52,28 @@ class OpenAIChatProvider(HTTPChatProvider):
     def _select_output_transport(self) -> Literal["tool", "native"]:
         return "native"
 
-    def _encode_message(self, msg: Message) -> dict | list[dict]:
+    def _encode_message(
+        self, msg: Message
+    ) -> dict[str, object] | list[dict[str, object]]:
         return encode_message(msg, model=self.model)
 
     def validate_output_spec(
-        self, output_spec: OutputSpec, *, thinking: Thinking | None = None
+        self, output_spec: OutputSpec[object], *, thinking: Thinking | None = None
     ) -> None:
-        strict_output_schema(cast(dict, decision_json(output_spec.schema)))
+        strict_output_schema(decision_json(output_spec.schema))
 
     def build_request(
         self,
-        history: list[Message],
-        tools: list[dict],
+        history: Sequence[Message],
+        tools: ToolSchemas,
         *,
         metadata: TurnMetadata | None = None,
         thinking: Thinking | None = None,
-        output_spec: OutputSpec | None = None,
-    ) -> dict:
+        output_spec: OutputSpec[object] | None = None,
+    ) -> dict[str, object]:
         if output_spec is not None:
             history = self._structured_history(history, output_spec)
-        body: dict[str, Any] = {
+        body: dict[str, object] = {
             "model": self.model,
             "input": self.serialize_history(history, metadata=metadata),
             "store": False,
@@ -86,9 +90,7 @@ class OpenAIChatProvider(HTTPChatProvider):
                     "type": "json_schema",
                     "name": output_spec.name,
                     "strict": True,
-                    "schema": strict_output_schema(
-                        cast(dict, decision_json(output_spec.schema))
-                    ),
+                    "schema": strict_output_schema(decision_json(output_spec.schema)),
                 }
             }
         elif tools:
@@ -102,7 +104,7 @@ class OpenAIChatProvider(HTTPChatProvider):
     def _decode_response(self, raw: object, *, structured: bool) -> AssistantMessage:
         return parse_response(raw, model=self.model, structured=structured)
 
-    def thinking_params(self, thinking: Thinking) -> dict[str, Any]:
+    def thinking_params(self, thinking: Thinking) -> dict[str, object]:
         model = re.sub(r"-\d{4}-\d{2}-\d{2}$", "", self.model)
         effort: str
         if model in _MINIMAL_MODELS:

@@ -23,19 +23,16 @@ import pytest
 
 from physiclaw.agent.engine import plan as plan_mod
 from physiclaw.agent.engine.plan import (
-    COMPLETED,
     DEFAULT_SEED_STEP,
     DEFAULT_UNDERSTANDING,
     DEFAULT_USER_SAID,
-    IN_PROGRESS,
-    PENDING,
     STATUS_ICON,
     Plan,
     Step,
     inject_tail,
 )
-from physiclaw.contract.dto import UserMessage
-from physiclaw.contract.turn import STATUSES
+from physiclaw.contract.dto import Message, UserMessage
+from physiclaw.contract.turn import COMPLETED, IN_PROGRESS, PENDING, STATUSES
 
 # ---------- protocol constants ----------
 
@@ -539,7 +536,7 @@ def test_inject_tail_appends_rendered_plan_as_user_message() -> None:
 
 
 def test_inject_tail_does_not_mutate_original_messages_list() -> None:
-    msgs: list = []
+    msgs: list[Message] = []
 
     inject_tail(msgs, Plan())
 

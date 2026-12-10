@@ -11,13 +11,12 @@ in the reject message, so it gets a freeze test against config.
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import pytest
 
 from physiclaw.agent.engine.scratchpad import MAX_CHARS, inject_tail, write
+from physiclaw.agent.engine.session import Session
 from physiclaw.common.config import CONFIG
-from physiclaw.contract.dto import UserMessage
+from physiclaw.contract.dto import Message, UserMessage
 
 
 def test_max_chars_tracks_config() -> None:
@@ -25,7 +24,7 @@ def test_max_chars_tracks_config() -> None:
 
 
 def test_write_stores_content_and_returns_updated_status() -> None:
-    session = SimpleNamespace(scratchpad="")
+    session = Session(scratchpad="")
 
     result = write(session, "draft of an idea")
 
@@ -34,7 +33,7 @@ def test_write_stores_content_and_returns_updated_status() -> None:
 
 
 def test_write_replaces_prior_content() -> None:
-    session = SimpleNamespace(scratchpad="old")
+    session = Session(scratchpad="old")
 
     write(session, "new")
 
@@ -45,7 +44,7 @@ def test_write_replaces_prior_content() -> None:
 def test_write_whitespace_only_clears_scratchpad_and_reports_cleared(
     content: str,
 ) -> None:
-    session = SimpleNamespace(scratchpad="prior content")
+    session = Session(scratchpad="prior content")
 
     result = write(session, content)
 
@@ -56,7 +55,7 @@ def test_write_whitespace_only_clears_scratchpad_and_reports_cleared(
 def test_write_at_exactly_MAX_CHARS_is_accepted() -> None:
     # `> MAX_CHARS` (strict). Exactly MAX_CHARS must pass; mutating to
     # `>= MAX_CHARS` would reject this boundary case.
-    session = SimpleNamespace(scratchpad="")
+    session = Session(scratchpad="")
     content = "x" * MAX_CHARS
 
     write(session, content)
@@ -65,7 +64,7 @@ def test_write_at_exactly_MAX_CHARS_is_accepted() -> None:
 
 
 def test_write_above_MAX_CHARS_raises_with_size_in_message() -> None:
-    session = SimpleNamespace(scratchpad="")
+    session = Session(scratchpad="")
     too_big = "x" * (MAX_CHARS + 1)
 
     with pytest.raises(
@@ -76,7 +75,7 @@ def test_write_above_MAX_CHARS_raises_with_size_in_message() -> None:
 
 
 def test_write_oversize_does_not_mutate_session() -> None:
-    session = SimpleNamespace(scratchpad="kept")
+    session = Session(scratchpad="kept")
     too_big = "x" * (MAX_CHARS + 1)
 
     with pytest.raises(ValueError, match="chars > .* cap"):
@@ -92,7 +91,7 @@ def test_write_oversize_does_not_mutate_session() -> None:
 def test_inject_tail_with_whitespace_only_returns_messages_unchanged(
     content: str,
 ) -> None:
-    msgs: list = []
+    msgs: list[Message] = []
 
     out = inject_tail(msgs, content)
 
@@ -100,7 +99,7 @@ def test_inject_tail_with_whitespace_only_returns_messages_unchanged(
 
 
 def test_inject_tail_appends_user_message_wrapping_content() -> None:
-    msgs: list = []
+    msgs: list[Message] = []
 
     out = inject_tail(msgs, "draft text")
 
@@ -110,7 +109,7 @@ def test_inject_tail_appends_user_message_wrapping_content() -> None:
 
 
 def test_inject_tail_does_not_mutate_original_list() -> None:
-    msgs: list = []
+    msgs: list[Message] = []
 
     inject_tail(msgs, "draft text")
 

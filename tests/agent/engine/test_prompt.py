@@ -20,6 +20,7 @@ from hypothesis import strategies as st
 
 from physiclaw.agent import layout
 from physiclaw.agent.engine import memory, prompt
+from physiclaw.contract.dto import ToolSchema
 
 _DATA_DIR = Path(__file__).resolve().parents[2] / "data" / "agent"
 
@@ -91,8 +92,12 @@ def test_complete_prompt_matches_reviewed_snapshot(full_prompt_case, render) -> 
 
 @pytest.mark.parametrize("separator", ["\n", "\r", "\r\n", "\u2028", "\u2029"])
 def test_regression_tool_index_keeps_only_first_description_line(separator) -> None:
-    schemas = [
-        {"name": "probe", "description": f"First line{separator}SECOND_LINE_SENTINEL"}
+    schemas: list[ToolSchema] = [
+        {
+            "input_schema": {},
+            "name": "probe",
+            "description": f"First line{separator}SECOND_LINE_SENTINEL",
+        }
     ]
 
     rendered = prompt.dump(action_catalog=schemas)
@@ -113,8 +118,12 @@ def test_regression_tool_index_keeps_only_first_description_line(separator) -> N
 def test_tool_index_preserves_unicode_first_line_without_following_lines(
     text, separator
 ) -> None:
-    schemas = [
-        {"name": "probe", "description": f"{text}{separator}SECOND_LINE_SENTINEL"}
+    schemas: list[ToolSchema] = [
+        {
+            "input_schema": {},
+            "name": "probe",
+            "description": f"{text}{separator}SECOND_LINE_SENTINEL",
+        }
     ]
 
     rendered = prompt.render_system_prompts(action_catalog=schemas)
@@ -146,9 +155,7 @@ def test_public_render_rereads_doctrine_between_sessions(_isolate_context_dir) -
 
 
 @settings(max_examples=40, suppress_health_check=[HealthCheck.function_scoped_fixture])
-@given(
-    memory=st.text(alphabet=st.characters(blacklist_categories=("Cs",)), max_size=250)
-)
+@given(memory=st.text(alphabet=st.characters(exclude_categories=["Cs"]), max_size=250))
 @example(memory="")
 @example(memory="\n")
 @example(memory="X\n")
@@ -188,7 +195,7 @@ def test_disabled_macro_doctrine_keeps_later_convention_slot(
 
 @pytest.mark.parametrize("unnamed", [{}, {"name": ""}, {"name": None}])
 def test_tool_index_keeps_named_tools_after_unnamed_entry(unnamed) -> None:
-    schemas = [unnamed, {"name": "healthy"}]
+    schemas: list[ToolSchema] = [unnamed, {"name": "healthy", "input_schema": {}}]
 
     rendered = prompt.dump(action_catalog=schemas)
 
@@ -208,7 +215,9 @@ def test_tool_index_keeps_named_tools_after_unnamed_entry(unnamed) -> None:
 def test_tool_index_respects_sentence_and_length_boundaries(
     description, summary
 ) -> None:
-    schemas = [{"name": "probe", "description": description}]
+    schemas: list[ToolSchema] = [
+        {"input_schema": {}, "name": "probe", "description": description}
+    ]
 
     rendered = prompt.dump(action_catalog=schemas)
 
@@ -355,7 +364,13 @@ def test_render_tooling_empty_when_no_tools(_isolate_context_dir) -> None:
 def test_render_tooling_lists_local_tool_with_first_sentence(
     _isolate_context_dir,
 ) -> None:
-    schemas = [{"name": "tap", "description": "Tap a coordinate. Then peek."}]
+    schemas: list[ToolSchema] = [
+        {
+            "input_schema": {},
+            "name": "tap",
+            "description": "Tap a coordinate. Then peek.",
+        }
+    ]
 
     out = prompt._render_tooling(schemas)
 
@@ -365,7 +380,9 @@ def test_render_tooling_lists_local_tool_with_first_sentence(
 
 
 def test_render_tooling_skips_tools_without_a_name(_isolate_context_dir) -> None:
-    out = prompt._render_tooling([{"description": "anonymous"}])
+    out = prompt._render_tooling(
+        [{"name": "", "description": "anonymous", "input_schema": {}}]
+    )
 
     text = "\n".join(out)
     # Header still emitted because list is non-empty, but the tool has no name.
@@ -373,7 +390,7 @@ def test_render_tooling_skips_tools_without_a_name(_isolate_context_dir) -> None
 
 
 def test_render_tooling_handles_tool_without_description() -> None:
-    out = prompt._render_tooling([{"name": "noop"}])
+    out = prompt._render_tooling([{"input_schema": {}, "name": "noop"}])
 
     text = "\n".join(out)
     assert "- **noop**" in text
@@ -389,12 +406,19 @@ def test_render_tooling_skipped_for_provider_that_opts_out(
         prompt, "context_policy_for", lambda pid: ContextPolicy(inline_tool_index=False)
     )
 
-    assert prompt._render_tooling([{"name": "tap", "description": "Tap."}], "x") == []
+    assert (
+        prompt._render_tooling(
+            [{"input_schema": {}, "name": "tap", "description": "Tap."}], "x"
+        )
+        == []
+    )
 
 
 def test_render_tooling_kept_for_unknown_provider() -> None:
     out = "\n".join(
-        prompt._render_tooling([{"name": "tap", "description": "Tap."}], "mystery")
+        prompt._render_tooling(
+            [{"input_schema": {}, "name": "tap", "description": "Tap."}], "mystery"
+        )
     )
 
     assert "## Tooling" in out
@@ -402,7 +426,9 @@ def test_render_tooling_kept_for_unknown_provider() -> None:
 
 def test_anthropic_omits_duplicate_tool_index() -> None:
     out = "\n".join(
-        prompt._render_tooling([{"name": "tap", "description": "Tap."}], "anthropic")
+        prompt._render_tooling(
+            [{"input_schema": {}, "name": "tap", "description": "Tap."}], "anthropic"
+        )
     )
 
     assert out == ""
@@ -410,7 +436,9 @@ def test_anthropic_omits_duplicate_tool_index() -> None:
 
 def test_deepseek_retains_tool_index_after_replay_review() -> None:
     out = "\n".join(
-        prompt._render_tooling([{"name": "tap", "description": "Tap."}], "deepseek")
+        prompt._render_tooling(
+            [{"input_schema": {}, "name": "tap", "description": "Tap."}], "deepseek"
+        )
     )
 
     assert "- **tap** — Tap." in out
@@ -423,7 +451,7 @@ def test_tool_index_uses_only_supplied_catalog(monkeypatch):
         mcp_inventory, "discover_mcp_tools", lambda: pytest.fail("AST fallback")
     )
     rendered = prompt.render_system_prompts(
-        action_catalog=[{"name": "peek", "description": "Look."}]
+        action_catalog=[{"input_schema": {}, "name": "peek", "description": "Look."}]
     )
 
     assert "- **peek** — Look." in rendered
@@ -547,7 +575,7 @@ def test_render_system_assembles_all_present_sections(
     monkeypatch.setattr(memory, "load_user", lambda: "user profile")
 
     out = prompt.render_system_prompts(
-        action_catalog=[{"name": "tap", "description": "Tap."}],
+        action_catalog=[{"input_schema": {}, "name": "tap", "description": "Tap."}],
         memory_ctx="recent fact",
         builtin_skills_ctx="## Built-in Skills\n\n### im\n\nim body",
         user_skills_ctx="## Available skills\n\n- **taobao** — shop",

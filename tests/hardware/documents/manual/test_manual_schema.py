@@ -8,12 +8,14 @@ import pytest
 from hardware.documents import BuildError
 from hardware.documents.bom import loader as bom
 from hardware.documents.manual import pages as manual_pages
+from hardware.documents.manual.assets import ExternalAssets
+from hardware.documents.manual.paginate import assign_page_numbers, paginate_bom_pages
 
 
 @pytest.fixture(scope="module")
 def authored_pages():
     # Start from real authored JSON, independently of the validator under test.
-    pages = {}
+    pages: dict[str, dict[str, object]] = {}
     for path in sorted(manual_pages.CONTENT_DIR.glob("*.json")):
         for page in json.loads(path.read_text(encoding="utf-8")):
             pages.setdefault(page["type"], page)
@@ -115,6 +117,7 @@ def test_invalid_authored_fields_fail_with_context(
 )
 def test_resolved_purchasing_rows_are_validated(tmp_path, monkeypatch, field, value):
     row = bom.read_bom_rows()[0]
+    assert isinstance(row, dict)
     row[field] = value
     monkeypatch.setattr(bom, "BOM_FILE", tmp_path / "bom.json")
     bom.BOM_FILE.write_text(json.dumps([row]), encoding="utf-8")
@@ -262,15 +265,16 @@ def test_static_and_build_loaders_agree_on_generated_bom_ids(
     paginate_bom_pages(pages)
     assign_page_numbers(pages)
     if kind == "toc":
-        assert pages[0]["rows"][0]["_pgno"] == 3
+        row = pages[0]["rows"][0]
+        assert row.get("_pgno") == 3
 
 
 def test_all_real_chapters_validate_and_render_in_both_languages():
     from hardware.documents.manual import build
 
     pages = manual_pages.load_pages()
-    build.paginate_bom_pages(pages)
-    build.assign_page_numbers(pages)
+    paginate_bom_pages(pages)
+    assign_page_numbers(pages)
     for lang in ("en", "zh"):
-        html = build.render_document(pages, "", build.Ctx(lang, build.ExternalAssets()))
+        html = build.render_document(pages, "", build.Ctx(lang, ExternalAssets()))
         assert html.count('<section class="page') == len(pages)

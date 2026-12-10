@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from types import MappingProxyType
 
 import cv2
 import numpy as np
@@ -25,7 +26,7 @@ def _solid_square(color_bgr: tuple[int, int, int], size: int = 200) -> np.ndarra
 
 
 def _draw_rect(
-    img: np.ndarray, x1: int, y1: int, x2: int, y2: int, color_bgr: tuple
+    img: np.ndarray, x1: int, y1: int, x2: int, y2: int, color_bgr: tuple[int, int, int]
 ) -> None:
     img[y1:y2, x1:x2] = color_bgr
 
@@ -45,6 +46,12 @@ def test_compact_json_single_item_indented_with_two_spaces() -> None:
     out = compact_json([{"a": 1}])
 
     assert out == '[\n  {"a": 1}\n]\n'
+
+
+def test_compact_json_accepts_nested_read_only_mappings() -> None:
+    row = MappingProxyType({"point": MappingProxyType({"x": 1})})
+
+    assert compact_json(iter([row])) == '[\n  {"point": {"x": 1}}\n]\n'
 
 
 def test_compact_json_multiple_items_separated_by_comma_and_newline() -> None:
@@ -219,7 +226,8 @@ def test_check_phone_in_frame_flags_aspect_ratio_outside_2to1_tolerance(
 
 
 def test_encode_view_jpeg_caps_long_edge_at_compact_config(monkeypatch) -> None:
-    from physiclaw.core.vision.util import CONFIG, decode_image, encode_view_jpeg
+    from physiclaw.common.config import CONFIG
+    from physiclaw.core.vision.util import decode_image, encode_view_jpeg
 
     monkeypatch.setattr(CONFIG.compact, "max_image_edge_px", 100)
     img = np.full((300, 600, 3), 128, dtype=np.uint8)

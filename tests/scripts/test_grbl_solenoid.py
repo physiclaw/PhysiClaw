@@ -1,8 +1,10 @@
 """Bounded solenoid diagnostics and emergency coil-off attempts use a fake wire."""
 
+import sys
 from types import SimpleNamespace
 
 import pytest
+import serial as grbl_solenoid_test_serial
 
 from scripts import grbl_solenoid_test as solenoid
 
@@ -10,11 +12,13 @@ from scripts import grbl_solenoid_test as solenoid
 def test_find_port_bounds_probe_writes_and_closes_probe(diagnostic_device, mocker):
     serial = diagnostic_device(solenoid, responder=lambda _: [b"[VER:Grbl test]\nok\n"])
     mocker.patch.object(
-        solenoid.serial.tools.list_ports,
+        grbl_solenoid_test_serial.tools.list_ports,
         "comports",
         return_value=[SimpleNamespace(device="FAKE", description="USB CP210")],
     )
-    open_port = mocker.patch.object(solenoid.serial, "Serial", return_value=serial)
+    open_port = mocker.patch.object(
+        grbl_solenoid_test_serial, "Serial", return_value=serial
+    )
 
     port = solenoid.find_port()
 
@@ -30,11 +34,11 @@ def test_connect_auto_detection_without_grbl_fails_cleanly(
 ):
     serial = diagnostic_device(solenoid, responder=lambda _: [b"not the controller\n"])
     mocker.patch.object(
-        solenoid.serial.tools.list_ports,
+        grbl_solenoid_test_serial.tools.list_ports,
         "comports",
         return_value=[SimpleNamespace(device="FAKE", description=description)],
     )
-    mocker.patch.object(solenoid.serial, "Serial", return_value=serial)
+    mocker.patch.object(grbl_solenoid_test_serial, "Serial", return_value=serial)
 
     with pytest.raises(SystemExit, match="No GRBL device found"):
         solenoid.connect(None)
@@ -43,11 +47,13 @@ def test_connect_auto_detection_without_grbl_fails_cleanly(
 def test_find_port_skips_unopenable_candidate(diagnostic_device, mocker):
     diagnostic_device(solenoid)
     mocker.patch.object(
-        solenoid.serial.tools.list_ports,
+        grbl_solenoid_test_serial.tools.list_ports,
         "comports",
         return_value=[SimpleNamespace(device="FAKE", description="USB CP210")],
     )
-    mocker.patch.object(solenoid.serial, "Serial", side_effect=OSError("port busy"))
+    mocker.patch.object(
+        grbl_solenoid_test_serial, "Serial", side_effect=OSError("port busy")
+    )
 
     port = solenoid.find_port()
 
@@ -57,12 +63,14 @@ def test_find_port_skips_unopenable_candidate(diagnostic_device, mocker):
 def test_connect_uses_auto_detected_port_and_drains_banner(diagnostic_device, mocker):
     serial = diagnostic_device(solenoid, [b"Grbl ready\n"])
     mocker.patch.object(solenoid, "find_port", return_value="FAKE")
-    open_port = mocker.patch.object(solenoid.serial, "Serial", return_value=serial)
+    open_port = mocker.patch.object(
+        grbl_solenoid_test_serial, "Serial", return_value=serial
+    )
 
     connected = solenoid.connect(None)
 
-    assert connected is serial
     assert not serial.replies
+    assert connected is serial
     open_port.assert_called_once_with("FAKE", solenoid.BAUD, timeout=3, write_timeout=3)
 
 
@@ -79,7 +87,7 @@ def test_connect_initialization_failure_closes_open_handle(
     diagnostic_device, mocker, stage
 ):
     serial = diagnostic_device(solenoid)
-    mocker.patch.object(solenoid.serial, "Serial", return_value=serial)
+    mocker.patch.object(grbl_solenoid_test_serial, "Serial", return_value=serial)
     mocker.patch.object(serial, stage, side_effect=OSError("startup failed"))
 
     with pytest.raises(OSError, match="startup failed"):
@@ -90,8 +98,8 @@ def test_connect_initialization_failure_closes_open_handle(
 
 def test_connect_interrupted_settle_closes_open_handle(diagnostic_device, mocker):
     serial = diagnostic_device(solenoid)
-    mocker.patch.object(solenoid.serial, "Serial", return_value=serial)
-    mocker.patch.object(solenoid.time, "sleep", side_effect=KeyboardInterrupt)
+    mocker.patch.object(grbl_solenoid_test_serial, "Serial", return_value=serial)
+    mocker.patch("scripts.grbl_solenoid_test.time.sleep", side_effect=KeyboardInterrupt)
 
     with pytest.raises(KeyboardInterrupt):
         solenoid.connect("FAKE")
@@ -145,11 +153,9 @@ def diagnostic_run(diagnostic_device, monkeypatch, mocker):
 
         mocker.patch.object(serial, "write", side_effect=timed_write)
         mocker.patch.object(serial, "read", side_effect=timed_read)
-        mocker.patch.object(solenoid.serial, "Serial", return_value=serial)
+        mocker.patch.object(grbl_solenoid_test_serial, "Serial", return_value=serial)
         mocker.patch.object(solenoid, "configure_console")
-        monkeypatch.setattr(
-            solenoid.sys, "argv", ["diagnostic", "--port", "FAKE", *args]
-        )
+        monkeypatch.setattr(sys, "argv", ["diagnostic", "--port", "FAKE", *args])
         return serial
 
     return make
@@ -211,7 +217,9 @@ def test_main_partial_activation_write_still_attempts_m5(diagnostic_run, mocker)
 
 def test_main_keep_on_interruption_attempts_m5_and_closes_port(diagnostic_run, mocker):
     serial = diagnostic_run("--keep-on", "5")
-    mocker.patch.object(solenoid.time, "sleep", side_effect=[None, KeyboardInterrupt])
+    mocker.patch(
+        "scripts.grbl_solenoid_test.time.sleep", side_effect=[None, KeyboardInterrupt]
+    )
 
     with pytest.raises(KeyboardInterrupt):
         solenoid.main()

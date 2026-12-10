@@ -9,6 +9,7 @@ serial port through StylusArm) is covered by the gesture tests in test_arm.py.
 from __future__ import annotations
 
 import math
+from typing import Literal
 
 import pytest
 from hypothesis import given
@@ -30,7 +31,9 @@ class Recorder:
     """
 
     def __init__(self, fail_on=None) -> None:
-        self.calls: list[tuple] = []
+        self.calls: list[
+            tuple[Literal["send"], str, bool] | tuple[Literal["dwell"], float]
+        ] = []
         self._fail_on = fail_on
 
     @property
@@ -318,6 +321,8 @@ def test_gesture_fault_at_every_io_boundary_releases_and_preserves_error(
     method, args, attempted, error_type
 ):
     error = error_type("injected gesture failure")
+
+    rec: Recorder
 
     def fail_once(_op, _payload):
         if len(rec.calls) == len(attempted):

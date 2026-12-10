@@ -5,12 +5,13 @@ gesture and target are only a proposal. A live consumer must verify their
 composed action before execution; individual scores do not establish safety.
 """
 
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 
 from physiclaw.contract.decision import (
     ActionCandidate,
     DecisionContext,
+    DecisionElement,
     DecisionQuestion,
     DecisionValue,
     decision_json,
@@ -52,7 +53,7 @@ class QuestionProfile:
             self, "blocked_targets", freeze_mapping(self.blocked_targets)
         )
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, object]:
         return {
             "questions": {q.id: question_to_json(q) for q in self.questions},
             "blocked_targets": decision_json(self.blocked_targets),
@@ -74,7 +75,7 @@ def question_profile(
     if context.frame is None or not gestures or consequential_step(context):
         return QuestionProfile()
 
-    def listing_index(element):
+    def listing_index(element: DecisionElement) -> int:
         value = element.ref.removeprefix(f"{context.observation_id}:")
         if not value.isascii() or not value.isdecimal() or str(int(value)) != value:
             raise ValueError(
@@ -113,7 +114,9 @@ def question_profile(
     if not targets:
         return QuestionProfile(blocked_targets=blocked)
 
-    def question(name, instructions, candidates):
+    def question(
+        name: str, instructions: str, candidates: Iterable[ActionCandidate]
+    ) -> DecisionQuestion:
         return DecisionQuestion(
             name, f"{CONSERVATIVE_PROMPT}\n\n{instructions}", tuple(candidates)
         )

@@ -1,6 +1,7 @@
 """Native inheritance windows close even when process setup fails."""
 
 import os
+import sys
 from contextlib import nullcontext
 from types import SimpleNamespace
 
@@ -35,6 +36,8 @@ def test_help_failure_restores_parent_output_lock_environment(monkeypatch):
 @pytest.mark.skipif(os.name != "nt", reason="Native Windows byte-range locks")
 @pytest.mark.parametrize("acquire", [locks.file_lock, locks.output_lock])
 def test_regression_empty_locked_file_reports_contention(tmp_path, acquire):
+    if sys.platform != "win32":
+        pytest.skip("Needs Windows handles")
     import msvcrt
 
     path = tmp_path / "output.lock"
@@ -87,6 +90,8 @@ def test_windows_recycled_handle_with_unreadable_metadata(tmp_path, mocker):
 
 @pytest.mark.skipif(os.name != "nt", reason="Native Windows handle recycling")
 def test_recycled_pipe_handle_is_not_an_inherited_output_lock(tmp_path, monkeypatch):
+    if sys.platform != "win32":
+        pytest.skip("Needs Windows handles")
     import msvcrt
 
     read_fd, write_fd = os.pipe()

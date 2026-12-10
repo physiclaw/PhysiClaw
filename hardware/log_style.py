@@ -15,10 +15,16 @@ import shutil
 import sys
 import textwrap
 import unicodedata
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, TextIO, cast
 
 from hardware.scheme import REPO_ROOT
+
+# Keep event-specific worker fields in JSON logs even when the console omits them.
+type EventRecord = dict[str, Any]
+type _EventView = Mapping[str, Any]
 
 WORKER_PREFIX = "PHYSICLAW_BUILD_EVENT "
 LEVELS = {
@@ -79,7 +85,7 @@ def _progress_label(completed: int, total: int | None) -> str:
     return f"[{completed}/{total}]" if total is not None else f"[{completed}]"
 
 
-def _progress_line(event: dict, stream, columns: int) -> str:
+def _progress_line(event: _EventView, stream: TextIO | None, columns: int) -> str:
     """Fit one live row without letting long names wrap onto another row."""
     progress_width, context_width = _table_widths(columns, event.get("total"))
     progress = _progress_label(event["completed"], event.get("total"))
@@ -94,7 +100,7 @@ def _progress_line(event: dict, stream, columns: int) -> str:
     )
 
 
-def _encode(text: str, stream) -> str:
+def _encode(text: str, stream: TextIO | None) -> str:
     encoding = getattr(stream, "encoding", None) or "utf-8"
     try:
         return text.encode(encoding, "backslashreplace").decode(encoding)
@@ -102,7 +108,7 @@ def _encode(text: str, stream) -> str:
         return text.encode("ascii", "backslashreplace").decode("ascii")
 
 
-def _live_terminal(stream) -> bool:
+def _live_terminal(stream: TextIO | None) -> bool:
     try:
         return bool(
             stream is not None
@@ -122,7 +128,7 @@ def _table_widths(columns: int, total: int | None) -> tuple[int, int]:
     return progress_width, max(1, context_width)
 
 
-def _text_lines(record: dict, *, show_level: bool = True) -> str:
+def _text_lines(record: _EventView, *, show_level: bool = True) -> str:
     """Align columns and wrap cells without truncating diagnostic text."""
     columns = max(24, shutil.get_terminal_size(fallback=(120, 24)).columns)
     label = "WARN" if record["level"] == "warning" else record["level"].upper()
@@ -181,29 +187,42 @@ class BuildState:
 
     total: int | None
     completed: int
-    summary: dict | None
+    summary: Mapping[str, object] | None
     repeated: bool
 
 
+class _BuildRecord(logging.LogRecord):
+    hardware_event: EventRecord
+    hardware_state: BuildState
+    hardware_json: str
+
+
+def _build_record(record: logging.LogRecord) -> _BuildRecord:
+    # BuildLog supplies these attributes via Logger.makeRecord(extra=...).
+    return cast(_BuildRecord, record)
+
+
 class JsonFormatter(logging.Formatter):
-    def __init__(self, *, worker=False):
+    def __init__(self, *, worker: bool = False) -> None:
         super().__init__()
         self.worker = worker
 
-    def format(self, record):
+    def format(self, record: logging.LogRecord) -> str:
         # File and stdout must serialize exactly the same event. ASCII escaping
         # also keeps JSON valid on limited console encodings and for surrogates.
+        record = _build_record(record)
         if not hasattr(record, "hardware_json"):
             record.hardware_json = json.dumps(record.hardware_event, ensure_ascii=True)
         return (WORKER_PREFIX if self.worker else "") + record.hardware_json
 
 
 class ConsoleFilter(logging.Filter):
-    def __init__(self, *, verbose=False):
+    def __init__(self, *, verbose: bool = False) -> None:
         super().__init__()
         self.verbose = verbose
 
-    def filter(self, record):
+    def filter(self, record: logging.LogRecord) -> bool:
+        record = _build_record(record)
         event = record.hardware_event
         name = event["event"]
         if event["level"] == "warning" or name == "worker_running":
@@ -228,18 +247,19 @@ class ConsoleFilter(logging.Filter):
 
 
 class BuildFormatter(logging.Formatter):
-    def __init__(self, *, verbose=False):
+    def __init__(self, *, verbose: bool = False) -> None:
         super().__init__()
         self.verbose = verbose
 
-    def format(self, record):
+    def format(self, record: logging.LogRecord) -> str:
+        record = _build_record(record)
         event = self._terminal_record(record.hardware_event, record.hardware_state)
         return self._render_terminal(event, record.hardware_state)
 
-    def _render_terminal(self, record, state):
+    def _render_terminal(self, record: _EventView, state: BuildState) -> str:
         color = _color_enabled()
 
-        def style(text, code):
+        def style(text: str, code: str) -> str:
             return f"\033[{code}m{text}\033[0m" if color else text
 
         columns = max(24, shutil.get_terminal_size(fallback=(120, 24)).columns)
@@ -313,7 +333,7 @@ class BuildFormatter(logging.Formatter):
             return "\n".join((rule, text, *details, ""))
         return text
 
-    def _terminal_record(self, record, state):
+    def _terminal_record(self, record: EventRecord, state: BuildState) -> EventRecord:
         name = record["event"]
         if self.verbose and name not in _FINAL_EVENTS:
             return record
@@ -365,26 +385,28 @@ class BuildFormatter(logging.Formatter):
 class EventFileHandler(logging.FileHandler):
     """A failed durable write must fail the build, never be swallowed by logging."""
 
-    def __init__(self, path):
+    def __init__(self, path: Path) -> None:
         super().__init__(path, mode="x", encoding="utf-8", errors="backslashreplace")
         self.setLevel(logging.DEBUG)
         self.setFormatter(JsonFormatter())
 
-    def emit(self, record):
+    def emit(self, record: logging.LogRecord) -> None:
         if self.stream is None:
             raise ValueError("Build log is closed")
         self.stream.write(self.format(record) + "\n")
         self.flush()
 
 
-class ConsoleHandler(logging.StreamHandler):
+class ConsoleHandler(logging.StreamHandler[TextIO]):
     """Follow stdout redirection; a lost worker protocol remains a hard failure."""
 
-    def __init__(self, *, worker=False, log_format="text", verbose=False):
+    def __init__(
+        self, *, worker: bool = False, log_format: str = "text", verbose: bool = False
+    ) -> None:
         super().__init__(sys.stdout)
         self.strict = worker or log_format == "json"
         self.live = not self.strict and not verbose
-        self._progress_stream = None
+        self._progress_stream: TextIO | None = None
         self._progress_width = 0
         self.setLevel(logging.DEBUG)
         if self.strict:
@@ -393,7 +415,8 @@ class ConsoleHandler(logging.StreamHandler):
             self.setFormatter(BuildFormatter(verbose=verbose))
             self.addFilter(ConsoleFilter(verbose=verbose))
 
-    def emit(self, record):
+    def emit(self, record: logging.LogRecord) -> None:
+        record = _build_record(record)
         event = record.hardware_event
         # Cache explanations belong only in the saved log, in every console mode.
         if event["event"] in {"cache_miss", "cache_bypassed"}:
@@ -432,13 +455,13 @@ class ConsoleHandler(logging.StreamHandler):
             self._finish_progress()
             self._write(self.stream, self.format(record) + self.terminator)
 
-    def _finish_progress(self):
+    def _finish_progress(self) -> None:
         stream, self._progress_stream = self._progress_stream, None
         self._progress_width = 0
         if stream is not None:
             self._write(stream, self.terminator)
 
-    def close(self):
+    def close(self) -> None:
         self.acquire()
         try:
             self._finish_progress()
@@ -446,7 +469,7 @@ class ConsoleHandler(logging.StreamHandler):
             self.release()
             super().close()
 
-    def _write(self, stream, text):
+    def _write(self, stream: TextIO | None, text: str) -> None:
         if stream is None:
             if self.strict:
                 raise OSError("Build event output is unavailable")

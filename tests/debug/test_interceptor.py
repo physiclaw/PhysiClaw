@@ -11,29 +11,30 @@ metadata, empty message text, provenance, and state transitions are asserted.
 from __future__ import annotations
 
 import pytest
-from debug_fakes import write_channel_pages
 
+from physiclaw.common.debug_script import AGENT, USER
 from physiclaw.common.verdict import SCREEN_CHANGED
 from physiclaw.contract.dto import ToolCall
 from physiclaw.debug import thread as vthread
 from physiclaw.debug.interceptor import build
 from physiclaw.macros.parse import parse_macro
 from physiclaw.macros.runner import run_and_record
+from tests.debug.debug_fakes import write_channel_pages
 
 # What the REAL dispatch produced — the transformer receives it and
 # (for channel actions) discards it for the virtual observation.
-REAL_BLOCKS = [
+REAL_BLOCKS: list[dict[str, object]] = [
     {
         "type": "text",
         "text": "real action | screen: changed",
         "_meta": {"physiclaw/macro_ok": True, "physiclaw/macro_complete": True},
     },
-    {"type": "image", "data": "", "mimeType": "image/jpeg"},
+    {"type": "image", "data": "", "mime_type": "image/jpeg"},
     {"type": "text", "text": 'id [kind] "real row" [0.1,0.1,0.2,0.2] 0.9'},
 ]
 
 
-def _call(name: str, args: dict | None = None) -> ToolCall:
+def _call(name: str, args: dict[str, object] | None = None) -> ToolCall:
     return ToolCall(id="conductor-walk-1-act", name=name, arguments=args or {})
 
 
@@ -60,6 +61,8 @@ def test_channel_send_observation_is_rewritten_as_a_gesture_reply() -> None:
     )
 
     assert blocks is not None and blocks is not REAL_BLOCKS
+    assert isinstance(blocks, list)
+    assert blocks[0]["type"] == "text"
     assert SCREEN_CHANGED in blocks[0]["text"]  # action text carries the verdict
     assert blocks[1]["type"] == "image"
     labels = [r.label for r in _listing_of(blocks).rows]
@@ -71,9 +74,7 @@ def test_channel_send_persists_the_agent_bubble() -> None:
     write_channel_pages()
     build().intercept(_send("ask text"), "physiclaw.playbook", REAL_BLOCKS)
 
-    assert vthread.load().bubbles == [
-        vthread.Bubble(sender=vthread.AGENT, text="ask text")
-    ]
+    assert vthread.load().bubbles == [vthread.Bubble(sender=AGENT, text="ask text")]
 
 
 def test_peek_after_channel_open_is_rewritten_as_a_view_reply() -> None:
@@ -114,7 +115,7 @@ def test_peek_that_shows_the_real_thread_is_virtualized() -> None:
     write_channel_pages()
     vthread.seed("buy soy sauce", [])
     on_thread = [
-        {"type": "image", "data": "", "mimeType": "image/jpeg"},
+        {"type": "image", "data": "", "mime_type": "image/jpeg"},
         {
             "type": "text",
             "text": 'id [kind] "label" [left,top,right,bottom] conf\n'
@@ -259,7 +260,7 @@ async def test_regression_aborted_send_keeps_real_result_and_staged_reply():
     assert result.ok is False
     assert replacement is None
     assert vthread.load() == vthread.Thread(
-        bubbles=[vthread.Bubble(vthread.USER, "buy milk")], staged=["ok"]
+        bubbles=[vthread.Bubble(USER, "buy milk")], staged=["ok"]
     )
     assert fc.intercept(_call("peek"), "physiclaw.playbook", REAL_BLOCKS) is None
 
@@ -288,7 +289,7 @@ def test_regression_unconfirmed_send_never_adds_a_virtual_bubble(metadata):
     replacement = fc.intercept(_send(), "physiclaw.playbook", blocks)
 
     assert replacement is None
-    assert vthread.load().bubbles == [vthread.Bubble(vthread.USER, "buy milk")]
+    assert vthread.load().bubbles == [vthread.Bubble(USER, "buy milk")]
     assert fc.intercept(_call("peek"), "physiclaw.playbook", REAL_BLOCKS) is None
 
 
@@ -313,9 +314,7 @@ async def test_completed_send_uses_outcome_even_when_text_mentions_abort():
 
     assert result.ok is True
     assert replacement is not None
-    assert vthread.load().bubbles == [
-        vthread.Bubble(vthread.AGENT, "ABORTED at step 1")
-    ]
+    assert vthread.load().bubbles == [vthread.Bubble(AGENT, "ABORTED at step 1")]
 
 
 @pytest.mark.parametrize(
@@ -339,9 +338,7 @@ async def test_partial_channel_send_keeps_real_result_and_staged_reply(bounds):
 
     assert not is_error and "steps " in text and "debug:" not in text
     assert fc.intercept(_call("peek"), "physiclaw.playbook", REAL_BLOCKS) is None
-    assert vthread.load() == vthread.Thread(
-        [vthread.Bubble(vthread.USER, "task")], ["reply"]
-    )
+    assert vthread.load() == vthread.Thread([vthread.Bubble(USER, "task")], ["reply"])
 
 
 async def test_regression_rehearsal_preserves_aborted_channel_send():
@@ -363,7 +360,7 @@ async def test_regression_rehearsal_preserves_aborted_channel_send():
     assert "ABORTED" in text and "fixture gesture failed" in text
     assert "debug:" not in text
     assert vthread.load() == vthread.Thread(
-        bubbles=[vthread.Bubble(vthread.USER, "buy milk")], staged=["ok"]
+        bubbles=[vthread.Bubble(USER, "buy milk")], staged=["ok"]
     )
     assert phone.calls == ["home_screen", "peek"]
 
@@ -375,7 +372,7 @@ def test_empty_send_does_not_invent_message_text(message):
     blocks = build().intercept(_send(message), "physiclaw.playbook", REAL_BLOCKS)
 
     assert blocks is not None
-    assert vthread.load().bubbles == [vthread.Bubble(vthread.AGENT, "")]
+    assert vthread.load().bubbles == [vthread.Bubble(AGENT, "")]
 
 
 def test_session_caches_fingerprint_but_reads_current_thread():

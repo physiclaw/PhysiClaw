@@ -3,12 +3,13 @@
 import asyncio
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Sequence
 from copy import deepcopy
 from dataclasses import replace
-from typing import Any, ClassVar, Literal
+from typing import ClassVar, Literal
 
 from physiclaw.common.provider_errors import ProviderConfigurationError
+from physiclaw.contract.chat import RequestObserver, ToolSchemas
 from physiclaw.contract.dto import (
     USAGE_CALL_TURN,
     AssistantMessage,
@@ -25,6 +26,7 @@ from physiclaw.contract.turn import TurnMetadata
 from physiclaw.provider.chat.history import (
     NO_CACHE_MARKERS,
     CacheMarkers,
+    EncodedMessage,
     serialize_history,
 )
 from physiclaw.provider.chat.structured import decode_completion
@@ -66,7 +68,7 @@ class BaseChatProvider(BaseAPIProvider):
         base_url: str | None = None,
         usage_sink: EventSink | None = None,
         max_output_tokens: int | None = None,
-    ):
+    ) -> None:
         if max_output_tokens is not None and (
             type(max_output_tokens) is not int or max_output_tokens < 1
         ):
@@ -102,7 +104,7 @@ class BaseChatProvider(BaseAPIProvider):
         return self._structured_transport
 
     def _structured_history(
-        self, history: list[Message], spec: OutputSpec
+        self, history: Sequence[Message], spec: OutputSpec[object]
     ) -> list[Message]:
         instruction = (
             f"Return one {spec.name} JSON object matching the response schema."
@@ -123,8 +125,8 @@ class BaseChatProvider(BaseAPIProvider):
     # ---------- DTO → wire (template method, shared across wire shapes) ----------
 
     def serialize_history(
-        self, history: list[Message], *, metadata: TurnMetadata | None = None
-    ) -> list[dict]:
+        self, history: Sequence[Message], *, metadata: TurnMetadata | None = None
+    ) -> list[dict[str, object]]:
         return serialize_history(
             history,
             encode_message=self._encode_message,
@@ -132,7 +134,7 @@ class BaseChatProvider(BaseAPIProvider):
             metadata=metadata,
         )
 
-    def _encode_message(self, msg: Message) -> dict | list[dict] | None:
+    def _encode_message(self, msg: Message) -> EncodedMessage:
         """Encode one DTO into a provider wire dict (or list of dicts
         for vendor splits, or `None` to skip). MUST be implemented by
         wire-shape subclasses."""
@@ -144,7 +146,7 @@ class BaseChatProvider(BaseAPIProvider):
 
     @staticmethod
     def _notify_request(
-        payload: dict, on_request: Callable[[dict], None] | None
+        payload: dict[str, object], on_request: RequestObserver | None
     ) -> None:
         """Diagnostics cannot mutate or prevent the request; cancellation propagates."""
         if on_request is not None:
@@ -155,13 +157,13 @@ class BaseChatProvider(BaseAPIProvider):
 
     async def chat(
         self,
-        history: list[Message],
-        tools: list[dict],
+        history: Sequence[Message],
+        tools: ToolSchemas,
         *,
         metadata: TurnMetadata | None = None,
         purpose: UsageCall = USAGE_CALL_TURN,
         thinking: Thinking | None = None,
-        on_request: Callable[[dict], None] | None = None,
+        on_request: RequestObserver | None = None,
     ) -> AssistantMessage:
         """Ordinary chat with usage accounting, also shared by structured calls.
 
@@ -190,30 +192,30 @@ class BaseChatProvider(BaseAPIProvider):
         return asst
 
     def validate_output_spec(
-        self, output_spec: OutputSpec, *, thinking: Thinking | None = None
+        self, output_spec: OutputSpec[object], *, thinking: Thinking | None = None
     ) -> None:
         """Fail before HTTP when the selected adapter cannot represent this schema."""
 
     def build_request(
         self,
-        history: list[Message],
-        tools: list[dict],
+        history: Sequence[Message],
+        tools: ToolSchemas,
         *,
         metadata: TurnMetadata | None = None,
         thinking: Thinking | None = None,
-        output_spec: OutputSpec | None = None,
-    ) -> dict:
+        output_spec: OutputSpec[object] | None = None,
+    ) -> dict[str, object]:
         raise NotImplementedError("provider must implement request building")
 
     async def generate_structured[T](
         self,
-        history: list[Message],
+        history: Sequence[Message],
         output_spec: OutputSpec[T],
         *,
         metadata: TurnMetadata | None = None,
         purpose: UsageCall = USAGE_CALL_TURN,
         thinking: Thinking | None = None,
-        on_request: Callable[[dict], None] | None = None,
+        on_request: RequestObserver | None = None,
     ) -> StructuredCompletion[T]:
         self.validate_output_spec(output_spec, thinking=thinking)
         started = time.perf_counter()
@@ -279,24 +281,24 @@ class BaseChatProvider(BaseAPIProvider):
 
     async def _chat(
         self,
-        history: list[Message],
-        tools: list[dict],
+        history: Sequence[Message],
+        tools: ToolSchemas,
         *,
         metadata: TurnMetadata | None = None,
         thinking: Thinking | None = None,
-        output_spec: OutputSpec | None = None,
-        on_request: Callable[[dict], None] | None = None,
+        output_spec: OutputSpec[object] | None = None,
+        on_request: RequestObserver | None = None,
     ) -> AssistantMessage:
         raise NotImplementedError(f"{type(self).__name__} must implement _chat")
 
-    def thinking_params(self, thinking: Thinking) -> dict[str, Any]:
+    def thinking_params(self, thinking: Thinking) -> dict[str, object]:
         """This vendor's request fields for a declared thinking level,
         merged into the request body by the wire-shape base. Empty by
         default; a model outside a vendor's table also gets nothing,
         never a guessed field the endpoint may reject."""
         return {}
 
-    async def list_models(self) -> list[dict]:
+    async def list_models(self) -> list[dict[str, object]]:
         """Fetch native model entries, each with at least an `id` field.
 
         Adapters implement discovery; CLI callers use make_chat_catalog()

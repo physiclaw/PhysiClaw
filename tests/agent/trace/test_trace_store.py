@@ -13,9 +13,10 @@ from pathlib import Path
 import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
-from symlink_helpers import symlink_to
 
 from physiclaw.agent.trace import store
+from physiclaw.common.logger import save_image
+from tests.symlink_helpers import symlink_to
 
 
 @pytest.fixture
@@ -291,7 +292,7 @@ def test_recent_sessions_skips_unresolvable_directory(sessions, mocker, error):
 def test_images_retries_after_write_failure(physiclaw_home, mocker):
     images = store.Images("session-abc123")
     encoded = base64.b64encode(b"frame").decode()
-    save = store.save_image
+    save = save_image
     writer = mocker.patch.object(store, "save_image", side_effect=OSError("full disk"))
     failed = images.put(0, "image/png", encoded)
     writer.side_effect = save

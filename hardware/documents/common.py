@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from itertools import groupby
 from pathlib import Path
-from typing import Any
 
 MANUAL_VERSION_FILE = Path(__file__).resolve().parent / "MANUAL_VERSION"
 
@@ -16,7 +15,10 @@ HTML_LANG = {"en": "en", "zh": "zh-Hans"}
 URL_MARK = "PhysiClaw.ai"  # masthead mark, never localized.
 
 
-def loc(value: Any, lang: str) -> str:
+type LocalizedText = str | Mapping[str, str | None]
+
+
+def loc(value: LocalizedText, lang: str) -> str:
     """Resolve a localized value.
 
     Localized text is ``{"en": ..., "zh": ...}``; this returns the requested
@@ -24,9 +26,9 @@ def loc(value: Any, lang: str) -> str:
     strings (specs, ids, URLs) pass straight through. Localized strings are
     trusted HTML and are emitted raw — the source embeds inline ``<span>``/``<a>``.
     """
-    if isinstance(value, dict):
-        return value.get(lang) or value.get("en", "")
-    return value
+    if isinstance(value, str):
+        return value
+    return value.get(lang) or value.get("en") or ""
 
 
 # Typography the content files cannot express, applied to text nodes only so
@@ -55,7 +57,7 @@ def manual_version() -> str:
     return MANUAL_VERSION_FILE.read_text(encoding="utf-8").strip()
 
 
-def _rowspans(rows: list[dict], key: Callable[[dict], Any]) -> list[int]:
+def _rowspans[T](rows: Iterable[T], key: Callable[[T], object]) -> list[int]:
     """For consecutive rows sharing ``key``, return the group size at each
     group's first row and 0 at the rest — i.e. the rowspan to emit (or skip)."""
     spans = []

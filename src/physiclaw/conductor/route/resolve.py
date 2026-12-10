@@ -4,7 +4,6 @@ pack.
 
 from collections.abc import Mapping
 from dataclasses import replace
-from typing import Any
 
 from physiclaw.common.pack_format import (
     PACK_MACROS_DIRNAME,
@@ -34,7 +33,7 @@ from physiclaw.macros.model import (
 from physiclaw.macros.parse import MacroResolver, parse_inline_macro
 
 
-def landmark_name(scope: Scope, value: Any, where: str) -> str:
+def landmark_name(scope: Scope, value: object, where: str) -> str:
     """An `app.landmarks.<name>` reference resolved to its bare name —
     ONE spelling for a landmark `given:` and a recover hand's
     `tap:`. The name
@@ -122,7 +121,7 @@ def route_resolver(
             )
         )
 
-    def resolve(raw: Any, where: str, nid: str, role: str | None = None) -> Macro:
+    def resolve(raw: object, where: str, nid: str, role: str | None = None) -> Macro:
         slot = role or "macro"
         if isinstance(raw, dict):
             mname = _dispatch(playbook, nid, *([role] if role else []))
@@ -151,7 +150,7 @@ def route_resolver(
     return resolve
 
 
-def _not_here(kind: str, name: str, folder: str, have: "Mapping[str, Any]") -> str:
+def _not_here(kind: str, name: str, folder: str, have: "Mapping[str, object]") -> str:
     """The one wording of "no such file beside this one", listing what is."""
     listed = ", ".join(sorted(have)) or "(none)"
     return f"no {kind} {name!r} in {folder} ({listed})"
@@ -197,7 +196,7 @@ def prompt_text(scope: Scope, raw: str, where: str) -> str:
 
 
 def argless_macro(
-    raw: Any, key: str, where: str, nid: str, resolve: SlotResolve
+    raw: object, key: str, where: str, nid: str, resolve: SlotResolve
 ) -> Macro:
     """Resolve one argument-less pack macro for a helper-hand slot
     (`resume:`, `recover:`, an agent's `tools:`). The slot may wrap its

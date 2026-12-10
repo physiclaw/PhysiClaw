@@ -12,7 +12,7 @@ import threading
 from collections.abc import Awaitable, Callable
 from contextlib import ExitStack
 from functools import partial
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 
@@ -20,6 +20,9 @@ from physiclaw.cli.runtime_process import ManagedRuntime
 from physiclaw.cli.runtime_process import terminate_child as terminate_child
 from physiclaw.common.config import CONFIG, WILDCARD_HOSTS, url_host
 from physiclaw.port import processes as process_port
+
+if TYPE_CHECKING:
+    from starlette.types import ASGIApp
 
 # Keep both the request drain and ASGI lifespan inside the bridge join budget.
 BRIDGE_DRAIN_SECONDS = 2
@@ -324,8 +327,8 @@ async def _shutdown_timed_out(operation: Awaitable[None], seconds: float) -> boo
 def _serve(
     host: str,
     port: int,
-    control_app,
-    bridge_app,
+    control_app: "ASGIApp",
+    bridge_app: "ASGIApp",
     *,
     sockets: tuple[socket.socket, socket.socket],
     announce_ready: bool,
@@ -359,7 +362,7 @@ def _serve(
     was_exiting = AppStatus.should_exit
 
     class ControlServer(uvicorn.Server):
-        async def shutdown(self, sockets=None) -> None:
+        async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
             stopping.set()
             if runtime is not None:
                 await runtime.stop(force=lambda: self.force_exit)
@@ -375,7 +378,7 @@ def _serve(
                 log.warning("Control service cleanup timed out after forced exit")
 
     class BridgeServer(uvicorn.Server):
-        async def shutdown(self, sockets=None) -> None:
+        async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
             if await _shutdown_timed_out(
                 super().shutdown(sockets=sockets), BRIDGE_SHUTDOWN_SECONDS
             ):
@@ -467,7 +470,7 @@ def _serve(
     if runtime is not None:
         # SSE otherwise drains on the signal itself (also by polling
         # should_exit), before our shutdown hook can close the MCP client.
-        AppStatus.disable_automatic_graceful_drain()
+        AppStatus.disable_automatic_graceful_drain()  # type: ignore[no-untyped-call]
     try:
         for thread in threads:
             thread.start()
@@ -839,7 +842,9 @@ def _open_hardware_wizard(host: str, port: int) -> None:
     threading.Thread(target=_open_setup, daemon=True).start()
 
 
-def _spawn_runtime(host: str, port: int, verbose: bool, label: str) -> subprocess.Popen:
+def _spawn_runtime(
+    host: str, port: int, verbose: bool, label: str
+) -> subprocess.Popen[bytes]:
     """Run the hook loop out-of-process so long-running hooks don't block
     the MCP event loop. The parent requests exit before stopping MCP serving.
 

@@ -67,6 +67,16 @@ def test_generic_belt_build_uses_supplied_route_without_motor_transform():
     assert pytest.approx(-9) == b.bounding_box().center().Y
 
 
+def test_planar_unwrapped_belt_uses_zero_z():
+    planar = Belt([((0, 0), None), ((10, 0), None)])
+    spatial = Belt([((0, 0, 0), None), ((10, 0, 0), None)])
+    assert planar.path == (((0, 0), None), ((10, 0), None))
+    actual, expected = planar.build(), spatial.build()
+    assert actual.volume == pytest.approx(expected.volume)
+    assert actual.bounding_box().min == expected.bounding_box().min
+    assert actual.bounding_box().max == expected.bounding_box().max
+
+
 def test_empty_belt_route_has_actionable_error():
     with pytest.raises(ValueError, match="nonzero-length"):
         Belt([]).build()

@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 from freezegun import freeze_time
 
+from physiclaw.common.config import CONFIG
 from physiclaw.core.calibration.transforms import ScreenTransforms
 from physiclaw.core.vision import watchdog
 from physiclaw.core.vision.watchdog import (
@@ -236,7 +237,7 @@ def test_watchdog_reinitializes_after_stale_gap(mocker) -> None:
     w.poll(_frame(), _transforms())
     # Jump time forward past EMA_STALE.
     mocker.patch.object(
-        watchdog.time,
+        time,
         "monotonic",
         return_value=w._poll_time + EMA_STALE + 1,
     )
@@ -459,7 +460,7 @@ def test_tilted_banner_ignores_desk_inside_its_camera_bounding_box(clock):
 def test_watchdog_finds_badge_after_same_aspect_mode_change(clock, monkeypatch):
     # Badges are counted at the watchdog's working scale even if agent views
     # are configured to use a smaller image.
-    monkeypatch.setattr(watchdog.CONFIG.compact, "max_image_edge_px", 32)
+    monkeypatch.setattr(CONFIG.compact, "max_image_edge_px", 32)
     t = _transforms(80, 160)
     frame = np.zeros((320, 160, 3), dtype=np.uint8)
     watch = Watchdog()

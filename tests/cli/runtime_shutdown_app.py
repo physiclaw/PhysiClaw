@@ -14,6 +14,7 @@ import subprocess
 import sys
 import threading
 from contextlib import contextmanager
+from unittest.mock import patch
 
 # Cold imports under subprocess coverage can be slow on shared CI runners.
 # This budget is only for startup; tests bound shutdown separately.
@@ -113,12 +114,14 @@ def child(base: str, mode: str) -> None:
     async def hooks():
         return [Trigger(description="test", source="test")]
 
-    engine.run = react
-    runtime.load_hooks = lambda: None
-    runtime.check_hooks = hooks
-    runtime.CONFIG.engine.react_cooldown_seconds = 600
-    launcher.close_mcp = close
-    launcher.setup_logging = lambda *args, **kwargs: None
+    patch.object(engine, "run", react).start()
+    patch.object(runtime, "load_hooks", lambda: None).start()
+    patch.object(runtime, "check_hooks", hooks).start()
+    from physiclaw.common.config import CONFIG
+
+    CONFIG.engine.react_cooldown_seconds = 600
+    patch.object(launcher, "close_mcp", close).start()
+    patch.object(launcher, "setup_logging", lambda *args, **kwargs: None).start()
     if mode == "early-exit":
         from types import SimpleNamespace
 
@@ -129,12 +132,14 @@ def child(base: str, mode: str) -> None:
             return os.read(*args)
 
         # Scope the spy to the launcher; leave the real, blocking pipe read.
-        launcher.os = SimpleNamespace(read=read_control, environ=os.environ)
+        patch.object(
+            launcher, "os", SimpleNamespace(read=read_control, environ=os.environ)
+        ).start()
 
         async def early_return(self):
             assert await asyncio.to_thread(reading.wait, STARTUP_TIMEOUT)
 
-        runtime.Runtime.start = early_return
+        patch.object(runtime.Runtime, "start", early_return).start()
     sys.argv = ["runtime", "--server", base, "--interval", "600"]
     if mode != "standalone":
         sys.argv.append("--managed")
@@ -200,15 +205,23 @@ def parent(port: int, mode: str, listeners: list[socket.socket]) -> None:
 
         failing_app = control if mode == "startup-failure" else bridge_app
         failing_app.router.lifespan_context = fail
-    core_server.build_apps = lambda host, *, ocr=True, icons=True: (control, bridge_app)
-    core_server.shutdown = lambda: print("HARDWARE_SHUTDOWN", flush=True)
-    logger.setup_logging = lambda *args, **kwargs: None
-    server_mod._require_vision_model = lambda: None
-    server_mod._run_startup_maintenance = lambda **kwargs: None
-    server_mod._log_endpoints = lambda *args, **kwargs: None
-    server_mod._start_hardware_bringup = lambda *args, **kwargs: print(
-        "SERVICES_STARTED", flush=True
-    )
+    patch.object(
+        core_server,
+        "build_apps",
+        lambda host, *, ocr=True, icons=True: (control, bridge_app),
+    ).start()
+    patch.object(
+        core_server, "shutdown", lambda: print("HARDWARE_SHUTDOWN", flush=True)
+    ).start()
+    patch.object(logger, "setup_logging", lambda *args, **kwargs: None).start()
+    patch.object(server_mod, "_require_vision_model", lambda: None).start()
+    patch.object(server_mod, "_run_startup_maintenance", lambda **kwargs: None).start()
+    patch.object(server_mod, "_log_endpoints", lambda *args, **kwargs: None).start()
+    patch.object(
+        server_mod,
+        "_start_hardware_bringup",
+        lambda *args, **kwargs: print("SERVICES_STARTED", flush=True),
+    ).start()
     reserved = iter(listeners)
 
     def open_listener(host, number):
@@ -217,7 +230,7 @@ def parent(port: int, mode: str, listeners: list[socket.socket]) -> None:
         listener.listen()
         return listener
 
-    server_mod._open_listener = open_listener
+    patch.object(server_mod, "_open_listener", open_listener).start()
     real_popen = subprocess.Popen
 
     def spawn(cmd, **kwargs):
@@ -234,9 +247,11 @@ def parent(port: int, mode: str, listeners: list[socket.socket]) -> None:
             proc.wait(timeout=STARTUP_TIMEOUT)
         return proc
 
-    server_mod.subprocess.Popen = spawn
+    patch.object(server_mod.subprocess, "Popen", spawn).start()
     if mode == "unresponsive":
-        server_mod.ManagedRuntime = lambda proc: ManagedRuntime(proc, timeout=0.3)
+        patch.object(
+            server_mod, "ManagedRuntime", lambda proc: ManagedRuntime(proc, timeout=0.3)
+        ).start()
     if mode == "server-first":
         serve = server_mod._serve
 
@@ -245,7 +260,7 @@ def parent(port: int, mode: str, listeners: list[socket.socket]) -> None:
             serve(*args, **kwargs)
             asyncio.run(runtime.stop())
 
-        server_mod._serve = wrong_order
+        patch.object(server_mod, "_serve", wrong_order).start()
     read_interrupts(release=hardware_release)
     try:
         server_mod.server(

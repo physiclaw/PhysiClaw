@@ -11,12 +11,13 @@ import math
 from xml.etree import ElementTree as ET
 
 from shapely.geometry import Polygon
+from shapely.geometry.base import BaseGeometry
 
 from hardware.assembly.annotation.specs import BLUE
 from hardware.assembly.svg_utils import get_root_viewbox, set_root_viewbox
 
 
-def _path(region) -> str:
+def _path(region: BaseGeometry) -> str:
     polygons = list(region.geoms) if hasattr(region, "geoms") else [region]
     paths = []
     for poly in polygons:
@@ -32,11 +33,13 @@ def _path(region) -> str:
 class Drawing:
     """Collect paths and bounds from projected 2D geometry; all data stays in memory."""
 
-    def __init__(self):
-        self.elements = []
-        self.bounds = []
+    def __init__(self) -> None:
+        self.elements: list[str] = []
+        self.bounds: list[tuple[float, float, float, float]] = []
 
-    def region(self, region, color=BLUE, opacity=0.35):
+    def region(
+        self, region: BaseGeometry, color: str = BLUE, opacity: float = 0.35
+    ) -> None:
         if region.is_empty:
             raise ValueError("Highlighted part has no projected area")
         self.elements.append(
@@ -45,7 +48,14 @@ class Drawing:
         )
         self.bounds.append(region.bounds)
 
-    def line(self, start, end, color=BLUE, opacity=0.35, width=2):
+    def line(
+        self,
+        start: tuple[float, float],
+        end: tuple[float, float],
+        color: str = BLUE,
+        opacity: float = 0.35,
+        width: float = 2,
+    ) -> None:
         x1, y1 = start
         x2, y2 = end
         self.elements.append(
@@ -55,7 +65,13 @@ class Drawing:
         )
         self.bounds.append((min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)))
 
-    def arrow(self, start, end, color=BLUE, opacity=0.35):
+    def arrow(
+        self,
+        start: tuple[float, float],
+        end: tuple[float, float],
+        color: str = BLUE,
+        opacity: float = 0.35,
+    ) -> None:
         dx, dy = end[0] - start[0], end[1] - start[1]
         length = math.hypot(dx, dy)
         if not length:
@@ -86,15 +102,19 @@ class Drawing:
         )
 
 
-def path_svg(original: str, drawing: Drawing, crop=None) -> str:
+def path_svg(
+    original: str,
+    drawing: Drawing,
+    crop: tuple[float, float, float, float] | None = None,
+) -> str:
     """Standalone path-only intermediate, in the source drawing's coordinates."""
-    frame = crop
-    if not frame:
+    if crop is None:
         viewbox = get_root_viewbox(original)
         if viewbox is None:
             raise ValueError("Source drawing requires a viewBox when no crop is given")
-        frame = tuple(map(float, viewbox.split()))
-    x, y, w, h = frame
+        x, y, w, h = map(float, viewbox.split())
+    else:
+        x, y, w, h = crop
     bounds = [(x, y, x + w, y + h), *drawing.bounds]
     x0, y0 = min(b[0] for b in bounds), min(b[1] for b in bounds)
     x1, y1 = max(b[2] for b in bounds), max(b[3] for b in bounds)

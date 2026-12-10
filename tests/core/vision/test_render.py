@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from physiclaw.common.listing import ElementRecord
 from physiclaw.core.vision.render import annotate_elements, watermark_index
 
 
@@ -68,11 +69,11 @@ def test_watermark_index_changes_pixel_count_grows_with_index_digit_count() -> N
 # ---------- annotate_elements ----------
 
 
-def _icon(elem_id: int, bbox: list[float]) -> dict:
+def _icon(elem_id: int, bbox: list[float]) -> ElementRecord:
     return {"id": elem_id, "kind": "icon", "label": "", "bbox": bbox, "conf": 0.9}
 
 
-def _text(elem_id: int, bbox: list[float], label: str = "hello") -> dict:
+def _text(elem_id: int, bbox: list[float], label: str = "hello") -> ElementRecord:
     return {"id": elem_id, "kind": "text", "label": label, "bbox": bbox, "conf": 0.9}
 
 

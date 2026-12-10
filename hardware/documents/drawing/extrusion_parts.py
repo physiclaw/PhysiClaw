@@ -4,7 +4,9 @@ This standard-library module owns cut-list validation, shared by hw-check and
 the drawing renderer. It does not import CAD geometry or document rendering.
 """
 
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from typing import Any
 
 from hardware.assembly.travel_ranges import (
     PHONE_BED_BEAM_LENGTH,
@@ -14,7 +16,7 @@ from hardware.assembly.travel_ranges import (
 )
 from hardware.documents import BuildError
 from hardware.documents.bom.loader import load_bom_rows
-from hardware.documents.common import loc
+from hardware.documents.common import LocalizedText, loc
 from hardware.parts.standard import extrusion_spec as spec
 
 # --------------------------------------------------------------------------- #
@@ -32,7 +34,7 @@ class Profile:
 
     nominal: tuple[float, float]  # width × height
     size: tuple[float, float]  # the model's section, width × height
-    finish: dict | str  # as the BOM orders it; "—" when unspecified
+    finish: LocalizedText  # as the BOM orders it; "—" when unspecified
 
     @property
     def heading(self) -> str:
@@ -74,7 +76,7 @@ class CutItem:
 
     spec: CutSpec
     qty: int
-    application: dict | str
+    application: LocalizedText
 
 
 def fmt(value: float) -> str:
@@ -82,11 +84,11 @@ def fmt(value: float) -> str:
     return f"{value:g}"
 
 
-def cut_list(rows: list[dict] | None = None) -> list[CutItem]:
+def cut_list(rows: Iterable[Mapping[str, Any]] | None = None) -> list[CutItem]:
     """Return cut specifications in drawing order with their BOM quantities and uses.
 
-    Each spec needs a purchasing row whose localized description of the
-    specification states the model's cut length.
+    hw-check supplies raw BOM rows after checking only their part IDs. Both
+    translations of each extrusion spec must state the model's cut length.
     """
     rows = load_bom_rows() if rows is None else rows
     by_id = {r.get("part_id"): r for r in rows}

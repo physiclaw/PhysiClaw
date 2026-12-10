@@ -3,16 +3,31 @@
 import csv
 import math
 import re
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from itertools import chain, pairwise
+from pathlib import Path
 from xml.etree import ElementTree as ET
 
 from PIL import Image, ImageDraw, ImageFont
 
-from pcb.tools.board_data import drill_hit, read_drill, require
-from pcb.tools.kicad_board import Point, children, fabrication_shapes, rotate, values
+from pcb.tools.board_data import CappedDrill, drill_hit, read_drill, require
+from pcb.tools.kicad_board import (
+    Board,
+    Footprint,
+    Pad,
+    Point,
+    SExpr,
+    children,
+    fabrication_shapes,
+    rotate,
+    values,
+)
+
+type Line = tuple[Point, Point]
 
 type Box = tuple[float, float, float, float]
-type LabelPosition = tuple[Box, tuple[Point, Point] | None]
+type _LabelPosition = tuple[Box, Line | None]
 
 SVG = "{http://www.w3.org/2000/svg}"
 PAPER = "#f8fafc"
@@ -35,7 +50,9 @@ REFERENCE_COLOURS = {"R": "#914009", "C": "#006d70"}
 CAPTION_SIZE = 1.55
 
 
-def draw(parent, tag, *, behind=False, **attributes):
+def draw(
+    parent: ET.Element, tag: str, *, behind: object = False, **attributes: object
+) -> ET.Element:
     attrs = {name.replace("_", "-"): str(value) for name, value in attributes.items()}
     element = ET.Element(SVG + tag, attrs)
     if behind:
@@ -45,20 +62,29 @@ def draw(parent, tag, *, behind=False, **attributes):
     return element
 
 
-def text(parent, x, y, message, *, size=1.6, colour=TEXT, **attributes):
+def text(
+    parent: ET.Element,
+    x: float,
+    y: float,
+    message: str,
+    *,
+    size: float = 1.6,
+    colour: str = TEXT,
+    **attributes: object,
+) -> None:
     draw(
         parent, "text", x=x, y=y, fill=colour, font_size=size, **attributes
     ).text = message
 
 
-def boxes_overlap(first, second, margin=0):
+def boxes_overlap(first: Box, second: Box, margin: float = 0) -> bool:
     a, b, c, d = first
     u, v, q, r = second
     return a - margin < q and c + margin > u and b - margin < r and d + margin > v
 
 
-def lines_intersect(first, second):
-    def side(a, b, c):
+def lines_intersect(first: Line, second: Line) -> bool:
+    def side(a: Point, b: Point, c: Point) -> float:
         return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
 
     a, b = first
@@ -71,7 +97,7 @@ def lines_intersect(first, second):
     return side(a, b, c) * side(a, b, d) <= 0 and side(c, d, a) * side(c, d, b) <= 0
 
 
-def line_intersects_box(line, box):
+def line_intersects_box(line: Line, box: Box) -> bool:
     a, b, c, d = box
     (x1, y1), (x2, y2) = line
     if max(x1, x2) < a or min(x1, x2) > c or max(y1, y2) < b or min(y1, y2) > d:
@@ -83,7 +109,7 @@ def line_intersects_box(line, box):
     )
 
 
-def box_inside(inner, outer, margin=0):
+def box_inside(inner: Box, outer: Box, margin: float = 0) -> bool:
     a, b, c, d = inner
     return (
         outer[0] + margin <= a
@@ -93,25 +119,25 @@ def box_inside(inner, outer, margin=0):
     )
 
 
-def nearest_point(box, x, y):
+def nearest_point(box: Box, x: float, y: float) -> Point:
     left, top, right, bottom = box
     return min(max(x, left), right), min(max(y, top), bottom)
 
 
 def place_labels(
-    panel,
-    anchors,
-    bounds,
+    panel: ET.Element,
+    anchors: Sequence[tuple[float, float, str]],
+    bounds: Box,
     *,
-    size,
-    clearance,
-    spacing,
-    artwork,
-    leader_obstacles=None,
-    footprint_boxes=None,
-    preferred_offsets=None,
-    captions=None,
-):
+    size: float,
+    clearance: float,
+    spacing: float,
+    artwork: Sequence[Box],
+    leader_obstacles: Mapping[str, Sequence[Box]] | None = None,
+    footprint_boxes: Mapping[str, Box] | None = None,
+    preferred_offsets: Mapping[str, Point] | None = None,
+    captions: Mapping[str, str] | None = None,
+) -> None:
     """Place horizontal captions inside their package or in clear space nearby."""
     captions = captions or {}
     preferred_offsets = preferred_offsets or {}
@@ -131,7 +157,7 @@ def place_labels(
             for x, y, label in anchors
         }
     centers = {label: (x, y) for x, y, label in anchors}
-    layouts: dict[str, list[LabelPosition]] = {}
+    layouts: dict[str, list[_LabelPosition]] = {}
     priorities = {}
     extents = {}
     for x, y, label in anchors:
@@ -166,7 +192,7 @@ def place_labels(
             for box in leader_obstacles.get(label, ())
             if boxes_overlap(extent, box, spacing) and not box_inside((x, y, x, y), box)
         ]
-        choices = []
+        choices: list[_LabelPosition] = []
         free = close = 0
         preferred = preferred_offsets.get(label)
         offsets = chain((preferred,), grid) if preferred else grid
@@ -213,7 +239,7 @@ def place_labels(
         choices = remaining.pop(label)
         if not choices:
             raise ValueError(f"Could not place review label {label}")
-        box, line = choices[0]
+        box, leader = choices[0]
         a, b, c, d = box
         x, y = centers[label]
         cx, cy = (a + c) / 2, (b + d) / 2
@@ -238,9 +264,9 @@ def place_labels(
         else:
             baseline = b + size * 0.97 if footprint_boxes is None else cy + size * 0.36
             text(item, cx, baseline, label, size=size, text_anchor="middle")
-        if line is None:
+        if leader is None:
             continue
-        (sx, sy), (ex, ey) = line
+        (sx, sy), (ex, ey) = leader
         callout = draw(leaders, "line", x1=sx, y1=sy, x2=ex, y2=ey)
         if footprint_boxes is None:
             draw(leaders, "circle", cx=x, cy=y, r=size * 0.12, fill="#64748b")
@@ -254,18 +280,18 @@ def place_labels(
                 (other, other_line)
                 for other, other_line in options
                 if not boxes_overlap(box, other, spacing)
-                and not line_intersects_box(line, other)
+                and not line_intersects_box(leader, other)
                 and (
                     other_line is None
                     or not (
                         line_intersects_box(other_line, box)
-                        or lines_intersect(line, other_line)
+                        or lines_intersect(leader, other_line)
                     )
                 )
             ]
 
 
-def component_boxes(board, bounds):
+def component_boxes(board: Board, bounds: Box) -> dict[str, Box]:
     """Locate each visible package in the coordinate system of the KiCad plot."""
     x0, y0, _, _ = bounds
     boxes = {}
@@ -290,7 +316,7 @@ def component_boxes(board, bounds):
     return boxes
 
 
-def sheet(title, detail, width, height):
+def sheet(title: str, detail: str, width: float, height: float) -> ET.Element:
     ET.register_namespace("", SVG[1:-1])
     svg = ET.Element(
         SVG + "svg",
@@ -308,23 +334,30 @@ def sheet(title, detail, width, height):
     return svg
 
 
-def save(svg, path):
+def save(svg: ET.Element, path: Path) -> None:
     ET.ElementTree(svg).write(path, encoding="utf-8", xml_declaration=True)
 
 
-def shapes(svg):
+def shapes(svg: ET.Element) -> list[ET.Element]:
     return [node for node in svg if node.tag not in {SVG + "title", SVG + "desc"}]
 
 
-def board_edges(board):
+def board_edges(board: Board) -> list[tuple[list[float], list[float]]]:
     return [
-        tuple(values(node, key) for key in ("start", "end"))
+        (values(node, "start"), values(node, "end"))
         for node in children(board.tree, "gr_line")
         if values(node, "layer") == ["Edge.Cuts"]
     ]
 
 
-def drill_map(out, cam, capped, edges, bounds, board):
+def drill_map(
+    out: Path,
+    cam: Path,
+    capped: AbstractSet[CappedDrill],
+    edges: Iterable[tuple[Sequence[float], Sequence[float]]],
+    bounds: Box,
+    board: Board,
+) -> None:
     x0, y0, w, h = bounds
     svg = sheet(
         "Drill and slot map",
@@ -397,7 +430,9 @@ def drill_map(out, cam, capped, edges, bounds, board):
     save(svg, out / "drill-and-slot-map.svg")
 
 
-def append_artwork(panel, original, colour=None):
+def append_artwork(
+    panel: ET.Element, original: ET.Element, colour: str | None = None
+) -> None:
     for element in shapes(original):
         panel.append(element)
         if colour:
@@ -406,7 +441,16 @@ def append_artwork(panel, original, colour=None):
                     node.set("style", style.replace("#000000", colour))
 
 
-def plot_panel(svg, source, x, y, width, height, viewbox=None, colour=None):
+def plot_panel(
+    svg: ET.Element,
+    source: Path,
+    x: float,
+    y: float,
+    width: float,
+    height: float,
+    viewbox: str | None = None,
+    colour: str | None = None,
+) -> ET.Element:
     original = ET.parse(source).getroot()
     panel = draw(
         svg,
@@ -421,7 +465,7 @@ def plot_panel(svg, source, x, y, width, height, viewbox=None, colour=None):
     return panel
 
 
-def artwork_boxes(panel):
+def artwork_boxes(panel: Iterable[ET.Element]) -> Iterator[Box]:
     """Reserve space for fabrication strokes, routing, and pad markers."""
     supported_shapes = {SVG + "circle", SVG + "line", SVG + "path"}
     for group in panel:
@@ -434,7 +478,7 @@ def artwork_boxes(panel):
                 0.09 + float(stroke[1] if stroke else shape.get("stroke-width", 0)) / 2
             )
             if shape.tag == SVG + "circle":
-                x, y, radius = (float(shape.get(key)) for key in ("cx", "cy", "r"))
+                x, y, radius = (float(shape.attrib[key]) for key in ("cx", "cy", "r"))
                 if shape.get("fill", "none") != "none":
                     reach = radius + pad
                     yield x - reach, y - reach, x + reach, y + reach
@@ -452,7 +496,7 @@ def artwork_boxes(panel):
                 ]
             else:
                 # KiCad emits straight strokes and polygons for these outlines.
-                path = shape.get("d")
+                path = shape.attrib["d"]
                 coords = [
                     float(value) for value in re.findall(r"-?\d+(?:\.\d+)?", path)
                 ]
@@ -466,7 +510,7 @@ def artwork_boxes(panel):
             yield from stroke_boxes(points, pad)
 
 
-def stroke_boxes(points, pad):
+def stroke_boxes(points: Iterable[Sequence[float]], pad: float) -> Iterator[Box]:
     """Conservative ink bounds along a polyline, including diagonal strokes."""
     for (x, y), (u, v) in pairwise(points):
         steps = (
@@ -484,7 +528,7 @@ def stroke_boxes(points, pad):
             )
 
 
-def mounting_pads(board):
+def mounting_pads(board: Board) -> Iterator[Pad]:
     return (
         pad
         for footprint in board.footprints
@@ -493,7 +537,7 @@ def mounting_pads(board):
     )
 
 
-def panel_drawing(path, board, bounds):
+def panel_drawing(path: Path, board: Board, bounds: Box) -> None:
     """Draw the proposed one-board SMT panel for JLC CAM."""
     x0, y0, width, height = bounds
     scale, rail = 16, 10
@@ -532,13 +576,25 @@ def panel_drawing(path, board, bounds):
             pen.line((x, y, min(x + 13, right), y), fill=score, width=3)
     pen.rectangle((left, top, right, bottom), outline=ink, width=3)
 
-    def panel_point(x, y):
+    def panel_point(x: float, y: float) -> Point:
         return left + x * scale, top + y * scale
 
-    def rail_circle(centre, diameter, **style):
+    def rail_circle(
+        centre: Point,
+        diameter: float,
+        *,
+        fill: str,
+        outline: str | None = None,
+        width: int = 1,
+    ) -> None:
         cx, cy = centre
         radius = diameter * scale / 2
-        pen.ellipse((cx - radius, cy - radius, cx + radius, cy + radius), **style)
+        pen.ellipse(
+            (cx - radius, cy - radius, cx + radius, cy + radius),
+            fill=fill,
+            outline=outline,
+            width=width,
+        )
 
     mark_diameter = 1
     mask_diameter = 2
@@ -569,7 +625,7 @@ def panel_drawing(path, board, bounds):
             panel_point(x, y), hole_diameter, fill="white", outline=ink, width=2
         )
 
-    def tick(x, y):
+    def tick(x: float, y: float) -> None:
         pen.line((x - 5, y + 5, x + 5, y - 5), fill=score, width=2)
 
     width_y = bottom + 56
@@ -618,7 +674,9 @@ def panel_drawing(path, board, bounds):
     image.save(path, quality=94, subsampling=0)
 
 
-def component_reference(out, board, bounds, fab, board_name, version):
+def component_reference(
+    out: Path, board: Board, bounds: Box, fab: Path, board_name: str, version: str
+) -> None:
     """Draw the component references in the routing views' board orientation."""
     x0, y0, width, height = bounds
     svg = sheet(
@@ -646,10 +704,10 @@ def component_reference(out, board, bounds, fab, board_name, version):
         "#8a97a8",
     )
     draw(panel, "rect", behind=True, width=width, height=height, fill="white")
-    for x, kind, name in ((51, "R", "Resistors"), (66, "C", "Capacitors")):
+    for key_x, kind, name in ((51, "R", "Resistors"), (66, "C", "Capacitors")):
         colour = REFERENCE_COLOURS[kind]
-        text(svg, x, 8, kind, size=1.65, colour=colour, font_weight="bold")
-        text(svg, x + 2, 8, name, size=1.35, colour=colour)
+        text(svg, key_x, 8, kind, size=1.65, colour=colour, font_weight="bold")
+        text(svg, key_x + 2, 8, name, size=1.35, colour=colour)
     for pad in mounting_pads(board):
         x, y = pad.xy
         draw(
@@ -711,20 +769,24 @@ def component_reference(out, board, bounds, fab, board_name, version):
     save(svg, out / "component-reference.svg")
 
 
-def style_component_reference(panel, bodies, parts):
+def style_component_reference(
+    panel: ET.Element, bodies: Mapping[str, Box], parts: Mapping[str, Footprint]
+) -> None:
     for line in panel.findall(".//*[@data-for]"):
-        colour = REFERENCE_COLOURS.get(line.get("data-for")[0], "#475569")
+        colour = REFERENCE_COLOURS.get(line.attrib["data-for"][0], "#475569")
         line.set("stroke", colour)
         draw(
             panel, "circle", cx=line.get("x1"), cy=line.get("y1"), r=0.105, fill=colour
         )
     for group in panel.findall(".//*[@data-label]"):
-        ref = group.get("data-label")
-        colour = REFERENCE_COLOURS.get(ref[0])
+        ref = group.attrib["data-label"]
+        label_colour = REFERENCE_COLOURS.get(ref[0])
         fp = parts[ref]
         a, b, c, d = bodies[ref]
-        if colour:
-            group.find(SVG + "text").set("fill", colour)
+        if label_colour:
+            caption = group.find(SVG + "text")
+            assert caption is not None
+            caption.set("fill", label_colour)
         # Keep each footprint and its caption in one hover target.
         body = draw(
             group,
@@ -734,8 +796,8 @@ def style_component_reference(panel, bodies, parts):
             y=b,
             width=c - a,
             height=d - b,
-            fill=colour or "transparent",
-            fill_opacity=0.12 if colour else 0,
+            fill=label_colour or "transparent",
+            fill_opacity=0.12 if label_colour else 0,
         )
         body.set("class", "package")
         if "CP_Radial" in fp.land:
@@ -743,7 +805,14 @@ def style_component_reference(panel, bodies, parts):
         draw(group, "title").text = f"{ref} · {fp.fields['Value']}"
 
 
-def mask_and_paste(out, pcb, work, board, bounds, plot):
+def mask_and_paste(
+    out: Path,
+    pcb: Path,
+    work: Path,
+    board: Board,
+    bounds: Box,
+    plot: Callable[[Path, str, Path], object],
+) -> None:
     detail_rows = (("U4", 77), ("U9", 110))
     paste_colour = "#74479b"
     top_colour = COPPER_COLOURS["F.Cu"]
@@ -785,16 +854,15 @@ def mask_and_paste(out, pcb, work, board, bounds, plot):
     save(svg, out / "mask-and-paste.svg")
 
 
-def board_bounds(edges):
-    points = [point for edge in edges for point in edge]
-    xs, ys = zip(*points, strict=True)
+def board_bounds(edges: Iterable[tuple[Sequence[float], Sequence[float]]]) -> Box:
+    xs, ys = zip(*chain.from_iterable(edges), strict=True)
     return min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys)
 
 
-def usb_review(out, board, bounds, fab):
+def usb_review(out: Path, board: Board, bounds: Box, fab: Path) -> None:
     pair = re.compile(r"USB_D[PM](?:_ESD|_CONN)?$")
 
-    def usb_items(kind):
+    def usb_items(kind: str) -> list[SExpr]:
         return [
             node
             for node in children(board.tree, kind)
@@ -890,7 +958,7 @@ def usb_review(out, board, bounds, fab):
             pad.shape in {"rect", "roundrect", "circle", "oval"},
             f"USB review cannot plot {ref}.{pad.number} pad shape {pad.shape}",
         )
-        node = draw(
+        pad_rect = draw(
             panel,
             "rect",
             x=x - w / 2,
@@ -901,7 +969,7 @@ def usb_review(out, board, bounds, fab):
             fill=COPPER_COLOURS[layer],
             transform=f"rotate({-pad.angle:g} {x} {y})",
         )
-        draw(node, "title").text = f"{ref}.{pad.number} · {pad.net}"
+        draw(pad_rect, "title").text = f"{ref}.{pad.number} · {pad.net}"
         contacts.append(pad.bounds(pad.size, margin=0.09))
         if ref == "J1" and pad.number in {"B6", "B7"}:
             # Label the outer contacts of the four-pin row.
@@ -933,7 +1001,7 @@ def usb_review(out, board, bounds, fab):
     save(svg, out / "usb-routing.svg")
 
 
-def probe_map(out, csv_path, bounds, fab, board):
+def probe_map(out: Path, csv_path: Path, bounds: Box, fab: Path, board: Board) -> None:
     x0, y0, w, h = bounds
     with csv_path.open(encoding="utf-8", newline="") as f:
         rows = list(csv.DictReader(f))
@@ -958,7 +1026,7 @@ def probe_map(out, csv_path, bounds, fab, board):
             stroke_width=0.12,
         )
         panel = draw(svg, "svg", x=x, y=17, width=w, height=h, viewBox=f"0 0 {w} {h}")
-        outlines = []
+        outlines: list[Box] = []
         if side == "Top":
             group = draw(panel, "g", opacity=0.18)
             append_artwork(group, ET.parse(fab).getroot())

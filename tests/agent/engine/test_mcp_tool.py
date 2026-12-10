@@ -16,8 +16,10 @@ import pytest
 from mcp import MCPError
 from mcp.types import INTERNAL_ERROR, INVALID_REQUEST, ImageContent, TextContent
 
+from physiclaw import port as platform
 from physiclaw.agent.engine import mcp_tool
 from physiclaw.agent.runtime.stopping import stop_event
+from tests.support.assertions import present
 
 
 @pytest.fixture(autouse=True)
@@ -92,7 +94,7 @@ def patched_transport(mocker, fake_session):
     """Patch streamable_http_client + ClientSession so __aenter__ wires
     a synthetic read/write triple and our fake session. Records the
     httpx client handed to the transport on ``fake_session.captured``."""
-    captured: dict = {}
+    captured: dict[str, object] = {}
 
     @asynccontextmanager
     async def fake_http(url: str, *, http_client=None):
@@ -132,7 +134,7 @@ async def test_async_enter_hands_transport_a_trust_env_aware_client(
 
     client = patched_transport.captured["http_client"]
     assert client is not None
-    assert client.trust_env is mcp_tool.platform.TRUST_PROXY_ENV
+    assert client.trust_env is platform.TRUST_PROXY_ENV
 
 
 @pytest.mark.asyncio
@@ -584,7 +586,7 @@ async def test_regression_cancelled_handshake_releases_all_opened_resources(
     client = mcp_tool.McpClient()
 
     async def cancel_initialize():
-        asyncio.current_task().cancel("handshake cancelled")
+        present(asyncio.current_task()).cancel("handshake cancelled")
         await asyncio.sleep(0)
 
     patched_transport.initialize.side_effect = cancel_initialize

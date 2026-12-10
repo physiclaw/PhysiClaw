@@ -65,7 +65,7 @@ def test_registered_tool_names_cover_the_vocabulary(mocker) -> None:
 
     mcp = _RecorderMcp()
     mocker.patch.object(tools_mod, "save_tool_call")
-    tools_mod.register(mcp, MagicMock())
+    tools_mod.register(MagicMock(tool=mcp.tool), MagicMock())
 
     vocabulary = (
         PRESS_TOOLS

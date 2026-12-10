@@ -10,9 +10,11 @@ import time
 
 import cv2
 import numpy as np
+from numpy.typing import ArrayLike
 
 from physiclaw.common.logger.evidence import record_event
 from physiclaw.core.bridge import CalibrationState
+from physiclaw.core.bridge.calib import Touch
 from physiclaw.core.calibration._common import (
     _tap_and_read,
     grid_positions,
@@ -47,7 +49,7 @@ def _require_fit(affine: np.ndarray | None, stage: str) -> np.ndarray:
     return affine
 
 
-def _require_reachable_span(points) -> None:
+def _require_reachable_span(points: ArrayLike) -> None:
     """Reject a trajectory too large for the build, without assuming its origin."""
     if not arm_span_reachable(points):
         raise RuntimeError(
@@ -73,7 +75,7 @@ def _tilt_from_affine(pct_to_grbl: np.ndarray) -> float:
 def calibrate_arm(
     arm: StylusArm,
     cal: CalibrationState,
-) -> tuple[np.ndarray, float, list[dict]]:
+) -> tuple[np.ndarray, float, list[Touch]]:
     """Fit arm positions to screen coordinates and set the work origin at screen center.
 
     The stylus starts over the screen center. Return the screen-to-arm affine
@@ -136,9 +138,9 @@ def calibrate_arm(
     time.sleep(0.3)
     log.info(f"  Grid: {len(grid)} taps across full screen (phase=grid)")
 
-    grbl_pts: list = probe_grbl.tolist()
-    screen_pts: list = probe_screen.tolist()
-    grid_touches: list = []
+    grbl_pts: list[list[float]] = probe_grbl.tolist()
+    screen_pts: list[list[float]] = probe_screen.tolist()
+    grid_touches: list[Touch] = []
 
     for idx, ((col, row), (gx, gy)) in enumerate(
         zip(grid, grid_targets, strict=True), start=1

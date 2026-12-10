@@ -7,9 +7,11 @@ Recorded-session views read saved files without connecting to hardware.
 
 import asyncio
 import logging
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from html import escape
 from pathlib import Path
+from typing import Final, TypedDict
 
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
@@ -30,8 +32,10 @@ from physiclaw.common.control_gate import ControlGate
 from physiclaw.common.logger.session_artifacts import mime_for, resolve_image
 from physiclaw.common.ready import START_HINT
 from physiclaw.common.text import load_json, read_text
+from physiclaw.conductor.drive.hooks import Emit, McpCaller, Observe
 from physiclaw.conductor.spec.pack import split_ref
 from physiclaw.conductor.spec.specfile import SpecError
+from physiclaw.contract.dto import ToolCall
 from physiclaw.debug import macros as debug_macros
 from physiclaw.debug import stepping
 from physiclaw.macros.model import MacroError
@@ -50,7 +54,18 @@ KIND_STEP = "step"
 KIND_MACRO = "macro"
 
 # The step request's string fields, passed to the driver by name.
-_STEP_STRINGS = ("at", "to", "reply", "start_at", "stop_after")
+_STEP_STRINGS: Final = ("at", "to", "reply", "start_at", "stop_after")
+
+
+class _StepOptions(TypedDict, total=False):
+    values: dict[str, str]
+    outputs: dict[str, str]
+    verbose: bool
+    at: str
+    to: str
+    reply: str
+    start_at: str
+    stop_after: str
 
 
 def _error(code: int, message: str) -> JSONResponse:
@@ -72,7 +87,7 @@ def _refused(e: Exception) -> JSONResponse:
     raise e
 
 
-async def _json_body(request: Request) -> dict:
+async def _json_body(request: Request) -> dict[str, object]:
     # Local on purpose (not `core.bridge.handler.json_or_none`): the
     # studio process must not import the core server's modules.
     try:
@@ -84,14 +99,14 @@ async def _json_body(request: Request) -> dict:
     return body
 
 
-def _ref(body: dict) -> tuple[str, str]:
+def _ref(body: Mapping[str, object]) -> tuple[str, str]:
     ref = body.get("ref")
     if not isinstance(ref, str):
         raise ValueError("`ref` is <app>/<playbook>")
     return split_ref(ref)
 
 
-def _str_field(body: dict, key: str) -> str:
+def _str_field(body: Mapping[str, object], key: str) -> str:
     """An optional string field; absent or null reads as ""."""
     value = body.get(key)
     if value is None:
@@ -101,7 +116,7 @@ def _str_field(body: dict, key: str) -> str:
     return value
 
 
-def _str_map(value, what: str) -> dict[str, str]:
+def _str_map(value: object, what: str) -> dict[str, str]:
     if value is None:
         return {}
     if not isinstance(value, dict) or not all(
@@ -109,6 +124,11 @@ def _str_map(value, what: str) -> dict[str, str]:
     ):
         raise ValueError(f"`{what}` is a mapping of strings")
     return dict(value)
+
+
+type _Driver = Callable[
+    [McpCaller, Emit, Emit, Observe], Awaitable[Mapping[str, object]]
+]
 
 
 class Job:
@@ -121,21 +141,21 @@ class Job:
     def __init__(self) -> None:
         self.kind: str | None = None
         self.ref: str | None = None
-        self.task: asyncio.Task | None = None
+        self.task: asyncio.Task[None] | None = None
         self.lines: list[str] = []
         # Every model round-trip of a stepped node (`exchange.exchanges`
         # records): what went to the provider and what came back.
-        self.exchanges: list[dict] = []
-        self.result: dict | None = None
+        self.exchanges: list[Mapping[str, object]] = []
+        self.result: Mapping[str, object] | None = None
         self.error: str | None = None
-        self.view: dict | None = None
+        self.view: dict[str, object] | None = None
         self.seq = 0
 
     @property
     def running(self) -> bool:
         return self.task is not None and not self.task.done()
 
-    def start(self, session: Session, kind: str, ref: str, driver) -> None:
+    def start(self, session: Session, kind: str, ref: str, driver: _Driver) -> None:
         """Run `driver(client, emit, emit_warn, observe) -> dict` on the
         session's lent client, in the background."""
         self.kind = kind
@@ -146,8 +166,8 @@ class Job:
         self.error = None
         self.task = asyncio.create_task(self._run(session, driver))
 
-    async def _run(self, session: Session, driver) -> None:
-        async def lent(client):
+    async def _run(self, session: Session, driver: _Driver) -> None:
+        async def lent(client: McpCaller) -> Mapping[str, object]:
             return await driver(
                 client,
                 self.lines.append,
@@ -168,7 +188,7 @@ class Job:
             log.exception("studio job crashed")
             self.error = f"{self.kind} crashed: {e}"
 
-    def observe(self, call, blocks) -> None:
+    def observe(self, call: ToolCall, blocks: Sequence[Mapping[str, object]]) -> None:
         # Only a result that carries a view is worth parsing: the walk
         # reads the listing itself right after.
         if any(b.get("type") == "image" for b in blocks):
@@ -177,11 +197,11 @@ class Job:
 
     def snapshot(
         self, since: int, lines_from: int = 0, exchanges_from: int = 0
-    ) -> dict:
+    ) -> dict[str, object]:
         """The job as the page polls it: the lines and exchanges past
         the counts it already holds, and the view when newer than
         `since`."""
-        out = {
+        out: dict[str, object] = {
             "kind": self.kind,
             "ref": self.ref,
             "running": self.running,
@@ -205,7 +225,9 @@ def _busy_response(job: Job, session: Session) -> JSONResponse | None:
     return None
 
 
-def _launch(job: Job, session: Session, kind: str, ref: str, driver) -> JSONResponse:
+def _launch(
+    job: Job, session: Session, kind: str, ref: str, driver: _Driver
+) -> JSONResponse:
     if busy := _busy_response(job, session):
         return busy
     job.start(session, kind, ref, driver)
@@ -351,7 +373,7 @@ async def handle_step(request: Request, session: Session, job: Job) -> JSONRespo
     try:
         body = await _json_body(request)
         app, name = _ref(body)
-        opts: dict = {
+        opts: _StepOptions = {
             "values": _str_map(body.get("inputs"), "inputs"),
             "outputs": _str_map(body.get("outputs"), "outputs"),
             "verbose": bool(body.get("verbose")),
@@ -360,7 +382,9 @@ async def handle_step(request: Request, session: Session, job: Job) -> JSONRespo
             if value := _str_field(body, key):
                 opts[key] = value
 
-        async def driver(client, emit, emit_warn, observe):
+        async def driver(
+            client: McpCaller, emit: Emit, emit_warn: Emit, observe: Observe
+        ) -> dict[str, object]:
             result = await stepping.step(
                 app,
                 name,
@@ -394,10 +418,13 @@ async def handle_macro(request: Request, session: Session, job: Job) -> JSONResp
         if not name:
             raise ValueError("`name` is a macro name")
         values = _str_map(body.get("inputs"), "inputs")
-        span = {k: _str_field(body, k) for k in ("start_at", "stop_after")}
+        start_at = _str_field(body, "start_at")
+        stop_after = _str_field(body, "stop_after")
         spec = debug_macros.find_macro(name)
 
-        async def driver(client, emit, emit_warn, observe):
+        async def driver(
+            client: McpCaller, emit: Emit, emit_warn: Emit, observe: Observe
+        ) -> Mapping[str, object]:
             return await debug_macros.run_macro(
                 spec,
                 values,
@@ -406,7 +433,8 @@ async def handle_macro(request: Request, session: Session, job: Job) -> JSONResp
                 observe=observe,
                 caller="studio",
                 record_as=name,
-                **span,
+                start_at=start_at,
+                stop_after=stop_after,
             )
 
         return _launch(job, session, KIND_MACRO, name, driver)
@@ -446,14 +474,16 @@ def build_app(session: Session, *, review_dir: Path | None = None) -> Starlette:
             Route(f"{REVIEW_PATH}images/{{name}}", review_image),
         ]
 
-    def bind(handler, *deps):
-        async def route(request: Request):
+    def bind[*Deps](
+        handler: Callable[[Request, *Deps], Awaitable[Response]], *deps: *Deps
+    ) -> Callable[[Request], Awaitable[Response]]:
+        async def route(request: Request) -> Response:
             return await handler(request, *deps)
 
         return route
 
     @asynccontextmanager
-    async def lifespan(app: Starlette):
+    async def lifespan(app: Starlette) -> AsyncIterator[None]:
         try:
             yield
         finally:

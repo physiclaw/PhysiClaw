@@ -14,6 +14,7 @@ from physiclaw.common import paths
 from physiclaw.common.log_style import console_text
 from physiclaw.common.logger.session_artifacts import write_json_atomic
 from physiclaw.common.text import read_text
+from physiclaw.provider.catalog import model_id
 
 log = logging.getLogger(__name__)
 
@@ -24,11 +25,11 @@ def cache_path(provider_id: str) -> Path:
     return _DIR / f"{provider_id}.json"
 
 
-def save(provider_id: str, models: list[dict]) -> None:
+def save(provider_id: str, models: list[dict[str, object]]) -> None:
     """Save the model list with a UTC timestamp. Filesystem failures are logged so
     discovery can continue.
     """
-    payload = {
+    payload: dict[str, object] = {
         "fetched_at": _dt.datetime.now(_dt.UTC).isoformat(timespec="seconds"),
         "models": models,
     }
@@ -46,7 +47,7 @@ def save(provider_id: str, models: list[dict]) -> None:
         )
 
 
-def load(provider_id: str) -> list[dict]:
+def load(provider_id: str) -> list[dict[str, object]]:
     """Return cached model entries with nonblank IDs, or an empty list when the cache
     is missing, unreadable, or malformed.
     """
@@ -77,4 +78,4 @@ def load(provider_id: str) -> list[dict]:
 
 
 def model_ids(provider_id: str) -> set[str]:
-    return {m["id"] for m in load(provider_id)}
+    return {model_id(m) for m in load(provider_id)}

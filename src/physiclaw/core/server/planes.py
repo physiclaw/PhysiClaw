@@ -10,10 +10,12 @@ checks limit which data is accepted without verifying the sender's identity.
 """
 
 import logging
-from collections.abc import Callable
-from typing import TYPE_CHECKING
+from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING, Protocol
 
 from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import Response
 from starlette.routing import Route
 
 from physiclaw.common.control_gate import ControlGate as ControlGate
@@ -39,20 +41,31 @@ PHONE_PLANE_PATHS = frozenset(
 )
 
 
+type _RouteHandler = Callable[[Request], Awaitable[Response]]
+
+
+class RouteRegistrar(Protocol):
+    def custom_route(
+        self, path: str, methods: list[str]
+    ) -> Callable[[_RouteHandler], _RouteHandler]: ...
+
+
 class PhoneApp:
     """Collect the allowed phone routes and build their Starlette application."""
 
     def __init__(self) -> None:
         self._routes: list[Route] = []
 
-    def custom_route(self, path: str, methods: list[str]) -> Callable:
+    def custom_route(
+        self, path: str, methods: list[str]
+    ) -> Callable[[_RouteHandler], _RouteHandler]:
         if path not in PHONE_PLANE_PATHS:
             raise RuntimeError(
                 f"refusing to expose {path!r} on the LAN phone plane — "
                 "phone routes must be listed in planes.PHONE_PLANE_PATHS"
             )
 
-        def deco(fn: Callable) -> Callable:
+        def deco(fn: _RouteHandler) -> _RouteHandler:
             self._routes.append(Route(path, endpoint=fn, methods=methods))
             return fn
 

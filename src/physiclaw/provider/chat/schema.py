@@ -7,6 +7,7 @@ OpenAI gets presence variants, never invented nulls or injected defaults.
 
 import json
 from itertools import combinations
+from typing import Any
 
 from physiclaw.common.provider_errors import ProviderConfigurationError
 
@@ -19,8 +20,8 @@ _SCALAR_TYPES = {
 }
 
 
-def strict_output_schema(schema: dict) -> dict:
-    def compile_node(node: dict, *, root: bool = False) -> dict:
+def strict_output_schema(schema: dict[str, object]) -> dict[str, object]:
+    def compile_node(node: object, *, root: bool = False) -> dict[str, object]:
         if not isinstance(node, dict):
             raise ProviderConfigurationError("Strict output needs typed JSON schemas")
         if root and node.get("type", "object") != "object":
@@ -41,7 +42,8 @@ def strict_output_schema(schema: dict) -> dict:
                         branch.pop(key, None)
                 branches.append(compile_node(branch))
             return {"anyOf": branches}
-        result = {
+        # Keep vendor-specific keywords when compiling the schema.
+        result: dict[str, Any] = {
             k: v
             for k, v in node.items()
             if k not in ("title", "default", "examples", "deprecated")

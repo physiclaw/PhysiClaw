@@ -1,7 +1,7 @@
 """Resolve declared macro inputs and substitute their values into step arguments."""
 
-from collections.abc import Sequence
-from typing import Any, Protocol
+from collections.abc import Mapping, Sequence
+from typing import Protocol
 
 from physiclaw.macros.model import MacroError
 from physiclaw.macros.template import fill
@@ -21,7 +21,7 @@ class _HasInputs(Protocol):
     def inputs(self) -> Sequence[_InputDecl]: ...
 
 
-def resolve_inputs(spec: _HasInputs, provided: dict[str, Any]) -> dict[str, str]:
+def resolve_inputs(spec: _HasInputs, provided: Mapping[str, object]) -> dict[str, str]:
     """Return the declared inputs with supplied strings taking precedence over
     defaults.
 
@@ -49,14 +49,14 @@ def resolve_inputs(spec: _HasInputs, provided: dict[str, Any]) -> dict[str, str]
     return values
 
 
-def substitute(args: dict[str, Any], values: dict[str, str]) -> dict[str, Any]:
+def substitute(args: Mapping[str, object], values: dict[str, str]) -> dict[str, object]:
     """Return step arguments with placeholders filled in string values, including
     those nested in lists and mappings.
     """
     return {k: _fill(v, values) for k, v in args.items()}
 
 
-def _fill(value: Any, values: dict[str, str]) -> Any:
+def _fill(value: object, values: dict[str, str]) -> object:
     if isinstance(value, str):
         return fill(value, values)
     if isinstance(value, list):

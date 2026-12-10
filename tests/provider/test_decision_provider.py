@@ -1,6 +1,7 @@
 """A second implementation must fit without TypeSafe-shaped scores or state."""
 
 import json
+from typing import ClassVar, Literal
 
 import pytest
 
@@ -23,16 +24,18 @@ from physiclaw.provider import (
     validate_chat_model_ref,
 )
 from physiclaw.provider.client.configuration import CredentialSpec
-from physiclaw.provider.decision import base as decision_base
 from physiclaw.provider.services import registry
 from physiclaw.provider.services.registry import (
     DecisionProviderSpec,
     register_decision_provider,
 )
+from tests.provider.decision_clock import DECISION_NOW
+from tests.provider.decision_clock import deadline as decision_deadline
+from tests.support.assertions import present
 
 
 class FakeDecisionProvider:
-    api_kind = "decision"
+    api_kind: ClassVar[Literal["decision"]] = "decision"
 
     def __init__(self, model: str, *, timeout: float):
         self.model = model
@@ -45,7 +48,7 @@ class FakeDecisionProvider:
         return DecisionCapabilities(images=model == "visual")
 
     async def evaluate(self, request, *, deadline):
-        assert deadline > decision_base.asyncio.get_running_loop().time()
+        assert deadline > DECISION_NOW
         return DecisionResult(
             request.id,
             {q.id: DecisionAnswer(q.candidates[1].id) for q in request.questions},
@@ -75,15 +78,14 @@ async def test_fake_provider_substitution(
 ):
     monkeypatch.setattr(config.CONFIG.engine, "provider_timeout_seconds", 42)
     provider = make_decision_provider("fake", "text")
+    assert isinstance(provider, FakeDecisionProvider)
     assert provider.timeout == 42
-    result = await provider.evaluate(
-        decision_request, deadline=decision_base.asyncio.get_running_loop().time() + 1
-    )
+    result = await provider.evaluate(decision_request, deadline=decision_deadline(1))
     result.validate_for(decision_request)
     assert result.answers["next_action"].selected_id == "a1"
     assert result.provider_id == "fake"
     answer = result.answers["next_action"]
-    assert answer.confidence is answer.probabilities is None
+    assert answer.confidence is None and answer.probabilities is None
     assert result.usage.input_tokens is None
     await provider.aclose()
     assert provider.closed
@@ -96,11 +98,14 @@ def test_capabilities_per_model_without_constructing_client(
         pytest.fail("capability lookup must not construct a client")
 
     monkeypatch.setattr("httpx.AsyncClient", forbidden)
-    assert decision_provider_capabilities("fake", "text").images is False
-    assert decision_provider_capabilities("fake", "visual").images is True
-    assert decision_provider_capabilities("typesafe", "jev-1.14.0").images is True
+    assert present(decision_provider_capabilities("fake", "text")).images is False
+    assert present(decision_provider_capabilities("fake", "visual")).images is True
     assert (
-        decision_provider_capabilities("typesafe", "unverified-version").images is True
+        present(decision_provider_capabilities("typesafe", "jev-1.14.0")).images is True
+    )
+    assert (
+        present(decision_provider_capabilities("typesafe", "unverified-version")).images
+        is True
     )
     assert decision_provider_capabilities("unknown", "x") is None
     with pytest.raises(ProviderConfigurationError, match="does not support images"):
@@ -156,21 +161,22 @@ async def test_model_ids_pass_through_and_api_rejection_never_switches_service(
     provider = make_decision_provider(vendor, model, require_images=with_image)
     request = image_decision_request if with_image else decision_request
     route = respx_mock.post(url).respond(404)
-    deadline = decision_base.asyncio.get_running_loop().time() + 5
+    deadline = decision_deadline()
     try:
         with pytest.raises(ProviderPermanentError, match="HTTP 404"):
             await provider.evaluate(request, deadline=deadline)
         assert route.call_count == 1
-        answer = {
+        probabilities = {"YIELD": 1.0, "a1": 0.0}
+        answer: dict[str, object] = {
             "type": "choice",
             "choice": "YIELD",
-            "probabilities": {"YIELD": 1.0, "a1": 0.0},
+            "probabilities": probabilities,
         }
         if vendor == "openai":
             answer["name"] = "next_action"
             answer["probabilities"] = [
                 {"value": key, "probability": value}
-                for key, value in answer["probabilities"].items()
+                for key, value in probabilities.items()
             ]
         route.respond(
             json={

@@ -2,10 +2,11 @@
 
 import math
 from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass
 from itertools import pairwise
 
-from pcb.tools.kicad_board import Point, children, values
+from pcb.tools.kicad_board import Board, Point, children, point_value, values
 
 
 @dataclass
@@ -16,11 +17,11 @@ class Route:
     ends: list[str]
 
 
-def pad_id(ref, index):
+def pad_id(ref: str | None, index: int) -> str:
     return f"pad-{ref}-{index}"
 
 
-def board_routes(board):
+def board_routes(board: Board) -> tuple[list[Route], dict[str, tuple[Point, str]]]:
     layers = ("B.Cu", "F.Cu")
     points = defaultdict(set)
     pads = defaultdict(list)
@@ -35,7 +36,7 @@ def board_routes(board):
                     points[key].add(pad.xy)
                     pads[key].append((pad_id(fp.ref, i), pad))
     for i, via in enumerate(children(board.tree, "via")):
-        xy = tuple(values(via, "at"))
+        xy = point_value(via, "at")
         net = values(via, "net")[0]
         for layer in values(via, "layers"):
             key = layer, net
@@ -45,7 +46,7 @@ def board_routes(board):
         layer = values(seg, "layer")[0]
         if layer in layers:
             key = layer, values(seg, "net")[0]
-            start, end = (tuple(values(seg, attr)) for attr in ("start", "end"))
+            start, end = (point_value(seg, attr) for attr in ("start", "end"))
             tracks[key].append((start, end, values(seg, "width")[0]))
             points[key].update((start, end))
 
@@ -107,7 +108,7 @@ def board_routes(board):
     return routes, markers
 
 
-def trace_connections(board, routes):
+def trace_connections(board: Board, routes: Sequence[Route]) -> dict[int, int]:
     """Follow drawn copper through shared contacts up to a plane connection."""
     plane_layers = defaultdict(set)
     for zone in children(board.tree, "zone"):

@@ -10,7 +10,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from physiclaw.common import terminal
+from physiclaw import port as platform
 from physiclaw.port.backends import darwin, linux, windows
 from tests.terminal_fakes import Console
 from tests.terminal_helpers import terminal_process
@@ -64,7 +64,7 @@ def test_prompt_uses_native_color_support(console, monkeypatch, mocker, backend)
         )
     else:
         enable = {"darwin": darwin, "linux": linux}[backend].enable_terminal_color
-    monkeypatch.setattr(terminal.platform, "enable_terminal_color", enable)
+    monkeypatch.setattr(platform, "enable_terminal_color", enable)
     editor = Mock()
     editor.prompt.return_value = "tap"
     factory = mocker.patch("prompt_toolkit.PromptSession", return_value=editor)
@@ -92,7 +92,7 @@ def test_prompt_uses_native_color_support(console, monkeypatch, mocker, backend)
 )
 def test_prompt_plain_fallbacks(console, monkeypatch, mocker, mode):
     console = console()
-    monkeypatch.setattr(terminal.platform, "enable_terminal_color", lambda stream: True)
+    monkeypatch.setattr(platform, "enable_terminal_color", lambda stream: True)
     if mode == "no-color":
         monkeypatch.setenv("NO_COLOR", "")
     elif mode == "dumb":
@@ -115,7 +115,7 @@ def test_unavailable_line_editor_falls_back_to_plain_input(
     console, monkeypatch, mocker
 ):
     console = console()
-    monkeypatch.setattr(terminal.platform, "enable_terminal_color", lambda stream: True)
+    monkeypatch.setattr(platform, "enable_terminal_color", lambda stream: True)
     mocker.patch(
         "prompt_toolkit.PromptSession", side_effect=RuntimeError("not a console")
     )
@@ -188,7 +188,7 @@ def test_portable_editor_keeps_history_and_handles_eof_and_interrupt(
 
             monkeypatch.setattr(pipe, "attach", attach)
 
-        session = PromptSession(input=pipe, output=DummyOutput())
+        session: PromptSession[str] = PromptSession(input=pipe, output=DummyOutput())
 
         def read(keys, result):
             def send_after_render(app):

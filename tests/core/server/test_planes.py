@@ -9,8 +9,10 @@ from __future__ import annotations
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
+from starlette.routing import Route
 
 from physiclaw.core.server.planes import ControlGate, PhoneApp, build_bridge_app
+from tests.support.assertions import expect_type
 
 
 async def _inner_ok(scope, receive, send):
@@ -27,7 +29,7 @@ async def _call(
     method: str = "GET",
     scheme: str = "http",
 ) -> int:
-    sent: dict = {}
+    sent: dict[str, int] = {}
 
     async def receive():
         return {"type": "http.request", "body": b"", "more_body": False}
@@ -248,7 +250,7 @@ def test_phone_app_collects_routes_and_builds_starlette() -> None:
         raise NotImplementedError
 
     built = app.build()
-    assert [r.path for r in built.routes] == ["/bridge"]
+    assert [expect_type(r, Route).path for r in built.routes] == ["/bridge"]
 
 
 def test_build_bridge_app_is_the_plain_phone_app() -> None:

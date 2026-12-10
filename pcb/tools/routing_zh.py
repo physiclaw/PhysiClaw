@@ -76,5 +76,5 @@ SPEC_FIELDS = {
 }
 
 
-def specification(value):
+def specification(value: str) -> str:
     return " · ".join(SPEC_FIELDS.get(field, field) for field in value.split(" · "))

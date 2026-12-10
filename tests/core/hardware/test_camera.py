@@ -20,22 +20,33 @@ import cv2
 import numpy as np
 import pytest
 
+from physiclaw import port as platform
+from physiclaw.common.config import CONFIG
 from physiclaw.core.hardware import camera as camera_mod
 from physiclaw.core.hardware import frame_reader as fr_mod
 from physiclaw.core.hardware.camera import (
     Camera,
     silenced_stderr,
 )
+from physiclaw.core.hardware.device import DeviceNotFound, DeviceTimeout
+from physiclaw.core.hardware.frame_reader import FrameReader
+from tests.support.assertions import present
+
+FRAME_TIME = 100.0
 
 
 @pytest.fixture(autouse=True)
 def fixed_frame_clock(monkeypatch):
     monkeypatch.setattr(
-        fr_mod, "time", SimpleNamespace(monotonic=lambda: 100.0, time=lambda: 1100.0)
+        fr_mod,
+        "time",
+        SimpleNamespace(monotonic=lambda: FRAME_TIME, time=lambda: 1100.0),
     )
 
 
-def test_silenced_stderr_swallows_block_output(capfd: pytest.CaptureFixture) -> None:
+def test_silenced_stderr_swallows_block_output(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
     # Print to fd 2 directly via os.write so the redirect catches it.
     with silenced_stderr():
         os.write(2, b"silenced\n")
@@ -121,7 +132,7 @@ def _frame(h: int = 480, w: int = 640) -> np.ndarray:
 def _open_camera_no_thread(mocker, *, vc: FakeVideoCapture) -> Camera:
     """Open the fake capture and let tests publish frames themselves."""
     mocker.patch.object(cv2, "VideoCapture", return_value=vc)
-    mocker.patch.object(camera_mod.FrameReader, "start")
+    mocker.patch.object(FrameReader, "start")
     return Camera(index=0)
 
 
@@ -133,7 +144,7 @@ def test_successful_read_with_no_image_is_rejected_for_stream_recovery(mocker, f
     cam, cap = _ready_camera(mocker)
     cap._reads = [(True, frame)]
 
-    with pytest.raises(camera_mod.DeviceTimeout, match="empty or all-zero"):
+    with pytest.raises(DeviceTimeout, match="empty or all-zero"):
         cam._locked_read()
 
 
@@ -164,7 +175,7 @@ def capture_controls(request, mocker):
         "camera_read_focus",
         "camera_apply_focus",
     ):
-        mocker.patch.object(camera_mod.platform, name, getattr(backend, name))
+        mocker.patch.object(platform, name, getattr(backend, name))
 
 
 # ---------- Camera construction ----------
@@ -214,8 +225,8 @@ def test_directshow_negotiation_preserves_mjpg_and_controls(
         "camera_apply_focus",
         "camera_unlock_focus",
     ):
-        mocker.patch.object(camera_mod.platform, name, getattr(windows, name))
-    mocker.patch.object(camera_mod.CONFIG.camera, "fourcc", "MJPG")
+        mocker.patch.object(platform, name, getattr(windows, name))
+    mocker.patch.object(CONFIG.camera, "fourcc", "MJPG")
     cap = NegotiatingCapture(0)
 
     pinned = camera_mod.configure_capture(
@@ -308,8 +319,8 @@ def test_other_backends_keep_requested_size_when_format_resets_dimensions(
             return accepted
 
     cap = FormatResetsSizeCapture(0)
-    mocker.patch.object(camera_mod.platform, "camera_set_auto_exposure")
-    mocker.patch.object(camera_mod.platform, "camera_unlock_focus")
+    mocker.patch.object(platform, "camera_set_auto_exposure")
+    mocker.patch.object(platform, "camera_unlock_focus")
 
     camera_mod.configure_capture(
         cap,
@@ -357,10 +368,8 @@ def test_camera_init_retries_on_first_open_failure(mocker) -> None:
     closed = FakeVideoCapture(index=0, is_open=False)
     open_ = FakeVideoCapture(index=0, read_results=[(True, _frame())] * 200)
     capture = mocker.patch.object(cv2, "VideoCapture", side_effect=[closed, open_])
-    mocker.patch.object(
-        camera_mod.platform, "camera_backend", return_value=cv2.CAP_DSHOW
-    )
-    perm_spy = mocker.patch.object(camera_mod.platform, "ensure_camera_permission")
+    mocker.patch.object(platform, "camera_backend", return_value=cv2.CAP_DSHOW)
+    perm_spy = mocker.patch.object(platform, "ensure_camera_permission")
 
     cam = Camera(index=0)
     try:
@@ -374,10 +383,10 @@ def test_camera_init_retries_on_first_open_failure(mocker) -> None:
 
 
 def test_camera_init_raises_when_open_keeps_failing(mocker) -> None:
-    match = mocker.patch.object(camera_mod.platform, "camera_controls_match")
+    match = mocker.patch.object(platform, "camera_controls_match")
     closed = FakeVideoCapture(index=0, is_open=False)
     mocker.patch.object(cv2, "VideoCapture", return_value=closed)
-    mocker.patch.object(camera_mod.platform, "ensure_camera_permission")
+    mocker.patch.object(platform, "ensure_camera_permission")
 
     with pytest.raises(RuntimeError, match="Cannot open camera"):
         Camera(index=0)
@@ -392,7 +401,7 @@ def test_camera_warmup_retries_on_bad_read(mocker, bad_read) -> None:
     bad = FakeVideoCapture(index=0, read_results=[bad_read] * 200)
     good = FakeVideoCapture(index=0, read_results=[(True, _frame())] * 200)
     mocker.patch.object(cv2, "VideoCapture", side_effect=[bad, good])
-    mocker.patch.object(camera_mod.platform, "ensure_camera_permission")
+    mocker.patch.object(platform, "ensure_camera_permission")
 
     cam = Camera(index=0)
     try:
@@ -410,7 +419,7 @@ def test_camera_warmup_raises_after_repeated_read_failures(mocker) -> None:
         FakeVideoCapture(index=0, read_results=[(False, None)] * 200) for _ in range(7)
     ]
     mocker.patch.object(cv2, "VideoCapture", side_effect=bad_caps)
-    mocker.patch.object(camera_mod.platform, "ensure_camera_permission")
+    mocker.patch.object(platform, "ensure_camera_permission")
 
     with pytest.raises(RuntimeError, match="read failed"):
         Camera(index=0)
@@ -441,20 +450,16 @@ def test_reopen_rejects_zero_buffers_before_publishing_recovery(mocker):
 
 @pytest.mark.parametrize("opened", [True, False])
 def test_reopen_rechecks_usb_match_before_replaying_a_pin(mocker, opened):
-    mocker.patch.object(
-        camera_mod.platform, "camera_controls_match", side_effect=[True, False]
-    )
-    apply = mocker.patch.object(
-        camera_mod.platform, "camera_apply_focus", return_value=True
-    )
+    mocker.patch.object(platform, "camera_controls_match", side_effect=[True, False])
+    apply = mocker.patch.object(platform, "camera_apply_focus", return_value=True)
     cam, _ = _ready_camera(mocker)
     assert cam.apply_focus(30)
     replacement = FakeVideoCapture(
         index=0, is_open=opened, read_results=[(True, _frame())]
     )
     mocker.patch.object(cv2, "VideoCapture", return_value=replacement)
-    mocker.patch.object(camera_mod.platform, "ensure_camera_permission")
-    restore = mocker.patch.object(camera_mod.platform, "camera_unlock_focus")
+    mocker.patch.object(platform, "ensure_camera_permission")
+    restore = mocker.patch.object(platform, "camera_unlock_focus")
 
     cam._reopen()
 
@@ -478,7 +483,7 @@ def test_reopen_swallows_release_failure(mocker) -> None:
         read_results=[(True, _frame())] * 200,
     )
     mocker.patch.object(cv2, "VideoCapture", return_value=new_vc)
-    mocker.patch.object(camera_mod.platform, "ensure_camera_permission")
+    mocker.patch.object(platform, "ensure_camera_permission")
 
     cam._reopen()
 
@@ -500,37 +505,35 @@ def test_reopen_logs_when_open_raises(
 
 
 def test_reconnect_verifies_frames_and_resets_drought(mocker) -> None:
-    mocker.patch.object(
-        camera_mod.platform, "camera_backend", return_value=cv2.CAP_DSHOW
-    )
+    mocker.patch.object(platform, "camera_backend", return_value=cv2.CAP_DSHOW)
     cam, original = _ready_camera(mocker)
     recovered = _frame()
     replacement = FakeVideoCapture(
         index=0, read_results=[(False, None), (False, None), (True, recovered)]
     )
-    reset = mocker.patch.object(camera_mod.platform, "camera_reset_controls")
+    reset = mocker.patch.object(platform, "camera_reset_controls")
     capture = mocker.patch.object(cv2, "VideoCapture", return_value=replacement)
-    cam._reader._first_fail_time = fr_mod.time.monotonic() - 30
+    cam._reader._first_fail_time = FRAME_TIME - 30
 
     cam._reopen()
 
     assert original.released
     assert not replacement.released
-    assert cam._reader.fresh_frame().frame is recovered
+    assert present(cam._reader.fresh_frame()).frame is recovered
     assert cam._reader._first_fail_time is None
     reset.assert_called_once_with()
     capture.assert_called_once_with(0, cv2.CAP_DSHOW)
 
 
 def test_reconnect_rejects_empty_stream_then_recovers_on_next_attempt(mocker) -> None:
-    now = fr_mod.time.monotonic()
+    now = FRAME_TIME
     cam, _ = _ready_camera(mocker)
     empty = FakeVideoCapture(index=0)
     recovered = _frame()
     good = FakeVideoCapture(index=0, read_results=[(True, recovered)])
     mocker.patch.object(cv2, "VideoCapture", side_effect=[empty, good])
     cam._reader.FRAME_WAIT_SECONDS = 0
-    fail_time = fr_mod.time.monotonic() - 30
+    fail_time = FRAME_TIME - 30
     cam._reader._first_fail_time = fail_time
 
     cam._reopen()
@@ -542,7 +545,7 @@ def test_reconnect_rejects_empty_stream_then_recovers_on_next_attempt(mocker) ->
 
     cam._reopen()
 
-    assert cam._reader.fresh_frame().frame is recovered
+    assert present(cam._reader.fresh_frame()).frame is recovered
     assert cam._reader._first_fail_time is None
 
 
@@ -584,7 +587,7 @@ def test_fresh_frame_returns_none_when_no_frame(mocker) -> None:
     cam, _ = _ready_camera(mocker)
     cam._reader._frame = None
     cam._reader._frame_time = 0.0
-    mocker.patch.object(camera_mod.FrameReader, "FRAME_WAIT_SECONDS", 0.01)
+    mocker.patch.object(FrameReader, "FRAME_WAIT_SECONDS", 0.01)
 
     out = cam._fresh_frame()
 
@@ -623,6 +626,7 @@ def test_peek_applies_rotation(mocker) -> None:
     out = cam.peek()
 
     # 2x4 → rotated 90 CW = 4x2.
+    assert out is not None
     assert out.shape[:2] == (4, 2)
 
 
@@ -639,7 +643,7 @@ def test_peek_returns_none_when_no_frame(mocker) -> None:
     cam, _ = _ready_camera(mocker)
     cam._reader._frame = None
     cam._reader._frame_time = 0.0
-    mocker.patch.object(camera_mod.FrameReader, "FRAME_WAIT_SECONDS", 0.01)
+    mocker.patch.object(FrameReader, "FRAME_WAIT_SECONDS", 0.01)
 
     assert cam.peek() is None
 
@@ -653,6 +657,7 @@ def test_snapshot_draws_bbox_when_provided(mocker) -> None:
     out = cam.snapshot(bbox=((10, 10), (50, 50)))
 
     # Some green pixels along the rectangle.
+    assert out is not None
     assert (out[:, :, 1] == 255).any()
     save_spy.assert_called_once()
 
@@ -661,7 +666,7 @@ def test_snapshot_returns_none_when_no_frame(mocker) -> None:
     cam, _ = _ready_camera(mocker)
     cam._reader._frame = None
     cam._reader._frame_time = 0.0
-    mocker.patch.object(camera_mod.FrameReader, "FRAME_WAIT_SECONDS", 0.01)
+    mocker.patch.object(FrameReader, "FRAME_WAIT_SECONDS", 0.01)
 
     assert cam.snapshot() is None
 
@@ -695,9 +700,10 @@ def test_snapshot_keeps_selected_frame_time_when_reader_publishes_during_copy(mo
     cam.rotation = cv2.ROTATE_90_CLOCKWISE
     sample = cam.snapshot_with_time()
 
+    assert sample is not None
     np.testing.assert_array_equal(sample.frame, cv2.rotate(pixels, cam.rotation))
     assert sample.published_at == 1000.0
-    assert cam._reader.fresh_frame().published_at == 1001.0
+    assert present(cam._reader.fresh_frame()).published_at == 1001.0
 
 
 # ---------- close ----------
@@ -720,13 +726,13 @@ def test_capture_timeout_does_not_kill_reconnect_or_release_busy_handle(mocker):
     cam, cap = _ready_camera(mocker)
     # This tests lock recovery; AVFoundation without a UVC channel legitimately
     # cannot apply focus, so don't depend on the host's focus capability.
-    mocker.patch.object(camera_mod.platform, "camera_apply_focus", return_value=True)
-    cam._cap_lock = CaptureLock(timeout_error=camera_mod.DeviceTimeout, timeout=0)
+    mocker.patch.object(platform, "camera_apply_focus", return_value=True)
+    cam._cap_lock = CaptureLock(timeout_error=DeviceTimeout, timeout=0)
     cam._cap_lock.acquire()
     try:
         cam._reopen()
         assert not cap.released
-        with pytest.raises(camera_mod.DeviceTimeout):
+        with pytest.raises(DeviceTimeout):
             cam.apply_focus(500)
         assert not cam.focus_pinned
     finally:
@@ -743,7 +749,7 @@ def test_linux_clamped_position_is_not_remembered(mocker, capture_controls):
     def clamp(prop, value):
         return original(prop, min(value, 1023) if prop == cv2.CAP_PROP_FOCUS else value)
 
-    cap.set = clamp
+    mocker.patch.object(cap, "set", clamp)
     assert cam.apply_focus(0)
     assert cam.read_focus() == 0
     assert not cam.apply_focus(1024)
@@ -768,7 +774,7 @@ def test_linux_failed_af_restore_is_retried_on_close(mocker, capture_controls, r
                 return not refused
         return original(prop, value)
 
-    cap.set = first_restore_fails
+    mocker.patch.object(cap, "set", first_restore_fails)
     try:
         cam.unlock_focus()
         assert not cam.focus_pinned
@@ -784,11 +790,9 @@ def test_linux_failed_af_restore_is_retried_on_close(mocker, capture_controls, r
 
 def test_completed_af_request_does_not_add_another_restore_on_close(mocker):
     cam, cap = _ready_camera(mocker)
-    mocker.patch.object(camera_mod.platform, "camera_apply_focus", return_value=True)
+    mocker.patch.object(platform, "camera_apply_focus", return_value=True)
     assert cam.apply_focus(137)
-    unlock = mocker.patch.object(
-        camera_mod.platform, "camera_unlock_focus", return_value=True
-    )
+    unlock = mocker.patch.object(platform, "camera_unlock_focus", return_value=True)
 
     cam.unlock_focus()
     cam.close()
@@ -805,12 +809,10 @@ def test_focus_range_uses_port_inside_capture_lock(mocker):
         assert cam._cap_lock.locked()
         return 0, 1023, 1
 
-    mocker.patch.object(
-        camera_mod.platform, "camera_focus_search_range", side_effect=query
-    )
+    mocker.patch.object(platform, "camera_focus_search_range", side_effect=query)
     assert cam.focus_search_range == (0, 1023, 1)
     cam.close()
-    with pytest.raises(camera_mod.DeviceNotFound):
+    with pytest.raises(DeviceNotFound):
         _ = cam.focus_search_range
 
 
@@ -830,13 +832,13 @@ def test_regression_interrupted_close_still_releases_capture(
     mocker, stage, capture_controls
 ):
     cam, vc = _ready_camera(mocker)
-    mocker.patch.object(camera_mod.CONFIG.camera, "auto_exposure", True)
+    mocker.patch.object(CONFIG.camera, "auto_exposure", True)
     cam.set_manual_exposure(-5)
     cam.lock_focus()
     boundaries = {
         "reader": (cam._reader, "stop"),
-        "exposure": (camera_mod.platform, "camera_set_auto_exposure"),
-        "focus": (camera_mod.platform, "camera_unlock_focus"),
+        "exposure": (platform, "camera_set_auto_exposure"),
+        "focus": (platform, "camera_unlock_focus"),
     }
     owner, method = boundaries[stage]
     mocker.patch.object(owner, method, side_effect=KeyboardInterrupt)
@@ -868,10 +870,10 @@ def test_close_control_restore_failure_still_releases_capture(
     mocker, control, caplog, capture_controls
 ):
     cam, vc = _ready_camera(mocker)
-    mocker.patch.object(camera_mod.CONFIG.camera, "auto_exposure", True)
+    mocker.patch.object(CONFIG.camera, "auto_exposure", True)
     cam.set_manual_exposure(-5)
     cam.lock_focus()
-    mocker.patch.object(camera_mod.platform, control, side_effect=OSError("unplugged"))
+    mocker.patch.object(platform, control, side_effect=OSError("unplugged"))
 
     cam.close()
 
@@ -884,10 +886,10 @@ def test_close_hands_held_manual_exposure_back_to_auto(mocker) -> None:
     # outlive the process — close() must hand exposure back to firmware
     # auto so the next run (or another app) doesn't inherit a stale hold.
     # Only when AE is the configured mode (a tune-imposed hold, not a pin).
-    mocker.patch.object(camera_mod.CONFIG.camera, "auto_exposure", True)
+    mocker.patch.object(CONFIG.camera, "auto_exposure", True)
     cam, _ = _ready_camera(mocker)
     cam.set_manual_exposure(-5)
-    set_auto = mocker.patch.object(camera_mod.platform, "camera_set_auto_exposure")
+    set_auto = mocker.patch.object(platform, "camera_set_auto_exposure")
 
     cam.close()
 
@@ -897,7 +899,7 @@ def test_close_hands_held_manual_exposure_back_to_auto(mocker) -> None:
 def test_close_does_not_touch_exposure_when_auto(mocker) -> None:
     # Nothing held → nothing to reset.
     cam, _ = _ready_camera(mocker)
-    set_auto = mocker.patch.object(camera_mod.platform, "camera_set_auto_exposure")
+    set_auto = mocker.patch.object(platform, "camera_set_auto_exposure")
 
     cam.close()
 
@@ -907,9 +909,9 @@ def test_close_does_not_touch_exposure_when_auto(mocker) -> None:
 def test_close_keeps_manual_when_user_pinned_it_in_config(mocker) -> None:
     # auto_exposure=false in config is the user's pin — exit must not
     # flip the camera back to auto behind their back.
-    mocker.patch.object(camera_mod.CONFIG.camera, "auto_exposure", False)
+    mocker.patch.object(CONFIG.camera, "auto_exposure", False)
     cam, _ = _ready_camera(mocker)
-    set_auto = mocker.patch.object(camera_mod.platform, "camera_set_auto_exposure")
+    set_auto = mocker.patch.object(platform, "camera_set_auto_exposure")
 
     cam.close()
 
@@ -948,9 +950,7 @@ def test_close_leaks_cap_instead_of_deadlocking_when_lock_held(mocker, caplog) -
 def test_open_clamps_request_to_platform_size_cap(mocker) -> None:
     # macOS without a UVC exposure channel: 4K firmware AE can overexpose
     # with no correction lever, so the request must drop to the cap.
-    mocker.patch.object(
-        camera_mod.platform, "camera_size_cap", return_value=(1920, 1080)
-    )
+    mocker.patch.object(platform, "camera_size_cap", return_value=(1920, 1080))
     vc = FakeVideoCapture(index=0, read_results=[(True, _frame(1080, 1920))] * 200)
 
     _open_camera_no_thread(mocker, vc=vc)
@@ -961,14 +961,14 @@ def test_open_clamps_request_to_platform_size_cap(mocker) -> None:
 
 
 def test_open_uses_config_request_without_size_cap(mocker) -> None:
-    mocker.patch.object(camera_mod.platform, "camera_size_cap", return_value=None)
+    mocker.patch.object(platform, "camera_size_cap", return_value=None)
     vc = FakeVideoCapture(index=0, read_results=[(True, _frame(2160, 3840))] * 200)
 
     _open_camera_no_thread(mocker, vc=vc)
 
     negotiated = dict(vc.set_calls)
-    assert negotiated[cv2.CAP_PROP_FRAME_WIDTH] == camera_mod.CONFIG.camera.width
-    assert negotiated[cv2.CAP_PROP_FRAME_HEIGHT] == camera_mod.CONFIG.camera.height
+    assert negotiated[cv2.CAP_PROP_FRAME_WIDTH] == CONFIG.camera.width
+    assert negotiated[cv2.CAP_PROP_FRAME_HEIGHT] == CONFIG.camera.height
 
 
 # ---------- exposure control ----------
@@ -978,16 +978,21 @@ def test_open_applies_exposure_after_size_negotiation(mocker) -> None:
     # Renegotiation (FOURCC/size) is what disables driver AE — the
     # re-assert must come after it or it gets wiped. (AE mode; the manual
     # path is covered by test_open_applies_manual_exposure_when_config_...)
-    mocker.patch.object(camera_mod.CONFIG.camera, "auto_exposure", True)
+    mocker.patch.object(CONFIG.camera, "auto_exposure", True)
     vc = FakeVideoCapture(index=0, read_results=[(True, _frame())] * 200)
-    order: list = []
+    order: list[str | int] = []
     mocker.patch.object(
-        camera_mod.platform,
+        platform,
         "camera_set_auto_exposure",
         side_effect=lambda cap: order.append("exposure"),
     )
     real_set = vc.set
-    vc.set = lambda prop, value: (order.append(prop), real_set(prop, value))
+
+    def record_set(prop, value):
+        order.append(prop)
+        return real_set(prop, value)
+
+    mocker.patch.object(vc, "set", record_set)
 
     _open_camera_no_thread(mocker, vc=vc)
 
@@ -995,10 +1000,10 @@ def test_open_applies_exposure_after_size_negotiation(mocker) -> None:
 
 
 def test_open_applies_manual_exposure_when_config_disables_auto(mocker) -> None:
-    mocker.patch.object(camera_mod.CONFIG.camera, "auto_exposure", False)
-    mocker.patch.object(camera_mod.CONFIG.camera, "exposure", -5)
+    mocker.patch.object(CONFIG.camera, "auto_exposure", False)
+    mocker.patch.object(CONFIG.camera, "exposure", -5)
     manual_spy = mocker.patch.object(
-        camera_mod.platform,
+        platform,
         "camera_set_manual_exposure",
     )
     # Baseline-sized frames so warmup accepts the first rung — exactly
@@ -1014,7 +1019,7 @@ def test_reopen_reapplies_remembered_manual_exposure(mocker) -> None:
     vc1 = FakeVideoCapture(index=0, read_results=[(True, _frame())] * 200)
     cam = _open_camera_no_thread(mocker, vc=vc1)
     manual_spy = mocker.patch.object(
-        camera_mod.platform,
+        platform,
         "camera_set_manual_exposure",
     )
 
@@ -1033,7 +1038,7 @@ def test_set_auto_exposure_remembered_across_reopen(mocker) -> None:
     vc1 = FakeVideoCapture(index=0, read_results=[(True, _frame())] * 200)
     cam = _open_camera_no_thread(mocker, vc=vc1)
     auto_spy = mocker.patch.object(
-        camera_mod.platform,
+        platform,
         "camera_set_auto_exposure",
     )
 
@@ -1051,9 +1056,9 @@ def test_exposure_setter_holds_cap_lock(mocker) -> None:
     # setter must run under the same lock the reader loop uses.
     vc = FakeVideoCapture(index=0, read_results=[(True, _frame())] * 200)
     cam = _open_camera_no_thread(mocker, vc=vc)
-    seen: dict = {}
+    seen: dict[str, bool] = {}
     mocker.patch.object(
-        camera_mod.platform,
+        platform,
         "camera_set_auto_exposure",
         side_effect=lambda cap: seen.setdefault(
             "locked",
@@ -1075,9 +1080,7 @@ def test_lock_focus_is_a_raw_unremembered_freeze(mocker) -> None:
     # (`apply_focus`), so a reopen must NOT re-freeze.
     vc1 = FakeVideoCapture(index=0, read_results=[(True, _frame())] * 200)
     cam = _open_camera_no_thread(mocker, vc=vc1)
-    lock_spy = mocker.patch.object(
-        camera_mod.platform, "camera_lock_focus", return_value=True
-    )
+    lock_spy = mocker.patch.object(platform, "camera_lock_focus", return_value=True)
 
     assert cam.lock_focus() is True
     lock_spy.assert_called_once_with(vc1)
@@ -1093,9 +1096,9 @@ def test_close_hands_pinned_focus_back_to_autofocus(mocker) -> None:
     # A pinned lens position lives in the camera's volatile RAM and would
     # outlive the process — close() must hand it back to AF.
     cam, _ = _ready_camera(mocker)
-    mocker.patch.object(camera_mod.platform, "camera_apply_focus", return_value=True)
+    mocker.patch.object(platform, "camera_apply_focus", return_value=True)
     cam.apply_focus(137.0)
-    unlock_spy = mocker.patch.object(camera_mod.platform, "camera_unlock_focus")
+    unlock_spy = mocker.patch.object(platform, "camera_unlock_focus")
 
     cam.close()
 
@@ -1104,7 +1107,7 @@ def test_close_hands_pinned_focus_back_to_autofocus(mocker) -> None:
 
 def test_close_does_not_touch_focus_when_never_pinned(mocker) -> None:
     cam, _ = _ready_camera(mocker)
-    unlock_spy = mocker.patch.object(camera_mod.platform, "camera_unlock_focus")
+    unlock_spy = mocker.patch.object(platform, "camera_unlock_focus")
 
     cam.close()
 
@@ -1116,9 +1119,9 @@ def test_focus_setters_hold_cap_lock(mocker) -> None:
     # set() concurrent with the reader's read().
     vc = FakeVideoCapture(index=0, read_results=[(True, _frame())] * 200)
     cam = _open_camera_no_thread(mocker, vc=vc)
-    seen: dict = {}
+    seen: dict[str, bool] = {}
     mocker.patch.object(
-        camera_mod.platform,
+        platform,
         "camera_lock_focus",
         side_effect=lambda cap: seen.setdefault("locked", cam._cap_lock.locked()),
     )
@@ -1210,8 +1213,8 @@ def test_warmup_steps_down_ladder_on_undersized_frames(mocker) -> None:
 def test_request_ladder_is_single_rung_when_config_pins_1080p(mocker) -> None:
     # A user who pins [camera] width/height gets exactly that request —
     # no fallbacks below it, identical to the pre-ladder behavior.
-    mocker.patch.object(camera_mod.CONFIG.camera, "width", 1920)
-    mocker.patch.object(camera_mod.CONFIG.camera, "height", 1080)
+    mocker.patch.object(CONFIG.camera, "width", 1920)
+    mocker.patch.object(CONFIG.camera, "height", 1080)
     vc = FakeVideoCapture(index=0, read_results=[(True, _frame())] * 200)
 
     cam = _open_camera_no_thread(mocker, vc=vc)
@@ -1239,9 +1242,7 @@ def test_apply_focus_remembered_across_reopen(mocker) -> None:
     # is re-driven to the exact value, not just re-frozen in place.
     vc1 = FakeVideoCapture(index=0, read_results=[(True, _frame())] * 200)
     cam = _open_camera_no_thread(mocker, vc=vc1)
-    apply_spy = mocker.patch.object(
-        camera_mod.platform, "camera_apply_focus", return_value=True
-    )
+    apply_spy = mocker.patch.object(platform, "camera_apply_focus", return_value=True)
 
     assert cam.apply_focus(137.0) is True
     apply_spy.assert_called_once_with(vc1, 137.0)
@@ -1256,9 +1257,7 @@ def test_apply_focus_remembered_across_reopen(mocker) -> None:
 def test_refused_apply_focus_is_not_remembered(mocker) -> None:
     vc1 = FakeVideoCapture(index=0, read_results=[(True, _frame())] * 200)
     cam = _open_camera_no_thread(mocker, vc=vc1)
-    apply_spy = mocker.patch.object(
-        camera_mod.platform, "camera_apply_focus", return_value=False
-    )
+    apply_spy = mocker.patch.object(platform, "camera_apply_focus", return_value=False)
 
     assert cam.apply_focus(137.0) is False
 
@@ -1274,10 +1273,8 @@ def test_refused_apply_focus_is_not_remembered(mocker) -> None:
 )
 def test_failed_focus_change_invalidates_previous_pin(mocker, failure):
     camera, cap = _ready_camera(mocker)
-    apply = mocker.patch.object(
-        camera_mod.platform, "camera_apply_focus", return_value=True
-    )
-    unlock = mocker.patch.object(camera_mod.platform, "camera_unlock_focus")
+    apply = mocker.patch.object(platform, "camera_apply_focus", return_value=True)
+    unlock = mocker.patch.object(platform, "camera_unlock_focus")
     assert camera.apply_focus(137.0)
     apply.side_effect = [failure]
 
@@ -1302,10 +1299,8 @@ def test_failed_focus_change_invalidates_previous_pin(mocker, failure):
 def test_unlock_focus_clears_the_remembered_value(mocker) -> None:
     vc1 = FakeVideoCapture(index=0, read_results=[(True, _frame())] * 200)
     cam = _open_camera_no_thread(mocker, vc=vc1)
-    apply_spy = mocker.patch.object(
-        camera_mod.platform, "camera_apply_focus", return_value=True
-    )
-    mocker.patch.object(camera_mod.platform, "camera_unlock_focus")
+    apply_spy = mocker.patch.object(platform, "camera_apply_focus", return_value=True)
+    mocker.patch.object(platform, "camera_unlock_focus")
 
     cam.apply_focus(137.0)
     cam.unlock_focus()
@@ -1320,17 +1315,15 @@ def test_unlock_focus_clears_the_remembered_value(mocker) -> None:
 def test_read_focus_delegates_to_platform(mocker) -> None:
     vc = FakeVideoCapture(index=0, read_results=[(True, _frame())] * 200)
     cam = _open_camera_no_thread(mocker, vc=vc)
-    mocker.patch.object(camera_mod.platform, "camera_read_focus", return_value=42.0)
+    mocker.patch.object(platform, "camera_read_focus", return_value=42.0)
 
     assert cam.read_focus() == 42.0
 
 
 def test_configure_capture_applies_seeded_focus(mocker) -> None:
     cap = MagicMock()
-    apply_spy = mocker.patch.object(
-        camera_mod.platform, "camera_apply_focus", return_value=True
-    )
-    mocker.patch.object(camera_mod.platform, "camera_set_auto_exposure")
+    apply_spy = mocker.patch.object(platform, "camera_apply_focus", return_value=True)
+    mocker.patch.object(platform, "camera_set_auto_exposure")
 
     camera_mod.configure_capture(
         cap, exposure_auto=True, exposure=-6, focus_value=137.0
@@ -1361,7 +1354,7 @@ def test_interrupted_open_focus_apply_requests_autofocus_before_release(
     cap = FakeVideoCapture(index=0)
     mocker.patch.object(cv2, "VideoCapture", return_value=cap)
     mocker.patch.object(
-        camera_mod.platform,
+        platform,
         "camera_apply_focus",
         side_effect=error_type("focus failed"),
     )
@@ -1371,9 +1364,7 @@ def test_interrupted_open_focus_apply_requests_autofocus_before_release(
         if rollback_fails:
             raise OSError("rollback failed")
 
-    unlock = mocker.patch.object(
-        camera_mod.platform, "camera_unlock_focus", side_effect=restore
-    )
+    unlock = mocker.patch.object(platform, "camera_unlock_focus", side_effect=restore)
 
     with pytest.raises(error_type, match="focus failed"):
         Camera(index=0, focus_value=137.0)
@@ -1388,9 +1379,7 @@ def test_constructor_seed_pins_focus_at_first_open(mocker) -> None:
     # lens; no caller-side apply ritual afterwards.
     vc = FakeVideoCapture(index=0, read_results=[(True, _frame())] * 200)
     mocker.patch.object(cv2, "VideoCapture", return_value=vc)
-    apply_spy = mocker.patch.object(
-        camera_mod.platform, "camera_apply_focus", return_value=True
-    )
+    apply_spy = mocker.patch.object(platform, "camera_apply_focus", return_value=True)
 
     cam = Camera(index=0, focus_value=137.0)
     cam._reader.stop()
@@ -1403,7 +1392,7 @@ def test_focus_pinned_true_when_apply_succeeds(mocker) -> None:
     cam = _open_camera_no_thread(mocker, vc=vc)
     assert cam.focus_pinned is False
 
-    mocker.patch.object(camera_mod.platform, "camera_apply_focus", return_value=True)
+    mocker.patch.object(platform, "camera_apply_focus", return_value=True)
     cam.apply_focus(137.0)
 
     assert cam.focus_pinned is True
@@ -1414,7 +1403,7 @@ def test_focus_pinned_is_false_when_the_driver_refuses_the_apply(mocker) -> None
     # focus_pinned must report False (the -4 exposure ceiling depends on it).
     vc = FakeVideoCapture(index=0, read_results=[(True, _frame())] * 200)
     mocker.patch.object(cv2, "VideoCapture", return_value=vc)
-    mocker.patch.object(camera_mod.platform, "camera_apply_focus", return_value=False)
+    mocker.patch.object(platform, "camera_apply_focus", return_value=False)
 
     cam = Camera(index=0, focus_value=137.0)  # bundle value present…
     cam._reader.stop()
@@ -1429,8 +1418,8 @@ def test_refused_open_apply_hands_the_lens_back_to_autofocus(mocker) -> None:
     # the one supported unpinned mode.
     vc = FakeVideoCapture(index=0, read_results=[(True, _frame())] * 200)
     mocker.patch.object(cv2, "VideoCapture", return_value=vc)
-    mocker.patch.object(camera_mod.platform, "camera_apply_focus", return_value=False)
-    unlock_spy = mocker.patch.object(camera_mod.platform, "camera_unlock_focus")
+    mocker.patch.object(platform, "camera_apply_focus", return_value=False)
+    unlock_spy = mocker.patch.object(platform, "camera_unlock_focus")
 
     cam = Camera(index=0, focus_value=137.0)
     cam._reader.stop()
@@ -1444,10 +1433,8 @@ def test_refused_focus_restore_stays_auto_through_warmup_and_reopen(mocker) -> N
     # renegotiation and reconnect. Neither should silently re-pin it.
     vc1 = FakeVideoCapture(index=0, read_results=[(True, _frame())] * 200)
     mocker.patch.object(cv2, "VideoCapture", return_value=vc1)
-    apply_spy = mocker.patch.object(
-        camera_mod.platform, "camera_apply_focus", return_value=False
-    )
-    unlock = mocker.patch.object(camera_mod.platform, "camera_unlock_focus")
+    apply_spy = mocker.patch.object(platform, "camera_apply_focus", return_value=False)
+    unlock = mocker.patch.object(platform, "camera_unlock_focus")
     cam = Camera(index=0, focus_value=137.0)
     cam._reader.stop()
     assert cam.focus_pinned is False
@@ -1470,9 +1457,7 @@ def test_focus_pinned_drops_when_a_reopen_apply_is_refused(mocker) -> None:
     # remembered value.
     vc1 = FakeVideoCapture(index=0, read_results=[(True, _frame())] * 200)
     cam = _open_camera_no_thread(mocker, vc=vc1)
-    apply_spy = mocker.patch.object(
-        camera_mod.platform, "camera_apply_focus", return_value=True
-    )
+    apply_spy = mocker.patch.object(platform, "camera_apply_focus", return_value=True)
     assert cam.apply_focus(137.0) is True
     assert cam.focus_pinned is True
 
@@ -1487,11 +1472,11 @@ def test_focus_pinned_drops_when_a_reopen_apply_is_refused(mocker) -> None:
 @pytest.mark.parametrize("stage", ["configure", "warmup", "thread_start"])
 @pytest.mark.parametrize("error_type", [RuntimeError, KeyboardInterrupt])
 def test_regression_camera_init_failure_releases_capture(mocker, stage, error_type):
-    mocker.patch.object(camera_mod.CONFIG.camera, "auto_exposure", True)
+    mocker.patch.object(CONFIG.camera, "auto_exposure", True)
     vc = FakeVideoCapture(index=0, read_results=[(True, _frame())] * 200)
     mocker.patch.object(cv2, "VideoCapture", return_value=vc)
     targets = {
-        "configure": (camera_mod.platform, "camera_set_auto_exposure"),
+        "configure": (platform, "camera_set_auto_exposure"),
         "warmup": (vc, "read"),
         "thread_start": (threading.Thread, "start"),
     }
@@ -1507,21 +1492,21 @@ def test_regression_camera_retry_releases_refused_handles(mocker) -> None:
     first = FakeVideoCapture(index=0, is_open=False)
     second = FakeVideoCapture(index=0, is_open=False)
     mocker.patch.object(cv2, "VideoCapture", side_effect=[first, second])
-    mocker.patch.object(camera_mod.platform, "ensure_camera_permission")
+    mocker.patch.object(platform, "ensure_camera_permission")
 
-    with pytest.raises(camera_mod.DeviceNotFound, match="Cannot open camera"):
+    with pytest.raises(DeviceNotFound, match="Cannot open camera"):
         Camera(index=0)
 
     assert first.released and second.released
 
 
 def test_regression_repeated_close_does_not_reset_replacement_controls(mocker):
-    mocker.patch.object(camera_mod.CONFIG.camera, "auto_exposure", True)
+    mocker.patch.object(CONFIG.camera, "auto_exposure", True)
     cam, vc = _ready_camera(mocker)
-    mocker.patch.object(camera_mod.platform, "camera_apply_focus", return_value=True)
-    auto = mocker.patch.object(camera_mod.platform, "camera_set_auto_exposure")
-    unlock = mocker.patch.object(camera_mod.platform, "camera_unlock_focus")
-    reset = mocker.patch.object(camera_mod.platform, "camera_reset_controls")
+    mocker.patch.object(platform, "camera_apply_focus", return_value=True)
+    auto = mocker.patch.object(platform, "camera_set_auto_exposure")
+    unlock = mocker.patch.object(platform, "camera_unlock_focus")
+    reset = mocker.patch.object(platform, "camera_reset_controls")
     cam.set_manual_exposure(-5)
     cam.apply_focus(137.0)
 
@@ -1594,7 +1579,7 @@ def _scheduled_camera(mocker, *, focus_value=None):
         return reader
 
     gate = ScheduledLock()
-    mocker.patch.object(camera_mod.platform, "camera_capture_lock", return_value=gate)
+    mocker.patch.object(platform, "camera_capture_lock", return_value=gate)
     mocker.patch.object(camera_mod, "FrameReader", side_effect=make_reader)
     mocker.patch.object(cv2, "VideoCapture", side_effect=captures)
     camera = Camera(index=0, focus_value=focus_value)
@@ -1602,9 +1587,7 @@ def _scheduled_camera(mocker, *, focus_value=None):
 
 
 def test_regression_reconnect_replays_just_applied_focus(mocker):
-    apply = mocker.patch.object(
-        camera_mod.platform, "camera_apply_focus", return_value=True
-    )
+    apply = mocker.patch.object(platform, "camera_apply_focus", return_value=True)
     camera, captures, reader, gate = _scheduled_camera(mocker, focus_value=50.0)
     gate.after_release = reader.reconnect
 
@@ -1616,7 +1599,7 @@ def test_regression_reconnect_replays_just_applied_focus(mocker):
 
 def test_regression_interleaved_exposure_writes_remember_final_mode(mocker):
     camera, captures, reader, gate = _scheduled_camera(mocker)
-    manual = mocker.patch.object(camera_mod.platform, "camera_set_manual_exposure")
+    manual = mocker.patch.object(platform, "camera_set_manual_exposure")
     gate.before_acquire = camera.set_auto_exposure
 
     camera.set_manual_exposure(-5)
@@ -1626,7 +1609,7 @@ def test_regression_interleaved_exposure_writes_remember_final_mode(mocker):
 
 
 def test_regression_interleaved_unlock_clears_pin_verdict(mocker):
-    mocker.patch.object(camera_mod.platform, "camera_apply_focus", return_value=True)
+    mocker.patch.object(platform, "camera_apply_focus", return_value=True)
     camera, _, _, gate = _scheduled_camera(mocker, focus_value=50.0)
     gate.before_acquire = lambda: camera.apply_focus(137.0)
 
@@ -1660,10 +1643,10 @@ def test_regression_control_queued_during_close_does_not_touch_driver(
     mocker, method, args, driver
 ):
     camera, _, _, gate = _scheduled_camera(mocker)
-    control = mocker.patch.object(camera_mod.platform, driver)
+    control = mocker.patch.object(platform, driver)
     gate.before_acquire = camera.close
 
-    with pytest.raises(camera_mod.DeviceNotFound, match="closing or closed"):
+    with pytest.raises(DeviceNotFound, match="closing or closed"):
         getattr(camera, method)(*args)
 
     control.assert_not_called()
@@ -1697,7 +1680,7 @@ def test_regression_interrupted_thread_start_does_not_release_during_read(mocker
     mocker.patch.object(cv2, "VideoCapture", return_value=vc)
     mocker.patch.object(vc, "read", side_effect=read)
     mocker.patch.object(threading.Thread, "start", interrupted_start)
-    mocker.patch.object(camera_mod.FrameReader, "JOIN_TIMEOUT_SECONDS", 0)
+    mocker.patch.object(FrameReader, "JOIN_TIMEOUT_SECONDS", 0)
     mocker.patch.object(Camera, "CLOSE_LOCK_TIMEOUT_SECONDS", 0)
 
     try:
@@ -1725,8 +1708,8 @@ def test_regression_close_restores_unremembered_focus_attempt(
     mocker, method, args, driver, accepted
 ):
     camera, cap = _ready_camera(mocker)
-    mocker.patch.object(camera_mod.platform, driver, return_value=accepted)
-    unlock = mocker.patch.object(camera_mod.platform, "camera_unlock_focus")
+    mocker.patch.object(platform, driver, return_value=accepted)
+    unlock = mocker.patch.object(platform, "camera_unlock_focus")
 
     getattr(camera, method)(*args)
     if method == "apply_focus" and not accepted:
@@ -1748,8 +1731,8 @@ def test_regression_close_restores_interrupted_focus_attempt(
     mocker, method, args, driver
 ):
     camera, cap = _ready_camera(mocker)
-    mocker.patch.object(camera_mod.platform, driver, side_effect=OSError("USB lost"))
-    unlock = mocker.patch.object(camera_mod.platform, "camera_unlock_focus")
+    mocker.patch.object(platform, driver, side_effect=OSError("USB lost"))
+    unlock = mocker.patch.object(platform, "camera_unlock_focus")
 
     with pytest.raises(OSError, match="USB lost"):
         getattr(camera, method)(*args)
@@ -1762,11 +1745,9 @@ def test_regression_close_restores_interrupted_focus_attempt(
 
 
 def test_unmatched_preview_never_touches_usb_even_on_close(mocker):
-    match = mocker.patch.object(
-        camera_mod.platform, "camera_controls_match", return_value=False
-    )
+    match = mocker.patch.object(platform, "camera_controls_match", return_value=False)
     calls = [
-        mocker.patch.object(camera_mod.platform, name)
+        mocker.patch.object(platform, name)
         for name in (
             "camera_set_auto_exposure",
             "camera_set_manual_exposure",

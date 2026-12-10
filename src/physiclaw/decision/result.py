@@ -6,6 +6,7 @@ cannot hide a model mistake. Probability floors are not proof of safety.
 
 from copy import deepcopy
 from dataclasses import dataclass
+from typing import Literal, TypedDict
 
 from physiclaw.contract.decision import (
     ActionCandidate,
@@ -46,7 +47,7 @@ class ProbabilityThresholds:
             isinstance(value, bool)
             or not isinstance(value, (int, float))
             or not 0 <= value <= 1
-            for value in self.to_dict().values()
+            for value in (self.phase, self.action_type, self.target)
         ):
             raise ValueError("probability thresholds must be within [0, 1]")
 
@@ -58,10 +59,18 @@ class ProbabilityThresholds:
         }
 
 
+class ThresholdGate(TypedDict):
+    calibrated: bool
+    status: Literal["not_applicable", "missing_scores", "failed", "passed"]
+    thresholds: dict[str, float]
+    scores: dict[str, dict[str, float]]
+    failed_checks: list[str]
+
+
 @dataclass(frozen=True, slots=True)
 class DecisionAssessment:
     interpretation: DecisionInterpretation
-    threshold_gate: dict
+    threshold_gate: ThresholdGate
 
     @property
     def action(self) -> ActionCandidate | None:
@@ -91,7 +100,7 @@ def assess(
     """
     interpretation = interpret(request, result)
     floors = thresholds.to_dict()
-    gate: dict = {
+    gate: ThresholdGate = {
         "calibrated": False,
         "status": "not_applicable",
         "thresholds": floors,

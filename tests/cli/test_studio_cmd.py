@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 import httpx
 import pytest
 import typer
+from click.testing import Result
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from starlette.testclient import TestClient
@@ -65,7 +66,7 @@ def _recording(directory: Path, marker: str) -> Path:
     return directory
 
 
-def _printed_path(result) -> str:
+def _printed_path(result: Result) -> str:
     url = next(
         line.split("Open Studio: ", 1)[1]
         for line in result.stderr.splitlines()
@@ -145,7 +146,11 @@ def test_live_server_record_wins_without_probing(launched, mocker):
     [
         False,
         True,
-        httpx.HTTPStatusError("503", request=None, response=None),
+        httpx.HTTPStatusError(
+            "503",
+            request=httpx.Request("GET", "http://studio"),
+            response=httpx.Response(503),
+        ),
         httpx.ReadTimeout("slow"),
     ],
 )
@@ -350,13 +355,13 @@ def test_studio_opens_browser_only_after_server_started(launched, mocker):
 
     opened = threading.Event()
     observations = []
+
+    def observe_start(url):
+        observations.append(launched[0].started)
+        opened.set()
+
     browser = mocker.patch.object(
-        studio_mod.webbrowser,
-        "open",
-        side_effect=lambda url: (
-            observations.append(launched[0].started),
-            opened.set(),
-        ),
+        studio_mod.webbrowser, "open", side_effect=observe_start
     )
 
     def run(server):

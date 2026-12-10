@@ -16,9 +16,14 @@ import threading
 import time
 import traceback
 import warnings
+from argparse import ArgumentParser, Namespace
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from io import BytesIO, StringIO
 from pathlib import Path
+from threading import Event
+from typing import IO, Literal, Self, TextIO, overload
 from uuid import uuid4
 
 from hardware.log_style import (
@@ -27,13 +32,21 @@ from hardware.log_style import (
     BuildState,
     ConsoleHandler,
     EventFileHandler,
+    EventRecord,
 )
 
 CRASH_LOG_ENV = "PHYSICLAW_HW_CRASH_LOG"
 
 
 class BuildLog:
-    def __init__(self, *, log_format="text", verbose=False, path=None, worker=False):
+    def __init__(
+        self,
+        *,
+        log_format: str = "text",
+        verbose: bool = False,
+        path: Path | None = None,
+        worker: bool = False,
+    ) -> None:
         self.log_format = log_format
         self.verbose = verbose
         self.worker = worker
@@ -52,14 +65,14 @@ class BuildLog:
             log_format=log_format, verbose=verbose, worker=worker
         )
         self._logger.addHandler(self._console)
-        self._complete = set()
-        self._successful = set()
-        self._total = None
-        self._summary = None
+        self._complete: set[str] = set()
+        self._successful: set[str] = set()
+        self._total: int | None = None
+        self._summary: Mapping[str, object] | None = None
         self._tasks = 0
         self.command = "build"
 
-    def __enter__(self):
+    def __enter__(self) -> Self:
         if self.path is not None:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             file_handler = EventFileHandler(self.path)
@@ -69,12 +82,14 @@ class BuildLog:
             self._logger.addHandler(self._console)
         return self
 
-    def __exit__(self, *exc):
+    def __exit__(self, *exc: object) -> None:
         with self._lock:
             for handler in self._logger.handlers:
                 handler.close()
 
-    def emit(self, event, message, *, level="info", **fields):
+    def emit(
+        self, event: str, message: str, *, level: str = "info", **fields: object
+    ) -> None:
         self.write(
             {
                 **fields,
@@ -86,7 +101,7 @@ class BuildLog:
             }
         )
 
-    def write(self, record):
+    def write(self, record: EventRecord) -> None:
         with self._lock:
             self._sequence += 1
             repeated = (
@@ -147,7 +162,7 @@ class BuildLog:
             # The run owns this logger; host/root verbosity must not discard events.
             self._logger.handle(entry)
 
-    def worker_line(self, line, *, stems, worker_pid):
+    def worker_line(self, line: str, *, stems: Sequence[str], worker_pid: int) -> None:
         if line.startswith(WORKER_PREFIX):
             try:
                 record = json.loads(line[len(WORKER_PREFIX) :])
@@ -171,23 +186,26 @@ class BuildLog:
 _current = BuildLog()
 
 
-def event(name, message, *, level="info", **fields):
+def event(name: str, message: str, *, level: str = "info", **fields: object) -> None:
     _current.emit(name, message, level=level, **fields)
 
 
-def worker_line(line, *, stems, worker_pid):
+def worker_line(line: str, *, stems: Sequence[str], worker_pid: int) -> None:
     _current.worker_line(line, stems=stems, worker_pid=worker_pid)
 
 
-def successful_stems():
+def successful_stems() -> frozenset[str]:
     """Snapshot steps whose latest attempt finished successfully."""
     with _current._lock:
         return frozenset(_current._successful)
 
 
 def add_arguments(
-    parser, *, format_help=None, verbose_help="show saved diagnostic events"
-):
+    parser: ArgumentParser,
+    *,
+    format_help: str | None = None,
+    verbose_help: str = "show saved diagnostic events",
+) -> None:
     """Common presentation options; keep command-specific flags in their CLI."""
     parser.add_argument(
         "--log-format", choices=("text", "json"), default="text", help=format_help
@@ -196,13 +214,13 @@ def add_arguments(
 
 
 class Command:
-    def __init__(self, output_dir=None):
+    def __init__(self, output_dir: Path | None = None) -> None:
         self.output_dir = output_dir
         self.exit_code = 0
         self.summary = ""
-        self.details = []
+        self.details: list[str] = []
 
-    def artifacts(self, paths):
+    def artifacts(self, paths: Collection[Path]) -> None:
         paths = list(paths)
         for path in paths:
             event("artifact_written", str(path), level="debug", path=str(path))
@@ -210,7 +228,13 @@ class Command:
 
 
 @contextmanager
-def command(title, args=None, *, name=None, output_dir=None):
+def command(
+    title: str,
+    args: Namespace | None = None,
+    *,
+    name: str | None = None,
+    output_dir: Path | None = None,
+) -> Iterator[Command]:
     """One lifecycle for hardware CLIs, including saved errors and cancellation."""
     from hardware.scheme import OUTPUT_DIR
 
@@ -272,7 +296,7 @@ def command(title, args=None, *, name=None, output_dir=None):
 
 
 @contextmanager
-def step(label):
+def step(label: str) -> Iterator[None]:
     """Save start/duration details and print one completed task with total elapsed time."""
     started = time.monotonic()
     event("task_started", label, level="debug", item=label)
@@ -299,31 +323,61 @@ def step(label):
     )
 
 
+@overload
 def run_process(
-    args,
+    args: Sequence[str],
     *,
-    timeout=None,
-    merge_stderr=True,
-    cancelled=None,
-    text=True,
-    **kwargs,
-):
+    timeout: float | None = None,
+    merge_stderr: bool = True,
+    cancelled: Event | None = None,
+    text: Literal[True] = True,
+    **kwargs: object,
+) -> str: ...
+
+
+@overload
+def run_process(
+    args: Sequence[str],
+    *,
+    timeout: float | None = None,
+    merge_stderr: bool = True,
+    cancelled: Event | None = None,
+    text: Literal[False],
+    **kwargs: object,
+) -> bytes: ...
+
+
+def run_process(
+    args: Sequence[str],
+    *,
+    timeout: float | None = None,
+    merge_stderr: bool = True,
+    cancelled: Event | None = None,
+    text: bool = True,
+    **kwargs: object,
+) -> str | bytes:
     """Stream child diagnostics to the run log and clean up its process group."""
     from hardware.port.processes import ignore_interrupts, is_interrupted, owned_process
 
     if cancelled is not None and cancelled.is_set():
         raise KeyboardInterrupt
     log = _current
-    stdout, stderr = [], []
-    reader_errors = []
+    buffer = StringIO if text else BytesIO
+    stdout, stderr = buffer(), buffer()
+    reader_errors: list[Exception] = []
 
-    def collect(pipe, lines, stream):
+    def collect[StreamData: (str, bytes)](
+        pipe: Iterable[StreamData], output: IO[StreamData], stream: str
+    ) -> None:
         try:
-            for line in pipe:
-                lines.append(line)
-                if isinstance(line, bytes):
-                    line = line.decode("utf-8", errors="replace")
-                fields = {"child_pid": child.pid, "stream": stream}
+            fields = {"child_pid": child.pid, "stream": stream}
+            for raw in pipe:
+                output.write(raw)
+                line = (
+                    raw.decode("utf-8", errors="replace")
+                    if isinstance(raw, bytes)
+                    else raw
+                )
                 try:
                     child_event = json.loads(line)
                 except ValueError:
@@ -384,6 +438,7 @@ def run_process(
                         break
                     except subprocess.TimeoutExpired:
                         if deadline is not None and time.monotonic() >= deadline:
+                            assert timeout is not None
                             raise subprocess.TimeoutExpired(args, timeout) from None
         except subprocess.TimeoutExpired:
             timed_out = True
@@ -404,18 +459,18 @@ def run_process(
             )
         if reader_errors:
             raise reader_errors[0]
-        separator = "" if text else b""
-        output = separator.join(stdout)
+
         if is_interrupted(child.returncode):
             raise KeyboardInterrupt
+        output = stdout.getvalue()
         if child.returncode:
             raise subprocess.CalledProcessError(
-                child.returncode, args, output=output, stderr=separator.join(stderr)
+                child.returncode, args, output=output, stderr=stderr.getvalue()
             )
         return output
 
 
-def retain_logs(directory):
+def retain_logs(directory: Path) -> None:
     """Keep stage logs after a release's private output tree is removed."""
     if _current.path is None:
         return
@@ -435,7 +490,14 @@ def retain_logs(directory):
         )
 
 
-def _save_warning(message, category, filename, lineno, file=None, line=None):
+def _save_warning(
+    message: Warning | str,
+    category: type[Warning],
+    filename: str,
+    lineno: int,
+    file: TextIO | None = None,
+    line: str | None = None,
+) -> None:
     event(
         "python_warning",
         f"{category.__name__}: {message}",
@@ -447,7 +509,13 @@ def _save_warning(message, category, filename, lineno, file=None, line=None):
 
 
 @contextmanager
-def session(output_dir: Path, *, log_format="text", verbose=False, worker=False):
+def session(
+    output_dir: Path,
+    *,
+    log_format: str = "text",
+    verbose: bool = False,
+    worker: bool = False,
+) -> Iterator[BuildLog]:
     global _current
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     path = (

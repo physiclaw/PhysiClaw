@@ -7,15 +7,6 @@ from copy import deepcopy
 from types import SimpleNamespace
 
 import pytest
-from engine_fakes import (
-    FakeProvider,
-    _arbitration_run,
-    _mk_run,
-    _reply,
-    _settings,
-    _tc,
-    _turn_metadata,
-)
 
 from physiclaw.agent.engine.builtin_tool import build_registry, schemas
 from physiclaw.agent.engine.dispatch import dispatch
@@ -34,6 +25,15 @@ from physiclaw.contract.dto import UserMessage
 from physiclaw.contract.observation import OBSERVATION_META
 from physiclaw.contract.plugin import PluginServices
 from physiclaw.decision.plugin import DecisionPlugin
+from tests.agent.engine.engine_fakes import (
+    FakeProvider,
+    _arbitration_run,
+    _mk_run,
+    _reply,
+    _settings,
+    _tc,
+    _turn_metadata,
+)
 from tests.timing_helpers import wait_for
 
 
@@ -44,6 +44,7 @@ def test_snapshot_is_detached_and_excludes_private_interpretation():
     assert plan.runtime_snapshot() is None
     plan.update(steps=[{"content": "打开微信", "status": "in_progress"}])
     snapshot = plan.runtime_snapshot()
+    assert snapshot is not None
     assert snapshot.user_said is None
     assert snapshot.steps[0].content == "打开微信"
     assert "private" not in repr(snapshot)
@@ -57,6 +58,7 @@ def test_task_only_snapshot_does_not_publish_seed_instructions():
     plan = Plan()
     plan.update(user_said="actual request")
     snapshot = plan.runtime_snapshot()
+    assert snapshot is not None
     assert snapshot.user_said == "actual request"
     assert snapshot.steps == ()
 
@@ -237,7 +239,7 @@ async def test_real_workflow_and_requests_match_with_decision_off_and_shadow(
                     await wait_for(finished.wait())
             return await original_chat(messages, tools, metadata=metadata)
 
-        provider.respond = capture
+        mocker.patch.object(provider, "respond", capture)
         registry = build_registry({})
         mcp = SimpleNamespace(
             call_tool=mocker.AsyncMock(

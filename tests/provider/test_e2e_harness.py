@@ -1,12 +1,20 @@
 """Replay fidelity and cache diagnostics without private fixtures or API calls."""
 
 from copy import deepcopy
+from pathlib import Path
 
 import pytest
 
 from physiclaw.agent.engine.output import ActionCatalog
 from physiclaw.contract.dto import Usage, UserMessage
 from scripts import provider_e2e as harness
+
+
+def test_replay_reads_json_lines_with_unicode_text(tmp_path: Path) -> None:
+    path = tmp_path / "model.jsonl"
+    path.write_text('{"text":"one\u2028two"}\n\n{"text":"three"}\n', encoding="utf-8")
+
+    assert harness.rows(path) == [{"text": "one\u2028two"}, {"text": "three"}]
 
 
 @pytest.mark.parametrize("native", [False, True])
@@ -49,6 +57,7 @@ def test_replay_removes_source_instruction_and_keeps_selected_retry(
         ],
     }
     retry = deepcopy(first)
+    assert isinstance(retry["messages"], list)
     retry["messages"].append({"role": "user", "content": "Correct missing scratchpad"})
     records = [{"kind": "session_start", "output_schema": catalog.schema}, first, retry]
     monkeypatch.setattr(harness, "session_records", lambda _: records)
@@ -58,6 +67,19 @@ def test_replay_removes_source_instruction_and_keeps_selected_retry(
     assert history[-1] == UserMessage("Correct missing scratchpad")
     assert rebuilt.schema == spec.schema
     assert records == original
+
+
+def test_replay_only_reads_messages_for_the_selected_turn(monkeypatch, tmp_path):
+    records = [
+        {"kind": "request", "turn": 1},
+        {"kind": "request", "turn": 2, "messages": [{"role": "user", "content": "Go"}]},
+    ]
+    monkeypatch.setattr(harness, "session_records", lambda _: records)
+    monkeypatch.setattr(harness, "session_output_spec", lambda _: None)
+
+    history, _ = harness.load_snapshot(tmp_path, 2, native=False)
+
+    assert history == [UserMessage("Go")]
 
 
 def test_cache_fingerprints_detect_prefix_and_schema_changes_without_mutation():
@@ -73,6 +95,7 @@ def test_cache_fingerprints_detect_prefix_and_schema_changes_without_mutation():
     facts = harness.request_cache_facts(payload)
     assert harness.request_cache_facts(deepcopy(payload)) == facts
     marked = deepcopy(payload)
+    assert isinstance(marked["messages"][0], dict)
     marked["messages"][0]["content"][0]["cache_control"] = {"type": "ephemeral"}
     changed = harness.request_cache_facts(marked)
     assert changed["request_hash"] != facts["request_hash"]
@@ -81,9 +104,11 @@ def test_cache_fingerprints_detect_prefix_and_schema_changes_without_mutation():
     ]
     assert changed["prefixes"][1]["marked"]
     tail = deepcopy(payload)
+    assert isinstance(tail["messages"][-1], dict)
     tail["messages"][-1]["content"] = "new tail"
     assert harness.request_cache_facts(tail)["prefixes"][:-1] == facts["prefixes"][:-1]
     schema = deepcopy(payload)
+    assert isinstance(schema["tools"][0], dict)
     schema["tools"][0]["name"] = "different"
     assert (
         harness.request_cache_facts(schema)["prefixes"][0]["hash"]
@@ -106,8 +131,10 @@ def test_restored_image_results_do_not_share_mutable_state(tmp_path):
     source = {"type": "image_url", "image_url": {"url": "images/screen.png"}}
     first = harness.restore_images(source, tmp_path)
     expected = deepcopy(first)
+    assert isinstance(first, dict)
     first["image_url"]["url"] = "changed by caller"
     assert harness.restore_images(source, tmp_path) == expected
+    assert isinstance(source["image_url"], dict)
     assert source["image_url"]["url"] == "images/screen.png"
 
 
@@ -131,6 +158,7 @@ def test_cache_diagnostics_preserve_tool_schema_properties_named_like_markers(fi
     }
     before = harness.request_cache_facts(payload)
     changed = deepcopy(payload)
+    assert isinstance(changed["tools"][0], dict)
     changed["tools"][0]["function"]["parameters"]["properties"][field]["type"] = (
         "integer"
     )
@@ -250,3 +278,53 @@ def test_canonical_zero_cache_writes_do_not_fall_back_to_legacy_count(canonical)
         }
     }
     assert harness.raw_usage(raw, "qwen") == Usage(100, 20)
+
+
+async def test_decision_harness_captures_http_from_a_structural_provider(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from argparse import Namespace
+
+    import httpx
+
+    from physiclaw.contract.decision import (
+        DecisionAnswer,
+        DecisionCapabilities,
+        DecisionRequest,
+        DecisionResult,
+    )
+
+    class Provider:
+        api_kind = "decision"
+        capabilities = DecisionCapabilities()
+
+        def __init__(self) -> None:
+            self._client = httpx.AsyncClient(
+                transport=httpx.MockTransport(
+                    lambda request: httpx.Response(200, json={"id": "offline"})
+                )
+            )
+
+        async def evaluate(
+            self, request: DecisionRequest, *, deadline: float
+        ) -> DecisionResult:
+            await self._client.get("https://example.invalid/decision")
+            return DecisionResult(
+                request.id,
+                {q.id: DecisionAnswer("tap") for q in request.questions},
+                "example",
+                "model",
+                "model",
+            )
+
+        async def aclose(self) -> None:
+            await self._client.aclose()
+
+    provider = Provider()
+    monkeypatch.setattr(harness, "make_decision_provider", lambda *_: provider)
+    runner = harness.Runner(Namespace(output=tmp_path, cache_only=True, timeout=5))
+    await runner.decision("example/model")
+    records = harness.rows(tmp_path / "results.jsonl")
+    assert len(records) == 2
+    assert all(r["status"] == "pass" and r["raw"] == {"id": "offline"} for r in records)
+    assert provider._client.is_closed

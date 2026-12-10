@@ -205,7 +205,7 @@ def calibration_bundle() -> Path:
     return calibration_dir() / "bundle.json"
 
 
-def load_calibration_bundle() -> dict | None:
+def load_calibration_bundle() -> dict[str, object] | None:
     """Read+parse the bundle; metadata errors propagate for status diagnostics."""
     p = calibration_bundle()
     try:

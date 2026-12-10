@@ -8,10 +8,11 @@ import json
 from pathlib import Path
 
 import pytest
-from symlink_helpers import symlink_to
 
 from physiclaw.common.listing import LISTING_HEADER
 from physiclaw.studio import mock
+from tests.support.assertions import expect_type
+from tests.symlink_helpers import symlink_to
 from tests.timing_helpers import ObservedAsyncLock, wait_for
 
 JPEG = b"\xff\xd8\xff\xd9"
@@ -49,6 +50,8 @@ async def test_views_show_the_current_frame_and_gestures_advance(tmp_path) -> No
     assert s.state()["connected"] is True and s.state()["mcp_url"] == "mock:abc123"
 
     peek = await s.act("peek", {})
+    assert peek is not None
+    assert peek["image"] is not None
     assert peek["text"] == "" and peek["image"]["mime_type"] == "image/jpeg"
     assert peek["rows"][0]["label"] == "screen 0"
 
@@ -71,7 +74,7 @@ async def test_clipboard_is_text_only_and_unknown_tools_refuse(tmp_path) -> None
     with pytest.raises(ValueError, match="published"):
         await s.act("calibrate", {})
     # A recording holds no phone capture, so the mock publishes no screenshot.
-    assert "screenshot" not in s.state()["tools"]
+    assert "screenshot" not in expect_type(s.state()["tools"], list)
     with pytest.raises(ValueError, match="published"):
         await s.act("screenshot", {})
 
@@ -102,7 +105,9 @@ async def test_replay_keeps_consecutive_raw_views_and_empty_detections(tmp_path)
     assert session.idx == 0
     assert [b["type"] for b in await session.call_tool("tap")] == ["text", "image"]
     assert [b["type"] for b in await session.call_tool("tap")] == ["text", "image"]
-    assert (await session.call_tool("tap"))[-1]["text"] == LISTING_HEADER
+    block = (await session.call_tool("tap"))[-1]
+    assert block["type"] == "text"
+    assert block["text"] == LISTING_HEADER
 
 
 def test_session_frames_read_tool_results_in_order(tmp_path) -> None:
@@ -141,6 +146,7 @@ def test_session_frames_read_tool_results_in_order(tmp_path) -> None:
     frames = mock.session_frames(d)
 
     assert [f.image.name for f in frames] == ["a_t1.jpg", "c_t3.jpg"]
+    assert frames[1].listing is not None
     assert frames[1].listing.startswith("Tapped | screen: changed")
 
 
@@ -248,12 +254,17 @@ async def test_regression_replay_preserves_recorded_image_mime(tmp_path, suffix,
 
     response = await session.act("peek", {})
 
+    assert response is not None
+    assert response["image"] is not None
     assert response["image"]["mime_type"] == mime
 
 
-async def test_regression_mock_serializes_manual_actions_with_driver(tmp_path):
+async def test_regression_mock_serializes_manual_actions_with_driver(
+    tmp_path, monkeypatch
+):
     session = mock.MockSession(_frames(tmp_path, 2), "recorded")
-    session._lock = ObservedAsyncLock(session._lock)
+    lock = ObservedAsyncLock(session._lock)
+    monkeypatch.setattr(session, "_lock", lock)
     started, release = asyncio.Event(), asyncio.Event()
 
     async def driver(client):
@@ -266,7 +277,7 @@ async def test_regression_mock_serializes_manual_actions_with_driver(tmp_path):
         await wait_for(started.wait())
         action = asyncio.create_task(session.act("tap", {}))
         tasks.append(action)
-        await wait_for(session._lock.contended.wait())
+        await wait_for(lock.contended.wait())
         completed_while_driving = action.done()
     finally:
         release.set()

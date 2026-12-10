@@ -22,8 +22,9 @@ import pytest
 from freezegun import freeze_time
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
-from symlink_helpers import symlink_to
 from typer.testing import CliRunner
+
+from tests.symlink_helpers import symlink_to
 
 skills_mod = importlib.import_module("physiclaw.cli.skills")
 skills_app = skills_mod.skills_app
@@ -40,7 +41,9 @@ def fake_home(tmp_path: Path, mocker) -> Path:
     return skills_root
 
 
-def _git_completed(stdout: str = "", stderr: str = "", returncode: int = 0):
+def _git_completed(
+    stdout: str | bytes | None = "", stderr: str = "", returncode: int = 0
+):
     return subprocess.CompletedProcess(
         args=["git"], returncode=returncode, stdout=stdout, stderr=stderr
     )
@@ -621,7 +624,9 @@ def source_repo(tmp_path, mocker):
             return _git_completed()
         if args[1:] != ["rev-parse", "HEAD"]:
             return _git_completed(returncode=1, stderr="unknown Git command")
-        stdout = "abcdef0123456789\n" if kwargs.get("text") else b"abcdef0123456789\n"
+        stdout: str | bytes = (
+            "abcdef0123456789\n" if kwargs.get("text") else b"abcdef0123456789\n"
+        )
         return _git_completed(stdout=stdout if kwargs.get("capture_output") else None)
 
     mocker.patch.object(skills_mod.subprocess, "run", side_effect=git)

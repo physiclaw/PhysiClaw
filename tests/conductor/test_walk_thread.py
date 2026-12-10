@@ -4,8 +4,6 @@ every call, the ledger's delta between calls, the legend at the tail."""
 
 from __future__ import annotations
 
-from conductor_fakes import FRAME
-
 from physiclaw.conductor.micro.calltable import SPECS
 from physiclaw.conductor.micro.compose import messages, system, user_content
 from physiclaw.conductor.micro.decision import (
@@ -19,6 +17,7 @@ from physiclaw.conductor.micro.decision import (
 from physiclaw.conductor.walk.ledger import Ledger
 from physiclaw.conductor.walk.thread import Thread
 from physiclaw.contract.dto import ImageBlock, TextBlock
+from tests.conductor.conductor_fakes import FRAME
 
 
 def _ledger() -> Ledger:
@@ -128,7 +127,9 @@ def test_read_reply_carries_the_ask_the_replies_and_the_frame() -> None:
 
     assert isinstance(blocks, list)
     assert [type(b) for b in blocks] == [TextBlock, ImageBlock, TextBlock]
+    assert isinstance(blocks[0], TextBlock)
     assert "The ask, as sent to the user" in blocks[0].text and "¥45" in blocks[0].text
+    assert isinstance(blocks[2], TextBlock)
     assert "嗯 那就来一份吧" in blocks[2].text
     assert (
         blocks[2]

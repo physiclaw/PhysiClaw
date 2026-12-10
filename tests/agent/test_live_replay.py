@@ -39,6 +39,7 @@ async def test_recorded_observation_preserves_atomic_image_listing(replay, recor
     blocks = await device.call_tool("peek", {})
     view = read_observation(blocks)
 
+    assert view is not None
     assert view.source == "debug" and view.ocr[0].label == "搜索"
     assert blocks[0]["text"] == "Recorded action result\n"
     assert device.index == 1 and device.current == event

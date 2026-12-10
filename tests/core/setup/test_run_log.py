@@ -2,18 +2,21 @@
 
 import asyncio
 import hashlib
+import importlib
 import json
 import logging
 import threading
 from concurrent.futures import Future
 from contextlib import nullcontext
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
+from unittest.mock import Mock
 
 import cv2
 import numpy as np
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
+from starlette.requests import Request
 
 from physiclaw.common.logger.context import record_fields
 from physiclaw.common.logger.evidence import (
@@ -26,7 +29,8 @@ from physiclaw.core.calibration._common import PreconditionError
 from physiclaw.core.setup import calibration_handlers, run_log
 from physiclaw.core.setup.errors import ManualPositionRequired
 from physiclaw.core.setup.run_log import SetupRecorder, run_setup_step
-from tests.core.conftest import stream_request
+from tests.support.assertions import present
+from tests.support.http import fake_request
 from tests.timing_helpers import WAIT_TIMEOUT, wait_for
 
 
@@ -50,6 +54,19 @@ def recorder():
     )
     yield run
     run.close()
+
+
+def test_setup_log_handler_honors_replacement_and_rejection(recorder, mocker):
+    handler = run_log._SetupLogs(recorder)
+    emit = mocker.patch.object(handler, "emit")
+    original = logging.makeLogRecord({"msg": "original"})
+    replacement = logging.makeLogRecord({"msg": "filtered"})
+    handler.addFilter(lambda record: replacement)
+    assert handler.handle(original) is True
+    emit.assert_called_once_with(replacement)
+    handler.addFilter(lambda record: False)
+    assert handler.handle(original) is False
+    emit.assert_called_once()
 
 
 def test_finalization_error_restores_parent_log_context(recorder, monkeypatch):
@@ -183,6 +200,7 @@ def test_optional_failed_check_links_summary_directly_to_its_input_image(recorde
     artifact = next(e for e in events(recorder) if e["event"] == "artifact.saved")
     assert entry["status"] == "succeeded"
     assert finding["reason"] == "peak_below_minimum_sharpness"
+    assert decision is not None
     assert finding["seq"] == decision["seq"]
     assert finding["input_path"] == artifact["path"]
     assert finding["peak_sample"]["frame_id"] == artifact["artifact_id"]
@@ -220,6 +238,7 @@ def test_missing_measurement_does_not_claim_the_previous_input_frame(recorder):
         e for e in events(recorder) if e["event"] == "camera.focus_meter"
     )
 
+    assert reference is not None
     assert reference["frame_id"] is None
     assert reference["input_path"] is None
     assert observation["frame_id"] is None
@@ -227,7 +246,7 @@ def test_missing_measurement_does_not_claim_the_previous_input_frame(recorder):
 
 
 def test_cyclic_diagnostic_preserves_physical_exception_and_finalizes_attempt(recorder):
-    details = {}
+    details: dict[str, object] = {}
     details["cycle"] = details
 
     def run_operation():
@@ -331,7 +350,7 @@ def test_frame_saved_losslessly_before_caller_mutates_pixels(recorder):
     artifact = next(e for e in events(recorder) if e["event"] == "artifact.saved")
     marker = next(e for e in events(recorder) if e["event"] == "camera.marker")
     saved = recorder.directory / artifact["path"]
-    assert np.array_equal(cv2.imread(str(saved)), expected)
+    assert np.array_equal(present(cv2.imread(str(saved))), expected)
     assert marker["frame_id"] == artifact["artifact_id"]
     assert artifact["published_at"] == 123.5
     assert artifact["sha256"] == hashlib.sha256(saved.read_bytes()).hexdigest()
@@ -353,6 +372,14 @@ def test_upload_keeps_original_bytes_even_if_decode_will_fail(recorder, data, su
 
     assert artifact["path"].endswith(suffix)
     assert (recorder.directory / artifact["path"]).read_bytes() == data
+
+
+def test_camera_bytes_cannot_be_saved_as_a_lossless_frame(recorder):
+    with recorder.operation("camera.frame"):
+        record_frame(b"not camera pixels")  # type: ignore[arg-type]  # Exercise invalid frame handling.
+
+    assert any(e["event"] == "artifact.failed" for e in events(recorder))
+    assert not any(e["event"] == "artifact.saved" for e in events(recorder))
 
 
 def test_missing_frame_is_recorded_without_fake_image(recorder):
@@ -383,7 +410,7 @@ def test_full_writer_queue_is_explicit_without_copying_pixels(
     recorder, monkeypatch, mocker
 ):
     monkeypatch.setattr(recorder, "slots", SimpleNamespace(acquire=lambda **kw: False))
-    pixels = SimpleNamespace(copy=mocker.Mock())
+    pixels = mocker.Mock(spec=np.ndarray, copy=mocker.Mock())
 
     with recorder.operation("camera.frame"):
         record_frame(pixels)
@@ -398,8 +425,8 @@ def test_frame_copy_failure_releases_capacity_for_next_artifact(
     recorder, monkeypatch, mocker
 ):
     monkeypatch.setattr(recorder, "slots", threading.BoundedSemaphore(1))
-    pixels = SimpleNamespace(
-        copy=mocker.Mock(side_effect=MemoryError("no frame memory"))
+    pixels = mocker.Mock(
+        spec=np.ndarray, copy=mocker.Mock(side_effect=MemoryError("no frame memory"))
     )
 
     with recorder.operation("camera.frame"):
@@ -514,6 +541,16 @@ def test_closed_recorder_never_starts_or_writes_to_working_directory(
     assert not (tmp_path / "summary.json").exists()
 
 
+def test_read_only_result_and_snapshot_confirm_readiness(recorder):
+    ready = MappingProxyType({"ready": True})
+    recorder.snapshot = lambda: MappingProxyType({"hardware": ready})
+    rig = SimpleNamespace(setup_recording=recorder)
+
+    assert run_setup_step(rig, "finish.ready", lambda: ready) is ready
+    assert summary(recorder)["status"] == "succeeded"
+    assert recorder.closed
+
+
 def test_overlapping_disconnect_prevents_false_setup_completion(recorder):
     state = {"hardware": {"ready": True}}
     recorder.snapshot = lambda: state
@@ -551,7 +588,7 @@ def test_readiness_requires_current_hardware_confirmation(recorder, state):
 
 
 def test_failed_writer_future_preserves_physical_exception_and_releases_scope(recorder):
-    future = Future()
+    future: Future[None] = Future()
     future.set_exception(OSError("worker failed"))
 
     def run_operation():
@@ -571,7 +608,7 @@ def test_failed_writer_future_preserves_physical_exception_and_releases_scope(re
 
 
 def test_cyclic_failed_result_preserves_return_value_and_finalizes_attempt(recorder):
-    result = {"passed": False}
+    result: dict[str, object] = {"passed": False}
     result["details"] = result
 
     returned = run_setup_step(
@@ -782,7 +819,7 @@ def test_background_warning_freezes_fields_before_caller_mutates_them(recorder):
 
 def test_cyclic_background_fields_cannot_poison_future_summaries(recorder):
     recorder.begin()
-    status = {}
+    status: dict[str, object] = {}
     status["cycle"] = status
     warning = logging.LogRecord(
         "physiclaw.core.hardware.frame_reader",
@@ -810,10 +847,10 @@ def test_setup_metadata_records_dependency_versions_and_missing_distributions(
 ):
     def version(name):
         if name == "opencv-python-headless":
-            raise run_log.importlib.metadata.PackageNotFoundError(name)
+            raise importlib.metadata.PackageNotFoundError(name)
         return "test-version"
 
-    mocker.patch.object(run_log.importlib.metadata, "version", side_effect=version)
+    mocker.patch.object(importlib.metadata, "version", side_effect=version)
     recorder.begin()
 
     versions = summary(recorder, "run.json")["dependency_versions"]
@@ -876,11 +913,11 @@ async def test_client_cancellation_does_not_close_server_worker_journal(recorder
 
 
 async def test_invalid_request_is_recorded_before_any_hardware_work(recorder):
-    rig = SimpleNamespace(setup_recording=recorder)
-    request = stream_request(b'{"fresh":"false"}')
+    rig = Mock(setup_recording=recorder)
+    request = fake_request({"fresh": "false"})
 
     response = await calibration_handlers.handle_measure_viewport_shift(
-        request, rig, None, None, None
+        request, rig, Mock(), Mock(), Mock()
     )
 
     assert response.status_code == 400
@@ -893,7 +930,7 @@ async def test_cleanup_failure_does_not_hide_original_calibration_failure(
     recorder, mocker, caplog
 ):
     caplog.set_level(logging.DEBUG)
-    rig = SimpleNamespace(
+    rig = Mock(
         setup_recording=recorder,
         cam=SimpleNamespace(rotation=-1),
         calibration=SimpleNamespace(),
@@ -908,10 +945,10 @@ async def test_cleanup_failure_does_not_hide_original_calibration_failure(
     )
 
     response = await calibration_handlers.handle_calibrate_camera_frame(
-        object(), rig, mocker.Mock()
+        Request({"type": "http"}), rig, mocker.Mock()
     )
 
-    assert json.loads(response.body)["message"] == "red marker missing"
+    assert json.loads(bytes(response.body))["message"] == "red marker missing"
     exception = next(e for e in events(recorder) if e["event"] == "step.exception")
     assert exception["message"] == "red marker missing"
     assert any("park also failed" in str(e.get("exception")) for e in events(recorder))

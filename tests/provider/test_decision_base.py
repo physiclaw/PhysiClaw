@@ -3,6 +3,7 @@
 from dataclasses import replace
 
 import pytest
+from httpx import AsyncClient
 
 from physiclaw.common.provider_errors import (
     ProviderConfigurationError,
@@ -17,9 +18,9 @@ from physiclaw.contract.decision import (
 )
 from physiclaw.provider.chat.base import BaseChatProvider
 from physiclaw.provider.client.base import BaseAPIProvider
-from physiclaw.provider.decision import base as decision_base
 from physiclaw.provider.decision.base import BaseDecisionProvider
 from physiclaw.provider.vendors.typesafe.decision import TypeSafeDecisionProvider
+from tests.provider.decision_clock import deadline
 
 
 class StubDecisionProvider(BaseDecisionProvider):
@@ -58,10 +59,6 @@ async def provider(monkeypatch):
     await instance.aclose()
 
 
-def deadline():
-    return decision_base.asyncio.get_running_loop().time() + 5
-
-
 async def test_shared_lifecycle_and_separate_capabilities(provider):
     assert isinstance(provider, BaseAPIProvider)
     assert issubclass(TypeSafeDecisionProvider, BaseDecisionProvider)
@@ -70,6 +67,8 @@ async def test_shared_lifecycle_and_separate_capabilities(provider):
     try:
         assert isinstance(chat, BaseAPIProvider)
         assert provider._client is not chat._client
+        assert isinstance(provider._client, AsyncClient)
+        assert isinstance(chat._client, AsyncClient)
         assert (
             provider._client.headers["authorization"]
             == chat._client.headers["authorization"]

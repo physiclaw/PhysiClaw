@@ -70,6 +70,19 @@ def test_rejected_image_preserves_other_text_and_images(mocker) -> None:
 # ---------- mcp_blocks_to_content_blocks ----------
 
 
+@pytest.mark.parametrize(
+    "block",
+    [
+        {"type": "text", "text": 123},
+        {"type": "image", "data": ["not", "base64"]},
+        {"type": "image", "data": "aGk=", "mime_type": 123},
+    ],
+)
+def test_malformed_block_cannot_put_non_strings_into_history(block):
+    with pytest.raises(TypeError):
+        mcp_blocks_to_content_blocks([block])
+
+
 def test_mcp_blocks_single_text_block_returns_bare_string() -> None:
     # Fast path: avoids list-of-blocks overhead for plain-text results.
     out = mcp_blocks_to_content_blocks([{"type": "text", "text": "hello"}])
@@ -163,6 +176,7 @@ def test_mcp_blocks_image_with_no_mime_type_defaults_to_jpeg_on_scale_failure(
     assert isinstance(out[0], ImageBlock)
     assert out[0].media_type == "image/jpeg"
     # Original (unscaled) base64 forwarded.
+    assert isinstance(out, list) and isinstance(out[0], ImageBlock)
     assert out[0].data_b64 == "aGk="
 
 
@@ -183,6 +197,7 @@ def test_mcp_blocks_image_scale_failure_logs_exception(
         if r.getMessage().startswith("scale failed; forwarding original image")
     ]
     assert record.levelno == logging.INFO and record.exc_info
+    assert isinstance(out, list) and isinstance(out[0], ImageBlock)
     assert out[0].data_b64 == "aGk="
 
 

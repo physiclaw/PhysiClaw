@@ -30,7 +30,7 @@ from build123d import (
     fillet,
 )
 
-from hardware.parts.base import BaseStandardPart
+from hardware.parts.base import BaseStandardPart, BomKey, built_part
 
 # ── Body ──────────────────────────────────────────────────────────────────────
 length = 82 * MM  # X — the long axis
@@ -63,10 +63,10 @@ class Camera(BaseStandardPart):
     def name_suffix(self) -> str:
         return f"_{length:g}x{width:g}x{height:g}_x{self.qty}"
 
-    def bom_key(self):
+    def bom_key(self) -> BomKey:
         return ("Camera",)
 
-    def _build(self):
+    def _build(self) -> Compound:
         with BuildPart() as p:
             Box(length, width, height, align=(Align.CENTER, Align.CENTER, Align.MIN))
 
@@ -101,8 +101,7 @@ class Camera(BaseStandardPart):
             top_face = p.faces().sort_by(Axis.Z)[-1]
             fillet(top_face.edges(), radius=top_fillet)
             fillet(p.edges().filter_by(Axis.Z), radius=corner_fillet)
-
-        body = p.part
+        body = built_part(p)
         body.color = COL_BODY
         body.label = "body"
 
@@ -114,7 +113,7 @@ class Camera(BaseStandardPart):
                     lens_glass_t,
                     align=(Align.CENTER, Align.CENTER, Align.MIN),
                 )
-        glass = g.part
+        glass = built_part(g)
         glass.color = COL_GLASS
         glass.label = "lens_glass"
 

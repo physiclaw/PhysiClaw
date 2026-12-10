@@ -14,7 +14,6 @@ from pathlib import Path
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
-from symlink_helpers import symlink_to
 from typer.testing import CliRunner
 
 from physiclaw.agent.hooks.debug import debug_wake, wake_path
@@ -22,8 +21,11 @@ from physiclaw.cli import app
 from physiclaw.cli.debug import debug
 from physiclaw.common import runtime_state
 from physiclaw.common.config import DEBUG_ENV_VAR, MACRO_FAILURE_ENV_VAR
+from physiclaw.common.debug_script import USER
 from physiclaw.debug import thread as vthread
 from physiclaw.port.locks import FileLockBusy
+from tests.support.assertions import present
+from tests.symlink_helpers import symlink_to
 
 runner = CliRunner()
 
@@ -88,7 +90,7 @@ def test_task_seeds_thread_stages_replies_and_arms_a_wake() -> None:
 
     assert result.exit_code == 0
     thread = vthread.load()
-    assert thread.bubbles == [vthread.Bubble(sender=vthread.USER, text="buy milk")]
+    assert thread.bubbles == [vthread.Bubble(sender=USER, text="buy milk")]
     assert thread.staged == ["ok"]
     assert json.loads(wake_path().read_text(encoding="utf-8"))["description"]
 
@@ -97,7 +99,7 @@ def test_python_call_with_task_uses_default_options() -> None:
     debug(task="buy milk")
 
     thread = vthread.load()
-    assert thread.bubbles == [vthread.Bubble(sender=vthread.USER, text="buy milk")]
+    assert thread.bubbles == [vthread.Bubble(sender=USER, text="buy milk")]
     assert thread.staged == []
     assert wake_path().exists()
 
@@ -117,7 +119,7 @@ def test_replacing_task_without_wake_discards_pending_trigger(monkeypatch):
 
     assert not wake_path().exists()
     assert debug_wake() is None
-    assert vthread.load().bubbles == [vthread.Bubble(vthread.USER, "replacement")]
+    assert vthread.load().bubbles == [vthread.Bubble(USER, "replacement")]
 
 
 def test_replacement_during_claim_does_not_wake_for_old_task(monkeypatch):
@@ -137,7 +139,9 @@ def test_replacement_during_claim_does_not_wake_for_old_task(monkeypatch):
         stale = debug_wake()
 
     assert stale is None
-    assert debug_wake().description == "debug: user sent a message: 'same text'"
+    assert (
+        present(debug_wake()).description == "debug: user sent a message: 'same text'"
+    )
     assert debug_wake() is None
 
 
@@ -156,7 +160,7 @@ def test_reply_wake_still_belongs_to_task_after_thread_updates(monkeypatch):
     vthread.record_send("ask")
     vthread.peek_bubbles()
 
-    assert debug_wake().description == "debug: user replied"
+    assert present(debug_wake()).description == "debug: user replied"
     assert debug_wake() is None
 
 
@@ -170,7 +174,7 @@ def test_staging_on_legacy_script_keeps_its_pending_wake(monkeypatch):
 
     debug(reply=["later"])
 
-    assert debug_wake().description == "original wake"
+    assert present(debug_wake()).description == "original wake"
     assert vthread.load().staged == ["later"]
 
 
@@ -180,7 +184,7 @@ def test_task_resets_a_previous_script() -> None:
     runner.invoke(app, ["debug", "--task", "buy eggs"])
 
     thread = vthread.load()
-    assert thread.bubbles == [vthread.Bubble(sender=vthread.USER, text="buy eggs")]
+    assert thread.bubbles == [vthread.Bubble(sender=USER, text="buy eggs")]
     assert thread.staged == []
 
 
@@ -392,9 +396,7 @@ def test_seed_roundtrips_task_and_replies(task, replies):
     result = runner.invoke(app, args)
 
     assert result.exit_code == 0
-    assert vthread.load() == vthread.Thread(
-        [vthread.Bubble(vthread.USER, task)], replies
-    )
+    assert vthread.load() == vthread.Thread([vthread.Bubble(USER, task)], replies)
     assert not wake_path().exists()
 
 
@@ -405,7 +407,7 @@ def test_reply_appends_without_resetting_existing_thread():
 
     assert result.exit_code == 0
     assert vthread.load() == vthread.Thread(
-        [vthread.Bubble(vthread.USER, "initial task")], ["first", "second", "third"]
+        [vthread.Bubble(USER, "initial task")], ["first", "second", "third"]
     )
 
 
@@ -425,7 +427,7 @@ def test_busy_or_unwritable_thread_is_reported_without_waking(mocker, arguments,
     assert result.exit_code == 1
     assert str(error) in result.stderr
     assert vthread.load() == vthread.Thread(
-        [vthread.Bubble(vthread.USER, "existing")], ["keep"]
+        [vthread.Bubble(USER, "existing")], ["keep"]
     )
     assert not wake_path().exists()
     server.assert_not_called()

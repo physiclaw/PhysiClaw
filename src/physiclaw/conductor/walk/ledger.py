@@ -4,12 +4,18 @@ Checkpoints and summaries use this record to retain work already done, including
 results from earlier rounds.
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any
 
 from physiclaw.common.text import clip
 from physiclaw.conductor.spec.conventions import ROUND_DONE, ROUND_MISS
 from physiclaw.conductor.walk.money import plain, valid_amount
+from physiclaw.conductor.walk.suspension import (
+    LedgerState,
+    saved_mapping,
+    saved_record,
+    saved_strings,
+)
 
 
 def round_prefix(run_id: str, key: str) -> str:
@@ -207,7 +213,7 @@ class Ledger:
             parts.append(f"paid {self.paid_text}")
         return "; ".join(parts)
 
-    def to_suspended(self) -> dict[str, Any]:
+    def to_suspended(self) -> LedgerState:
         """The parts a suspension carries to the next wake (the task
         rides as the walk's own `values`)."""
         return {
@@ -221,21 +227,29 @@ class Ledger:
             "events": list(self.events),
         }
 
-    def restore(self, data: dict[str, Any]) -> None:
+    def restore(self, data: Mapping[str, object]) -> None:
         """Restore the saved account and offer its full history to the new thread."""
-        self.decided = dict(data["outputs"])
-        self.previous = dict(data["previous"])
-        self.rounds = {key: dict(record) for key, record in data["rounds"].items()}
-        self.answers = dict(data["answers"])
-        self.refused = dict(data["refused"])
-        self.said = list(data["said"])
+        self.decided = saved_record(data["outputs"])
+        self.previous = saved_record(data["previous"])
+        rounds = data["rounds"]
+        if not isinstance(rounds, dict):
+            raise ValueError("invalid saved rounds")
+        self.rounds = {key: saved_record(record) for key, record in rounds.items()}
+        self.answers = saved_record(data["answers"])
+        refused: dict[str, int] = {}
+        for key, count in saved_mapping(data["refused"]).items():
+            if not isinstance(key, str) or type(count) is not int or count < 0:
+                raise ValueError("invalid saved refusal counts")
+            refused[key] = count
+        self.refused = refused
+        self.said = saved_strings(data["said"])
         totals = data["paid_by_currency"]
         if not isinstance(totals, dict) or any(
             not sign or not valid_amount(value) for sign, value in totals.items()
         ):
             raise ValueError("invalid saved payment totals")
         self.paid_by_currency = totals.copy()
-        self.events = list(data["events"])
+        self.events = saved_strings(data["events"])
         self.reported = self._offered = 0
 
 

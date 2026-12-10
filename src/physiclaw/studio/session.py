@@ -6,15 +6,29 @@ scopes belong to the task that opened them.
 
 import asyncio
 import logging
-from typing import Protocol
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from typing import Any, Protocol, TypedDict
 
 from physiclaw.agent.engine.mcp_tool import McpClient
 from physiclaw.common import verdict
 from physiclaw.common.config import server_url
-from physiclaw.common.listing import Screen
+from physiclaw.common.listing import ElementRecord, Screen
 from physiclaw.contract.observation import OBSERVATION_META
+from physiclaw.macros.steps import McpCaller
 
 log = logging.getLogger(__name__)
+
+
+type ClientJob[T] = Callable[[McpCaller], Awaitable[T]]
+# Jobs in this queue can have different result types. _submit pairs each with its future.
+type _Request = tuple[ClientJob[Any], asyncio.Future[Any]]
+
+
+class ViewReply(TypedDict):
+    text: str
+    image: dict[str, object] | None
+    rows: list[ElementRecord]
+    listing: str
 
 
 class Session(Protocol):
@@ -26,11 +40,11 @@ class Session(Protocol):
     @property
     def busy(self) -> bool: ...
 
-    def state(self) -> dict: ...
+    def state(self) -> dict[str, object]: ...
 
-    async def act(self, tool: str, args: dict) -> dict: ...
+    async def act(self, tool: str, args: dict[str, object]) -> ViewReply: ...
 
-    async def drive(self, job): ...
+    async def drive[T](self, job: ClientJob[T]) -> T: ...
 
     async def close(self) -> None: ...
 
@@ -40,7 +54,7 @@ def unpublished(tool: str) -> ValueError:
     return ValueError(f"tool {tool!r} is not on the published MCP surface")
 
 
-def view_reply(blocks: list[dict]) -> dict:
+def view_reply(blocks: Sequence[Mapping[str, object]]) -> ViewReply:
     """Return the action text, image, element rows, and original listing for Studio.
 
     Use the image's quality warning as the display text only when there is no
@@ -50,7 +64,8 @@ def view_reply(blocks: list[dict]) -> dict:
     listing = verdict.screen_text(blocks)
     text = verdict.action_text(blocks)
     if image is not None and not text:
-        observation = (image.get("_meta") or {}).get(OBSERVATION_META)
+        meta = image.get("_meta")
+        observation = meta.get(OBSERVATION_META) if isinstance(meta, Mapping) else None
         if isinstance(observation, dict) and isinstance(
             warning := observation.get("quality_warning"), str
         ):
@@ -70,7 +85,7 @@ def view_reply(blocks: list[dict]) -> dict:
 class StudioSession:
     """Open an MCP connection on demand and share it across serialized phone operations."""
 
-    def __init__(self, base_url: str | None = None):
+    def __init__(self, base_url: str | None = None) -> None:
         # Accept the URL with or without the /mcp suffix — McpClient
         # appends it, and users naturally paste the full endpoint.
         self._base = base_url.rstrip("/").removesuffix("/mcp") if base_url else None
@@ -79,8 +94,8 @@ class StudioSession:
         self._lock = asyncio.Lock()
         # MCP's transport opens task-local cancellation scopes. One worker
         # must own connection setup, calls (including reconnect), and teardown.
-        self._worker: asyncio.Task | None = None
-        self._requests: asyncio.Queue | None = None
+        self._worker: asyncio.Task[None] | None = None
+        self._requests: asyncio.Queue[_Request] | None = None
 
     @property
     def base_url(self) -> str:
@@ -95,7 +110,7 @@ class StudioSession:
     def busy(self) -> bool:
         return self._lock.locked()
 
-    def state(self) -> dict:
+    def state(self) -> dict[str, object]:
         """Return the connection status and last discovered tools without contacting
         the server.
         """
@@ -105,7 +120,7 @@ class StudioSession:
             "tools": list(self._tools),
         }
 
-    async def act(self, tool: str, args: dict) -> dict:
+    async def act(self, tool: str, args: dict[str, object]) -> ViewReply:
         """Call one published tool under the rig lock and return its Studio view.
 
         Unknown tools raise ValueError. Tool-reported failures propagate as
@@ -113,7 +128,7 @@ class StudioSession:
         reconnect.
         """
 
-        async def call(client):
+        async def call(client: McpCaller) -> Sequence[Mapping[str, object]]:
             if tool not in self._tools:
                 raise unpublished(tool)
             try:
@@ -123,11 +138,9 @@ class StudioSession:
             except Exception as e:
                 raise ConnectionError(f"MCP call {tool!r} failed: {e}") from e
 
-        async with self._lock:
-            blocks = await self._submit(call)
-        return view_reply(blocks)
+        return view_reply(await self.drive(call))
 
-    async def drive(self, job):
+    async def drive[T](self, job: ClientJob[T]) -> T:
         """Run the supplied job with the connected client and hold the rig lock until
         it finishes.
 
@@ -137,7 +150,7 @@ class StudioSession:
         async with self._lock:
             return await self._submit(job)
 
-    async def _submit(self, job):
+    async def _submit[T](self, job: ClientJob[T]) -> T:
         # The caller holds the rig lock until work AND cancellation cleanup
         # finish. A fresh queue prevents abandoned requests from being replayed.
         if self._worker is not None and self._worker.cancelling():
@@ -146,7 +159,7 @@ class StudioSession:
             self._requests = asyncio.Queue()
             self._worker = asyncio.create_task(self._serve(self._requests))
         worker = self._worker
-        reply = asyncio.get_running_loop().create_future()
+        reply: asyncio.Future[T] = asyncio.get_running_loop().create_future()
         assert self._requests is not None
         self._requests.put_nowait((job, reply))
         try:
@@ -160,7 +173,7 @@ class StudioSession:
             await self._stop_worker(worker)
             raise
 
-    async def _serve(self, requests: asyncio.Queue) -> None:
+    async def _serve(self, requests: asyncio.Queue[_Request]) -> None:
         owner = asyncio.current_task()
         assert owner is not None
         try:
@@ -169,11 +182,9 @@ class StudioSession:
                 try:
                     client = await self._connected()
                     result = await job(client)
-                except ConnectionError as e:
-                    await self._disconnect()
-                    if not reply.done():
-                        reply.set_exception(e)
                 except Exception as e:
+                    if isinstance(e, ConnectionError):
+                        await self._disconnect()
                     if not reply.done():
                         reply.set_exception(e)
                 else:
@@ -212,7 +223,7 @@ class StudioSession:
         if self._worker is not None:
             await self._stop_worker(self._worker)
 
-    async def _stop_worker(self, worker: asyncio.Task) -> None:
+    async def _stop_worker(self, worker: asyncio.Task[None]) -> None:
         # Cancel once; repeated caller cancellation must not interrupt MCP's
         # teardown. Shield the join, then propagate any caller cancellation.
         if not worker.done() and not worker.cancelling():

@@ -39,12 +39,18 @@ def load_suspended(
         return None
     try:
         data = suspension.read_suspended(saved)
-        spec, pack = load_spec(data["app"], data["playbook"])
+        owner = suspension.checkpoint_owner(data)
+        if owner is None:
+            raise ValueError("invalid saved playbook owner")
+        spec, pack = load_spec(*owner)
         require_live(spec, pack)
+        values = data.get("values") or {}
+        if not isinstance(values, dict):
+            raise ValueError("invalid saved playbook inputs")
         program = build_program(
             spec,
             pack,
-            {str(k): str(v) for k, v in (data.get("values") or {}).items()},
+            {str(k): str(v) for k, v in values.items()},
             channel if channel is not None else load_channel(load_boot=False),
             suspended=data,
             events=events,

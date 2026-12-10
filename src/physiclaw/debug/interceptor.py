@@ -7,11 +7,13 @@ the thread again. Model-authored calls keep their real results.
 """
 
 import logging
+from collections.abc import Mapping, Sequence
 from functools import cached_property
 
 from physiclaw.common import gesture_vocab, verdict
 from physiclaw.common.bbox import Bbox
 from physiclaw.common.listing import Screen
+from physiclaw.common.mcp_blocks import McpBlock
 from physiclaw.conductor.spec.conventions import CHANNEL_APP, OPEN_MACRO, SEND_MACRO
 from physiclaw.conductor.spec.match import match_screen
 from physiclaw.conductor.spec.pack import qualified_macro
@@ -49,8 +51,11 @@ class FakeChannel:
         return self._view[1]
 
     def intercept(
-        self, call: ToolCall, producer_id: str | None, blocks: list[dict]
-    ) -> list[dict] | None:
+        self,
+        call: ToolCall,
+        producer_id: str | None,
+        blocks: Sequence[Mapping[str, object]],
+    ) -> list[McpBlock] | None:
         """Return replacement blocks, or None to keep the tool's real result.
 
         The host supplies the producer ID. If the interceptor fails, use the real
@@ -67,8 +72,11 @@ class FakeChannel:
         return thread_view.render_listing(bubbles, *self._view)
 
     def _intercept(
-        self, call: ToolCall, producer_id: str | None, blocks: list[dict]
-    ) -> list[dict] | None:
+        self,
+        call: ToolCall,
+        producer_id: str | None,
+        blocks: Sequence[Mapping[str, object]],
+    ) -> list[McpBlock] | None:
         args = call.arguments or {}
         macro = str(args.get("name") or "")
         if (
@@ -106,7 +114,7 @@ class FakeChannel:
             self._on_thread = False
         return None
 
-    def _reads_as_thread(self, blocks: list[dict]) -> bool:
+    def _reads_as_thread(self, blocks: Sequence[Mapping[str, object]]) -> bool:
         """Return whether the real screen matches the channel's thread fingerprint."""
         fingerprint, _ = self._view
         if fingerprint is None:

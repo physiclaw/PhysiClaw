@@ -7,9 +7,6 @@ from __future__ import annotations
 
 import base64
 import dataclasses
-import json
-from types import SimpleNamespace
-from typing import Any
 from unittest.mock import MagicMock
 
 import numpy as np
@@ -23,23 +20,10 @@ from physiclaw.core.setup.hardware_handlers import (
     handle_connect_camera,
     handle_disconnect_camera,
 )
-from tests.core.conftest import stream_request, wire_locked
-
-
-def _fake_request(
-    json_obj: Any = None,
-    path_params: dict | None = None,
-    query_params: dict | None = None,
-):
-    data = b"" if json_obj is None else json.dumps(json_obj).encode()
-    return stream_request(
-        data, path_params=path_params or {}, query_params=query_params or {}
-    )
-
-
-def _read_json(response) -> dict:
-    return json.loads(bytes(response.body).decode())
-
+from tests.core.conftest import rig_mock as _rig_mock
+from tests.support.assertions import present
+from tests.support.http import fake_request as _fake_request
+from tests.support.http import read_json as _read_json
 
 # ---------- handle_connect_arm ----------
 
@@ -104,17 +88,7 @@ async def test_handle_connect_arm_releases_even_on_failure() -> None:
 # ---------- handle_connect_camera ----------
 
 
-def _rig_mock() -> MagicMock:
-    """A MagicMock rig whose ``locked()`` delegates to ``acquire()`` /
-    ``release()`` (see ``wire_locked``), so the connect/disconnect tests assert
-    the real acquire→release bracket rather than an inert context-manager
-    mock."""
-    rig = wire_locked(MagicMock(name="rig"))
-    rig.setup_recording = None
-    return rig
-
-
-def _fake_rig_cam_index(idx: int = 5) -> SimpleNamespace:
+def _fake_rig_cam_index(idx: int = 5) -> MagicMock:
     """Build a fake rig with .cam.index and required methods."""
     rig = _rig_mock()
     rig.cam.index = idx
@@ -482,8 +456,9 @@ async def test_camera_preview_route_reuses_exclusively_owned_camera(fake_mcp, mo
     from physiclaw.core.setup.hardware_routes import register
 
     rig = HardwareRig()
-    rig._cam = MagicMock(index=2)
-    rig.cam.raw_frame.return_value = np.full((12, 20, 3), 80, np.uint8)
+    camera = MagicMock(index=2)
+    camera.raw_frame.return_value = np.full((12, 20, 3), 80, np.uint8)
+    rig._cam = camera
     opener = mocker.patch.object(
         camera_selection, "Camera", side_effect=RuntimeError("owned")
     )
@@ -495,10 +470,12 @@ async def test_camera_preview_route_reuses_exclusively_owned_camera(fake_mcp, mo
 
     assert response.status_code == 200
     jpeg = base64.b64decode(_read_json(response)["image"])
-    assert cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR).shape == (
+    assert present(
+        cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
+    ).shape == (
         12,
         20,
         3,
     )
     opener.assert_not_called()
-    rig.cam.close.assert_not_called()
+    camera.close.assert_not_called()

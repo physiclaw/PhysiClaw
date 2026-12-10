@@ -6,6 +6,7 @@ import json
 import re
 from collections.abc import Callable, Iterator
 from functools import lru_cache
+from typing import TypedDict
 
 import cv2
 import numpy as np
@@ -281,6 +282,15 @@ def _label(
     )
 
 
+class _InputMessage(TypedDict):
+    role: str
+    content: list[dict[str, str]]
+
+
+class _ModelRequest(TypedDict):
+    input: list[_InputMessage]
+
+
 class ModelStub:
     """A fixed script using the current production OpenAI Responses wire format."""
 
@@ -338,7 +348,7 @@ class ModelStub:
             }
         )
 
-    def _next(self, body: dict) -> tuple[str, dict]:
+    def _next(self, body: _ModelRequest) -> tuple[str, dict[str, object]]:
         if self.turns >= len(self.actions):
             raise DryRunError(
                 f"Received an extra request after {len(self.actions)} scripted turns"
@@ -434,7 +444,9 @@ class ModelStub:
             case _:
                 raise DryRunError(f"No scripted reply for turn {self.turns + 1}")
 
-    def _daily_turn(self, body: dict, action: str) -> tuple[str, dict]:
+    def _daily_turn(
+        self, body: _ModelRequest, action: str
+    ) -> tuple[str, dict[str, object]]:
         match action:
             case "peek":
                 _require_wake(body, JOB_SOURCE, JOB_DESCRIPTION)
@@ -463,13 +475,13 @@ class ModelStub:
                 raise DryRunError(f"Unexpected scheduled action {action}")
 
 
-def _request_texts(body: dict, role: str) -> Iterator[str]:
+def _request_texts(body: _ModelRequest, role: str) -> Iterator[str]:
     for item in body["input"]:
         if item.get("role") == role:
             yield from (part.get("text", "") for part in item["content"])
 
 
-def _require_wake(body: dict, source: str, description: str = "") -> None:
+def _require_wake(body: _ModelRequest, source: str, description: str = "") -> None:
     for text in _request_texts(body, "user"):
         if (
             "[Current wake — act on this]" in text
@@ -480,7 +492,7 @@ def _require_wake(body: dict, source: str, description: str = "") -> None:
     raise DryRunError(f"Missing {source} wake context in the agent request")
 
 
-def _reply_actions(body: dict) -> list[dict]:
+def _reply_actions(body: _ModelRequest) -> list[dict[str, object]]:
     # Use the hidden-keyboard send sequence from the IM skill that the model
     # received. This exercises both the shipped recipe and learned-box filling.
     prompt = "\n".join(_request_texts(body, "system"))
@@ -496,13 +508,19 @@ def _reply_actions(body: dict) -> list[dict]:
         raise DryRunError(
             "IM send sequence must contain the learned phone coordinates"
         ) from exc
-    for step in actions:
+    if not isinstance(actions, list) or not all(
+        isinstance(step, dict) for step in actions
+    ):
+        raise DryRunError("IM send sequence must be a list of steps")
+    for position, step in enumerate(actions, 1):
+        if "arg" not in step:
+            raise DryRunError(f"IM send sequence step {position} is missing its arg")
         if step["arg"] == "<your text>":
             step["arg"] = REPLY
     return actions
 
 
-def _tool_receipt(body: dict, tool: str) -> list[str]:
+def _tool_receipt(body: _ModelRequest, tool: str) -> list[str]:
     """Read the latest action receipt and require that its tool ran successfully."""
     success = [f"{tool}: ok", "executed: True"]
     for item in reversed(body["input"]):
@@ -528,7 +546,7 @@ def _tool_receipt(body: dict, tool: str) -> list[str]:
     )
 
 
-def _view(body: dict, screen: str, *expected: str) -> list[list[float]]:
+def _view(body: _ModelRequest, screen: str, *expected: str) -> list[list[float]]:
     """Verify the newest image and its accompanying OCR listing on the wire."""
     for item in reversed(body["input"]):
         parts = item.get("content")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from unittest.mock import MagicMock
 
 import numpy as np
@@ -11,9 +12,11 @@ import pytest
 from physiclaw.core.bridge import CalibrationState
 from physiclaw.core.calibration import state
 from physiclaw.core.geometry import ViewportShift
+from physiclaw.core.geometry.screen import ScreenDimensions
 from physiclaw.core.hardware.iphone import AssistiveTouch
 from physiclaw.core.server import net, warm_start
 from tests.core.conftest import wire_locked
+from tests.support.assertions import present
 
 # ---------- wait_for_port re-export ----------
 
@@ -81,26 +84,13 @@ def test_try_resume_returns_false_when_hardware_connect_raises(
 ) -> None:
     import logging
 
-    fake_cal = MagicMock()
-    fake_cal.complete = True
-    fake_cal.viewport_shift = None
-    fake_cal.screen_dimension = None
-    fake_cal.cam_index = 0
-    fake_cal.cam_rotation = 0
-    mocker.patch(
-        "physiclaw.core.calibration.state.Calibration.load",
-        return_value=fake_cal,
-    )
-    fake_app = MagicMock()
+    fake_cal = _ready_bundle()
+    _patch_resume_env(mocker, fake_cal)
+    fake_app = _ready_app(fake_cal)
     fake_app.rig.connect_arm.side_effect = RuntimeError("port unavailable")
 
     with caplog.at_level(logging.ERROR, logger="physiclaw.core.server.warm_start"):
-        result = warm_start.try_resume(
-            cam_index_override=None,
-            physiclaw=fake_app,
-            calib=MagicMock(),
-            phone=MagicMock(),
-        )
+        result = _resume(fake_app)
 
     assert result is False
     assert any(
@@ -152,8 +142,10 @@ def _patch_resume_env(mocker, cal, *, sanity: bool = True) -> MagicMock:
         "physiclaw.core.calibration.state.Calibration.load",
         return_value=cal,
     )
-    mocker.patch.object(warm_start.sys.stdin, "isatty", return_value=False)
-    return mocker.patch.object(warm_start, "_sanity", return_value=sanity)
+    mocker.patch.object(sys.stdin, "isatty", return_value=False)
+    check = MagicMock(return_value=sanity)
+    mocker.patch.object(warm_start, "_sanity", check)
+    return check
 
 
 def _resume(app, cam_index_override=None, calib=None, **kwargs) -> bool:
@@ -227,7 +219,7 @@ def test_try_resume_returns_false_when_bridge_never_connects(
         "physiclaw.core.calibration.state.Calibration.load",
         return_value=cal,
     )
-    mocker.patch.object(warm_start.sys.stdin, "isatty", return_value=True)
+    mocker.patch.object(sys.stdin, "isatty", return_value=True)
 
     with caplog.at_level(logging.ERROR, logger="physiclaw.core.server.warm_start"):
         result = _resume(app)
@@ -239,12 +231,7 @@ def test_try_resume_returns_false_when_bridge_never_connects(
 def test_try_resume_returns_false_when_sanity_fails(mocker) -> None:
     cal = _ready_bundle()
     app = _ready_app(cal)
-    mocker.patch(
-        "physiclaw.core.calibration.state.Calibration.load",
-        return_value=cal,
-    )
-    mocker.patch.object(warm_start, "_sanity", return_value=False)
-    mocker.patch.object(warm_start.sys.stdin, "isatty", return_value=False)
+    _patch_resume_env(mocker, cal, sanity=False)
 
     result = _resume(app)
 
@@ -262,7 +249,7 @@ def test_try_resume_no_verify_skips_everything_that_touches_the_phone(
     cal = _ready_bundle()
     app = _ready_app(cal)
     sanity = _patch_resume_env(mocker, cal)
-    mocker.patch.object(warm_start.sys.stdin, "isatty", return_value=True)
+    mocker.patch.object(sys.stdin, "isatty", return_value=True)
 
     result = _resume(app, verify=False)
 
@@ -449,13 +436,13 @@ def test_bridge_timeout_and_failed_park_invalidate_saved_calibration(
 ):
     app = _ready_app(None)
     app.rig.cam.peek.return_value = np.zeros((200, 100, 3), dtype=np.uint8)
-    mocker.patch.object(warm_start.sys.stdin, "isatty", return_value=True)
+    mocker.patch.object(sys.stdin, "isatty", return_value=True)
     app.rig.bridge.wait_for_connection.return_value = False
     app.rig.park.side_effect = OSError("position unknown")
 
     assert not _resume(app)
 
-    assert not state.Calibration.load(saved_bundle).validated
+    assert not present(state.Calibration.load(saved_bundle)).validated
     assert not _resume(app, verify=False)
     app.rig.connect_arm.assert_called_once_with()
     app.become_ready.assert_not_called()
@@ -466,7 +453,7 @@ def test_bridge_timeout_with_successful_park_preserves_saved_calibration(
 ):
     app = _ready_app(None)
     app.rig.cam.peek.return_value = np.zeros((200, 100, 3), dtype=np.uint8)
-    mocker.patch.object(warm_start.sys.stdin, "isatty", return_value=True)
+    mocker.patch.object(sys.stdin, "isatty", return_value=True)
     app.rig.bridge.wait_for_connection.return_value = False
     original = saved_bundle.read_bytes()
 
@@ -485,7 +472,7 @@ def test_interrupted_hot_start_park_invalidates_saved_calibration(saved_bundle):
     with pytest.raises(KeyboardInterrupt, match="interrupted while parking"):
         _resume(app, verify=False)
 
-    assert not state.Calibration.load(saved_bundle).validated
+    assert not present(state.Calibration.load(saved_bundle)).validated
     app.become_ready.assert_not_called()
     app.rig.release.assert_called_once_with()
 
@@ -522,7 +509,7 @@ def test_resume_preserves_phone_report_and_rejects_changed_viewport(mocker, veri
     app = _ready_app(_ready_bundle())
     _patch_resume_env(mocker, saved)
     state = CalibrationState()
-    reported = {"viewport_width": 844, "viewport_height": 390}
+    reported: ScreenDimensions = {"viewport_width": 844, "viewport_height": 390}
     state.screen_dimension = reported
 
     assert not _resume(app, calib=state, verify=verify)
@@ -536,7 +523,12 @@ def test_resume_keeps_extra_fields_reported_by_current_phone(mocker):
     app = _ready_app(saved)
     _patch_resume_env(mocker, saved)
     state = CalibrationState()
-    reported = {**saved.screen_dimension, "width": 390, "height": 844}
+    reported: ScreenDimensions = {
+        "width": 390,
+        "height": 844,
+        "viewport_width": saved.screen_dimension["viewport_width"],
+        "viewport_height": saved.screen_dimension["viewport_height"],
+    }
     state.screen_dimension = reported
 
     assert _resume(app, calib=state, verify=False)
@@ -762,7 +754,7 @@ def test_sanity_fails_when_taps_received_but_off(
 
     assert out is False
     record = next(r for r in caplog.records if "looks stale" in r.getMessage())
-    assert record.console_message == (
+    assert getattr(record, "console_message", None) == (
         "Calibration check failed. Run `physiclaw setup hardware`."
     )
 

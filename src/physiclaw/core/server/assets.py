@@ -8,10 +8,10 @@ from starlette.responses import FileResponse
 from physiclaw.common.assets import QR_CODE_JS
 
 if TYPE_CHECKING:
-    from mcp.server.mcpserver import MCPServer
+    from physiclaw.core.server.planes import RouteRegistrar
 
 
-def register(mcp: "MCPServer") -> None:
+def register(mcp: "RouteRegistrar") -> None:
     @mcp.custom_route("/assets/qrcode-1.4.4.min.js", methods=["GET"])
     async def qrcode(request: Request) -> FileResponse:
         return FileResponse(

@@ -6,14 +6,17 @@ loaded flag, and equivalent final-component indexing on qualified names.
 
 from __future__ import annotations
 
+import importlib
 import logging
-from dataclasses import FrozenInstanceError
+import pkgutil
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
 from physiclaw.agent.runtime import hook
 from physiclaw.agent.runtime.hook import Trigger, check_hooks, clear, register
+from tests.support.assertions import assert_frozen
 
 
 @pytest.fixture(autouse=True)
@@ -25,8 +28,7 @@ def _reset_hooks() -> None:
 def test_trigger_dataclass_is_frozen() -> None:
     t = Trigger(description="x")
 
-    with pytest.raises(FrozenInstanceError, match="description"):
-        t.description = "y"  # type: ignore[misc]
+    assert_frozen(t, "description", "y")
 
 
 def test_trigger_default_source_is_empty_string() -> None:
@@ -211,8 +213,8 @@ def test_clear_removes_all_hooks() -> None:
 def test_load_hooks_is_idempotent(mocker) -> None:
     fake_pkg = mocker.MagicMock()
     fake_pkg.__path__ = ["/fake/path"]
-    spy = mocker.patch.object(hook.importlib, "import_module", return_value=fake_pkg)
-    mocker.patch.object(hook.pkgutil, "iter_modules", return_value=[])
+    spy = mocker.patch.object(importlib, "import_module", return_value=fake_pkg)
+    mocker.patch.object(pkgutil, "iter_modules", return_value=[])
 
     hook.load_hooks()
     hook.load_hooks()  # second call no-ops via _hooks_loaded
@@ -224,7 +226,7 @@ def test_load_hooks_is_idempotent(mocker) -> None:
 def test_load_hooks_skips_underscore_prefixed_modules(mocker) -> None:
     fake_pkg = mocker.MagicMock()
     fake_pkg.__path__ = ["/fake/path"]
-    mocker.patch.object(hook.importlib, "import_module", return_value=fake_pkg)
+    mocker.patch.object(importlib, "import_module", return_value=fake_pkg)
 
     fake_modinfos = [
         mocker.MagicMock(name="real-mod"),
@@ -232,9 +234,9 @@ def test_load_hooks_skips_underscore_prefixed_modules(mocker) -> None:
     ]
     fake_modinfos[0].name = f"{hook.HOOKS_PACKAGE}.real_mod"
     fake_modinfos[1].name = f"{hook.HOOKS_PACKAGE}._private"
-    mocker.patch.object(hook.pkgutil, "iter_modules", return_value=fake_modinfos)
+    mocker.patch.object(pkgutil, "iter_modules", return_value=fake_modinfos)
 
-    import_spy = mocker.spy(hook.importlib, "import_module")
+    import_spy = mocker.spy(importlib, "import_module")
 
     hook.load_hooks()
 
@@ -251,10 +253,10 @@ def test_load_hooks_logs_loaded_module_name(
 
     fake_pkg = mocker.MagicMock()
     fake_pkg.__path__ = ["/fake/path"]
-    mocker.patch.object(hook.importlib, "import_module", return_value=fake_pkg)
+    mocker.patch.object(importlib, "import_module", return_value=fake_pkg)
     info = mocker.MagicMock()
     info.name = f"{hook.HOOKS_PACKAGE}.cron"
-    mocker.patch.object(hook.pkgutil, "iter_modules", return_value=[info])
+    mocker.patch.object(pkgutil, "iter_modules", return_value=[info])
 
     with caplog.at_level(logging.DEBUG, logger="physiclaw.agent.runtime.hook"):
         hook.load_hooks()
@@ -268,12 +270,12 @@ def test_load_hooks_continues_past_underscored_module_to_next(mocker) -> None:
     real module after it would never get imported."""
     fake_pkg = mocker.MagicMock()
     fake_pkg.__path__ = ["/fake/path"]
-    mocker.patch.object(hook.importlib, "import_module", return_value=fake_pkg)
+    mocker.patch.object(importlib, "import_module", return_value=fake_pkg)
     fake_modinfos = [mocker.MagicMock(), mocker.MagicMock()]
     fake_modinfos[0].name = f"{hook.HOOKS_PACKAGE}._private"  # comes first
     fake_modinfos[1].name = f"{hook.HOOKS_PACKAGE}.real_mod"
-    mocker.patch.object(hook.pkgutil, "iter_modules", return_value=fake_modinfos)
-    import_spy = mocker.spy(hook.importlib, "import_module")
+    mocker.patch.object(pkgutil, "iter_modules", return_value=fake_modinfos)
+    import_spy = mocker.spy(importlib, "import_module")
 
     hook.load_hooks()
 
@@ -296,16 +298,26 @@ def test_load_hooks_logs_but_continues_on_module_import_failure(
             return fake_pkg
         raise ImportError(f"can't load {name}")
 
-    mocker.patch.object(hook.importlib, "import_module", side_effect=fake_import)
+    mocker.patch.object(importlib, "import_module", side_effect=fake_import)
     fake_modinfos = [mocker.MagicMock()]
     fake_modinfos[0].name = f"{hook.HOOKS_PACKAGE}.broken"
-    mocker.patch.object(hook.pkgutil, "iter_modules", return_value=fake_modinfos)
+    mocker.patch.object(pkgutil, "iter_modules", return_value=fake_modinfos)
 
     with caplog.at_level(logging.ERROR, logger="physiclaw.agent.runtime.hook"):
         hook.load_hooks()
 
     expected = f"failed to load hook module: {hook.HOOKS_PACKAGE}.broken"
     assert any(r.getMessage() == expected for r in caplog.records)
+
+
+def invalid_trigger_fields() -> list[dict[str, Any]]:
+    """Simulate unchecked hook data arriving from external Python code."""
+    labels: tuple[object, ...] = (None, 42, [], {})
+    return [
+        {"description": None},
+        {"description": "bad", "source": 1},
+        *({"description": "bad", "label": value} for value in labels),
+    ]
 
 
 @pytest.mark.asyncio
@@ -317,12 +329,7 @@ def test_load_hooks_logs_but_continues_on_module_import_failure(
         1,
         {},
         [],
-        Trigger(description=None),
-        Trigger(description="bad", source=1),
-        Trigger(description="bad", label=None),
-        Trigger(description="bad", label=42),
-        Trigger(description="bad", label=[]),
-        Trigger(description="bad", label={}),
+        *[Trigger(**fields) for fields in invalid_trigger_fields()],
     ],
 )
 @pytest.mark.parametrize("asynchronous", [False, True])
@@ -352,7 +359,7 @@ def test_fresh_hook_loader_discovers_public_modules_once(
     (tmp_path / "_hidden.py").write_text("", encoding="utf-8")
     (tmp_path / "visible.py").write_text("", encoding="utf-8")
     imported = mocker.patch.object(
-        hook.importlib,
+        importlib,
         "import_module",
         return_value=SimpleNamespace(__path__=[str(tmp_path)]),
     )

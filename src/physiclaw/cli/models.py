@@ -189,14 +189,14 @@ def _key(
     _print_live_models_table(provider, models)
 
 
-def _fetch_live_models(provider: str) -> list[dict]:
+def _fetch_live_models(provider: str) -> list[dict[str, object]]:
     """Fetch the live catalog and close its client. Fetch errors propagate;
     ordinary cleanup errors warn without replacing the discovery outcome."""
     import asyncio
 
     from physiclaw.provider import make_chat_catalog
 
-    async def _run():
+    async def _run() -> list[dict[str, object]]:
         p = make_chat_catalog(provider)
         try:
             return await p.list_models()
@@ -214,7 +214,7 @@ def _fetch_live_models(provider: str) -> list[dict]:
 
 def _print_live_models_table(
     provider: str,
-    models: list[dict],
+    models: list[dict[str, object]],
 ) -> None:
     """Save the live list to the provider's discovery cache and print it."""
     from physiclaw.provider import discovery

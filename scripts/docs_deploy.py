@@ -10,10 +10,12 @@ import re
 import sys
 import tempfile
 import time
+from collections.abc import Sequence
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import UTC, datetime
-from http.client import HTTPException
+from http.client import HTTPException, HTTPMessage
 from pathlib import Path
+from typing import IO, TextIO
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -31,31 +33,39 @@ class DeployError(RuntimeError):
 
 
 class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
+    def redirect_request(
+        self,
+        req: Request,
+        fp: IO[bytes],
+        code: int,
+        msg: str,
+        headers: HTTPMessage,
+        newurl: str,
+    ) -> None:
         return None
 
 
 class Tee:
     """Keep plain, line-buffered diagnostics in the terminal and the run log."""
 
-    def __init__(self, console, log):
+    def __init__(self, console: TextIO, log: TextIO) -> None:
         self.console, self.log = console, log
 
-    def write(self, text):
+    def write(self, text: str) -> int:
         self.console.write(text)
         self.log.write(text)
         self.flush()
         return len(text)
 
-    def flush(self):
+    def flush(self) -> None:
         self.console.flush()
         self.log.flush()
 
-    def isatty(self):
+    def isatty(self) -> bool:
         return False
 
 
-def trigger_hook(url):
+def trigger_hook(url: str) -> str:
     """POST once; never log a hook URL, response body, or raw HTTP exception."""
     try:
         with build_opener(NoRedirect).open(
@@ -95,7 +105,7 @@ def trigger_hook(url):
     return f"https://{deployment_id[:8]}.{PAGES_DOMAIN}"
 
 
-def resolve_tag(pinned):
+def resolve_tag(pinned: str | None) -> str:
     if pinned:
         return pinned
 
@@ -108,7 +118,9 @@ def resolve_tag(pinned):
         return audit.newest_hardware(pinned)
 
 
-def wait_for_deployment(deployment_url, tag, timeout, interval):
+def wait_for_deployment(
+    deployment_url: str, tag: str, timeout: float, interval: float
+) -> None:
     """Wait for matching release markers on the new build and production."""
     deadline = time.monotonic() + timeout
     opener = build_opener(NoRedirect)
@@ -144,13 +156,13 @@ def wait_for_deployment(deployment_url, tag, timeout, interval):
     print("Release markers ready; checking assets on both production sites")
 
 
-def audit_sites(tag, report):
+def audit_sites(tag: str, report: Path) -> int:
     from scripts import check_site_assets
 
     return check_site_assets.main(["--hardware-tag", tag, "--report", str(report)])
 
 
-def run(args, directory):
+def run(args: argparse.Namespace, directory: Path) -> int:
     tag = args.hardware_tag
     try:
         hook = None
@@ -199,7 +211,7 @@ def run(args, directory):
         return 130
 
 
-def main(argv=None):
+def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--check-only",

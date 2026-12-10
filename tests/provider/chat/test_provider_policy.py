@@ -15,10 +15,13 @@ from physiclaw.common.provider_errors import (
     ProviderPermanentError,
     ProviderTransientError,
 )
-from physiclaw.contract.dto import UserMessage
+from physiclaw.contract.dto import AssistantMessage, UserMessage
 from physiclaw.contract.structured import OutputSpec
 from physiclaw.provider.client.http_errors import retry_after_seconds
 from physiclaw.provider.services.registry import provider_class
+from physiclaw.provider.vendors.openrouter.chat import OpenRouterChatProvider
+from tests.support.assertions import expect_type, present
+from tests.support.provider_responses import decode_object
 
 
 @pytest.mark.parametrize(
@@ -54,7 +57,7 @@ async def test_exhausted_quota_is_permanent_not_a_rate_limit(
         assert "No credits" not in str(caught.value)
         return
     monkeypatch.setenv("OPENAI_API_KEY", "test")
-    provider = provider_class("openai")(model="gpt-6.1-terra")
+    provider = present(provider_class("openai"))(model="gpt-6.1-terra")
     route = respx_mock.route().respond(429, json=payload, headers={"Retry-After": "1"})
     try:
 
@@ -86,7 +89,7 @@ async def test_temporary_or_malformed_429_keeps_rate_limit_retry_hint(
     payload, monkeypatch, respx_mock
 ):
     monkeypatch.setenv("OPENAI_API_KEY", "test")
-    provider = provider_class("openai")(model="gpt-6.1-terra")
+    provider = present(provider_class("openai"))(model="gpt-6.1-terra")
     route = respx_mock.route().respond(429, json=payload, headers={"Retry-After": "7"})
     try:
         with pytest.raises(ProviderTransientError) as caught:
@@ -109,8 +112,8 @@ async def test_invalid_completion_preserves_paid_usage_without_partial_calls(
     from tests.support.provider_responses import response
 
     monkeypatch.setenv(f"{vendor.upper()}_API_KEY", "test")
-    provider = provider_class(vendor)(model="fixture")
-    events = []
+    provider = present(provider_class(vendor))(model="fixture")
+    events: list[dict[str, object]] = []
 
     provider.usage_sink = SimpleNamespace(write=events.append)
     raw = response(vendor, {"ok": True}, 0)
@@ -136,11 +139,13 @@ async def test_invalid_completion_preserves_paid_usage_without_partial_calls(
     try:
         if structured:
             completion = await provider.generate_structured([UserMessage("test")], spec)
+            assert completion.failure is not None
             assert completion.failure.kind == "format"
             assert completion.reply.tool_calls == []
         else:
             with pytest.raises(ProviderTransientError) as caught:
                 await provider.chat([UserMessage("test")], [])
+            assert isinstance(caught.value.reply, AssistantMessage)
             assert caught.value.reply.tool_calls == []
         assert route.call_count == 1
         assert len(events) == 1
@@ -163,8 +168,32 @@ def spec():
             "required": ["ok"],
             "additionalProperties": False,
         },
-        dict,
+        decode_object,
     )
+
+
+@pytest.mark.parametrize(
+    "vendor,model",
+    [
+        ("openai", "gpt-6-astra"),
+        ("anthropic", "claude-sonnet-4-6"),
+        ("deepseek", "deepseek-chat"),
+    ],
+)
+async def test_request_building_accepts_read_only_history_and_tools(
+    vendor, model, spec, monkeypatch
+):
+    monkeypatch.setenv(f"{vendor.upper()}_API_KEY", "test")
+    provider = present(provider_class(vendor))(model=model)
+    history = (UserMessage("test"),)
+    tools = (spec.tool(),)
+    original = deepcopy((history, tools))
+    try:
+        body = provider.build_request(history, tools)
+        assert body == provider.build_request(list(history), list(tools))
+        assert (history, tools) == original
+    finally:
+        await provider.aclose()
 
 
 @pytest.mark.parametrize(
@@ -179,7 +208,7 @@ def spec():
 @pytest.mark.parametrize("thinking", [None, "off", "high"])
 async def test_claude_mandatory_auto_choice(model, thinking, spec, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
-    provider = provider_class("anthropic")(model=model)
+    provider = present(provider_class("anthropic"))(model=model)
     try:
         body = provider.build_request(
             [UserMessage("test")], [], output_spec=spec, thinking=thinking
@@ -188,6 +217,7 @@ async def test_claude_mandatory_auto_choice(model, thinking, spec, monkeypatch):
             "type": "auto",
             "disable_parallel_tool_use": True,
         }
+        assert isinstance(body["tools"], list)
         assert "strict" not in body["tools"][0]
         assert body["tools"][0]["input_schema"] == spec.tool()["input_schema"]
     finally:
@@ -210,9 +240,10 @@ async def test_claude_default_thinking_is_model_specific(
     model, thinking, choice, spec, monkeypatch
 ):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
-    provider = provider_class("anthropic")(model=model)
+    provider = present(provider_class("anthropic"))(model=model)
     try:
         body = provider.build_request([], [], output_spec=spec, thinking=thinking)
+        assert isinstance(body["tool_choice"], dict)
         assert body["tool_choice"]["type"] == choice
         if thinking is None:
             assert "thinking" not in body
@@ -238,9 +269,10 @@ async def test_openrouter_only_uses_advertised_capabilities(
         "physiclaw.provider.vendors.openrouter.chat.discovery.load",
         lambda _: [{"id": "test/model", "supported_parameters": supported}],
     )
-    provider = provider_class("openrouter")(model="test/model")
+    provider = present(provider_class("openrouter"))(model="test/model")
     try:
         body = provider.build_request([], [], output_spec=spec)
+        assert isinstance(body["tools"], list)
         assert body["tools"][0]["function"].get("strict", False) is strict
         assert body.get("parallel_tool_calls") is parallel
     finally:
@@ -251,7 +283,8 @@ async def test_openrouter_known_non_tool_model_fails_before_http(
     spec, monkeypatch, respx_mock
 ):
     monkeypatch.setenv("OPENROUTER_API_KEY", "test")
-    provider = provider_class("openrouter")(model="test/model")
+    provider = present(provider_class("openrouter"))(model="test/model")
+    assert isinstance(provider, OpenRouterChatProvider)
     provider._catalog = {"test/model": {"supported_parameters": []}}
     try:
         with pytest.raises(ProviderConfigurationError, match="tool support"):
@@ -275,16 +308,18 @@ async def test_openai_responses_supports_native_output_and_reasoning_tools(
     model, thinking, spec, monkeypatch, respx_mock
 ):
     monkeypatch.setenv("OPENAI_API_KEY", "test")
-    provider = provider_class("openai")(model=model)
+    provider = present(provider_class("openai"))(model=model)
     try:
         body = provider.build_request(
             [UserMessage("test")], [], output_spec=spec, thinking=thinking
         )
+        assert isinstance(body["text"], dict)
         assert body["text"]["format"]["strict"] is True
         assert "tools" not in body and "tool_choice" not in body
         tool_body = provider.build_request(
             [UserMessage("test")], [spec.tool()], thinking=thinking
         )
+        assert isinstance(tool_body["tools"], list)
         assert tool_body["tools"][0]["name"] == spec.function_name
         assert tool_body["tools"][0]["strict"] is False
         assert not respx_mock.calls
@@ -307,12 +342,14 @@ async def test_vendor_tool_constraints(
     vendor, model, thinking, choice, parallel, spec, monkeypatch
 ):
     monkeypatch.setenv(f"{vendor.upper()}_API_KEY", "test")
-    provider = provider_class(vendor)(model=model)
+    provider = present(provider_class(vendor))(model=model)
     try:
         body = provider.build_request([], [], output_spec=spec, thinking=thinking)
         selected = body["tool_choice"]
         assert (
-            selected if isinstance(selected, str) else selected["function"]["name"]
+            selected
+            if isinstance(selected, str)
+            else expect_type(selected, dict)["function"]["name"]
         ) == choice
         assert body.get("parallel_tool_calls") is parallel
     finally:
@@ -321,7 +358,7 @@ async def test_vendor_tool_constraints(
 
 async def test_google_ordinary_chat_keeps_auto_tool_choice(spec, monkeypatch):
     monkeypatch.setenv("GOOGLE_API_KEY", "test")
-    provider = provider_class("google")(model="gemini-3-flash-preview")
+    provider = present(provider_class("google"))(model="gemini-3-flash-preview")
     try:
         assert provider.build_request([], [spec.tool()])["tool_choice"] == "auto"
     finally:
@@ -335,9 +372,10 @@ async def test_openai_uses_native_output_without_guessing_transport(
     model, spec, monkeypatch
 ):
     monkeypatch.setenv("OPENAI_API_KEY", "test")
-    provider = provider_class("openai")(model=model)
+    provider = present(provider_class("openai"))(model=model)
     try:
         body = provider.build_request([], [], output_spec=spec)
+        assert isinstance(body["text"], dict)
         assert body["text"]["format"]["strict"] is True
         assert body["text"]["format"]["schema"] == spec.tool()["input_schema"]
         assert "tools" not in body
@@ -355,7 +393,7 @@ async def test_openai_uses_native_output_without_guessing_transport(
 )
 async def test_explicit_total_output_budget(vendor, model, field, spec, monkeypatch):
     monkeypatch.setenv(f"{vendor.upper()}_API_KEY", "test")
-    provider = provider_class(vendor)(model=model, max_output_tokens=12345)
+    provider = present(provider_class(vendor))(model=model, max_output_tokens=12345)
     try:
         assert provider.build_request([], [], output_spec=spec)[field] == 12345
     finally:
@@ -371,7 +409,9 @@ async def test_one_adapter_call_is_one_http_attempt(
     vendor, model, structured, observer_error, spec, monkeypatch, respx_mock
 ):
     monkeypatch.setenv(f"{vendor.upper()}_API_KEY", "test")
-    provider = provider_class(vendor)(model=model, base_url="https://fixture.test")
+    provider = present(provider_class(vendor))(
+        model=model, base_url="https://fixture.test"
+    )
     route = respx_mock.route(method="POST").respond(
         429,
         headers={"Retry-After": "7"},
@@ -412,7 +452,9 @@ async def test_request_observer_cancellation_stops_before_transport(
     vendor, structured, spec, monkeypatch, respx_mock
 ):
     monkeypatch.setenv(f"{vendor.upper()}_API_KEY", "test")
-    provider = provider_class(vendor)(model="test", base_url="https://fixture.test")
+    provider = present(provider_class(vendor))(
+        model="test", base_url="https://fixture.test"
+    )
 
     def cancel(body):
         raise asyncio.CancelledError("stop requested")
@@ -469,10 +511,13 @@ async def test_terminal_signal_survives_malformed_tool_arguments(
             "stop_reason": "max_tokens" if kind == "truncation" else "refusal",
             "usage": {"input_tokens": 10, "output_tokens": 20},
         }
-    provider = provider_class(vendor)(model="test", base_url="https://fixture.test")
+    provider = present(provider_class(vendor))(
+        model="test", base_url="https://fixture.test"
+    )
     route = respx_mock.route(method="POST").respond(json=body)
     try:
         completion = await provider.generate_structured([], spec)
+        assert completion.failure is not None
         assert completion.failure.kind == kind
         assert completion.reply.decode_error
         assert completion.reply.usage.completion_tokens == 20
@@ -484,12 +529,12 @@ async def test_terminal_signal_survives_malformed_tool_arguments(
 @pytest.mark.parametrize("budget", [0, -1, True, 1.5])
 def test_invalid_total_budget_fails_before_client_creation(budget):
     with pytest.raises(ProviderConfigurationError, match="positive integer"):
-        provider_class("openai")(model="gpt-5", max_output_tokens=budget)
+        present(provider_class("openai"))(model="gpt-5", max_output_tokens=budget)
 
 
 async def test_anthropic_thinking_must_fit_explicit_total_budget(spec, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
-    provider = provider_class("anthropic")(
+    provider = present(provider_class("anthropic"))(
         model="claude-sonnet-4-5", max_output_tokens=1024
     )
     try:

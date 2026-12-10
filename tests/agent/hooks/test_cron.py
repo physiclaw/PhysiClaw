@@ -34,6 +34,8 @@ from physiclaw.agent.hooks.cron import (
 )
 from physiclaw.common.log_style import FailureState
 
+type TextCapture = pytest.CaptureFixture[str]
+
 
 @pytest.fixture(autouse=True)
 def _jobs_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
@@ -328,26 +330,16 @@ def _run_cli(monkeypatch: pytest.MonkeyPatch, *args: str) -> int:
     return _cli()
 
 
+@pytest.mark.parametrize("args", [(), ("verify",)])
 def test_cli_verify_no_file(
-    _jobs_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    monkeypatch: pytest.MonkeyPatch, capsys: TextCapture, args: tuple[str, ...]
 ) -> None:
-    rc = _run_cli(monkeypatch, "verify")
-
-    assert rc == 0
-    assert "does not exist yet" in capsys.readouterr().out
-
-
-def test_cli_default_command_is_verify(
-    _jobs_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
-    rc = _run_cli(monkeypatch)
-
-    assert rc == 0
+    assert _run_cli(monkeypatch, *args) == 0
     assert "does not exist yet" in capsys.readouterr().out
 
 
 def test_cli_verify_lists_jobs(
-    _jobs_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    _jobs_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: TextCapture
 ) -> None:
     _jobs_path.parent.mkdir(parents=True, exist_ok=True)
     _jobs_path.write_text(
@@ -369,7 +361,7 @@ def test_cli_verify_lists_jobs(
 
 
 def test_cli_verify_parse_error(
-    _jobs_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    _jobs_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: TextCapture
 ) -> None:
     _jobs_path.parent.mkdir(parents=True, exist_ok=True)
     _jobs_path.write_text("## bad\n- Type: garbage\n", encoding="utf-8")
@@ -381,7 +373,7 @@ def test_cli_verify_parse_error(
 
 
 def test_cli_jobs_to_do_none(
-    _jobs_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    _jobs_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: TextCapture
 ) -> None:
     _jobs_path.parent.mkdir(parents=True, exist_ok=True)
     _jobs_path.write_text(
@@ -400,7 +392,7 @@ def test_cli_jobs_to_do_none(
 
 
 def test_cli_jobs_to_do_lists_fired(
-    _jobs_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    _jobs_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: TextCapture
 ) -> None:
     _jobs_path.parent.mkdir(parents=True, exist_ok=True)
     _jobs_path.write_text(
@@ -422,7 +414,7 @@ def test_cli_jobs_to_do_lists_fired(
 
 
 def test_cli_jobs_to_do_parse_error(
-    _jobs_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    _jobs_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: TextCapture
 ) -> None:
     _jobs_path.parent.mkdir(parents=True, exist_ok=True)
     _jobs_path.write_text("## bad\n- Type: garbage\n", encoding="utf-8")
@@ -434,7 +426,7 @@ def test_cli_jobs_to_do_parse_error(
 
 
 def test_cli_done_missing_arg(
-    _jobs_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    _jobs_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: TextCapture
 ) -> None:
     rc = _run_cli(monkeypatch, "done")
 
@@ -443,7 +435,7 @@ def test_cli_done_missing_arg(
 
 
 def test_cli_done_unknown_id(
-    _jobs_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    _jobs_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: TextCapture
 ) -> None:
     _jobs_path.parent.mkdir(parents=True, exist_ok=True)
     _jobs_path.write_text(
@@ -462,7 +454,7 @@ def test_cli_done_unknown_id(
 
 
 def test_cli_done_parse_error(
-    _jobs_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    _jobs_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: TextCapture
 ) -> None:
     _jobs_path.parent.mkdir(parents=True, exist_ok=True)
     _jobs_path.write_text("## bad\n- Type: garbage\n", encoding="utf-8")
@@ -474,7 +466,7 @@ def test_cli_done_parse_error(
 
 
 def test_cli_done_one_time_marks_done(
-    _jobs_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    _jobs_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: TextCapture
 ) -> None:
     _jobs_path.parent.mkdir(parents=True, exist_ok=True)
     _jobs_path.write_text(
@@ -498,7 +490,7 @@ def test_cli_done_one_time_marks_done(
 
 
 def test_cli_fail_one_time_marks_fail(
-    _jobs_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    _jobs_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: TextCapture
 ) -> None:
     _jobs_path.parent.mkdir(parents=True, exist_ok=True)
     _jobs_path.write_text(
@@ -521,7 +513,7 @@ def test_cli_fail_one_time_marks_fail(
 
 
 def test_cli_done_periodic_resets_to_pend(
-    _jobs_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    _jobs_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: TextCapture
 ) -> None:
     _jobs_path.parent.mkdir(parents=True, exist_ok=True)
     _jobs_path.write_text(
@@ -550,7 +542,7 @@ def test_cli_done_periodic_resets_to_pend(
 
 
 def test_cli_done_one_time_prints_no_rearm_note(
-    _jobs_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    _jobs_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: TextCapture
 ) -> None:
     _jobs_path.parent.mkdir(parents=True, exist_ok=True)
     _jobs_path.write_text(
@@ -571,7 +563,7 @@ def test_cli_done_one_time_prints_no_rearm_note(
 
 
 def test_cli_cancel_marks_cancel(
-    _jobs_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    _jobs_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: TextCapture
 ) -> None:
     _jobs_path.parent.mkdir(parents=True, exist_ok=True)
     _jobs_path.write_text(
@@ -594,7 +586,7 @@ def test_cli_done_write_error(
     _jobs_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     mocker,
-    capsys: pytest.CaptureFixture,
+    capsys: TextCapture,
 ) -> None:
     _jobs_path.parent.mkdir(parents=True, exist_ok=True)
     _jobs_path.write_text(
@@ -621,7 +613,7 @@ def test_cli_purge_nothing(
     _jobs_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     mocker,
-    capsys: pytest.CaptureFixture,
+    capsys: TextCapture,
 ) -> None:
     mocker.patch.object(cron, "purge_stale", return_value=[])
 
@@ -635,7 +627,7 @@ def test_cli_purge_with_results(
     _jobs_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     mocker,
-    capsys: pytest.CaptureFixture,
+    capsys: TextCapture,
 ) -> None:
     mocker.patch.object(cron, "purge_stale", return_value=["a", "b"])
 
@@ -648,7 +640,7 @@ def test_cli_purge_with_results(
 
 
 def test_cli_unknown_command_returns_2(
-    _jobs_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    _jobs_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: TextCapture
 ) -> None:
     rc = _run_cli(monkeypatch, "unknownsubcmd")
 

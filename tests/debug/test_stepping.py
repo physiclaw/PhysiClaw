@@ -4,24 +4,33 @@ from __future__ import annotations
 
 import asyncio
 import json
-import sys
+from collections.abc import Mapping
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "conductor"))
-from conductor_fakes import make_screen, write_pack
+from pytest_mock import MockerFixture
 from typer.testing import CliRunner
 
 from physiclaw.cli import app
 from physiclaw.common import paths
+from physiclaw.common.debug_script import USER
+from physiclaw.common.logger import write_json_atomic
 from physiclaw.conductor.spec import model
 from physiclaw.conductor.walk.suspension import SUSPENDED_SCHEMA
 from physiclaw.debug import macros as debug_macros
 from physiclaw.debug import stepping
+from tests.conductor.conductor_fakes import HOME, StepMcp, write_pack
+from tests.support.assertions import present
 
 runner = CliRunner()
-HOME = make_screen(("Files", 0.5, 0.1)).text
+
+
+def _seed_checkpoint(data: Mapping[str, object]) -> None:
+    """Seed partial and corrupt on-disk states that the normal writer never emits."""
+    path = stepping.state_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_json_atomic(path, data)
 
 
 def _user_macro(name, steps="  - home_screen\n"):
@@ -59,28 +68,11 @@ route:
 """
 
 
-class _FakeMcp:
-    def __init__(self, *a, **kw):
-        self.calls: list[tuple[str, dict]] = []
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *exc):
-        return False
-
-    async def call_tool(self, name, args=None):
-        self.calls.append((name, args or {}))
-        return [{"type": "image", "data": "x"}, {"type": "text", "text": HOME}]
-
-
 @pytest.fixture
-def pack(mocker):
-    write_pack(playbooks={"flow": FLOW}, macros=("open-app", "add-cart"))
-    mocker.patch("physiclaw.agent.engine.mcp_tool.McpClient", _FakeMcp)
-    mocker.patch(
+def run_macro(mocker: MockerFixture) -> AsyncMock:
+    return mocker.patch(
         "physiclaw.macros.runner.run_and_record",
-        new=mocker.AsyncMock(
+        new=AsyncMock(
             return_value=mocker.Mock(
                 ok=True,
                 blocks=[
@@ -97,7 +89,13 @@ def pack(mocker):
             )
         ),
     )
-    calls: list = []
+
+
+@pytest.fixture
+def pack(mocker, run_macro):
+    write_pack(playbooks={"flow": FLOW}, macros=("open-app", "add-cart"))
+    mocker.patch("physiclaw.agent.engine.mcp_tool.McpClient", StepMcp)
+    calls: list[int] = []
 
     def no_model(rlog=None):
         calls.append(1)
@@ -118,13 +116,20 @@ async def test_active_step_excludes_step_and_reset_until_cancelled(pack, mocker)
         await asyncio.Future()
 
     walk = mocker.patch.object(rehearsal, "walk", side_effect=hold)
-    args = ("demo", "flow", _FakeMcp())
-    options = {"values": {"keyword": "milk"}, "emit": lambda _: None}
-    first = asyncio.create_task(stepping.step(*args, **options))
+    args = ("demo", "flow", StepMcp())
+    values = {"keyword": "milk"}
+    first = asyncio.create_task(
+        stepping.step(*args, values=values, emit=lambda _: None)
+    )
     try:
         await asyncio.wait_for(entered.wait(), 5)
         with pytest.raises(model.PlaybookError, match="busy"):
-            await asyncio.wait_for(stepping.step(*args, reply="second", **options), 2)
+            await asyncio.wait_for(
+                stepping.step(
+                    *args, reply="second", values=values, emit=lambda _: None
+                ),
+                2,
+            )
         with pytest.raises(model.PlaybookError, match="busy"):
             stepping.reset("demo", "flow")
     finally:
@@ -174,7 +179,9 @@ def test_seeded_output_settles_the_pure_text_node_without_a_call(pack) -> None:
     assert out["position"]["idx"] == 2 and out["position"]["outputs"] == {
         "parse.keyword": "milk"
     }
-    assert stepping.catalog()[0]["playbooks"][0]["position"]["idx"] == 2
+    assert (
+        present(present(stepping.catalog())[0]["playbooks"][0]["position"])["idx"] == 2
+    )
 
 
 def test_an_explicit_at_reruns_a_settled_node(pack) -> None:
@@ -271,13 +278,20 @@ def test_catalog_keeps_invalid_playbook_error_visible():
         {"idx": 4},
         {"idx": 0, "values": 3},
         {"idx": 0, "outputs": 3},
+        {"idx": 0, "outputs": {"item": 3}},
+        {"idx": 0, "quoted": "bad"},
+        {"idx": 0, "quoted": True, "currency": "$"},
+        {"idx": 0, "quoted": 5, "consented": 4, "currency": "$"},
+        {"idx": 0, "awaiting": "false"},
+        {"idx": 0, "yes": "yes"},
+        {"idx": 0, "currency": 3},
     ],
 )
 def test_regression_catalog_isolates_invalid_saved_position(pack, saved):
     write_pack(app="other", playbooks={"flow": FLOW}, macros=("open-app", "add-cart"))
     paths.debug_dir().mkdir(parents=True, exist_ok=True)
     state = {"schema": SUSPENDED_SCHEMA, "app": "demo", "playbook": "flow", **saved}
-    stepping.save_state(state)
+    _seed_checkpoint(state)
     before = stepping.state_path().read_bytes()
 
     demo, other = stepping.catalog()
@@ -295,13 +309,15 @@ def test_regression_catalog_isolates_invalid_saved_position(pack, saved):
 @pytest.mark.parametrize("idx", [0, 3])
 def test_catalog_accepts_route_boundary_positions(pack, idx):
     paths.debug_dir().mkdir(parents=True, exist_ok=True)
-    stepping.save_state(
+    _seed_checkpoint(
         {"schema": SUSPENDED_SCHEMA, "app": "demo", "playbook": "flow", "idx": idx}
     )
 
     (demo,) = stepping.catalog()
 
     entry = demo["playbooks"][0]
+    assert entry is not None
+    assert entry["position"] is not None
     assert entry["position"]["idx"] == idx and "position_error" not in entry
 
 
@@ -466,7 +482,10 @@ def test_position_derives_missing_label_and_copies_state(pack):
 
     position = stepping.position(spec, state, staged)
     wire = position.to_dict()
+    assert isinstance(wire["values"], dict)
     wire["values"]["keyword"] = "changed"
+    assert isinstance(wire["outputs"], dict)
+    assert isinstance(wire["staged"], list)
     wire["outputs"].clear()
     wire["staged"].clear()
 
@@ -476,6 +495,22 @@ def test_position_derives_missing_label_and_copies_state(pack):
     assert position.staged == staged == ["yes"]
     assert "awaiting=True quoted=4.5 consented=4.5 currency=$" in position.describe()
     assert wire["currency"] == "$"
+
+
+def test_position_accepts_key_value_pairs(pack):
+    from physiclaw.conductor.load.pack import load_spec
+
+    spec, _ = load_spec("demo", "flow")
+    state = {
+        "idx": 0,
+        "values": [["keyword", "milk"]],
+        "outputs": [["cart.item", "milk"]],
+    }
+
+    position = stepping.position(spec, state, [])
+
+    assert position.values == {"keyword": "milk"}
+    assert position.outputs == {"cart.item": "milk"}
 
 
 def test_position_wire_contract_includes_empty_default_queue():
@@ -509,7 +544,7 @@ def test_position_wire_contract_includes_empty_default_queue():
 
 def test_reset_for_other_playbook_preserves_stored_position():
     state = {"schema": SUSPENDED_SCHEMA, "app": "demo", "playbook": "first", "idx": 2}
-    stepping.save_state(state)
+    _seed_checkpoint(state)
 
     assert stepping.reset("demo", "other") == "demo/other: no stored position"
     assert stepping.read_state() == state
@@ -549,6 +584,7 @@ def test_status_reads_existing_walk_filename_and_keeps_round_label(pack):
 
     position = stepping.status("demo", "flow")
 
+    assert position is not None
     assert position.node == "leg: pay (2/2)" and position.idx == 1
 
 
@@ -561,7 +597,7 @@ async def test_run_user_macro_defaults_to_its_own_recording_name():
     result = await debug_macros.run_macro(
         debug_macros.find_macro("mine"),
         {},
-        _FakeMcp(),
+        StepMcp(),
         emit=lambda _: None,
         observe=lambda call, blocks: seen.append(call.arguments["name"]),
     )
@@ -583,7 +619,7 @@ async def test_run_macro_bad_input_records_under_qualified_name_before_any_gestu
     from physiclaw.macros.model import MacroError
 
     write_pack(app="alpha", macros=("open-app",))
-    mcp = _FakeMcp()
+    mcp = StepMcp()
 
     with pytest.raises(MacroError, match="step"):
         await debug_macros.run_macro(
@@ -605,7 +641,7 @@ async def test_run_macro_reports_abort_without_observer_and_keeps_qualified_hist
     from physiclaw.macros import stats
 
     write_pack(app="alpha", macros=("open-app",))
-    mcp = _FakeMcp()
+    mcp = StepMcp()
     mocker.patch.object(mcp, "call_tool", side_effect=RuntimeError("gesture failed"))
 
     result = await debug_macros.run_macro(
@@ -622,18 +658,19 @@ async def test_run_macro_reports_abort_without_observer_and_keeps_qualified_hist
 
 
 async def test_step_to_end_continues_until_a_node_needs_repair(pack):
-    lines = []
+    lines: list[str] = []
 
     result = await stepping.step(
         "demo",
         "flow",
-        _FakeMcp(),
+        StepMcp(),
         values={"keyword": "milk"},
         outputs={"parse.keyword": "milk"},
         to="end",
         emit=lines.append,
     )
 
+    assert result.position is not None
     assert result.to_dict()["outcome"] == "stopped" and result.position.idx == 2
     assert result.to_dict()["message"] == result.message
     assert [line for line in lines if line.startswith("node ")] == [
@@ -658,10 +695,10 @@ async def test_regression_invalid_step_target_preserves_script_and_position(
         "values": {"keyword": "milk"},
     }
     if existing:
-        stepping.save_state(state)
+        _seed_checkpoint(state)
     before = stepping.read_state()
     values = {} if existing else {"keyword": "milk"}
-    mcp = _FakeMcp()
+    mcp = StepMcp()
 
     with pytest.raises(model.PlaybookError, match="no node 'missing'"):
         await stepping.step(
@@ -677,7 +714,7 @@ async def test_regression_invalid_step_target_preserves_script_and_position(
     assert mcp.calls == []
     assert stepping.read_state() == before
     assert vthread.load() == vthread.Thread(
-        [vthread.Bubble(vthread.USER, "keep task")], ["keep reply"]
+        [vthread.Bubble(USER, "keep task")], ["keep reply"]
     )
 
 
@@ -691,7 +728,7 @@ async def test_step_applies_gesture_range_and_unlock_preamble_once_per_invocatio
     await stepping.step(
         "demo",
         "flow",
-        _FakeMcp(),
+        StepMcp(),
         values={"keyword": "milk"},
         outputs={"parse.keyword": "milk"},
         to="end",
@@ -713,7 +750,7 @@ async def test_step_applies_gesture_range_and_unlock_preamble_once_per_invocatio
 
 async def test_step_default_range_runs_the_real_macro_runner():
     write_pack(playbooks={"flow": FLOW}, macros=("open-app", "add-cart"))
-    mcp = _FakeMcp()
+    mcp = StepMcp()
 
     result = await stepping.step(
         "demo",
@@ -724,6 +761,7 @@ async def test_step_default_range_runs_the_real_macro_runner():
         emit=lambda _: None,
     )
 
+    assert result.position is not None
     assert result.to_dict()["outcome"] == "paused" and result.position.idx == 2
     assert "tap" in [name for name, args in mcp.calls]
 
@@ -734,7 +772,7 @@ async def test_step_with_empty_input_keeps_reply_staged(pack):
     await stepping.step(
         "demo",
         "flow",
-        _FakeMcp(),
+        StepMcp(),
         values={"keyword": ""},
         outputs={"parse.keyword": "milk"},
         reply="yes",
@@ -742,7 +780,7 @@ async def test_step_with_empty_input_keeps_reply_staged(pack):
     )
 
     assert vthread.load() == vthread.Thread(
-        [vthread.Bubble(vthread.USER, "(stepping demo/flow)")], ["yes"]
+        [vthread.Bubble(USER, "(stepping demo/flow)")], ["yes"]
     )
 
 
@@ -752,17 +790,18 @@ async def test_step_with_empty_input_keeps_reply_staged(pack):
         {"paid_by_currency": {"¥": "45"}},
         {"revisions_by_run": {"order": -1}},
         {"outputs": None},
+        {"yes": "yes"},
+        {"awaiting": "false"},
         {"round": {"key": "item", "at": 1}},
     ],
 )
 async def test_invalid_checkpoint_does_not_stage_a_reply_or_move(pack, damage):
-    from conductor_fakes import build_program
-
     from physiclaw.debug import thread as vthread
+    from tests.conductor.conductor_fakes import build_program
 
     state = {**build_program(keyword="milk").state(), **damage}
-    stepping.save_state(state)
-    mcp = _FakeMcp()
+    _seed_checkpoint(state)
+    mcp = StepMcp()
     with pytest.raises(model.PlaybookError, match="--reset"):
         await stepping.step("demo", "flow", mcp, reply="yes", emit=lambda _: None)
     assert not vthread.thread_path().exists()
@@ -774,10 +813,10 @@ async def test_invalid_checkpoint_does_not_stage_a_reply_or_move(pack, damage):
 async def test_unidentifiable_checkpoint_requires_reset_before_stepping(pack, owner):
     from physiclaw.debug import thread
 
-    stepping.save_state({"schema": SUSPENDED_SCHEMA, "idx": 1, **owner})
+    _seed_checkpoint({"schema": SUSPENDED_SCHEMA, "idx": 1, **owner})
     before = stepping.state_path().read_bytes()
     thread.seed("keep this script", [])
-    mcp = _FakeMcp()
+    mcp = StepMcp()
 
     with pytest.raises(model.PlaybookError, match="--reset"):
         await stepping.step(
@@ -790,9 +829,7 @@ async def test_unidentifiable_checkpoint_requires_reset_before_stepping(pack, ow
         )
     assert stepping.state_path().read_bytes() == before
     assert mcp.calls == []
-    assert thread.load() == thread.Thread(
-        [thread.Bubble(thread.USER, "keep this script")]
-    )
+    assert thread.load() == thread.Thread([thread.Bubble(USER, "keep this script")])
     with pytest.raises(model.PlaybookError, match="--reset"):
         stepping.status("demo", "flow")
     assert "position_error" in stepping.catalog()[0]["playbooks"][0]
@@ -806,8 +843,8 @@ async def test_incompatible_checkpoint_requires_reset_before_stepping(pack):
         "playbook": "flow",
         "idx": 1,
     }
-    stepping.save_state(state)
-    mcp = _FakeMcp()
+    _seed_checkpoint(state)
+    mcp = StepMcp()
     with pytest.raises(model.PlaybookError, match="--reset"):
         await stepping.step("demo", "flow", mcp, reply="yes", emit=lambda _: None)
     assert mcp.calls == []
@@ -821,13 +858,13 @@ async def test_incompatible_checkpoint_requires_reset_before_stepping(pack):
 
 
 async def test_jump_to_run_discards_previous_round_offset(pack):
-    from conductor_fakes import EACH, LEG, build_program
+    from tests.conductor.conductor_fakes import EACH, LEG, build_program
 
     write_pack(
         playbooks={"flow": EACH, "flow.leg": LEG}, macros=("open-app", "add-cart")
     )
     paths.debug_dir().mkdir(parents=True, exist_ok=True)
-    stepping.save_state(
+    _seed_checkpoint(
         {
             **build_program(keyword="milk").state(),
             "idx": 1,
@@ -838,24 +875,28 @@ async def test_jump_to_run_discards_previous_round_offset(pack):
     )
 
     result = await stepping.step(
-        "demo", "flow", _FakeMcp(), at="leg", emit=lambda _: None
+        "demo", "flow", StepMcp(), at="leg", emit=lambda _: None
     )
 
     assert result.outcome == "paused"
-    assert stepping.load_state("demo", "flow")["round"] == {"key": "milk", "at": 1}
+    assert present(stepping.load_state("demo", "flow"))["round"] == {
+        "key": "milk",
+        "at": 1,
+    }
 
 
 async def test_step_to_named_node_includes_that_node(pack):
     result = await stepping.step(
         "demo",
         "flow",
-        _FakeMcp(),
+        StepMcp(),
         values={"keyword": "milk"},
         outputs={"parse.keyword": "milk"},
         to="search",
         emit=lambda _: None,
     )
 
+    assert result.position is not None
     assert result.outcome == "stopped" and result.position.idx == 2
 
 
@@ -870,8 +911,8 @@ async def test_stop_behind_cursor_refuses_before_staging_or_moving(pack, at):
         "idx": 1,
         "values": {"keyword": "milk"},
     }
-    stepping.save_state(state)
-    mcp = _FakeMcp()
+    _seed_checkpoint(state)
+    mcp = StepMcp()
 
     with pytest.raises(model.PlaybookError, match="already past 'parse'"):
         await stepping.step(
@@ -883,27 +924,25 @@ async def test_stop_behind_cursor_refuses_before_staging_or_moving(pack, at):
     assert not vthread.thread_path().exists()
 
 
-async def test_stopping_at_a_seeded_node_skips_following_macro(pack):
-    from physiclaw.macros import runner as macro_runner
-
+async def test_stopping_at_a_seeded_node_skips_following_macro(pack, run_macro):
     result = await stepping.step(
         "demo",
         "flow",
-        _FakeMcp(),
+        StepMcp(),
         values={"keyword": "milk"},
         outputs={"parse.keyword": "milk"},
         to="parse",
         emit=lambda _: None,
     )
 
+    assert result.position is not None
     assert result.outcome == "paused" and result.position.idx == 1
-    macro_runner.run_and_record.assert_not_awaited()
+    run_macro.assert_not_awaited()
 
 
 async def test_step_suspends_an_unanswered_ask_and_persists_gate(pack, mocker):
-    from conductor_fakes import write_channel
-
     from physiclaw.conductor.walk.suspension import suspended_path
+    from tests.conductor.conductor_fakes import write_channel
 
     write_channel()
     write_pack(
@@ -920,21 +959,20 @@ async def test_step_suspends_an_unanswered_ask_and_persists_gate(pack, mocker):
     suspended_path().write_text("real wake pending", encoding="utf-8")
 
     result = await stepping.step(
-        "demo", "flow", _FakeMcp(), to="end", emit=lambda _: None
+        "demo", "flow", StepMcp(), to="end", emit=lambda _: None
     )
 
     assert result.to_dict()["outcome"] == "suspended"
+    assert result.position is not None
     assert result.position.awaiting is True and result.position.idx == 1
-    assert stepping.load_state("demo", "flow")["awaiting"] is True
+    assert present(stepping.load_state("demo", "flow"))["awaiting"] is True
     assert suspended_path().read_text(encoding="utf-8") == "real wake pending"
 
 
-async def test_run_macro_emits_the_step_log_and_shows_the_view(pack, mocker) -> None:
-    from physiclaw.macros import runner as macro_runner
-
+async def test_run_macro_emits_the_step_log_and_shows_the_view(pack, run_macro) -> None:
     lines: list[str] = []
-    seen: list = []
-    mcp = _FakeMcp()
+    seen: list[tuple[str, int]] = []
+    mcp = StepMcp()
 
     out = await debug_macros.run_macro(
         debug_macros.find_macro("demo/open-app"),
@@ -946,7 +984,8 @@ async def test_run_macro_emits_the_step_log_and_shows_the_view(pack, mocker) -> 
         observe=lambda call, blocks: seen.append((call.name, len(blocks))),
     )
 
-    kwargs = macro_runner.run_and_record.await_args.kwargs
+    assert run_macro.await_args is not None
+    kwargs = run_macro.await_args.kwargs
     assert kwargs["start_at"] == "go" and kwargs["stop_after"] == "go"
     assert out["ok"] is True and out["message"] == "ran"
     assert lines == ["ran", "(0 rows)"] or lines[0] == "ran"
@@ -959,25 +998,27 @@ async def test_regression_macro_history_and_observer_keep_qualified_names():
     write_pack(app="alpha", macros=("open-app",))
     write_pack(app="beta", macros=("open-app",))
     seen = []
-    options = {
-        "emit": lambda _: None,
-        "observe": lambda call, blocks: seen.append(call.arguments["name"]),
-        "caller": "studio",
-    }
+
+    def observe(call, blocks):
+        seen.append(call.arguments["name"])
 
     first = await debug_macros.run_macro(
         debug_macros.find_macro("alpha/open-app"),
         {},
-        _FakeMcp(),
+        StepMcp(),
         record_as="alpha/open-app",
-        **options,
+        emit=lambda _: None,
+        observe=observe,
+        caller="studio",
     )
     second = await debug_macros.run_macro(
         debug_macros.find_macro("beta/open-app"),
         {},
-        _FakeMcp(),
+        StepMcp(),
         record_as="beta/open-app",
-        **options,
+        emit=lambda _: None,
+        observe=observe,
+        caller="studio",
     )
 
     assert first["ok"] and second["ok"]
@@ -1016,7 +1057,8 @@ def test_at_abandons_a_pending_ask(pack) -> None:
         ],
     )
     state = stepping.load_state("demo", "flow")
-    stepping.save_state({**state, "awaiting": True, "yes": ["ok"], "no": ["no"]})
+    assert state is not None
+    _seed_checkpoint({**state, "awaiting": True, "yes": ["ok"], "no": ["no"]})
 
     result = runner.invoke(
         app, ["playbooks", "step", "demo/flow", "--at", "open", "--json"]
@@ -1026,6 +1068,7 @@ def test_at_abandons_a_pending_ask(pack) -> None:
     out = json.loads(result.stdout)  # stdout is the JSON alone under --json
     assert out["outcome"] == "paused" and out["position"]["awaiting"] is False
     left = stepping.load_state("demo", "flow")
+    assert left is not None
     assert left["yes"] == [] and left["no"] == [] and left["ask_text"] == ""
 
 
@@ -1033,7 +1076,7 @@ def test_at_abandons_a_pending_ask(pack) -> None:
 
 
 def test_catalog_lists_the_channel_boot_with_its_activate_step(pack) -> None:
-    from conductor_fakes import write_channel
+    from tests.conductor.conductor_fakes import write_channel
 
     write_channel(
         "kind: macro\nschema: 1\nname: open\ndescription: d\nsteps:\n  - home_screen\n"
@@ -1054,17 +1097,20 @@ def test_stepping_the_boot_reads_the_staged_reply_as_the_request(pack, mocker) -
     # The boot has no inputs and reads the thread first: `--reply` is the
     # user's message there, seeded before the opening read — and the
     # activate step's parse_task runs over the virtual thread.
-    from conductor_fakes import write_channel
-
     from physiclaw.conductor.load import scaffold
-    from physiclaw.conductor.micro.decision import MicroOutcome, MicroResult
+    from physiclaw.conductor.micro.decision import (
+        MicroOutcome,
+        MicroRequest,
+        MicroResult,
+    )
     from physiclaw.debug import thread as vthread
+    from tests.conductor.conductor_fakes import write_channel
 
     write_channel(
         "kind: macro\nschema: 1\nname: open\ndescription: d\nsteps:\n  - home_screen\n"
     )
     scaffold.ensure_channel_boot(paths.playbooks_dir() / "channel" / "wechat")
-    seen: list = []
+    seen: list[MicroRequest] = []
 
     class _Micro:
         async def run(self, req):
