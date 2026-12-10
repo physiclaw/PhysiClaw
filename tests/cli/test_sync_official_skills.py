@@ -43,6 +43,7 @@ from typer.testing import CliRunner
 
 from physiclaw.port import locks as file_lock
 from physiclaw.port.backends import windows
+from tests.support.windows import WindowsPermissionError
 from tests.timing_helpers import WAIT_TIMEOUT
 
 osk = importlib.import_module("physiclaw.cli.sync_official_skills")
@@ -693,10 +694,8 @@ def _fail_replace(mocker, official, step, error, *, failures=None):
     return attempts
 
 
-def _windows_permission_error(code):
-    error = PermissionError("native rename blocked")
-    vars(error)["winerror"] = code
-    return error
+def _windows_permission_error(code: int | None) -> PermissionError:
+    return WindowsPermissionError("native rename blocked", code)
 
 
 @pytest.fixture

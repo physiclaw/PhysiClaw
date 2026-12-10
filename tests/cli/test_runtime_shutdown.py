@@ -21,6 +21,7 @@ from physiclaw.port import processes as process_port
 from tests.cli import runtime_shutdown_app as fixture_app
 from tests.cli.runtime_shutdown_app import STARTUP_TIMEOUT
 from tests.support.assertions import present
+from tests.support.windows import WindowsPermissionError
 from tests.timing_helpers import WAIT_TIMEOUT
 
 pytestmark = pytest.mark.integration
@@ -77,13 +78,15 @@ async def test_unconfigured_server_serves_mcp_after_hardware_ready_without_agent
 
 
 @pytest.mark.parametrize(
-    "code, winerror", [(errno.EADDRINUSE, None), (errno.EACCES, 10013)]
+    "error",
+    [
+        OSError(errno.EADDRINUSE, "unavailable port"),
+        WindowsPermissionError("unavailable port", 10013),
+    ],
 )
 def test_regression_adjacent_port_selection_retries_unavailable_windows_ports(
-    mocker, code, winerror
+    mocker, error: OSError
 ):
-    error = OSError(code, "unavailable port")
-    vars(error)["winerror"] = winerror
     first_control = mocker.MagicMock()
     first_bridge = mocker.MagicMock()
     control = mocker.MagicMock()
