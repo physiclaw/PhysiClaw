@@ -34,6 +34,7 @@ from pcb.tools.kicad_board import (
     rotate,
     values,
 )
+from pcb.tools.route_flow import route_flows
 from pcb.tools.routing_labels import LABEL_BASELINE, area, bounds, routing_labels
 
 UI = Path(__file__).resolve().parent / "explorer"
@@ -252,9 +253,11 @@ def routing_art(
         raise ValueError("Routed arcs need a matching SVG arc.")
     routes, markers = board_routes(board)
     connections = trace_connections(board, routes)
+    flows = route_flows(board, routes, connections)
     branch_refs: dict[int, set[str]] = defaultdict(set)
     for i, route in enumerate(routes):
         connection = connections[i]
+        flow = flows[i]
         branch_refs[connection].update(
             end.removeprefix("pad-").rsplit("-", 1)[0]
             for end in route.ends
@@ -267,10 +270,14 @@ def routing_art(
             data_net=route.net,
             data_connection=connection,
             data_ends=" ".join(route.ends),
+            data_offset=fmt(flow.offset),
             **({"role": "button", "tabindex": "0"} if i == connection else {}),
             **{"class": "trace " + side},
         )
-        for start, end, width in route.segments:
+        segments = reversed(route.segments) if flow.reverse else iter(route.segments)
+        for start, end, width in segments:
+            if flow.reverse:
+                start, end = end, start
             draw(
                 group,
                 "line",
@@ -379,6 +386,17 @@ def routing_art(
                 y=fmt(b + LABEL_BASELINE),
                 **{"class": "ref-label" if label == ref else "board-name"},
             ).text = label
+    # Mark the controller pins only while the shared driver UART is selected.
+    controller = next(fp for fp in board.footprints if fp.ref == "U3")
+    for pad in controller.pads:
+        if pad.net in {"TMC_TX", "TMC_BUS"}:
+            draw(
+                captions,
+                "text",
+                x=fmt(pad.xy[0] - 3.1),
+                y=fmt(pad.xy[1]),
+                **{"class": "uart-pin ref-label"},
+            ).text = "TX" if pad.net == "TMC_TX" else "RX"
     art.append(captions)
     label_boxes = [box for labels in positions.values() for _, box in labels]
     a, b, c, d = bounds([(x, y, x + w, y + h), *hits.values(), *label_boxes])

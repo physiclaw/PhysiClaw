@@ -48,6 +48,15 @@ h1,h2,p,figure{margin:0}
   display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;
   gap:6px 16px;padding:6px 18px;border-bottom:1px solid var(--line)
 }
+.flow{pointer-events:none;stroke:none}
+@media screen and (prefers-reduced-motion:no-preference){
+  .flow{
+    stroke:white;stroke-width:.14;opacity:0;
+    animation:route-flow cubic-bezier(.32,.22,.68,.78),route-fade ease-in-out
+  }
+  @keyframes route-flow{from{stroke-dashoffset:var(--offset)}to{stroke-dashoffset:calc(var(--offset) - var(--sweep))}}
+  @keyframes route-fade{0%,100%{opacity:0}14%,82%{opacity:.9}}
+}
 #board-view{font-size:.875rem;font-weight:650}
 .fullscreen-toggle,.copy-part{
   border:0;background:transparent;color:var(--link);cursor:pointer
@@ -120,6 +129,9 @@ h1,h2,p,figure{margin:0}
 .land{fill:var(--pad-fill);stroke:var(--via-ring);stroke-width:.038}
 .component-center{fill:none;stroke:var(--component-color);pointer-events:none}
 .net-active .component-center{opacity:.25}
+.uart-pin{display:none;pointer-events:none;dominant-baseline:central;text-anchor:end;font-family:var(--mono)}
+.board:has(.trace.on-net[data-net="TMC_TX"]) .uart-pin{display:inline}
+.board:has(.trace.on-net[data-net="TMC_TX"]) #fill-R34 .component-center{opacity:1}
 .thermal-cap{fill:var(--via-ring);pointer-events:none}
 .body-art{stroke:var(--drawing-outline);stroke-width:.09;fill:none;pointer-events:none}
 .package-body{display:none;pointer-events:none;stroke:none;fill:var(--package-body)}

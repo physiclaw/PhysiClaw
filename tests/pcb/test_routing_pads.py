@@ -1,12 +1,19 @@
 """Rendering regressions for routing artwork and its electrical connections."""
 
+from collections import defaultdict
+from collections.abc import Iterator
+from itertools import pairwise
+from math import dist
 from xml.etree import ElementTree as ET
 
 import pytest
 
 from pcb.tools.board_explorer import footprint_pads, routing_art, routing_ruler
+from pcb.tools.board_routes import board_routes, pad_id
 from pcb.tools.inspection_views import (
     SVG,
+    Box,
+    Line,
     board_bounds,
     board_edges,
     boxes_overlap,
@@ -14,15 +21,48 @@ from pcb.tools.inspection_views import (
     component_reference,
     place_labels,
 )
-from pcb.tools.kicad_board import Footprint
+from pcb.tools.kicad_board import Board, Footprint, Pad, Point, children, point_value
 from tests.support.assertions import present
-
-type Box = tuple[float, float, float, float]
 
 
 def label_box(group: ET.Element) -> Box:
     left, top, right, bottom = map(float, group.attrib["data-box"].split())
     return left, top, right, bottom
+
+
+def via_center(via: ET.Element) -> Point:
+    return float(via.attrib["cx"]), float(via.attrib["cy"])
+
+
+def trace_lines(trace: ET.Element) -> Iterator[Line]:
+    for line in trace.findall(SVG + "line"):
+        yield (
+            (float(line.attrib["x1"]), float(line.attrib["y1"])),
+            (float(line.attrib["x2"]), float(line.attrib["y2"])),
+        )
+
+
+def test_flow_runs_follow_copper_in_contact_order(pcb_board: Board) -> None:
+    routes, markers = board_routes(pcb_board)
+    vias = {
+        f"via-{i}": point_value(via, "at")
+        for i, via in enumerate(children(pcb_board.tree, "via"))
+    }
+    pads = {
+        pad_id(fp.ref, i): pad
+        for fp in pcb_board.footprints
+        for i, pad in enumerate(fp.pads)
+    }
+    for route in routes:
+        for first, second in pairwise(route.segments):
+            assert first[1] == second[0]
+        for contact, point in route.contact_points():
+            if contact in pads:
+                assert pads[contact].edge_distance(point) <= 1e-6
+            elif contact in markers:
+                assert markers[contact][0] == point
+            else:
+                assert vias[contact] == point
 
 
 def test_reference_labels_respect_package_bodies_and_offset_connector(pcb_board):
@@ -128,7 +168,7 @@ class TestRoutingPad:
         cls.art = routing_art(pcb_board, cls.fitted, set())
         cls.by_id = {el.attrib["id"]: el for el in cls.art.iter() if el.get("id")}
 
-    def runs(self, net):
+    def runs(self, net: str) -> list[ET.Element]:
         return self.art.findall(SVG + f'g[@data-net="{net}"]')
 
     def describe_contact(self, key):
@@ -136,7 +176,7 @@ class TestRoutingPad:
         if el.get("class") == "land":
             return key.removeprefix("pad-").rsplit("-", 1)[0], el.get("data-pin")
         if el.get("class") == "via":
-            return "Via", float(el.attrib["cx"]), float(el.attrib["cy"])
+            return "Via", *via_center(el)
         return (el.get("data-name"),)
 
     def connection_contacts(self, net, start_pad):
@@ -154,6 +194,150 @@ class TestRoutingPad:
         assert float(board.attrib["x"]) - left == pytest.approx(
             float(board.attrib["y"]) - top, abs=5e-08
         )
+
+    def test_flow_reaches_the_intended_pins(self) -> None:
+        edges: defaultdict[str, defaultdict[Point, set[Point]]] = defaultdict(
+            lambda: defaultdict(set)
+        )
+        reached: defaultdict[str, set[Point]] = defaultdict(set)
+        for trace in self.art.findall(SVG + "g[@data-connection]"):
+            for a, b in trace_lines(trace):
+                edges[trace.attrib["data-net"]][a].add(b)
+
+        def lands(net: str, name: str) -> list[Pad]:
+            ref, number = name.split(".")
+            pads = [p for p in self.footprints[ref].pads if p.number == number]
+            assert pads and all(p.net == net for p in pads), (name, net)
+            return pads
+
+        def reaches(net: str, source: str, destinations: str) -> None:
+            # Copper may end anywhere inside a land, not just at its centre.
+            start = lands(net, source)
+            graph = edges[net]
+            pending = [
+                xy for xy in graph if any(p.edge_distance(xy) <= 1e-6 for p in start)
+            ]
+            visited = set()
+            while pending:
+                xy = pending.pop()
+                if xy not in visited:
+                    visited.add(xy)
+                    pending.extend(graph.get(xy, ()))
+            reached[net].update(visited)
+            for destination in destinations.split():
+                end = lands(net, destination)
+                assert any(
+                    p.edge_distance(xy) <= 1e-6 for xy in visited for p in end
+                ), (net, source, destination)
+
+        # Keep these schematic expectations independent of the viewer's pin map.
+        for net, source, receivers in (
+            ("RESET_SINK", "U2.2", "R3.1"),
+            ("ESP_EN", "SW1.1", "U3.3"),
+            ("ESP_EN", "R3.2", "U3.3 TP3.1"),
+            ("ESP_EN", "Q1.3", "U3.3 U7.1"),
+            ("ESP_RX", "U4.21", "U3.34"),
+            ("ESP_TX_SRC", "U3.35", "R5.1"),
+            ("ESP_TX", "R5.2", "U4.20"),
+            ("TMC_TX", "U3.28", "R34.1"),
+            ("TMC_BUS", "R34.2", "U9.14 U10.14 U3.27"),
+            ("ACTUATOR_ARM", "U3.12", "U7.2 R23.1"),
+            ("ACT_OE_N", "U7.4", "U6.1 U8.1 R25.2 TP10.1"),
+            ("DRV_DISABLE_CMD", "U3.16", "U8.2 R24.2"),
+            ("DRIVERS_DISABLE", "U8.4", "U9.2 U10.2 R35.2 TP14.1"),
+            ("BOOT_N", "Q2.3", "U3.25 R10.2 TP5.1"),
+            ("BOOT_BASE", "R8.2", "Q2.1"),
+            ("EN_BASE", "R7.2", "Q1.1"),
+            ("USB_DM_CONN", "J1.A7", "U4.4"),
+            ("USB_DM_CONN", "J1.B7", "U4.4"),
+            ("USB_DP_CONN", "J1.B6", "U4.3"),
+            ("USB_DTR_N", "U4.23", "Q2.2 R7.1 R9.2"),
+            ("USB_RTS_N", "U4.19", "Q1.2 R8.1 R6.2"),
+            ("USB_VBUS", "J1.A4", "U5.5 C16.1 R14.1"),
+            ("USB_VBUS_SENSE", "R14.2", "R12.1 U4.8"),
+            ("USB_BRIDGE_RESET_N", "R13.2", "U4.9"),
+            ("USB_CC1", "J1.A5", "R16.1"),
+            ("USB_CC2", "J1.B5", "R15.1"),
+            ("VIN_RAW", "J3.1", "F1.1"),
+            ("VIN_FUSED", "F1.2", "Q5.5 Q5.8"),
+            ("REV_GATE", "R30.1", "Q5.4 D6.2"),
+            ("BUCK_SW", "U1.2", "C1.2 L1.1"),
+            ("BUCK_BST", "C1.1", "U1.6"),
+            ("Net-(U1-FB)", "R2.2", "C2.2 U1.4 R1.1"),
+            ("SOL_CMD", "U3.8", "U6.2"),
+            ("SOL_SAFE", "U6.4", "R19.1"),
+            ("SOL_ENABLE", "R19.2", "Q3.1 R17.1 TP7.1"),
+            ("SOL_GATE_SINK", "Q3.3", "R21.1"),
+            ("SOL_GATE", "R21.2", "Q4.4 R22.2"),
+            ("SOL_POS", "Q4.8", "J2.1 D2.1"),
+            # The indicator leaves a different point on the same diode pad.
+            ("SOL_POS", "D2.1", "R18.1"),
+            ("STATUS_ALARM", "U3.31", "R26.1 R27.1"),
+            ("STATUS_IDLE", "U3.30", "R28.1 R29.1"),
+            ("POWER_LED_A", "R11.2", "D1.2"),
+            ("SOL_OUT_LED_A", "R18.2", "D3.2"),
+            ("ALARM_LED_A", "R27.2", "D4.2"),
+            ("IDLE_LED_A", "R29.2", "D5.2"),
+            ("V12", "Q5.3", "Q5.1 D6.1"),
+            ("V3V3", "L1.2", "R2.1 C3.1 C4.1 C2.1"),
+            ("GND", "R1.2", "U1.1"),
+            ("GND", "C25.2", "U9.10 U9.29"),
+            ("GND", "C32.2", "U10.10 U10.29"),
+        ):
+            reaches(net, source, receivers)
+        for axis, driver, connector, step, direction, cap, pump, vcp, sense in (
+            ("X", "U9", "J4", "10", "11", 25, 27, 28, 32),
+            ("Y", "U10", "J5", "33", "36", 32, 34, 35, 37),
+        ):
+            reaches(axis + "_STEP", "U3." + step, driver + ".16")
+            reaches(axis + "_DIR", "U3." + direction, driver + ".19")
+            reaches(axis + "_5VOUT", driver + ".8", f"C{cap}.1")
+            reaches(axis + "_CPO", driver + ".4", f"C{pump}.1")
+            reaches(axis + "_CPI", f"C{pump}.2", driver + ".5")
+            reaches(axis + "_VCP", driver + ".6", f"C{vcp}.1")
+            reaches(axis + "_SENSE_A", driver + ".23", f"R{sense}.1")
+            reaches(axis + "_SENSE_B", driver + ".27", f"R{sense + 1}.1")
+            for pin, (coil, output) in enumerate(
+                (("A1", 24), ("A2", 21), ("B1", 26), ("B2", 1)), 1
+            ):
+                reaches(f"{axis}_{coil}", f"{driver}.{output}", f"{connector}.{pin}")
+
+        # A reversed spur can leave the main path intact. Check every segment
+        # back to a known source, including local feeds from the inner planes.
+        vias = defaultdict(set)
+        for via in self.art.findall(SVG + 'circle[@class="via"]'):
+            vias[via.attrib["data-net"]].add(via_center(via))
+        for net, graph in edges.items():
+            ends = set().union(*graph.values())
+            if net == "GND":
+                # Ground returns end at a via or a driver's exposed pad.
+                pads = lands(net, "U9.29") + lands(net, "U10.29")
+                for xy in ends - graph.keys() - vias[net]:
+                    assert any(p.edge_distance(xy) <= 1e-6 for p in pads), xy
+            elif net in {"V12", "V3V3"}:
+                assert graph.keys() - ends - vias[net] <= reached[net], net
+            else:
+                assert graph.keys() <= reached[net], (net, graph.keys() - reached[net])
+
+    def test_pulses_meet_at_shared_pads_vias_and_forks(self) -> None:
+        phases: dict[tuple[str, Point], float] = {}
+        for trace in self.art.findall(SVG + "g[@data-connection]"):
+            net = trace.attrib["data-net"]
+            phase = float(trace.attrib["data-offset"])
+            for a, b in trace_lines(trace):
+                length = dist(a, b)
+                for point, time in ((a, phase), (b, phase + length)):
+                    expected = phases.setdefault((net, point), time)
+                    # The standalone SVG rounds coordinates to four decimals.
+                    assert time == pytest.approx(expected, abs=0.001), (net, point)
+                phase += length
+
+    def test_ground_vias_receive_returns(self) -> None:
+        for trace in self.runs("GND"):
+            for key in trace.attrib["data-ends"].split():
+                if key.startswith("via-"):
+                    _, end = list(trace_lines(trace))[-1]
+                    assert end == via_center(self.by_id[key])
 
     def test_trace_geometry_keeps_the_physical_contacts_of_each_leg(self):
         def contacts(trace):

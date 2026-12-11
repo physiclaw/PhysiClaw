@@ -2,19 +2,39 @@
 
 import math
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from functools import cached_property
 from itertools import pairwise
 
 from pcb.tools.kicad_board import Board, Point, children, point_value, values
+
+type Segment = tuple[Point, Point, float]  # Start, end and copper width in mm.
 
 
 @dataclass
 class Route:
     layer: str
     net: str
-    segments: list[tuple[Point, Point, float]]
+    segments: list[Segment]
     ends: list[str]
+    start_count: int = 1
+
+    @property
+    def tips(self) -> tuple[Point, Point]:
+        return self.segments[0][0], self.segments[-1][1]
+
+    def contact_points(self) -> Iterator[tuple[str, Point]]:
+        """A short run inside one pad touches that pad at both ends."""
+        start, end = self.tips
+        for i, key in enumerate(self.ends):
+            yield key, start if i < self.start_count else end
+        if len(self.ends) == 1:
+            yield self.ends[0], end
+
+    @cached_property
+    def length(self) -> float:
+        return sum(math.dist(a, b) for a, b, _ in self.segments)
 
 
 def pad_id(ref: str | None, index: int) -> str:
@@ -50,9 +70,9 @@ def board_routes(board: Board) -> tuple[list[Route], dict[str, tuple[Point, str]
             tracks[key].append((start, end, values(seg, "width")[0]))
             points[key].update((start, end))
 
-    routes = []
+    routes: list[Route] = []
     for key, tracks_on_net in sorted(tracks.items()):
-        segments: list[tuple[Point, Point, float]] = []
+        segments: list[Segment] = []
         incident = defaultdict(list)
         for start, end, width in tracks_on_net:
             # KiCad can place a pad or a branch in the middle of a straight segment.
@@ -85,26 +105,34 @@ def board_routes(board: Board) -> tuple[list[Route], dict[str, tuple[Point, str]
                 contacts.append(marker)
             stops[xy] = contacts
 
-        # Bends and changes in track width belong to one run. Stop at every contact.
+        # Walk from a contact so the lines and their endpoint IDs share an
+        # order, even when individual KiCad segments were drawn backwards.
         seen = set()
-        for index in range(len(segments)):
-            if index in seen:
-                continue
-            run, ends, pending = [], [], [index]
-            while pending:
-                edge = pending.pop()
+        runs = {}
+        starts = dict.fromkeys([*stops, *incident])
+        for start in starts:  # Include closed loops with no contacts last.
+            for edge in incident[start]:
                 if edge in seen:
                     continue
-                seen.add(edge)
-                segment = segments[edge]
-                run.append(segment)
-                a, b, _ = segment
-                for xy in (a, b):
+                run = []
+                index = edge
+                xy = start
+                while edge not in seen:
+                    seen.add(edge)
+                    index = min(index, edge)
+                    a, b, width = segments[edge]
+                    other = b if xy == a else a
+                    run.append((xy, other, width))
+                    xy = other
                     if xy in stops:
-                        ends.extend(stops[xy])
-                    else:
-                        pending.extend(incident[xy])
-            routes.append(Route(*key, run, list(dict.fromkeys(ends))))
+                        break
+                    first, second = incident[xy]
+                    edge = second if edge == first else first
+                origin = stops.get(start, [])
+                ends = list(dict.fromkeys(origin + stops.get(xy, [])))
+                runs[index] = Route(*key, run, ends, len(origin))
+        # Preserve the original pick and paint order at crossings.
+        routes.extend(runs[i] for i in sorted(runs))
     return routes, markers
 
 

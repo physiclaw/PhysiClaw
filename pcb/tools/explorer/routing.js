@@ -1,12 +1,16 @@
-const board = document.querySelector('.board');
+const board = /** @type {SVGSVGElement} */ (document.querySelector('.board'));
 const zh = document.documentElement.lang === 'zh-CN';
 const partsLink = document.querySelector('.board-meta a');
+/** @typedef {{trace: SVGGElement, contacts: Element[], d: string,
+ *             length: number, offset: number, reverse?: boolean}} Run */
+/** @type {Map<string, Run[]>} */
 const connections = new Map();
+/** @type {Map<Element, SVGGElement[]>} */
 const incident = new Map();
-const contactsOf = new Map();
+const segments = [];
 
 const figure = board.closest('.routing-figure');
-const fullscreen = figure.querySelector('.fullscreen-toggle');
+const fullscreen = /** @type {HTMLButtonElement} */ (figure.querySelector('.fullscreen-toggle'));
 const enterLabel = fullscreen.textContent;
 const exitLabel = zh ? '退出全屏' : 'Exit full screen';
 const toggleFullscreen = setupFullscreen(figure, expanded => {
@@ -36,18 +40,42 @@ for (const part of document.querySelectorAll('.part-number')) {
   part.append(button);
 }
 
+/**
+ * @template K, V
+ * @param {Map<K, V[]>} groups
+ * @param {K} key
+ * @param {V} value
+ */
 function appendToGroup(groups, key, value) {
   if (!groups.has(key)) groups.set(key, []);
   groups.get(key).push(value);
 }
 
-for (const trace of board.querySelectorAll('.trace')) {
-  appendToGroup(connections, trace.dataset.connection, trace);
-  const contacts = trace.dataset.ends.split(' ').filter(Boolean).map(id => document.getElementById(id));
-  contactsOf.set(trace, contacts);
-  for (const contact of contacts) {
-    appendToGroup(incident, contact, trace);
+const refOf = el => el.closest('.footprint')?.dataset.ref;
+const isDriverUart = net => net === 'TMC_TX' || net === 'TMC_BUS';
+/** @type {Run[]} */
+const driverUart = [];
+const traces = /** @type {NodeListOf<SVGGElement>} */ (board.querySelectorAll('.trace'));
+for (const trace of traces) {
+  const {connection, net, ends, offset} = trace.dataset;
+  const contacts = ends.split(' ').filter(Boolean).map(id => board.getElementById(id));
+  for (const contact of contacts) appendToGroup(incident, contact, trace);
+
+  // Use the same ordered copper segments for hit testing and pulse playback.
+  let d = '', length = 0;
+  for (const line of trace.querySelectorAll('line')) {
+    const x = Number(line.getAttribute('x1')), y = Number(line.getAttribute('y1'));
+    const x2 = Number(line.getAttribute('x2')), y2 = Number(line.getAttribute('y2'));
+    const dx = x2 - x, dy = y2 - y;
+    const lengthSquared = dx * dx + dy * dy;
+    segments.push({x, y, dx, dy, lengthSquared, trace, radius: Number(line.getAttribute('stroke-width')) / 2});
+    if (!d) d = `M${x} ${y}`;
+    d += `L${x2} ${y2}`;
+    length += Math.sqrt(lengthSquared);
   }
+  const run = {trace, contacts, d, length, offset: Number(offset)};
+  appendToGroup(connections, connection, run);
+  if (isDriverUart(net)) driverUart.push(run);
 }
 const connectorTraces = new Map();
 for (const connector of board.querySelectorAll('.part-hit[id^="J"]')) {
@@ -56,12 +84,6 @@ for (const connector of board.querySelectorAll('.part-hit[id^="J"]')) {
 }
 const captionOf = id => document.getElementById('caption-' + id);
 const modifiedClick = event => event.ctrlKey || event.metaKey || event.shiftKey || event.altKey;
-const segments = [...board.querySelectorAll('.trace line')].map(line => {
-  const x = line.x1.baseVal.value, y = line.y1.baseVal.value;
-  const dx = line.x2.baseVal.value - x, dy = line.y2.baseVal.value - y;
-  return {x, y, dx, dy, lengthSquared: dx * dx + dy * dy,
-          radius: Number(line.getAttribute('stroke-width')) / 2, trace: line.parentElement};
-});
 let selected;
 let hoveredWire;
 let lastPick;
@@ -69,7 +91,7 @@ let tappedVia;
 
 function endpointName(el) {
   if (el.matches('.land')) {
-    const ref = el.closest('.footprint').dataset.ref;
+    const ref = refOf(el);
     if (ref.startsWith('TP')) return ref + (zh ? ' 测试点' : ' test point');
     const {pin} = el.dataset;
     if (!pin) return ref;
@@ -80,22 +102,77 @@ function endpointName(el) {
   return el.dataset.name;
 }
 
-function connectionEnds(routes) {
+/** @param {Run[]} runs */
+function connectionEnds(runs) {
   const visits = new Map();
-  for (const trace of routes) {
-    for (const contact of contactsOf.get(trace)) visits.set(contact, (visits.get(contact) || 0) + 1);
+  for (const {contacts} of runs) {
+    for (const contact of contacts) visits.set(contact, (visits.get(contact) || 0) + 1);
   }
   // A via or junction shared by two drawn legs is internal to the path.
   return [...visits.keys()].filter(el => el.matches('.land') || visits.get(el) === 1);
 }
 
-for (const routes of connections.values()) {
-  const first = routes[0];
-  const names = [...new Set(connectionEnds(routes).map(endpointName))];
-  first.setAttribute('aria-label', [first.dataset.net, ...names].join(', '));
+for (const runs of connections.values()) {
+  const first = runs[0].trace;
+  const names = [...new Set(connectionEnds(runs).map(endpointName))];
+  const {net} = first.dataset;
+  first.setAttribute('aria-label', [net, ...names].join(', '));
+  if (isDriverUart(net)) {
+    first.setAttribute('aria-description', zh
+      ? 'U3 向两个驱动器发送数据，随后 U9 和 U10 依次回复 U3。'
+      : 'U3 transmits to both drivers. U9 replies to U3, then U10 replies to U3.');
+  }
 }
 
+/**
+ * Ease the whole trip together so the pulse never restarts at a via or fork.
+ * @param {Run[]} runs
+ * @param {number} delay Seconds before playback starts.
+ * @returns {number} Travel time in seconds.
+ */
+function drawRoute(runs, delay = 0) {
+  const start = Math.min(...runs.map(run => run.offset));
+  const span = Math.max(...runs.map(run => run.offset + run.length)) - start;
+  const pulse = Math.min(1.3, span / 3);
+  const distance = span + pulse;
+  const duration = Math.max(1.15, distance / 19);
+  for (const {trace, d, offset, length, reverse} of runs) {
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('class', 'flow');
+    path.setAttribute('d', d);
+    // The leading edge is at the opposite end of the dash on the way back.
+    const before = offset - start;
+    path.style.setProperty('--offset', (reverse ? -before - length : before + pulse) + 'px');
+    path.style.setProperty('--sweep', (reverse ? -distance : distance) + 'px');
+    path.style.strokeDasharray = pulse + ' ' + distance;
+    path.style.animationDuration = duration + 's';
+    if (delay) path.style.animationDelay = delay + 's';
+    trace.append(path);
+  }
+  return duration;
+}
+
+// TX and the shared bus are separate copper nets on either side of R34.
+const tx = driverUart.find(run => run.trace.dataset.net === 'TMC_TX');
+const bus = driverUart.filter(run => run !== tx);
+const branchTo = ref => bus.find(run => run.contacts.some(el => refOf(el) === ref));
+const rx = branchTo('U3'), xDriver = branchTo('U9'), yDriver = branchTo('U10');
+const trunk = bus.find(run => ![rx, xDriver, yDriver].includes(run));
+const resistor = /** @type {SVGGeometryElement} */ (board.querySelector('#fill-R34 .component-center'));
+const split = tx.length + resistor.getTotalLength();
+const command = [
+  {...tx, offset: 0}, {...xDriver, offset: split}, {...trunk, offset: split},
+  {...yDriver, offset: split + trunk.length},
+];
+// Each reply reverses its own branch. Only U9 crosses the trunk to reach RX.
+const xReply = [
+  {...xDriver, offset: 0, reverse: true}, {...trunk, offset: xDriver.length},
+  {...rx, offset: xDriver.length + trunk.length},
+];
+const yReply = [{...yDriver, offset: 0, reverse: true}, {...rx, offset: yDriver.length}];
+
 function setSelection(target) {
+  for (const el of board.querySelectorAll('.flow')) el.remove();
   previewWire(null);
   lastPick = null;
   for (const el of board.querySelectorAll('.selected, .on-net, .connected, .net-label')) {
@@ -128,12 +205,14 @@ function setSelection(target) {
   }
 }
 
+/** @param {Set<string>} refs */
 function showEndpointLabels(refs) {
   const visible = [];
   for (const ref of refs) {
     const caption = captionOf(ref);
     if (!caption) continue;
-    const box = caption.querySelector('.ref-label').getBBox();
+    const label = /** @type {SVGTextElement} */ (caption.querySelector('.ref-label'));
+    const box = label.getBBox();
     if (visible.some(other => box.x < other.x + other.width && other.x < box.x + box.width &&
                               box.y < other.y + other.height && other.y < box.y + box.height)) {
       continue;
@@ -143,19 +222,24 @@ function showEndpointLabels(refs) {
   }
 }
 
-function highlightConnection(wire) {
-  const isTrace = wire.matches('.trace');
-  const seeds = isTrace ? [wire] : incident.get(wire) || [];
-  // Keep the selected traces first when endpoint labels compete for space.
-  const routes = new Set(seeds);
-  for (const seed of seeds) {
-    for (const trace of connections.get(seed.dataset.connection)) routes.add(trace);
-  }
+/** @param {SVGElement} wire @returns {Run[]} */
+function connectedRuns(wire) {
+  if (wire.matches('.trace')) return connections.get(wire.dataset.connection);
+  // A pad or via can join multiple independently selectable branches.
+  const ids = new Set((incident.get(wire) || []).map(trace => trace.dataset.connection));
+  return [...ids].flatMap(id => connections.get(id));
+}
 
-  const contacts = new Set(isTrace ? [] : [wire]);
-  for (const trace of routes) {
+/** @param {SVGElement} wire */
+function highlightConnection(wire) {
+  const uart = isDriverUart(wire.dataset.net);
+  const runs = uart ? driverUart : connectedRuns(wire);
+  // Give the selected contacts priority when labels would overlap.
+  const selectedRun = runs.find(run => run.trace === wire);
+  const contacts = new Set(selectedRun ? selectedRun.contacts : [wire]);
+  for (const {trace, contacts: ends} of runs) {
     trace.classList.add('on-net');
-    for (const contact of contactsOf.get(trace)) contacts.add(contact);
+    for (const end of ends) contacts.add(end);
   }
   const refs = new Set();
   for (const contact of contacts) {
@@ -163,16 +247,21 @@ function highlightConnection(wire) {
     const footprint = contact.closest('.footprint');
     if (!footprint) continue;
     footprint.classList.add('connected');
-    refs.add(footprint.dataset.ref);
+    refs.add(footprint.getAttribute('data-ref'));
   }
   showEndpointLabels(refs);
+  if (runs.length) {
+    const steps = uart ? [command, xReply, yReply] : [runs];
+    let delay = 0;
+    for (const step of steps) delay += drawRoute(step, delay) + 0.18;
+  }
   board.classList.add('net-active');
 }
 
 function followFragment() {
   let target = document.getElementById(location.hash.slice(1));
   if (target?.id === 'parts') return;
-  if (target?.matches('.refs a')) target = document.getElementById(target.hash.slice(1));
+  if (target instanceof HTMLAnchorElement && target.matches('.refs a')) target = document.getElementById(target.hash.slice(1));
   setSelection(target?.matches('.part-hit') ? target : null);
 }
 
@@ -253,6 +342,7 @@ function previewWire(target) {
 }
 
 board.addEventListener('pointermove', event => {
+  if (!(event.target instanceof Element)) return;
   if (event.pointerType === 'touch' || event.buttons || event.target.matches('.board-name')) {
     previewWire(null);
     return;
@@ -265,7 +355,7 @@ for (const type of ['pointerdown', 'pointercancel', 'pointerleave', 'focusout'])
   board.addEventListener(type, () => previewWire(null));
 }
 board.addEventListener('focusin', event => {
-  previewWire(event.target.matches(':focus-visible') ? event.target : null);
+  previewWire(event.target instanceof Element && event.target.matches(':focus-visible') ? event.target : null);
 });
 
 // Pointer selection is painted on the copper. Keep keyboard focus on the tab path.
@@ -278,7 +368,8 @@ board.addEventListener('pointerup', event => {
   if (event.pointerType !== 'touch' || !event.isPrimary) return;
   tappedVia = copperAt(event.clientX, event.clientY)?.closest('.via');
 });
-document.querySelector('.drawing').addEventListener('click', event => {
+const drawing = /** @type {HTMLElement} */ (document.querySelector('.drawing'));
+drawing.addEventListener('click', event => {
   const via = event.detail && tappedVia;
   tappedVia = null;
   if (modifiedClick(event)) return;
@@ -287,7 +378,7 @@ document.querySelector('.drawing').addEventListener('click', event => {
     selectInPlace(via);
     return;
   }
-  if (!board.contains(event.target)) {
+  if (!(event.target instanceof Element) || !board.contains(event.target)) {
     selectInPlace(null);
     return;
   }
@@ -308,7 +399,8 @@ document.querySelector('.drawing').addEventListener('click', event => {
   }
 });
 board.addEventListener('keydown', event => {
-  if (event.target.matches('.trace, .via') && (event.key === 'Enter' || event.key === ' ')) {
+  if (event.key !== 'Enter' && event.key !== ' ') return;
+  if (event.target instanceof Element && event.target.matches('.trace, .via')) {
     event.preventDefault();
     selectInPlace(event.target);
   }
