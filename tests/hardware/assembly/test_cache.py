@@ -274,14 +274,14 @@ def test_deeply_nested_cache_metadata_is_a_miss(repo, warm_build, name):
 @pytest.mark.parametrize("layer", ["source", "annotation"])
 def test_unreadable_manifest_is_a_cache_miss(repo, warm_build, monkeypatch, layer):
     path = repo.CACHE_DIR / STEM / f"{layer}.key"
-    original_stat = Path.stat
+    original_lstat = Path.lstat
 
-    def denied(candidate, **kwargs):
+    def denied(candidate):
         if candidate == path:
             raise PermissionError(path)
-        return original_stat(candidate, **kwargs)
+        return original_lstat(candidate)
 
-    monkeypatch.setattr(Path, "stat", denied)
+    monkeypatch.setattr(Path, "lstat", denied)
     assert warm_build._cached_plan() is None
     reasons: list[str] = []
     if layer == "source":

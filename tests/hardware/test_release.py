@@ -444,6 +444,7 @@ def test_archive_traversal_rejected(tmp_path, name):
         b'<html><img src="C%3A/outside.svg"></html>',
         b'<html><img src="%2E%2E/outside.svg"></html>',
         b'<html><img src="https://[broken"></html>',
+        b"<!-- <html> --><body>fixture</body></html>",
         b"<![broken]></html>",
         b"<html>\xff</html>",
     ],

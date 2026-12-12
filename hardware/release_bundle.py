@@ -73,10 +73,13 @@ def _validate_bytes(name: str, data: bytes) -> None:
 class _AssetReferences(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
+        self.has_html_tag = False
         self.refs: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag in {"img", "script", "link"}:
+        if tag == "html":
+            self.has_html_tag = True
+        elif tag in {"img", "script", "link"}:
             for name, value in attrs:
                 if name in {"src", "href"} and value:
                     self.refs.append(value)
@@ -89,6 +92,8 @@ def _document_assets(name: str, data: bytes) -> set[str]:
         parser.close()
     except (ValueError, AssertionError) as exc:
         raise ReleaseError(f"Invalid HTML: {name}: {exc}") from exc
+    if not parser.has_html_tag:
+        raise ReleaseError(f"Incomplete HTML: {name}")
     assets = set()
     for ref in parser.refs:
         try:
