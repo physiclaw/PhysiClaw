@@ -18,7 +18,6 @@ from __future__ import annotations
 import argparse
 import faulthandler
 import os
-import shutil
 import signal
 import subprocess
 import sys
@@ -31,11 +30,11 @@ from functools import cache
 from pathlib import Path
 from threading import Thread
 
-from hardware import buildlog
+from hardware import buildlog, check_loaded_sources
 from hardware.assembly import cache as stepcache
 from hardware.assembly.annotation.specs import figure_names, figures_for
 from hardware.assembly.base import BaseAssembly
-from hardware.assembly.bom import write_bom  # only for the optional --bom feature
+from hardware.assembly.bom import write_bom
 
 # Dispatch re-exports the shared ordering and batching rules from discovery.
 from hardware.assembly.dispatch import (
@@ -46,6 +45,12 @@ from hardware.assembly.dispatch import (
     retry_stems,
 )
 from hardware.build_lock import locked_main
+from hardware.port.filesystem import (
+    is_link,
+    is_nonempty_file,
+    remove_path,
+    require_local_directory,
+)
 from hardware.port.processes import (
     CancellationEvent,
     cancel_on_interrupt,
@@ -61,6 +66,7 @@ from hardware.scheme import (
     STEP_DIR,
     SVG_DIR,
     VARIANTS,
+    annotation_filename,
     family_of,
     step_path_for,
     svg_path_for,
@@ -93,7 +99,8 @@ def _clear_outputs(clear_bom: bool = False) -> None:
     This includes temporary files from interrupted exports. With clear_bom,
     also remove Markdown and temporary files in the per-step BOM directory.
     """
-    shutil.rmtree(RENDER_WORK_DIR, ignore_errors=True)
+    stepcache.check_output_directories()
+    remove_path(RENDER_WORK_DIR)
     targets = [
         (STEP_DIR, "*_exploded.step"),
         (STEP_DIR, "*_assembled.step"),
@@ -111,7 +118,10 @@ def _clear_outputs(clear_bom: bool = False) -> None:
         if not d.exists():
             continue
         for f in d.glob(pattern):
-            f.unlink()
+            # A wildcard match alone cannot identify a generated directory.
+            if f.is_dir() and not is_link(f):
+                continue
+            remove_path(f)
             cleared += 1
     buildlog.event(
         "outputs_cleared", f"Removed {cleared} stale generated files", count=cleared
@@ -121,46 +131,48 @@ def _clear_outputs(clear_bom: bool = False) -> None:
 def _run_one(
     cls: type[BaseAssembly], exploded: bool, *, only_missing: bool = False
 ) -> tuple[float, float, float] | None:
-    """Build, render and annotate one variant; return source timings or None.
+    """Build, render and annotate one variant.
 
-    ``only_missing`` retains completed source outputs and repairs annotations.
-    Render recovery uses its checkpoint when available.
+    Return build, export and render times, or None when recovery reused the
+    STEP file and all raw SVGs. Missing annotations still need the model.
     """
     asm = cls(exploded=exploded)
-    svgs = [asm.svg_path(index=i) for i in asm.view_indices]
-    step_done = only_missing and asm.output_path().exists()
-    source_complete = step_done and all(p.exists() for p in svgs)
+    views = [asm.svg_path(index=i) for i in asm.view_indices]
+    step_done = only_missing and is_nonempty_file(asm.output_path())
+    pending = {p.stem for p in views if not only_missing or not is_nonempty_file(p)}
     t_build = 0.0
     t_export = 0.0
     t_render = 0.0
-    if not source_complete:
-        if not step_done:
-            t0 = time.monotonic()
-            asm.build()
-            t_build = time.monotonic() - t0
-            t0 = time.monotonic()
-            asm.export()
-            t_export = time.monotonic() - t0
+    if not step_done:
+        t0 = time.monotonic()
+        asm.build()
+        t_build = time.monotonic() - t0
+        t0 = time.monotonic()
+        asm.export()
+        t_export = time.monotonic() - t0
+    if pending:
+        if only_missing:
+            # Invalidate dependent figures before rendering so a crash cannot
+            # leave an old figure paired with a repaired view.
+            for name, figure in figures_for(asm._module_stem(), exploded).items():
+                if figure.view in pending:
+                    (SVG_DIR / name).unlink(missing_ok=True)
         t0 = time.monotonic()
         asm.render(only_missing=only_missing)
         t_render = time.monotonic() - t0
-    # Reuse this exact model and camera for its generated path SVGs. A normal
-    # single-step build must replace older annotations along with its raw render.
+    # Regenerate annotations with the same assembly and camera as the raw SVGs.
     from hardware.assembly.annotation.generator import generate
 
     generate(asm, only_missing=only_missing)
-    return None if source_complete else (t_build, t_export, t_render)
+    return None if step_done and not pending else (t_build, t_export, t_render)
 
 
 def _missing_boms(stem: str, *, bom: bool, bom_delta: bool) -> bool:
-    """Any requested BOM .md for ``stem`` absent from output/bom/? Used by
-    the ``--only-missing`` retry path: BOM presence is trustworthy there
-    because the dispatcher cleared the stem's outputs (BOMs included)
-    before its first attempt, so a file on disk is from this build cycle."""
+    """Return whether a requested BOM needs to be written or repaired."""
     wanted = [BOM_DIR / f"{stem}.md"] if bom else []
     if bom_delta:
         wanted.append(BOM_DIR / f"{stem}_delta.md")
-    return any(not p.exists() for p in wanted)
+    return not all(map(is_nonempty_file, wanted))
 
 
 def _generate_annotations_for(stem: str, exploded: bool) -> None:
@@ -189,9 +201,8 @@ def _build_stems(
             only_missing=only_missing,
         )
         cls = load_class(short)
-        # Save BOMs before entering the crash-prone renderer. This also warms
-        # the leaf cache; a render retry can then use its BREP checkpoint and
-        # existing BOM without reconstructing the assembly in a new process.
+        # Save BOMs before rendering so a crash during projection leaves
+        # them available for the next attempt.
         if bom or bom_delta:
             if only_missing and not _missing_boms(short, bom=bom, bom_delta=bom_delta):
                 buildlog.event(
@@ -376,52 +387,46 @@ _VARIANTS = tuple((name, name == "exploded") for name in VARIANTS)
 
 @cache
 def _view_indices(stem: str, exploded: bool) -> tuple[int, ...]:
-    """Camera indices this stem renders for this variant — i.e. which
-    ``_cam<i>`` SVGs the variant should produce. Read per variant because
-    a procedure may set ``self.camera`` differently for exploded vs
-    assembled (e.g. frame_10_extrusion_tnut) and ``views`` declares each
-    variant separately. Reads the same ``BaseAssembly.view_indices`` that
-    ``render()`` iterates, so producer and verifier stay in lockstep."""
+    """Return the camera indices selected by this variant."""
     return tuple(load_class(stem)(exploded=exploded).view_indices)
 
 
+def expected_svg_names(stem: str) -> set[str]:
+    """Return the raw SVG names required for the cache and build receipt."""
+    return {
+        svg_path_for(stem, exploded, index=i).name
+        for _, exploded in _VARIANTS
+        for i in _view_indices(stem, exploded)
+    }
+
+
 def _missing_variants(stem: str) -> list[str]:
-    """Variant names ("exploded" / "assembled") with the STEP or any
-    declared-view SVG missing on disk for this stem. A variant is complete
-    only when ALL its outputs exist: checking just ``_cam0`` would miss a
-    crash *between* cameras — exactly the OCCT HLR SIGSEGV the retry
-    exists to recover from — and a variant that declares no views still
-    owes its STEP. Both writers are atomic, so presence means complete."""
+    """List variants missing a STEP file or any selected view."""
     return [
         name
         for name, exploded in _VARIANTS
-        if not step_path_for(stem, exploded).exists()
+        if not is_nonempty_file(step_path_for(stem, exploded))
         or any(
-            not svg_path_for(stem, exploded, index=i).exists()
+            not is_nonempty_file(svg_path_for(stem, exploded, index=i))
             for i in _view_indices(stem, exploded)
         )
     ]
 
 
 def _incomplete(stem: str, bom_flags: Sequence[str]) -> list[str]:
-    """Missing STEP/SVG variants, requested BOMs, and annotated figures.
+    """List missing variants, requested BOMs and annotations.
 
-    Presence is sufficient here: writers stage their outputs, annotation pairs
-    publish the final figure last, and the dispatcher clears each miss stem's
-    outputs before its first build attempt.
+    Check both the final figure and its path SVG because an interrupted
+    update can leave just one file in place.
     """
-    missing = list(_missing_variants(stem))
+    missing = _missing_variants(stem)
     if _missing_boms(
         stem, bom="--bom" in bom_flags, bom_delta="--bom-delta" in bom_flags
     ):
         missing.append("bom")
     for name in sorted(figure_names(stem)):
-        if (
-            not (SVG_DIR / name).is_file()
-            or not (
-                ANNOTATION_DIR / (name.removesuffix(".svg") + ".paths.svg")
-            ).is_file()
-        ):
+        paths = ANNOTATION_DIR / annotation_filename(name)
+        if not is_nonempty_file(SVG_DIR / name) or not is_nonempty_file(paths):
             missing.append(f"{name} annotations")
     return missing
 
@@ -442,10 +447,8 @@ def _restore_cached_batches(
     """
     want_bom = "--bom" in bom_flags
     want_delta = "--bom-delta" in bom_flags
-    want_any_bom = want_bom or want_delta
     total = len(inputs)
-    # Classify each stem once (source_cached verifies the entry's hashes — not
-    # something to run twice); the loop below reuses this map.
+    # Verify the source hashes only once per step.
     cached: dict[str, bool] = {}
 
     def log_cache_miss(stem: str, layer: str, reasons: list[str]) -> None:
@@ -467,11 +470,7 @@ def _restore_cached_batches(
                 expected_key=inputs[s][0],
                 want_bom=want_bom,
                 want_delta=want_delta,
-                expected_svgs={
-                    svg_path_for(s, exploded, index=i).name
-                    for _, exploded in _VARIANTS
-                    for i in _view_indices(s, exploded)
-                },
+                expected_svgs=expected_svg_names(s),
                 reasons=reasons,
             )
             if not cached[s]:
@@ -497,7 +496,7 @@ def _restore_cached_batches(
                 misses.append(s)
                 continue
             stepcache.clear_outputs(s)
-            stepcache.restore_source(s, want_bom=want_any_bom)
+            stepcache.restore_source(s, want_bom=want_bom, want_delta=want_delta)
             reasons = []
             if stepcache.annotations_cached(s, reasons=reasons):
                 stepcache.restore_annotations(s)
@@ -510,9 +509,8 @@ def _restore_cached_batches(
                 )
             else:
                 log_cache_miss(s, "annotations", reasons)
-                # Reconstruct only the models needed for generated highlights.
-                # Keep cached STEP/raw SVGs; clear_outputs removed stale paths
-                # and figures before restoring the source layer.
+                # Reuse the restored STEP and raw SVGs. Only missing figures
+                # require the assembly model for highlights and callouts.
                 for exploded in (True, False):
                     _generate_annotations_for(s, exploded)
                 stepcache.store_annotations(s, expected_annotation_key=inputs[s][1])
@@ -525,8 +523,8 @@ def _restore_cached_batches(
 
         if not misses:
             continue
-        # Partial and forced builds need the same clean attempt boundary as
-        # full builds. Only crash retries may trust existing output files.
+        # Clear stale files before the first attempt so recovery can reuse
+        # outputs written by this run.
         for s in misses:
             stepcache.clear_outputs(s)
         pending.append(misses)
@@ -669,16 +667,27 @@ def _verify_build(
 ) -> int:
     """Reject changed sources or incomplete outputs, then report the whole run."""
     total = len(inputs)
+    annotation_key = stepcache.annotation_key()
     for stem, expected in inputs.items():
         _check_cancelled()
-        if (stepcache.source_key(stem), stepcache.annotation_key(stem)) != expected:
+        if (stepcache.source_key(stem), annotation_key) != expected:
             raise RuntimeError(f"Build inputs changed during the run; rebuild {stem}")
-    wall = time.monotonic() - started
     failed_variants = [(s, v) for s in inputs for v in _incomplete(s, bom_flags)]
     ok_assemblies = total - len({s for s, _ in failed_variants})
     n_step = len(list(STEP_DIR.glob("*.step")))
     n_svg = len(list(SVG_DIR.glob("*.svg")))
     failed = bool(failed_variants) or bool(failed_batches)
+    if not failed:
+        for stem, (source, annotations) in inputs.items():
+            _check_cancelled()
+            stepcache.verify_outputs(
+                stem,
+                source,
+                annotations,
+                want_bom="--bom" in bom_flags,
+                want_delta="--bom-delta" in bom_flags,
+            )
+    wall = time.monotonic() - started
     for stem, variant in failed_variants:
         buildlog.event(
             "output_missing",
@@ -725,10 +734,8 @@ def _dispatch(
 ) -> int:
     """Plan inputs, restore cache hits, build missing steps, and verify the run."""
     want_any_bom = "--bom" in bom_flags or "--bom-delta" in bom_flags
-    # With the cache on, don't wipe everything up front (it would just be
-    # restored again) — the cache owns each stem's freshness, and only the
-    # miss stems are cleared, right before they rebuild. A --no-cache run
-    # still wipes all stale outputs so deleted/renamed steps don't survive.
+    # Each selected step is cleared before restore or rebuild. A full
+    # --no-cache run also removes outputs for deleted or renamed steps.
     batches = _batches(batch_size)
     if selected_stems is not None:
         selected = set(selected_stems)
@@ -760,14 +767,18 @@ def _dispatch(
     )
 
     inputs = {}
+    annotation_key = stepcache.annotation_key()
     for stem in stems:
         _check_cancelled()
-        inputs[stem] = (stepcache.source_key(stem), stepcache.annotation_key(stem))
+        inputs[stem] = (stepcache.source_key(stem), annotation_key)
 
+    check_loaded_sources()
     pending, n_fresh, n_reannotated = _restore_cached_batches(
         batches, inputs, bom_flags, use_cache, prune=selected_stems is None
     )
     failed_batches, retries = _build_batches(pending, inputs, bom_flags, jobs=jobs)
+    if selected_stems is None and batches != _batches(batch_size):
+        raise RuntimeError("Procedures changed during the run; rebuild")
     return _verify_build(
         inputs,
         bom_flags,
@@ -924,13 +935,22 @@ def _execute(args: argparse.Namespace) -> int:
     bom_flags = tuple(
         f for f, on in (("--bom", args.bom), ("--bom-delta", args.bom_delta)) if on
     )
+    if args.worker_events or args.only_missing:
+        # Direct recovery and workers bypass the dispatcher's cleanup.
+        stepcache.check_output_directories()
+        require_local_directory(RENDER_WORK_DIR)
     if args.stems and not args.worker_events and args.only_missing:
-        # Explicit recovery mode trusts this build attempt's existing files.
-        # Normal single-step builds go through the same dispatcher as full builds.
-        return _run_subprocess(args.stems, bom_flags, only_missing=True)
+        rc = _run_subprocess(args.stems, bom_flags, only_missing=True)
+        if rc:
+            return rc
+        for stem in args.stems:
+            if missing := _incomplete(stem, bom_flags):
+                raise RuntimeError(
+                    f"Incomplete recovery for {stem}: {', '.join(missing)}"
+                )
+        return 0
     if args.worker_events:
-        # Route crash forensics to this run's log instead of stderr; the header
-        # line ties each dumped stack to the worker's stems.
+        # Identify the worker's procedures before writing any crash trace.
         crash_path = _crash_log()
         crash_path.parent.mkdir(parents=True, exist_ok=True)
         with crash_path.open("a", encoding="utf-8") as crash_log:

@@ -10,16 +10,19 @@ from build123d import Compound, Location
 from hardware.assembly.base import ASSEMBLED_CAM0, EXPLODED_CAM1, BaseAssembly
 from hardware.assembly.procedures.board_20_frame import BOARD_PLACEMENT, BO20Frame
 from hardware.assembly.projection import MAIN_FRAME_VIEW, Camera
-from hardware.parts.custom.pcb_holder import cyl_h, standoff_xy, thickness
+from hardware.parts.custom.pcb_holder import (
+    cyl_h,
+    nut_mark_depth,
+    standoff_xy,
+    thickness,
+)
 from hardware.parts.standard.board import MksBoard, pcb_th
-from hardware.parts.standard.nut import SPECS as NUT_SPECS
 from hardware.parts.standard.nut import Nut
 from hardware.parts.standard.screw import Screw
 
 STANDOFF_TOP = thickness + cyl_h  # holder standoff top (PCB bottom rests here)
 PCB_TOP = STANDOFF_TOP + pcb_th  # PCB top face (BHCS head bears here)
-BHCS_LENGTH = 10  # mm — M3 BHCS underhead length
-NUT_THICK = NUT_SPECS["square"]["M3"]["thickness"]
+BHCS_LENGTH = 10  # mm from the underside of the head to the tip
 
 PCB_EXPLODE = 35  # mm — exploded: PCB lifted off the standoffs
 SCREW_EXTRA = 18  # mm — exploded: screws float this much above the PCB
@@ -48,12 +51,10 @@ class BO30Pcb(BaseAssembly):
             screw.move(Location((cx, cy, sz)))
             screws.append(screw)
 
-            # Square nut on the holder underside, flipped (180° about X) so its
-            # FLAT face is up toward the screw (the chamfer faces away). Top
-            # (flat) face at the plate underside (z = 0); solid extends to
-            # z = -NUT_THICK.
+            # The nut's flat face seats against the recess floor. Measure
+            # the exploded gap from the holder's underside at Z = 0.
             nut = Nut("square", "M3").build()
-            nz = -(NUT_EXPLODE if self.exploded else 0)
+            nz = -NUT_EXPLODE if self.exploded else nut_mark_depth
             nut.move(Location((cx, cy, nz), (180, 0, 0)))
             nuts.append(nut)
 

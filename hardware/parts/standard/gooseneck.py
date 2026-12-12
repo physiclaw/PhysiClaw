@@ -21,6 +21,8 @@ Run from the repo root:
     uv run --group cad python -m hardware.parts.standard.gooseneck
 """
 
+from functools import cached_property
+
 from build123d import (
     MM,
     Align,
@@ -43,7 +45,8 @@ from build123d import (
     sweep,
 )
 
-from hardware.parts.base import BaseStandardPart, BomKey, built_part
+from hardware.parts._fits import positive_mm
+from hardware.parts.base import BaseStandardPart, BomKey, GeometryKey, built_part
 
 # ── Neck ──────────────────────────────────────────────────────────────────────
 default_od = 10 * MM  # solid neck outer diameter
@@ -140,9 +143,10 @@ class Gooseneck(BaseStandardPart):
         self.direction1 = direction1
         self.point2 = point2
         self.direction2 = direction2
-        self.od = od
+        self.od = positive_mm("od", od)
         self.tangent_scalars = tangent_scalars
 
+    @cached_property
     def _spline(self) -> Spline:
         """The routing spine as a standalone edge (drives length + sweep)."""
         return Spline(
@@ -152,12 +156,10 @@ class Gooseneck(BaseStandardPart):
             tangent_scalars=self.tangent_scalars,
         )
 
-    @property
+    @cached_property
     def neck_length(self) -> float:
-        """Flexible-neck length along the spine (purchase dimension), cached."""
-        if (cached := getattr(self, "_neck_length", None)) is None:
-            cached = self._neck_length = self._spline().length
-        return cached
+        """Flexible-neck length along the spine in millimetres."""
+        return self._spline.length
 
     def name_suffix(self) -> str:
         return f"_OD{self.od:g}_{round(self.neck_length)}mm_x{self.qty}"
@@ -169,7 +171,7 @@ class Gooseneck(BaseStandardPart):
     def bom_display(self) -> str:
         return f"Gooseneck Ø{self.od:g} × {round(self.neck_length)} mm, 1/4-20 M/F"
 
-    def geom_key(self) -> tuple[object, ...]:
+    def geom_key(self) -> GeometryKey:
         return (
             "Gooseneck",
             self.point1,
@@ -181,7 +183,7 @@ class Gooseneck(BaseStandardPart):
         )
 
     def _build(self) -> Compound:
-        spine = self._spline()
+        spine = self._spline
 
         # Solid neck: sweep a full circle (no bore) along the spine.
         start_plane = Plane(origin=spine @ 0, z_dir=spine % 0)

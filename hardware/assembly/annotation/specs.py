@@ -162,7 +162,7 @@ FIGURES: dict[str, Figure] = _index_figures(
     Figure(
         view="board_20_frame_assembled_cam1",
         name="pcb_holder_mount_cam1",
-        highlights=(Highlight("board_10_holder_tnut"),),
+        highlights=(Highlight("board_10_holder_tnut", feature="surface"),),
         crop=(-16.3321, -38.028, 126.7416, 152.9138),
     ),
     Figure(

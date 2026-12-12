@@ -1,8 +1,7 @@
 """Generate manual highlights and callouts directly from procedure models.
 
-The build pipeline calls generate(assembly). This module owns model construction
-and output files. Figure declarations live in specs; CAD rules and SVG mechanics
-live in geometry, features, callouts and svg.
+Figure declarations in ``specs`` select the annotations to draw on each
+raw SVG. Build the assembly only when a figure needs to be generated.
 """
 
 from __future__ import annotations
@@ -16,7 +15,12 @@ from hardware.assembly.annotation.geometry import Projection
 from hardware.assembly.annotation.specs import figures_for
 from hardware.assembly.annotation.svg import Drawing, compose, path_svg
 from hardware.assembly.projection import camera_view
-from hardware.scheme import ANNOTATION_DIR, SVG_DIR
+from hardware.port.filesystem import (
+    atomic_output,
+    is_nonempty_file,
+    require_local_directory,
+)
+from hardware.scheme import ANNOTATION_DIR, SVG_DIR, annotation_filename
 
 if TYPE_CHECKING:
     from hardware.assembly.base import BaseAssembly
@@ -24,34 +28,29 @@ if TYPE_CHECKING:
 
 def _write_figure(output: Path, result: str, intermediate: Path, paths: str) -> None:
     """Stage both files, then publish the final SVG as the completion marker."""
-    files = ((intermediate, paths), (output, result))
-    try:
-        for destination, contents in files:
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            destination.with_suffix(".tmp").write_text(contents, encoding="utf-8")
-        # A failed commit must leave the final missing so only_missing retries.
+    with atomic_output(output) as figure_tmp, atomic_output(intermediate) as path_tmp:
+        path_tmp.write_text(paths, encoding="utf-8")
+        figure_tmp.write_text(result, encoding="utf-8")
+        # Remove the old figure so a retry can detect an interrupted update.
         output.unlink(missing_ok=True)
-        for destination, _ in files:
-            destination.with_suffix(".tmp").replace(destination)
-    finally:
-        for destination, _ in files:
-            destination.with_suffix(".tmp").unlink(missing_ok=True)
 
 
 def generate(assembly: BaseAssembly, *, only_missing: bool = False) -> list[Path]:
     """Write the declared annotations for a variant whose raw SVGs already exist.
 
     Return the paths of the final figures written. Each has a separate path-only
-    SVG in the annotation directory. With only_missing, skip a figure if both
-    files exist. The raw render is left unchanged.
+    SVG in the annotation directory. With ``only_missing``, skip a figure if both
+    files are nonempty regular files. The raw render is left unchanged.
     """
+    require_local_directory(SVG_DIR)
+    require_local_directory(ANNOTATION_DIR)
     pending_figures = []
     for filename, figure in figures_for(
         assembly._module_stem(), assembly.exploded
     ).items():
         output = SVG_DIR / filename
-        intermediate = ANNOTATION_DIR / f"{output.stem}.paths.svg"
-        if only_missing and output.is_file() and intermediate.is_file():
+        intermediate = ANNOTATION_DIR / annotation_filename(filename)
+        if only_missing and is_nonempty_file(output) and is_nonempty_file(intermediate):
             continue
         pending_figures.append((figure, output, intermediate))
     if not pending_figures:

@@ -1,4 +1,5 @@
 import math
+from typing import TypedDict
 
 from build123d import (
     MM,
@@ -20,6 +21,13 @@ from build123d import (
 
 from hardware.parts.base import BaseStandardPart, BomKey, built_part
 
+
+class _NutSpec(TypedDict):
+    af: float
+    thickness: float
+    bore: float
+
+
 # ── Dimension tables (mm) ─────────────────────────────────────────────────────
 # Hex nut: ISO 4032 / DIN 934 regular pattern, nominal dims.
 # Square nut: DIN 557 regular pattern, nominal dims for M4/M5. DIN 557
@@ -32,7 +40,7 @@ from hardware.parts.base import BaseStandardPart, BomKey, built_part
 # cylinder of that diameter. The chamfer terminates at the inscribed
 # circle (radius = af / 2) for both shapes — the cone never narrows past
 # the flats, so only the corners get clipped.
-SPECS = {
+SPECS: dict[str, dict[str, _NutSpec]] = {
     "hex": {
         "M3": {"af": 5.5, "thickness": 2.4, "bore": 3.0},
         "M4": {"af": 7.0, "thickness": 3.2, "bore": 4.0},

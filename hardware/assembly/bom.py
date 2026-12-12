@@ -17,6 +17,7 @@ from hardware.assembly.base import BaseAssembly
 from hardware.assembly.discovery import predecessor_module as predecessor_module
 from hardware.assembly.dispatch import load_step
 from hardware.parts.base import BOM_REGISTRY, BomCategory, BomKey
+from hardware.port.filesystem import atomic_output
 from hardware.scheme import BOM_DIR
 
 
@@ -111,7 +112,6 @@ def write_bom(
     Called before rendering to warm the leaf-part cache and retain BOMs if
     rendering crashes. The first step's delta is its entire BOM (empty predecessor)."""
     current = collect(load_step(step_name))
-    BOM_DIR.mkdir(parents=True, exist_ok=True)
     if cumulative:
         text = to_markdown(current, title=f"{step_name} — cumulative BOM")
         _write_atomic(BOM_DIR / f"{step_name}.md", text)
@@ -126,6 +126,5 @@ def write_bom(
 
 
 def _write_atomic(path: Path, text: str) -> None:
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    tmp.replace(path)
+    with atomic_output(path) as tmp:
+        tmp.write_text(text, encoding="utf-8")

@@ -1,26 +1,9 @@
-"""Simplified representation of the MKS DLC32 V2.0 CNC controller board.
+"""Model the MKS DLC32 V2.1 board and its main connectors for assembly views.
 
-A purchased part, modeled as a positional/visual stand-in. "Simplified"
-means only the major components are included (many small headers are
-omitted) — but every component that *is* modeled uses its real-world
-dimensions and shape, including the cavities/pins a mating connector
-plugs into. Component specs are sourced from the connector datasheets
-(see the comments by each builder).
-
-Footprint and mounting-hole pattern match what ``pcb_holder.py`` is
-designed against (90 × 70 board, four M3 corner holes on an 82 × 62
-pitch) so the board drops onto the holder's standoffs.
-
-Coordinate convention (matches ``pcb_holder``):
-  * Board centered on the XY origin; long axis (90 mm) along X.
-  * PCB spans z = 0 (bottom) .. ``pcb_th`` (top). Components sit on +Z.
-  * +Y is the motor-connector edge (image top), -Y is the USB/power edge
-    (image bottom), -X is the spindle-terminal edge (image left).
-
-Components modeled (from the "MKS DLC32 Interface introduction" diagram):
-  chip (ESP32-WROOM-32), DC power input, USB-PC, CNC spindle terminal,
-  three stepper-driver slots, X/Y1/Y2/Z motor connectors, four corner
-  mounting holes, and the electrolytic capacitors.
+The 90 × 70 mm board is centered in XY with its underside at Z = 0.
+The motor headers sit along the +Y edge. The USB and power ports face -Y.
+The four M3 holes match the holder's 82 × 62 mm standoff pattern.
+Connector bodies, pins and cavities use simplified geometry.
 
 Run from the repo root:
 
@@ -48,7 +31,6 @@ from build123d import (
     Plane,
     Polyline,
     RigidJoint,
-    Solid,
     Text,
     available_fonts,
     chamfer,
@@ -57,7 +39,14 @@ from build123d import (
     make_face,
 )
 
-from hardware.parts._fits import DRIVER_ROW_PITCH, HDR_PITCH, M3_NORMAL
+from hardware.parts._fits import (
+    DRIVER_PIN_INSERTION,
+    DRIVER_PINS_PER_ROW,
+    DRIVER_ROW_PITCH,
+    HDR_PITCH,
+    M3_NORMAL,
+    PCB_HOLE_PITCH,
+)
 from hardware.parts.base import BaseStandardPart, built_part
 
 # ── PCB ───────────────────────────────────────────────────────────────────────
@@ -67,10 +56,7 @@ pcb_th = 1.6 * MM  # standard PCB thickness
 corner_r = 3 * MM  # rounded PCB corners
 edge_tol = 0.5 * MM  # fuzz for matching corner edges by center
 
-# Four M3 corner mounting holes — 82 × 62 pitch (4 mm in from each edge),
-# the same pattern pcb_holder's standoffs use.
-hole_pitch_x = 82 * MM
-hole_pitch_y = 62 * MM
+hole_pitch_x, hole_pitch_y = PCB_HOLE_PITCH
 hole_dia = M3_NORMAL
 
 # Silkscreen-style board label, engraved into an empty strip of the top
@@ -83,7 +69,7 @@ label_cy = -17 * MM  # center Y
 
 
 def _label_font() -> str:
-    """Choose a real text font instead of OCCT's arbitrary missing-font fallback."""
+    """Choose an installed sans-serif font so OCCT can engrave the label."""
     installed = {
         font.name for font in available_fonts() if FontStyle.REGULAR in font.styles
     }
@@ -97,9 +83,7 @@ def _label_font() -> str:
     )
 
 
-# Connector pitches and sizes. HDR_PITCH / DRIVER_ROW_PITCH come from _fits
-# (shared with the TMC2209 driver module so the two mate).
-XH_PITCH = 2.5 * MM  # JST XH series (motor connectors)
+XH_PITCH = 2.54 * MM  # Board-side motor connectors
 HDR_HEIGHT = 8.5 * MM  # female-header (driver-slot) height above the PCB
 
 # Colors (visual aid in STEP viewers; the SVG render pipeline ignores them).
@@ -121,30 +105,24 @@ def hole_locations(z: float = 0) -> list[tuple[float, float, float]]:
 
 # ── Component builders (canonical orientation, base on z = 0) ──────────────────
 def _xh_header(n: int) -> Part:
-    """JST XH top-entry shrouded header, ``n`` ways at 2.5 mm pitch.
-
-    Real B*B-XH-A: pin span = (n-1)·2.5, overall housing ≈ span + 4.9 mm
-    long × 5.75 mm wide, ~6 mm shroud above the PCB. The shroud opens
-    upward (+Z) — that cavity is where the wire housing plugs in. Square
-    pins sit inside it.
-    """
+    """Build a top-entry motor header with ``n`` pins along X."""
     span = (n - 1) * XH_PITCH
     length = span + 4.9 * MM
     width = 5.75 * MM
     h = 6.0 * MM
+    floor = 1.5 * MM
     with BuildPart() as p:
         Box(length, width, h, align=(Align.CENTER, Align.CENTER, Align.MIN))
-        # Plug cavity: open top, ~1 mm walls all round.
         with Locations((0, 0, h)):
             Box(
                 span + 1.5 * MM,
                 width - 1.5 * MM,
-                h - 1.5 * MM,
+                h - floor,
                 align=(Align.CENTER, Align.CENTER, Align.MAX),
                 mode=Mode.SUBTRACT,
             )
-        # Square header pins standing in the cavity.
-        with Locations((0, 0, h - 1.5 * MM)):
+        # The pins start on the cavity floor and end just below the rim.
+        with Locations((0, 0, floor)):
             with GridLocations(XH_PITCH, 0, n, 1):
                 Box(
                     0.64 * MM,
@@ -156,11 +134,7 @@ def _xh_header(n: int) -> Part:
 
 
 def _female_header(n: int) -> Part:
-    """A single 1×``n`` 0.1" female header strip (length along X).
-
-    Black body ~2.54 mm wide × 8.5 mm tall with a square socket hole per
-    pin on the top face — the slot a driver carrier's pin plugs into.
-    """
+    """Build one row of driver sockets as deep as the exposed carrier pins."""
     span = (n - 1) * HDR_PITCH
     length = span + HDR_PITCH
     h = HDR_HEIGHT
@@ -171,7 +145,7 @@ def _female_header(n: int) -> Part:
                 Box(
                     1.0 * MM,
                     1.0 * MM,
-                    3.5 * MM,
+                    DRIVER_PIN_INSERTION * MM,
                     align=(Align.CENTER, Align.CENTER, Align.MAX),
                     mode=Mode.SUBTRACT,
                 )
@@ -179,12 +153,9 @@ def _female_header(n: int) -> Part:
 
 
 def _dc_jack() -> Part:
-    """DC-005 barrel jack (5.5 mm barrel / 2.1 mm center pin).
-
-    Body 14 (insertion, Y) × 9 (X) × 11 (Z). The round socket opens on
-    the -Y face: an 8 mm front recess with the 2.1 mm center pin inside.
-    """
+    """Build a DC-005 jack with an 8 mm diameter recess opening toward -Y."""
     width, length, height = 9.0 * MM, 14.0 * MM, 11.0 * MM
+    depth = 9.0 * MM
     with BuildPart() as p:
         Box(width, length, height, align=(Align.CENTER, Align.CENTER, Align.MIN))
         front = Plane(
@@ -193,25 +164,17 @@ def _dc_jack() -> Part:
         with Locations(front):
             Cylinder(
                 8.0 / 2 * MM,
-                9.0 * MM,
+                depth,
                 align=(Align.CENTER, Align.CENTER, Align.MIN),
                 mode=Mode.SUBTRACT,
             )
-        with Locations(front):
-            Cylinder(
-                2.1 / 2 * MM, 7.0 * MM, align=(Align.CENTER, Align.CENTER, Align.MIN)
-            )
+            # The center pin meets the back wall of the recess.
+            Cylinder(2.1 / 2 * MM, depth, align=(Align.CENTER, Align.CENTER, Align.MIN))
     return built_part(p)
 
 
 def _usb_b() -> Part:
-    """USB Type-B (printer-style) receptacle.
-
-    Rectangular metal shell 12 (X) × 16.4 (Y) × 11 (Z). The front (-Y)
-    opening is the connector's characteristic near-square profile with the
-    two TOP corners beveled (~45°) — the keying that lets the plug enter
-    only one way. A contact tongue hangs in the upper part of the cavity.
-    """
+    """Build a USB Type-B receptacle with beveled upper corners facing -Y."""
     width, length, height = 12.0 * MM, 16.4 * MM, 11.0 * MM
     op_w, op_h = 8.0 * MM, 8.0 * MM  # opening width / height
     bevel = 2.2 * MM  # top-corner chamfer
@@ -219,8 +182,7 @@ def _usb_b() -> Part:
     cz = height / 2  # opening vertical center
     with BuildPart() as p:
         Box(width, length, height, align=(Align.CENTER, Align.CENTER, Align.MIN))
-        # Front-face plane: local +y → world +Z so the beveled corners land
-        # on top; normal +Y so the profile cuts into the shell.
+        # Map local +Y to world +Z to put the bevels at the top of the opening.
         front = Plane(origin=(0, -length / 2, cz), x_dir=(-1, 0, 0), z_dir=(0, 1, 0))
         with BuildSketch(front):
             with BuildLine():
@@ -235,7 +197,7 @@ def _usb_b() -> Part:
                 )
             make_face()
         extrude(amount=depth, mode=Mode.SUBTRACT)
-        # Contact tongue in the upper part of the opening.
+        # The contact tongue spans the opening depth to meet the back wall.
         tongue = Plane(
             origin=(0, -length / 2, cz + op_h / 2 - 2.0 * MM),
             x_dir=(1, 0, 0),
@@ -245,7 +207,7 @@ def _usb_b() -> Part:
             Box(
                 5.0 * MM,
                 1.6 * MM,
-                6.0 * MM,
+                depth,
                 align=(Align.CENTER, Align.CENTER, Align.MIN),
             )
     return built_part(p)
@@ -388,7 +350,7 @@ class MksBoard(BaseStandardPart):
         children.append(pcb_part)
 
         def place(
-            part: Compound | Solid,
+            part: Part,
             x: float,
             y: float,
             rz: float = 0,
@@ -409,12 +371,12 @@ class MksBoard(BaseStandardPart):
             place(xh4, x, MOTOR_Y, color=COL_BLACK, label=lbl)
 
         # ── Stepper-driver slots (2× 1×8 female headers) + DIP switches ───────
-        sock8 = _female_header(8)
+        socket = _female_header(DRIVER_PINS_PER_ROW)
         dip = _dip3()
         for dx in DRIVER_X:
             for off in (-DRIVER_ROW_PITCH / 2, DRIVER_ROW_PITCH / 2):
                 place(
-                    sock8,
+                    socket,
                     dx + off,
                     DRIVER_Y,
                     rz=90,

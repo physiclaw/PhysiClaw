@@ -14,3 +14,8 @@ class PurchasingRow(TypedDict):
     qty: str
     desc: LocalizedText
     break_before: NotRequired[bool]
+
+
+def component_key(row: PurchasingRow) -> tuple[str | None, str | None]:
+    """Group adjacent specifications the same way in both languages and guides."""
+    return row["cls"]["en"], row["component"]["en"]

@@ -23,6 +23,7 @@ from build123d import (
     offset,
 )
 
+from hardware.parts._fits import positive_mm
 from hardware.parts.base import BaseStandardPart, BomKey, built_part
 from hardware.parts.standard.mgn9h_spec import rail_hole_pitch as rail_hole_pitch
 from hardware.parts.standard.mgn9h_spec import rail_hole_xs as rail_hole_xs
@@ -124,7 +125,9 @@ class MGN9H(BaseStandardPart):
         qty: int = 1,
     ) -> None:
         super().__init__(qty=qty)
-        self.rail_length = rail_length
+        self.rail_length = positive_mm("rail_length", rail_length)
+        if isinstance(slider_position, bool) or not 0 <= slider_position <= 1:
+            raise ValueError("slider_position must be between 0 and 1")
         self.slider_position = slider_position
 
     def name_suffix(self) -> str:
@@ -133,7 +136,7 @@ class MGN9H(BaseStandardPart):
     def bom_key(self) -> BomKey:
         return ("MGN9H", int(self.rail_length))
 
-    def geom_key(self) -> tuple[object, ...]:
+    def geom_key(self) -> tuple[str, float, float]:
         # slider_position affects shape but is irrelevant to BOM aggregation
         return ("MGN9H", self.rail_length, self.slider_position)
 

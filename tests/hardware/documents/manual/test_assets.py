@@ -8,13 +8,13 @@ import pytest
 
 from hardware.documents import BuildError
 from hardware.documents.manual import assets
+from tests.symlink_helpers import symlink_to
 
 
 @pytest.fixture
 def svg_pool(tmp_path, monkeypatch):
-    """A per-test SVG render pool; clears the module's read cache."""
+    """A per-test SVG render pool."""
     monkeypatch.setattr(assets, "SVG_DIR", tmp_path)
-    assets._read_svg.cache_clear()
     (tmp_path / "frame_10_base_exploded_cam0.svg").write_text(
         "<svg>frame</svg>", encoding="utf-8"
     )
@@ -87,6 +87,22 @@ def test_external_emit_with_missing_render_raises_build_error(svg_pool, tmp_path
 
     with pytest.raises(BuildError, match="belt_20_clamp_assembled_cam1.svg"):
         ext.emit(tmp_path / "out")
+
+
+@pytest.mark.parametrize("damage", ["empty", "link"])
+def test_empty_or_linked_renders_are_rejected_by_both_asset_modes(svg_pool, damage):
+    name = "frame_10_base_exploded_cam0.svg"
+    render = svg_pool / name
+    if damage == "link":
+        symlink_to(render, render.rename(svg_pool / "original.svg"))
+    else:
+        render.write_bytes(b"")
+    with pytest.raises(BuildError, match="--stems frame_10_base"):
+        assets.InlineAssets().figure(name)
+    external = assets.ExternalAssets()
+    external.figure(name)
+    with pytest.raises(BuildError, match="--stems frame_10_base"):
+        external.emit(svg_pool / "out")
 
 
 def test_require_renders_error_names_the_stems_to_rebuild(svg_pool):

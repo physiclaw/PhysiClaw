@@ -3,12 +3,17 @@
 import warnings
 from pathlib import Path
 
-from build123d import MM, Compound, ExportSVG, LineType, ShapeList, Unit
+from build123d import MM, Compound, ExportSVG, GeomType, LineType, ShapeList, Unit
 
 from hardware.assembly import render_checkpoint
-from hardware.assembly.projection import ISO, Camera, camera_view
+from hardware.assembly.projection import ISO, Camera, camera_view, without_belt_seams
 from hardware.assembly.svg_utils import inject_non_scaling_strokes, strip_root_dims
 from hardware.parts.base import BasePart
+from hardware.port.filesystem import (
+    atomic_output,
+    is_nonempty_file,
+    require_local_directory,
+)
 from hardware.scheme import (
     NAMED_VIEW_TAGS,
     RENDER_WORK_DIR,
@@ -44,17 +49,18 @@ class BaseAssembly(BasePart[Compound]):
 
     # Camera indices in SVG filenames refer to positions in this list.
     # A single Camera has index 0.
-    camera: "Camera | list[Camera]" = ISO
+    camera: Camera | list[Camera] = ISO
     # With views=None, both variants render all cameras. Limiting
     # views saves exact HLR passes without changing STEP exports or
     # camera indices in filenames.
-    views: "list[tuple[str, int]] | None" = None
+    views: list[tuple[str, int]] | None = None
     # SVG strokes keep a constant width as the drawing scales. A lighter
     # stroke distinguishes ghost positions from the solid geometry.
     line_weight: float = 0.8
     page_margin: float = 5 * MM
     ghost_line_weight: float = 0.4
     ghost_line_type: LineType = LineType.PHANTOM
+    min_spline_length: float = 0.0
 
     def __init__(self, *, exploded: bool = False) -> None:
         super().__init__()
@@ -74,12 +80,12 @@ class BaseAssembly(BasePart[Compound]):
         raise NotImplementedError
 
     @property
-    def cameras(self) -> "list[Camera]":
+    def cameras(self) -> list[Camera]:
         """Camera list indexed by the camera number in each SVG filename."""
         return self.camera if isinstance(self.camera, list) else [self.camera]
 
     @property
-    def view_indices(self) -> "list[int]":
+    def view_indices(self) -> list[int]:
         """Return the camera indices to render for the current variant.
 
         With views set to None, use every camera. An explicit declaration may
@@ -107,18 +113,20 @@ class BaseAssembly(BasePart[Compound]):
     def render(self, *, only_missing: bool = False) -> None:
         """Write one SVG per selected camera, using a shared projection for both layers.
 
-        On a retry, only_missing reuses an intact geometry checkpoint if available
-        and skips SVGs already written. The caller must clear stale outputs before
-        the first attempt because retries check for file presence.
+        With ``only_missing``, reuse a valid geometry checkpoint and skip
+        nonempty regular SVG files. Clear stale SVGs before the first attempt
+        because retries do not verify their contents.
         """
         indices = self.view_indices
         if not indices:  # variant renders no views — skip the build
             return
+        require_local_directory(RENDER_WORK_DIR)
         checkpoint = RENDER_WORK_DIR / f"{self._module_stem()}{self.name_suffix()}"
         resumed = render_checkpoint.load(checkpoint, indices) if only_missing else None
         if resumed is None:
             assembly = self.build()
             solid, ghost = _split_solid_ghost(assembly)
+            solid = without_belt_seams(solid)
             cameras = self.cameras
             views = {
                 str(i): [list(v) for v in camera_view(assembly, cameras[i])]
@@ -135,13 +143,12 @@ class BaseAssembly(BasePart[Compound]):
                 "ignore", message="Skipping ellipse that is too small"
             )
             for i in indices:
-                if only_missing and self.svg_path(index=i).exists():
+                path = self.svg_path(index=i)
+                require_local_directory(path.parent)
+                if only_missing and is_nonempty_file(path):
                     continue
-                # Camera + look_at derived from the FULL assembly bbox so
-                # solid and ghost layers align pixel-for-pixel. Without a
-                # shared look_at, project_to_viewport defaults to each
-                # subset's own center, which warps the projection direction
-                # per layer.
+                # Use the full assembly's target so both layers project in
+                # the same direction even when their centers differ.
                 cam_pos, up, look_at = views[str(i)]
 
                 exporter = ExportSVG(unit=Unit.MM, margin=self.page_margin)
@@ -156,27 +163,30 @@ class BaseAssembly(BasePart[Compound]):
                 solid_visible, _ = solid.project_to_viewport(
                     cam_pos, up, look_at=look_at
                 )
-                exporter.add_shape(ShapeList(solid_visible), layer=SOLID_LABEL)
+                if self.min_spline_length:
+                    solid_visible = ShapeList(
+                        edge
+                        for edge in solid_visible
+                        if edge.geom_type != GeomType.BSPLINE
+                        or edge.length >= self.min_spline_length
+                    )
+                exporter.add_shape(solid_visible, layer=SOLID_LABEL)
                 if ghost is not None:
                     ghost_visible, _ = ghost.project_to_viewport(
                         cam_pos, up, look_at=look_at
                     )
-                    exporter.add_shape(ShapeList(ghost_visible), layer=GHOST_LABEL)
+                    exporter.add_shape(ghost_visible, layer=GHOST_LABEL)
 
-                # Write via a temp name and rename into place so the final
-                # path only ever holds a fully post-processed SVG — the
-                # crash-retry's only_missing skip trusts any existing file.
-                path = self.svg_path(index=i)
-                path.parent.mkdir(parents=True, exist_ok=True)
-                tmp = path.with_suffix(".tmp")
-                exporter.write(str(tmp))
-                tmp.write_text(
-                    inject_non_scaling_strokes(
-                        strip_root_dims(tmp.read_text(encoding="utf-8"))
-                    ),
-                    encoding="utf-8",
-                )
-                tmp.replace(path)
+                with atomic_output(path) as tmp:
+                    exporter.write(str(tmp))
+                    if not is_nonempty_file(tmp):
+                        raise RuntimeError(f"Could not render SVG: {path}")
+                    tmp.write_text(
+                        inject_non_scaling_strokes(
+                            strip_root_dims(tmp.read_text(encoding="utf-8"))
+                        ),
+                        encoding="utf-8",
+                    )
         render_checkpoint.clear(checkpoint)
 
 

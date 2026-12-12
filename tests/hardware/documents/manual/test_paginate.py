@@ -8,6 +8,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from hardware.documents import BuildError
 from hardware.documents.bom import PurchasingRow
 from hardware.documents.manual import paginate
 from hardware.documents.manual.types import ContentsRow, Page
@@ -113,12 +114,28 @@ def test_balanced_split_never_splits_a_component():
     assert [len(c) for c in chunks] == [7, 14]
 
 
+def test_balanced_split_adds_a_page_when_groups_cannot_fit_in_two():
+    rows = component_rows(9, 9, 9)
+
+    assert [len(c) for c in paginate._balanced_split(rows, 16)] == [9, 9, 9]
+
+
+def test_oversized_component_requires_an_explicit_break():
+    rows = component_rows(17)
+
+    with pytest.raises(BuildError, match="component-0.*break_before"):
+        paginate._paginate_bom(rows, 16)
+    rows[8]["break_before"] = True
+    assert [len(c) for c in paginate._paginate_bom(rows, 16)] == [8, 9]
+
+
 @given(sizes=st.lists(st.integers(1, 5), min_size=1, max_size=12))
 def test_balanced_split_preserves_rows_and_component_grouping(sizes):
     rows = component_rows(*sizes)
 
     chunks = paginate._balanced_split(rows, 6)
 
+    assert all(0 < len(chunk) <= 6 for chunk in chunks)
     boundary_ok = all(
         chunk[0]["component"] != prev[-1]["component"]
         for prev, chunk in pairwise(chunks)
@@ -172,7 +189,9 @@ def test_paginate_bom_pages_tags_continuation_titles_per_language():
 
     paginate.paginate_bom_pages(pages)
 
-    assert pages[1]["head"]["title"] == {
+    head = pages[1]["head"]
+    assert head is not None
+    assert head["title"] == {
         "en": "Bill of materials (cont.)",
         "zh": "物料清单（续）",
     }

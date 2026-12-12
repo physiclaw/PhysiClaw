@@ -12,6 +12,7 @@ from build123d import (
     chamfer,
 )
 
+from hardware.parts._fits import positive_mm
 from hardware.parts.base import BaseStandardPart, BomKey, built_part
 
 # ── Parameters ────────────────────────────────────────────────────────────────
@@ -57,7 +58,7 @@ body_chamfer = 5 * MM
 class Nema17Motor(BaseStandardPart):
     def __init__(self, height: float = default_height, qty: int = 1) -> None:
         super().__init__(qty=qty)
-        self.height = height
+        self.height = positive_mm("height", height)
 
     def name_suffix(self) -> str:
         return f"_{int(self.height)}mm_x{self.qty}"

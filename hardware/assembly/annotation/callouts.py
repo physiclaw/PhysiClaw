@@ -8,17 +8,17 @@ files. Part dimensions stay imported beside the recipe that uses them.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterator
 from itertools import pairwise
 
 from build123d import Edge, Location, Vector, Wire
 from shapely import union_all
 from shapely.geometry import LineString, Point, Polygon
-from shapely.geometry.base import BaseGeometry
 
 from hardware.assembly.annotation.geometry import (
     Projection,
+    native_shape,
     select_parts,
+    silhouette,
     visible_routes,
     world_shape,
 )
@@ -107,10 +107,7 @@ def _clamp_threading(root: CADShape, projection: Projection, drawing: Drawing) -
 
 def _solenoid_wiring(root: CADShape, projection: Projection, drawing: Drawing) -> None:
     solenoid = select_parts(root, "Solenoid")[0]
-    for region, color in zip(
-        _lead_regions(solenoid, projection), (BLUE, RED), strict=True
-    ):
-        drawing.region(region, color, 0.65)
+    _draw_leads(solenoid, projection, drawing)
     # Chassis-ground leader and the standard three diminishing bars.
     anchor = projection.point(_ground_anchor(solenoid))
     end = (anchor[0] - 10, anchor[1])
@@ -194,10 +191,7 @@ def _mount_wiring(root: CADShape, projection: Projection, drawing: Drawing) -> N
 
     [bracket] = select_parts(root, "SolenoidMount")
     [solenoid] = select_parts(root, "tapz_10_solenoid_tip/Solenoid")
-    for region, color in zip(
-        _lead_regions(solenoid, projection), (BLUE, RED), strict=True
-    ):
-        drawing.region(region, color, 0.65)
+    _draw_leads(solenoid, projection, drawing)
     location = bracket.global_location
 
     def place(x: float, y: float, z: float) -> Vector:
@@ -321,30 +315,15 @@ def _mount_wiring(root: CADShape, projection: Projection, drawing: Drawing) -> N
         drawing.region(contact.buffer(0.35), GREEN, 1)
 
 
-def _lead_regions(solenoid: CADShape, projection: Projection) -> Iterator[BaseGeometry]:
-    from hardware.parts.standard import solenoid as coil
-
-    location = solenoid.global_location
-    direction = projection.direction_in(location)
-    for x in (-coil.wire_x_offset, coil.wire_x_offset):
-        start_y = -coil.depth / 2
-        if abs(direction.X) > 1e-6 and direction.Y < 0:
-            # The near lead becomes visible at the inner shell's rear edge;
-            # the far lead can be seen farther into the open coil cavity.
-            edge_x = math.copysign(coil.inner_w / 2, direction.X)
-            distance = (edge_x - x) / direction.X
-            start_y = min(start_y, -coil.depth - distance * direction.Y)
-        points = [
-            projection.point((location * Location(v)).position)
-            for v in (
-                (x, start_y, coil.wire_z),
-                (x, -coil.depth - coil.wire_length, coil.wire_z),
-                (x, -coil.depth - coil.wire_length, coil.wire_z - coil.wire_drop),
-            )
-        ]
-        yield LineString(points).buffer(
-            coil.wire_radius, cap_style="flat", join_style="mitre"
+def _draw_leads(solenoid: CADShape, projection: Projection, drawing: Drawing) -> None:
+    """Color the leads in local X order so blue stays on the left."""
+    [leads] = select_parts(solenoid, "leads")
+    ordered = sorted(native_shape(leads).solids(), key=lambda s: s.center().X)
+    for lead, color in zip(ordered, (BLUE, RED), strict=True):
+        region = silhouette(
+            lead.moved(leads.global_location), projection, tolerance=0.02
         )
+        drawing.region(region, color, 0.65)
 
 
 def _clamp_pockets(root: CADShape, projection: Projection, drawing: Drawing) -> None:

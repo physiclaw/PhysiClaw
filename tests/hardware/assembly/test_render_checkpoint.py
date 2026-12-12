@@ -11,6 +11,7 @@ from build123d import Box, Compound, Location
 from hardware.assembly import base, build_procedures, render_checkpoint
 from hardware.assembly.base import GHOST_LABEL, SOLID_LABEL, BaseAssembly
 from hardware.assembly.projection import Camera
+from tests.symlink_helpers import symlink_to
 
 CAMERA: list[list[float]] = [[1, 2, 3], [0, 1, 0], [0, 0, 0]]
 
@@ -83,6 +84,23 @@ def test_resume_preserves_exact_layers_cameras_and_finished_views(output, monkey
     assert not list((output / "checkpoints").glob("*/checkpoint.json"))
 
 
+def test_retry_replaces_empty_files_and_never_writes_through_staging_links(output):
+    external = output / "external"
+    external.write_bytes(b"keep")
+    for name in ("model", "cam0", "cam1"):
+        symlink_to(output / f"{name}.tmp", external)
+    (output / "cam0.svg").touch()
+    symlink_to(output / "cam1.svg", external)
+
+    build_procedures._run_one(TwoViews, False, only_missing=True)
+
+    assert external.read_bytes() == b"keep"
+    for name in ("model.step", "cam0.svg", "cam1.svg"):
+        path = output / name
+        assert not path.is_symlink() and path.stat().st_size > 0
+    assert not list(output.glob("*.tmp"))
+
+
 def test_corrupt_checkpoint_is_rebuilt_instead_of_loaded(output):
     folder = output / "checkpoints" / "frame_10_checkpoint_assembled"
     render_checkpoint.save(folder, Box(3, 4, 5), None, {"0": CAMERA, "1": CAMERA})
@@ -93,12 +111,44 @@ def test_corrupt_checkpoint_is_rebuilt_instead_of_loaded(output):
     assert (output / "cam1.svg").is_file()
 
 
+def test_empty_geometry_cannot_be_published(tmp_path, monkeypatch):
+    def empty_export(shape, path):
+        path.touch()
+        return True
+
+    monkeypatch.setattr(render_checkpoint, "export_brep", empty_export)
+    folder = tmp_path / "checkpoint"
+    with pytest.raises(RuntimeError, match="checkpoint render geometry"):
+        render_checkpoint.save(folder, Box(1, 2, 3), None, {"0": CAMERA})
+    assert not list(folder.iterdir())
+
+
+def test_deeply_nested_checkpoint_is_a_miss(tmp_path):
+    (tmp_path / "checkpoint.json").write_bytes(b"[" * 10000)
+    assert render_checkpoint.load(tmp_path, [0]) is None
+
+
 def test_checkpoint_rejects_unexpected_layer_paths(tmp_path):
     (tmp_path / "checkpoint.json").write_text(
         json.dumps({"layers": {"../other": "abc"}, "views": {"0": CAMERA}}),
         encoding="utf-8",
     )
     assert render_checkpoint.load(tmp_path, [0]) is None
+
+
+def test_linked_checkpoint_directory_never_reads_or_replaces_target(tmp_path):
+    external = tmp_path / "external"
+    render_checkpoint.save(external, Box(1, 2, 3), None, {"0": CAMERA})
+    original = (external / "solid.brep").read_bytes()
+    checkpoint = tmp_path / "checkpoint"
+    symlink_to(checkpoint, external, target_is_directory=True)
+
+    assert render_checkpoint.load(checkpoint, [0]) is None
+    render_checkpoint.save(checkpoint, Box(2, 3, 4), None, {"0": CAMERA})
+
+    assert not checkpoint.is_symlink()
+    assert render_checkpoint.load(checkpoint, [0]) is not None
+    assert (external / "solid.brep").read_bytes() == original
 
 
 @pytest.mark.parametrize(
@@ -108,6 +158,13 @@ def test_checkpoint_rejects_unexpected_layer_paths(tmp_path):
         {"views": {}},
         {"views": {"0": [[1, 2, 3]]}},
         {"views": {"0": [[1, 2, 3], [0, 1, 0], [0, 0, float("nan")]]}},
+        {"views": {"0": [[1, 2, 3], [0, True, 0], [0, 0, 0]]}},
+        {"views": {"0": [[1, 2, 3], [0, 10**400, 0], [0, 0, 0]]}},
+        {"views": {"0": [[1e160, 0, 0], [0, 1e-10, 0], [0, 0, 0]]}},
+        {"views": {"0": [[1, 2, 3], [0, 1, 0], [1, 2, 3]]}},
+        {"views": {"0": [[1, 2, 3], [2, 4, 6], [0, 0, 0]]}},
+        {"views": {"0": [[1, 1, 5], [1, 1, 5], [0, 0, 0]]}},
+        {"views": {"0": [[1, 2, 3], [0, 0, 0], [0, 0, 0]]}},
     ],
 )
 def test_damaged_checkpoint_metadata_is_rejected(tmp_path, damage):

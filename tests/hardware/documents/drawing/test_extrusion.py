@@ -83,6 +83,31 @@ def test_cut_list_checks_the_chinese_spec_too():
         cut_list(rows)
 
 
+@pytest.mark.parametrize("invalid", ["1345 mm", "0.345 mm", "-345 mm", "345 mmHg"])
+def test_cut_list_requires_a_complete_dimension(invalid):
+    with pytest.raises(BuildError, match="does not state '345 mm'"):
+        cut_list(bom_rows({"ext-2040-y": {"spec": invalid}}))
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("qty", None),
+        ("qty", False),
+        ("qty", 1.5),
+        ("qty", "0"),
+        ("qty", "-1"),
+        ("qty", "1_2"),
+        ("qty", "two"),
+        ("spec", {"en": 345}),
+        ("desc", []),
+    ],
+)
+def test_cut_list_reports_malformed_raw_rows(field, value):
+    with pytest.raises(BuildError, match=f"ext-2040-y.*{field}"):
+        cut_list(bom_rows({"ext-2040-y": {field: value}}))
+
+
 def test_cut_list_refuses_a_missing_bom_row():
     rows = [r for r in bom_rows() if r["part_id"] != "ext-1020-x-beam"]
 
@@ -90,9 +115,11 @@ def test_cut_list_refuses_a_missing_bom_row():
         cut_list(rows)
 
 
-def test_cut_list_refuses_a_non_numeric_qty():
-    with pytest.raises(BuildError, match="qty 'two' is not a number"):
-        cut_list(bom_rows({"ext-2040-y": {"qty": "two"}}))
+def test_cut_list_requires_an_application_field():
+    rows = bom_rows()
+    del rows[0]["desc"]
+    with pytest.raises(BuildError, match="ext-2040-y.*desc"):
+        cut_list(rows)
 
 
 # ── the counterbore and tap are the standard ones for the frame screw ─────────
@@ -190,6 +217,13 @@ def test_machining_sentences_carry_the_spec_constants():
     )
 
 
+@pytest.mark.parametrize("lang", ["en", "zh"])
+def test_end_hole_and_counterbore_offsets_are_independent(monkeypatch, lang):
+    monkeypatch.setitem(bed.FILL, "hole_offset", "12")
+    assert "12 mm" in bed.machining_text(HOLE, lang)
+    assert f"{spec.cb_end_offset:g} mm" in bed.machining_text(CB, lang)
+
+
 # ── table wrapping ────────────────────────────────────────────────────────────
 
 
@@ -280,6 +314,16 @@ def test_document_is_byte_stable():
     items = cut_list(bom_rows())
 
     assert bed.render_document(items, "en") == bed.render_document(items, "en")
+
+
+def test_drawing_sheets_share_one_version_per_build(tmp_path, mocker):
+    dates = ["2026-10-15", "2026-10-16"]
+    mocker.patch.object(bed, "manual_version", side_effect=dates)
+
+    for date in dates:
+        english, chinese = bed.build(["en", "zh"], tmp_path)
+        assert english.read_text(encoding="utf-8").count(date) == 2
+        assert chinese.read_text(encoding="utf-8").count(date) == 1
 
 
 def test_explicit_pdf_request_fails_without_chrome(tmp_path, monkeypatch):

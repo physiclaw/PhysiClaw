@@ -23,7 +23,9 @@ from typing import Any, TextIO, cast
 from hardware.scheme import REPO_ROOT
 
 # Keep event-specific worker fields in JSON logs even when the console omits them.
-type EventRecord = dict[str, Any]
+type EventRecord = dict[str, object]
+# The formatter reads different fields for each event. Keep dynamic access
+# local to this read-only view of the JSON payload.
 type _EventView = Mapping[str, Any]
 
 WORKER_PREFIX = "PHYSICLAW_BUILD_EVENT "
@@ -73,12 +75,12 @@ def _fit_line(text: str, width: int) -> str:
     if _cell_width(text) <= width:
         return text
     suffix = "." * min(3, width)
-    shown = ""
-    for char in text:
-        if _cell_width(shown + char) > width - len(suffix):
-            break
-        shown += char
-    return shown + suffix
+    remaining = width - len(suffix)
+    for index, char in enumerate(text):
+        remaining -= _cell_width(char)
+        if remaining < 0:
+            return text[:index] + suffix
+    return text
 
 
 def _progress_label(completed: int, total: int | None) -> str:
@@ -168,7 +170,7 @@ def _text_lines(record: _EventView, *, show_level: bool = True) -> str:
         )
     contexts = textwrap.wrap(
         _single_line(context), width=context_width, break_on_hyphens=False
-    )
+    ) or [""]
     indent = continuation + " " * (progress_width + 1)
     lines = [
         f"{prefix}{progress:>{progress_width}} {contexts[0]:<{context_width}}  {elapsed}"
@@ -333,7 +335,7 @@ class BuildFormatter(logging.Formatter):
             return "\n".join((rule, text, *details, ""))
         return text
 
-    def _terminal_record(self, record: EventRecord, state: BuildState) -> EventRecord:
+    def _terminal_record(self, record: _EventView, state: BuildState) -> _EventView:
         name = record["event"]
         if self.verbose and name not in _FINAL_EVENTS:
             return record

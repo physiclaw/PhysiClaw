@@ -176,6 +176,16 @@ def test_shared_lifecycle_saves_failure_and_cancellation_without_terminal_traceb
     assert any(event.get("traceback") for event in events)
 
 
+def test_system_exit_with_empty_message_is_still_a_failure(
+    tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setattr(scheme, "OUTPUT_DIR", tmp_path)
+    with pytest.raises(SystemExit) as stopped, buildlog.command("Hardware test"):
+        raise SystemExit("")
+    assert stopped.value.code == 1
+    assert "FAILED" in capsys.readouterr().out
+
+
 def test_subprocess_stdout_and_stderr_are_saved_without_corrupting_json(
     tmp_path, monkeypatch, capsys
 ):

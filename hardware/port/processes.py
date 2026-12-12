@@ -12,17 +12,36 @@ import os
 import signal
 import subprocess
 import tempfile
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from threading import Event
-from typing import Any, Protocol
+from threading import Event, current_thread, main_thread
+from typing import IO, Protocol, TypedDict, Unpack
 
 from hardware.port import locks
 from hardware.port._select import native as _native
 
 _CANCEL_ENV = "PHYSICLAW_HW_CANCEL_FILE"
+
+type _Redirect = int | IO[str] | IO[bytes] | None
+
+
+class ProcessOptions(TypedDict, total=False):
+    """Options shared by logged commands and directly supervised workers."""
+
+    cwd: str | os.PathLike[str] | None
+    env: Mapping[str, str] | None
+    stdin: _Redirect
+    bufsize: int
+
+
+class _PopenOptions(ProcessOptions, total=False):
+    stdout: _Redirect
+    stderr: _Redirect
+    text: bool
+    encoding: str | None
+    errors: str | None
 
 
 class _ProcessTree(Protocol):
@@ -52,7 +71,9 @@ class OwnedProcess:
 
 
 @contextmanager
-def owned_process(argv: Sequence[str], **kwargs: Any) -> Iterator[OwnedProcess]:
+def owned_process(
+    argv: Sequence[str], **kwargs: Unpack[_PopenOptions]
+) -> Iterator[OwnedProcess]:
     """Launch a private child tree, inherit the output lease, and always reap.
 
     Caller-supplied Popen options determine whether the pipes carry text or bytes.
@@ -85,6 +106,11 @@ def is_interrupted(returncode: int | None) -> bool:
 
 @contextmanager
 def ignore_interrupts() -> Iterator[None]:
+    # Python delivers signals to the main thread. A supervising thread can
+    # clean up its child directly and cannot install process-wide handlers.
+    if current_thread() is not main_thread():
+        yield
+        return
     previous = {
         sig: signal.signal(sig, signal.SIG_IGN) for sig in _native.interrupt_signals()
     }

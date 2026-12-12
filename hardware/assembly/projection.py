@@ -1,8 +1,14 @@
 import math
+from collections import defaultdict
 from dataclasses import dataclass
 from typing import Any
 
-from build123d import Shape, Vector
+from build123d import Compound, Edge, Face, GeomType, Shape, Vector
+from OCP.BRep import BRep_Builder
+from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy
+from OCP.BRepTools import BRepTools_ReShape
+from OCP.GeomAbs import GeomAbs_Shape
+from OCP.TopoDS import TopoDS
 
 # Shape's invariant parameter is the native OCCT type, which varies across an assembly.
 type CADShape = Shape[Any]
@@ -74,29 +80,43 @@ def camera_view(
     *,
     distance_factor: float = 4,
 ) -> tuple[Vector, Vector, Vector]:
-    """Camera position + up + look_at for projecting `shape` from `camera`.
+    """Return the camera position, up vector and target for an orthographic view.
 
-    Camera position = ``shape.bounding_box().center() + camera * (reach * distance_factor)``
-    where ``reach`` is the part's farthest extent from world origin.
-    ``distance_factor=4`` leaves noticeable perspective foreshortening;
-    raise to push toward orthographic.
-
-    Returned ``look_at`` is the bbox center; pass it (along with pos / up)
-    to ``project_to_viewport`` when projecting subsets that must align —
-    otherwise project_to_viewport defaults look_at to each subset's own
-    center, which warps the projection direction per subset.
+    The camera looks at the bounding box center from a distance equal to
+    ``distance_factor`` times the largest absolute bounding box coordinate.
+    Reuse all three vectors when projecting separate layers so they align.
     """
     bbox = shape.bounding_box()
-    reach = max(
-        abs(v)
-        for v in (
-            bbox.min.X,
-            bbox.max.X,
-            bbox.min.Y,
-            bbox.max.Y,
-            bbox.min.Z,
-            bbox.max.Z,
-        )
-    )
+    reach = max(abs(v) for corner in (bbox.min, bbox.max) for v in corner)
     look_at = bbox.center()
     return look_at + camera * (reach * distance_factor), camera.up, look_at
+
+
+def without_belt_seams(solid: Compound) -> Compound:
+    """Hide shallow belt joints in the drawing without changing the STEP model."""
+    belts = [part for part in solid.descendants if part.label == "Belt"]
+    if not belts:
+        return solid
+
+    replacements = BRepTools_ReShape()
+    builder = BRep_Builder()
+    for belt in belts:
+        # Copy only the topology. Continuity belongs to the shared edges.
+        drawing = Compound.cast(BRepBuilderAPI_Copy(belt.wrapped, False).Shape())
+        adjacent: dict[Edge, list[Face]] = defaultdict(list)
+        for face in drawing.faces():
+            for edge in face.edges():
+                adjacent[edge].append(face)
+        for edge, faces in adjacent.items():
+            if len(faces) != 2 or edge.geom_type != GeomType.LINE:
+                continue
+            a, b = faces
+            point = edge.center()
+            # The climb into the clamp bends less than 2°. Treat those joins
+            # as smooth for hidden-line removal, keeping pulley bends visible.
+            if a.normal_at(point).get_angle(b.normal_at(point)) < 2:
+                builder.Continuity(
+                    edge.wrapped, a.wrapped, b.wrapped, GeomAbs_Shape.GeomAbs_G2
+                )
+        replacements.Replace(belt.wrapped, drawing.wrapped)
+    return Compound(TopoDS.Compound(replacements.Apply(solid.wrapped)))

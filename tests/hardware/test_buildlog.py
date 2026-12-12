@@ -17,6 +17,15 @@ from tests.support.assertions import expect_type
 from tests.support.buildlog import read_events
 
 
+def test_supervising_thread_can_collect_and_clean_up_a_subprocess(tmp_path):
+    with buildlog.session(tmp_path) as log, ThreadPoolExecutor(max_workers=1) as pool:
+        result = pool.submit(
+            buildlog.run_process, [sys.executable, "-c", "print('done')"], timeout=10
+        )
+        assert result.result() == "done\n"
+    assert read_events(log.path)[-1]["event"] == "subprocess_exited"
+
+
 def test_subprocess_utf8_diagnostics_and_lossless_output(tmp_path):
     child = (
         "import sys;sys.stdout.buffer.write(bytes.fromhex('20e7a1ace4bbb60d0aff00'))"
@@ -117,9 +126,49 @@ def test_concurrent_workers_produce_ordered_complete_json_lines(tmp_path, capsys
 
 def test_malformed_worker_events_are_preserved_as_diagnostics(tmp_path):
     with buildlog.session(tmp_path) as log:
-        for raw in ("native text", "{", "[]", '{"event":"incomplete"}'):
+        for raw in ("native text", "{", "[]", '{"event":"incomplete"}', "[" * 10000):
             buildlog.worker_line(WORKER_PREFIX + raw, stems=["frame_10"], worker_pid=42)
     assert all(r["event"] == "worker_output" for r in read_events(log.path))
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"event": "step_started"},
+        {"event": "step_finished", "stem": "frame_10"},
+        {"event": "step_finished", "stem": ["frame_10"], "status": "success"},
+        {"event": "step_finished", "stem": "frame_20", "status": "success"},
+        {"event": "build_plan", "title": ["invalid"]},
+        {"event": "command_started", "title": ["invalid"]},
+        {"event": "annotations_generated", "stem": "frame_10"},
+        {"event": "step_cached", "stem": "frame_10"},
+        {"event": "worker_failed"},
+        {"event": "worker_running"},
+        {"event": "worker_timeout"},
+        {"event": "worker_exited", "returncode": 0},
+        {"event": "build_summary"},
+    ],
+)
+def test_invalid_worker_progress_cannot_change_coordinator_state(tmp_path, fields):
+    raw = WORKER_PREFIX + json.dumps(
+        {"message": "bad event", "level": "info", **fields}
+    )
+    with buildlog.session(tmp_path) as log:
+        buildlog.worker_line(raw, stems=["frame_10"], worker_pid=42)
+        assert not buildlog.successful_stems()
+        buildlog.event("build_finished", "Done", status="failed", exit_code=1)
+    diagnostic, _ = read_events(log.path)
+    assert diagnostic["event"] == "worker_output"
+    assert diagnostic["message"] == raw
+
+
+def test_failed_verification_revokes_a_previously_successful_step(tmp_path):
+    with buildlog.session(tmp_path) as log:
+        buildlog.event("build_plan", "One assembly", total=1)
+        for status in ("success", "failed", "success"):
+            buildlog.event("step_finished", status, stem="frame_10", status=status)
+            assert ("frame_10" in buildlog.successful_stems()) == (status == "success")
+    assert [r["completed"] for r in read_events(log.path)[1:]] == [1, 0, 1]
 
 
 @pytest.mark.parametrize(
@@ -178,7 +227,7 @@ def test_worker_batch_size_does_not_replace_build_total(tmp_path, capsys):
             WORKER_PREFIX
             + json.dumps(
                 {
-                    "event": "build_started",
+                    "event": "worker_started",
                     "message": "Worker",
                     "level": "debug",
                     "total": 5,
@@ -204,7 +253,9 @@ def test_worker_batch_size_does_not_replace_build_total(tmp_path, capsys):
             worker_pid=123,
         )
     assert "[1/71]" in capsys.readouterr().out
-    assert read_events(log.path)[-1]["total"] == 71
+    records = read_events(log.path)
+    assert records[-2]["event"] == "worker_started"
+    assert records[-1]["total"] == 71
 
 
 @pytest.mark.parametrize("columns", [40, 79, 80, 100, 120])

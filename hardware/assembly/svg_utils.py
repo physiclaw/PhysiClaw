@@ -20,10 +20,7 @@ _DIM_ATTRS_RE = re.compile(
     r"""\s+(?:width|height)\s*=\s*(?:"[^"]*"|'[^']*')""",
 )
 _VIEWBOX_ATTR_RE = re.compile(
-    r"""viewBox\s*=\s*(?:"[^"]*"|'[^']*')""",
-)
-_VIEWBOX_VAL_CAPTURE_RE = re.compile(
-    r"""\bviewBox\s*=\s*(?:"([^"]*)"|'([^']*)')""",
+    r"""(?<=\s)viewBox\s*=\s*(?:"([^"]*)"|'([^']*)')""",
 )
 
 # Validation for user-supplied viewBox values: exactly four numbers
@@ -70,7 +67,7 @@ def get_root_viewbox(text: str) -> str | None:
     root = ROOT_TAG_RE.search(text)
     if root is None:
         return None
-    m = _VIEWBOX_VAL_CAPTURE_RE.search(root.group(0))
+    m = _VIEWBOX_ATTR_RE.search(root.group(0))
     if m is None:
         return None
     return m.group(1) if m.group(1) is not None else m.group(2)

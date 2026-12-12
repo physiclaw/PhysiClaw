@@ -20,8 +20,8 @@ from hardware.scheme import (
 def list_procedures() -> list[str]:
     """Return procedure stems ordered by family, then numeric step, then name.
 
-    Ignore files starting with an underscore. Raise ValueError for other
-    Python filenames that do not match a known family and step number.
+    Ignore files starting with an underscore. Reject invalid procedure names
+    and empty builds so a missing source directory cannot trigger pruning.
     """
     keyed = []
     bad: list[str] = []
@@ -40,6 +40,8 @@ def list_procedures() -> list[str]:
             f"hardware.scheme.FAMILIES; rename them (or prefix with '_' "
             f"to exclude)"
         )
+    if not keyed:
+        raise RuntimeError(f"No assembly procedures found in {PROCEDURES_DIR}")
     keyed.sort()
     return [stem for *_, stem in keyed]
 

@@ -185,9 +185,9 @@ def _beam_tnut(part: CADShape, projection: Projection) -> BaseGeometry:
 
 def _stack_seat(part: CADShape, projection: Projection) -> BaseGeometry:
     """Receiving bore under an assembled idler stack."""
-    from hardware.parts._fits import M4_NORMAL
+    from hardware.parts.custom.xy_joint_left import extra_hole_diameter
 
-    return disc(part, projection, M4_NORMAL / 2)
+    return disc(part, projection, extra_hole_diameter / 2)
 
 
 def _screw_size(label: str) -> str:

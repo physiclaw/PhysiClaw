@@ -1,4 +1,4 @@
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 from build123d import (
     MM,
@@ -20,7 +20,7 @@ from hardware.parts.base import BaseStandardPart, BomKey, built_part
 # the same annular-cylinder geometry. Inner bores follow DIN-125-style
 # clearance for the named screw (M3 → 3.2, M5 → 5.3, M6 → 6.4).
 class _RingSpec(TypedDict):
-    kind: str
+    kind: Literal["washer", "spacer"]
     inner_d: float
     outer_d: float
     height: float

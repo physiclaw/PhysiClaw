@@ -11,6 +11,15 @@ from hardware.port import locks
 from hardware.port.backends import windows
 
 
+def test_invalid_inherited_lock_is_ignored(tmp_path, monkeypatch):
+    stale = str(1 << 100)
+    monkeypatch.setenv("PHYSICLAW_HW_LOCK_FD", stale)
+    monkeypatch.setenv("PHYSICLAW_HW_LOCK_HANDLE", stale)
+    path = tmp_path / "output.lock"
+    with locks.output_lock(path), pytest.raises(BlockingIOError), locks.file_lock(path):
+        pytest.fail("a stale lock descriptor bypassed the output lock")
+
+
 def test_help_does_not_forward_output_lock_and_restores_parent_environment(monkeypatch):
     monkeypatch.setenv("PHYSICLAW_HW_LOCK_FD", "123")
     monkeypatch.setenv("PHYSICLAW_HW_LOCK_HANDLE", "456")
@@ -49,6 +58,22 @@ def test_regression_empty_locked_file_reports_contention(tmp_path, acquire):
                 pytest.fail("a second caller acquired the empty-file lock")
 
     assert path.read_bytes() == b""
+
+
+@pytest.mark.parametrize(
+    ("stale", "error"),
+    [("not-a-number", None), ("123", OSError), (str(1 << 100), OverflowError)],
+)
+def test_windows_child_ignores_stale_lock_handles(stale, error, mocker, monkeypatch):
+    native_os = SimpleNamespace(
+        environ={"PHYSICLAW_HW_LOCK_HANDLE": stale},
+        get_handle_inheritable=mocker.Mock(side_effect=error),
+        set_handle_inheritable=mocker.Mock(),
+    )
+    monkeypatch.setattr(windows, "os", native_os)
+    with windows.child_inheritance() as options:
+        assert options == {}
+    native_os.set_handle_inheritable.assert_not_called()
 
 
 def test_windows_startup_failure_restores_handle_inheritability(mocker, monkeypatch):

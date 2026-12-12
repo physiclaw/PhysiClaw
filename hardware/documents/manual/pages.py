@@ -1,7 +1,5 @@
 """Load the assembly manual's authored pages in chapter order."""
 
-import json
-from collections.abc import Iterable
 from pathlib import Path
 from typing import cast
 
@@ -11,6 +9,7 @@ from hardware.documents.dimensions import resolve_dimensions
 from hardware.documents.manual.schema import validate_page, validate_page_links
 from hardware.documents.manual.style_checks import inline_style_unit_errors
 from hardware.documents.manual.types import Page
+from hardware.documents.source import read_json
 
 CONTENT_DIR = Path(__file__).resolve().parent / "content"
 
@@ -18,22 +17,10 @@ CONTENT_DIR = Path(__file__).resolve().parent / "content"
 def load_chapter(path: Path) -> list[Page]:
     """Load a chapter, resolve purchasing rows, and validate its schema and styles."""
 
-    def object_pairs(pairs: Iterable[tuple[str, object]]) -> dict[str, object]:
-        result = {}
-        for key, value in pairs:
-            if key in result:
-                raise BuildError(f"{path.name}: duplicate JSON field {key!r}")
-            result[key] = value
-        return result
-
-    def invalid_constant(value: str) -> None:
-        raise BuildError(f"{path.name}: invalid JSON constant {value}")
-
-    chapter = json.loads(
-        path.read_text(encoding="utf-8"),
-        object_pairs_hook=object_pairs,
-        parse_constant=invalid_constant,
-    )
+    try:
+        chapter = read_json(path)
+    except ValueError as exc:
+        raise BuildError(f"{path.name} is not valid JSON ({exc})") from exc
     if not isinstance(chapter, list) or any(
         not isinstance(page, dict) for page in chapter
     ):

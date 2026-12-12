@@ -67,6 +67,16 @@ def test_get_root_viewbox_without_attribute_returns_none():
     assert svg_utils.get_root_viewbox("<svg></svg>") is None
 
 
+def test_viewbox_get_and_set_preserve_lookalike_attributes():
+    source = '<svg data-viewBox="raw" oldviewBox="old"></svg>'
+    assert svg_utils.get_root_viewbox(source) is None
+    updated = svg_utils.set_root_viewbox(source, "0 0 1 1")
+    assert (
+        updated == '<svg data-viewBox="raw" oldviewBox="old" viewBox="0 0 1 1"></svg>'
+    )
+    assert svg_utils.get_root_viewbox(updated) == "0 0 1 1"
+
+
 def test_get_root_viewbox_without_svg_tag_returns_none():
     assert svg_utils.get_root_viewbox("plain text") is None
 

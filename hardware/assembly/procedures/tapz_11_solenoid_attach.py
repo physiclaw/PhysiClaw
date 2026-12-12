@@ -34,11 +34,9 @@ from hardware.parts.standard.solenoid import (
     outer_w as solenoid_outer_w,
 )
 
-BHCS_LENGTH = 6  # mm — M3 BHCS underhead length
-MOUNT_EXPLODE = 30  # mm — exploded: mount pulled outboard along world -X
-SCREW_EXPLODE = 30  # mm — exploded: each BHCS shank-tip floats this far
-#      further outboard along -X, so screws read as
-#      separate parts that drop into the wall holes
+BHCS_LENGTH = 6  # mm from the underside of the head to the tip
+MOUNT_EXPLODE = 30  # mm along world -X
+SCREW_EXPLODE = 30  # mm from the displaced wall to the underside of each head
 
 # ── Middle-column 15 mm-pitch pair in mount native frame ─────────────────────
 _MIDDLE_IDX = 2
@@ -67,6 +65,7 @@ SCREEN_FACE_X = MOUNT_ORIGIN_X + (mount_width / 2 - wall_thickness)
 class TZ11SolenoidAttach(BaseAssembly):
     camera = [Camera(50.69, 32.63, 0.47), Camera(-36.53, 5.28, 3.80)]
     views = [EXPLODED_CAM1, ASSEMBLED_CAM0]
+    min_spline_length = TZ10SolenoidTip.min_spline_length
 
     def _build(self) -> Compound:
         base_compound = TZ10SolenoidTip(exploded=False).build()
@@ -94,9 +93,8 @@ class TZ11SolenoidAttach(BaseAssembly):
             )
         )  # → derived native +Y → world +X
 
-        # 2 × BHCS M3 × 6 — head bottoms on the screen face; shank drives
-        # world +X through the wall and into the solenoid's left-face M3
-        # blind holes (1 mm deep).
+        # The shanks pass through the mount and the left shell wall along +X.
+        # Their tips overlap the simplified coil cylinder by 0.5 mm.
         screws = []
         for hole_native_z in (_hole_native_z_lo, _hole_native_z_hi):
             screw = Screw("BHCS", "M3", BHCS_LENGTH).build()

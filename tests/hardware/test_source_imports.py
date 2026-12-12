@@ -35,6 +35,28 @@ def run(root, *args):
     return result.stdout.strip()
 
 
+def test_build_rejects_annotation_source_changed_after_import(source_tree):
+    result = run(
+        source_tree,
+        "-c",
+        """
+from pathlib import Path
+from hardware import check_loaded_sources
+from hardware.assembly.annotation import specs
+
+check_loaded_sources()
+path = Path(specs.__file__)
+path.write_bytes(path.read_bytes() + b"\\n")
+try:
+    check_loaded_sources()
+except RuntimeError as exc:
+    print(exc)
+""",
+    )
+    assert "changed after import" in result
+    assert "specs.py" in result
+
+
 def test_namespace_module_uses_current_travel_despite_valid_timestamp_pyc(source_tree):
     path = source_tree / "hardware/assembly/travel_ranges.py"
     original = path.read_text(encoding="utf-8")

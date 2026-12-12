@@ -94,7 +94,7 @@ def _inherited_fd() -> int | None:
         fd = int(os.environ[_LOCK_FD_ENV])
         os.fstat(fd)
         return fd
-    except (KeyError, ValueError, OSError):
+    except (KeyError, ValueError, OverflowError, OSError):
         return None
 
 
@@ -174,11 +174,13 @@ def read_key(stream: TextIO) -> str:
     if key != "\x1b" or not select.select([fd], [], [], 0.05)[0]:
         return key
     following = character()
-    if following == "\x1b":
-        return following
+    if following in {"", "\x1b"}:
+        return key
     if following in {"[", "O"}:
         while select.select([fd], [], [], 0.05)[0]:
-            if "@" <= character() <= "~":
+            # EOF stays readable to select, even inside an unfinished sequence.
+            char = character()
+            if not char or "@" <= char <= "~":
                 break
     return "special"
 

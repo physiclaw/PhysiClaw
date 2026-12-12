@@ -18,9 +18,8 @@ from hardware.assembly.procedures.belt_10_motor_a import (
     BELT_EXPLODE as MOTOR_A_EXPLODE,
 )
 from hardware.assembly.procedures.belt_10_motor_a import BE10MotorA
-from hardware.assembly.procedures.belt_20_clamp import BE20Clamp
 from hardware.assembly.procedures.belt_30_motor_b import BELT_EXPLODE, BE30MotorB
-from hardware.assembly.projection import camera_view
+from hardware.assembly.projection import CADShape, camera_view
 from hardware.parts.standard.belt import Belt, _expand_wraps, belt_thickness
 from hardware.scheme import REPO_ROOT
 from tests.timing_helpers import PROCESS_TIMEOUT
@@ -107,27 +106,45 @@ def test_carriage_returns_fold_down_and_have_short_tails(motor):
 
 
 @pytest.fixture(scope="module")
-def carriage_parts():
-    assembly = BE20Clamp(exploded=False).build()
-    return [
-        world_shape(select_parts(assembly, selector)[0])
-        for selector in ("**/linear_32_x/MGN9H", "BeltClamp")
-    ]
+def installed() -> CADShape:
+    return BE30MotorB(exploded=False).build()
 
 
-@pytest.mark.parametrize("motor", ["A", "B"])
-def test_belt_clears_actual_carriage_and_clamp(carriage_parts, motor):
-    belt = Belt(motor_path(motor)).build()
+def assert_no_overlap(belt: CADShape, part: CADShape) -> None:
+    # Intersect individual solids because a compound can mask interference
+    # with a single piece, such as the rail slider.
+    for solid in part.solids():
+        overlap = belt.intersect(solid)
+        if overlap is not None:
+            shapes = overlap if isinstance(overlap, list) else [overlap]
+            assert sum(shape.volume for shape in shapes) < 1e-7
+
+
+@pytest.mark.parametrize(
+    "selector", ["**/belt_10_motor_a/Belt", "Belt"], ids=["A", "B"]
+)
+def test_installed_belt_contacts_pulleys_and_clears_carriage(
+    installed: CADShape, selector: str
+) -> None:
+    [part] = select_parts(installed, selector)
+    belt = world_shape(part)
     assert belt.is_valid and len(belt.solids()) == 1
-    for part in carriage_parts:
-        # Check constituent solids: an intersection against the compound
-        # can return an empty result despite overlap with its slider solid.
-        for solid in part.solids():
-            overlap = belt.intersect(solid)
-            if overlap is not None:
-                shapes = overlap if isinstance(overlap, list) else [overlap]
-                assert sum(shape.volume for shape in shapes) < 1e-7
-        assert belt.distance_to(part) > 0.05
+    for item in select_parts(installed, "**/linear_32_x/MGN9H|**/BeltClamp"):
+        carriage = world_shape(item)
+        assert_no_overlap(belt, carriage)
+        assert belt.distance_to(carriage) > 0.05
+
+    # Check both planes. Each belt touches six idlers and one drive pulley.
+    pulleys = select_parts(installed, "**/Pulley2GT20T|**/pulley")
+    assert len(pulleys) == 14
+    contacts = []
+    for item in pulleys:
+        pulley = world_shape(item)
+        assert_no_overlap(belt, pulley)
+        if belt.distance_to(pulley) < 1e-7:
+            contacts.append(item.label)
+    assert contacts.count("Pulley2GT20T") == 6
+    assert contacts.count("pulley") == 1
 
 
 def test_working_route_excludes_clamp_returns():

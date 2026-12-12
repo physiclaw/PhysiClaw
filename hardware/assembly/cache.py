@@ -22,22 +22,35 @@ import json
 import platform
 import re
 import shutil
+import stat
 import tomllib
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from collections.abc import Set as AbstractSet
+from glob import escape
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
-from typing import NotRequired, TypedDict
+from typing import NamedTuple, NotRequired, TypedDict
 
 from hardware.assembly.annotation.specs import figure_names as figure_names
 from hardware.assembly.discovery import predecessor_module
+from hardware.port.filesystem import (
+    atomic_output,
+    is_link,
+    is_nonempty_file,
+    remove_path,
+    require_local_directory,
+    sha256_file,
+)
 from hardware.scheme import ANNOTATION_DIR as ANNOTATION_DIR
 from hardware.scheme import (
     BOM_DIR,
+    CAD_PACKAGES,
     PROCEDURES_DIR,
     REPO_ROOT,
+    STEM_RE,
     VARIANTS,
     annotated_svg_re,
+    annotation_filename,
 )
 from hardware.scheme import CACHE_DIR as CACHE_DIR
 from hardware.scheme import RENDER_WORK_DIR as RENDER_WORK_DIR
@@ -47,21 +60,29 @@ from hardware.scheme import raw_svg_re as raw_svg_re
 
 _SOURCE_KEY = "source.key"
 _ANNOTATION_KEY = "annotation.key"
-_SOURCE_SALT = b"hardware-cache-v4\n"
+_SOURCE_FORMAT = "hardware-cache-v5"
+
+
+class Layer(NamedTuple):
+    key: str | None
+    files: dict[str, str]
 
 
 # ── content hashing ──────────────────────────────────────────────────────────
+
+
+def _module_source(path: Path) -> Path:
+    """Python prefers a package over a sibling module of the same name."""
+    init = path / "__init__.py"
+    return init if init.is_file() else path.with_name(f"{path.name}.py")
 
 
 def _module_to_path(mod: str) -> Path | None:
     """Resolve hardware source modules within this checkout."""
     if mod != "hardware" and not mod.startswith("hardware."):
         return None
-    p = REPO_ROOT / Path(*mod.split("."))
-    if p.with_suffix(".py").is_file():
-        return p.with_suffix(".py")
-    init = p / "__init__.py"
-    return init if init.is_file() else None
+    module = _module_source(REPO_ROOT.joinpath(*mod.split(".")))
+    return module if module.is_file() else None
 
 
 def _imports(path: Path, *, include_lazy: bool = True) -> frozenset[str]:
@@ -99,7 +120,13 @@ def _parsed_imports(
                 # name too and let _module_to_path discard non-module names.
                 mods.update(f"{module}.{a.name}" for a in node.names)
         elif isinstance(node, ast.Import):
-            mods.update(a.name for a in node.names)
+            for alias in node.names:
+                mods.add(alias.name)
+                # An unaliased dotted import also exposes its parent packages.
+                if not alias.asname:
+                    mods.update(
+                        alias.name[:i] for i, c in enumerate(alias.name) if c == "."
+                    )
     return frozenset(mods)
 
 
@@ -123,7 +150,7 @@ def _closure(
             if directory == REPO_ROOT:
                 break
             init = directory / "__init__.py"
-            if init.is_file() and init not in seen:
+            if init not in seen and init.is_file():
                 stack.append((init, False))
         for mod in _imports(p, include_lazy=include_lazy):
             dep = resolve(mod)
@@ -136,23 +163,18 @@ def _closure(
     return frozenset(seen)
 
 
-@functools.cache
-def _kernel_version() -> str:
+def _installed_version(package: str) -> str:
     try:
-        return version("build123d")
+        return version(package)
     except PackageNotFoundError:
         return "unknown"
 
 
-def _hash_files(h: hashlib._Hash, files: Iterable[Path]) -> None:
-    for f in sorted(files, key=lambda p: str(p)):
-        h.update(str(f.relative_to(REPO_ROOT)).encode())
-        h.update(b"\0")
-        h.update(f.read_bytes() if f.is_file() else b"")
-        h.update(b"\0")
+def _fingerprint(value: object) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
-def _cad_toolchain() -> bytes:
+def _cad_toolchain() -> dict[str, str]:
     """Only CAD requirements and their locked transitive package records.
 
     Application/dev dependencies and project metadata do not affect CAD.
@@ -180,7 +202,7 @@ _LockedPackage = TypedDict(
 
 
 @functools.lru_cache(maxsize=8)
-def _parsed_cad_toolchain(project_source: bytes, lock_source: bytes) -> bytes:
+def _parsed_cad_toolchain(project_source: bytes, lock_source: bytes) -> dict[str, str]:
     """Reuse TOML parsing only for identical contents, never mtime or size."""
     project = tomllib.loads(project_source.decode("utf-8"))
     groups = project.get("dependency-groups", {})
@@ -219,14 +241,15 @@ def _parsed_cad_toolchain(project_source: bytes, lock_source: bytes) -> bytes:
             # Extras can add CAD dependencies (e.g. an alternate exporter).
             for deps in record.get("optional-dependencies", {}).values():
                 pending.extend(dep["name"] for dep in deps)
-    return json.dumps({"cad": cad, "packages": selected}, sort_keys=True).encode()
+    return {
+        "pyproject.toml (CAD requirements)": _fingerprint(cad),
+        "uv.lock (CAD dependencies)": _fingerprint(selected),
+    }
 
 
-def _source_files(stem: str) -> frozenset[Path]:
-    # Export orchestration and BOM code aren't necessarily imported by the
-    # procedure. Only these known annotation imports belong to the other layer.
-    # Follow drawing helpers reached by any other importer, including exporters
-    # and BOM code: their location alone cannot prove they are annotation-only.
+def _source_dependencies(stem: str) -> tuple[frozenset[Path], str | None]:
+    # Exclude only the dispatcher's annotation imports. A procedure or BOM
+    # can still depend directly on a drawing helper.
     assembly = REPO_ROOT / "hardware/assembly"
     inputs = {
         assembly / name
@@ -238,51 +261,47 @@ def _source_files(stem: str) -> frozenset[Path]:
         for caller in ("build_procedures.py", "cache.py")
         for module in ("annotation/generator.py", "annotation/specs.py")
     )
-    # Delta BOMs compare against a dynamically selected sibling, which need
-    # not be imported by this procedure. Track its entire closure as well as
-    # its identity: adding/removing a sibling can change the predecessor.
+    # The delta BOM imports its predecessor dynamically.
     previous = predecessor_module(stem, directory=PROCEDURES_DIR)
     if previous is not None:
-        inputs.add(PROCEDURES_DIR / f"{previous.rsplit('.', 1)[-1]}.py")
-    return _closure(
-        PROCEDURES_DIR / f"{stem}.py", *inputs, skip_imports=annotation_imports
+        inputs.add(_module_source(PROCEDURES_DIR / previous.rsplit(".", 1)[-1]))
+    files = _closure(
+        _module_source(PROCEDURES_DIR / stem), *inputs, skip_imports=annotation_imports
     )
+    return files, previous
 
 
 def source_key(stem: str) -> str:
-    """Content hash of ``stem``'s import closure, CAD toolchain and platform.
-    Governs the ``.step``, the raw ``.svg``, and the BOM ``.md``."""
-    h = hashlib.sha256()
-    # Reject v3 entries that may contain geometry built from stale bytecode.
-    h.update(_SOURCE_SALT)
-    h.update(b"build123d=" + _kernel_version().encode() + b"\n")
-    h.update(platform.python_version().encode())
-    h.update(platform.platform().encode())
-    h.update(_cad_toolchain())
-    _hash_files(h, _source_files(stem))
-    return h.hexdigest()
+    """Hash the same inputs used to explain geometry and BOM cache misses."""
+    return _source_snapshot(stem)[0]
 
 
 def _annotation_files() -> frozenset[Path]:
     annotation = REPO_ROOT / "hardware/assembly/annotation"
-    return _closure(*(annotation / name for name in ("generator.py", "specs.py")))
+    return _closure(
+        *(_module_source(annotation / name) for name in ("generator", "specs"))
+    )
 
 
-def annotation_key(stem: str) -> str:
-    """Inputs to generated annotation paths, independent of geometry generation."""
-    h = hashlib.sha256()
-    _hash_files(h, _annotation_files())
-    return h.hexdigest()
+def _annotation_inputs() -> dict[str, str]:
+    return _file_inputs(_annotation_files())
+
+
+def annotation_key(stem: str = "") -> str:
+    """Hash the annotation sources shared by all procedures."""
+    return _fingerprint(_annotation_inputs())
 
 
 def illustration_key(stem: str, *, inputs_key: str | None = None) -> str:
     """Bind generated drawings to the exact source layer and annotation inputs."""
-    h = hashlib.sha256()
-    # A crash between the two stores must not pair new geometry with old
-    # annotations. File hashes also cover rerenders with unchanged source keys.
-    h.update(json.dumps(_read_layer(stem, _SOURCE_KEY), sort_keys=True).encode())
-    h.update((annotation_key(stem) if inputs_key is None else inputs_key).encode())
-    return h.hexdigest()
+    source = _read_layer(stem, _SOURCE_KEY)
+    return _drawing_key(source, annotation_key() if inputs_key is None else inputs_key)
+
+
+def _drawing_key(source: Layer, inputs_key: str) -> str:
+    # The file hashes distinguish rerenders with unchanged source keys.
+    payload = json.dumps(source, sort_keys=True) + inputs_key
+    return hashlib.sha256(payload.encode()).hexdigest()
 
 
 def _shown(path: Path) -> str:
@@ -294,51 +313,41 @@ def _shown(path: Path) -> str:
 
 
 def _file_inputs(paths: Iterable[Path]) -> dict[str, str]:
-    return {_shown(p): _sha256_file(p) for p in paths}
+    return {_shown(p): sha256_file(p) for p in paths}
 
 
 def _source_inputs(stem: str) -> dict[str, str]:
-    """Diagnostic fingerprints of the same inputs used by source_key."""
-    toolchain = json.loads(_cad_toolchain())
+    files, previous = _source_dependencies(stem)
     return {
-        **_file_inputs(_source_files(stem)),
-        "cache format": _SOURCE_SALT.decode().strip(),
-        "build123d version": _kernel_version(),
+        **_file_inputs(files),
+        **_cad_toolchain(),
+        **{f"{name} version": _installed_version(name) for name in CAD_PACKAGES},
+        "cache format": _SOURCE_FORMAT,
+        "delta BOM predecessor": previous or "empty assembly",
         "Python version": platform.python_version(),
         "platform": platform.platform(),
-        "pyproject.toml (CAD requirements)": hashlib.sha256(
-            json.dumps(toolchain["cad"], sort_keys=True).encode()
-        ).hexdigest(),
-        "uv.lock (CAD dependencies)": hashlib.sha256(
-            json.dumps(toolchain["packages"], sort_keys=True).encode()
-        ).hexdigest(),
     }
 
 
-def _annotation_inputs(stem: str) -> dict[str, str]:
-    key, files = _read_layer(stem, _SOURCE_KEY)
-    return {
-        **_file_inputs(_annotation_files()),
-        **{_shown(_entry(stem) / name): sha for name, sha in files.items()},
-        "geometry source key": key or "missing",
+def _source_snapshot(stem: str) -> tuple[str, dict[str, str]]:
+    inputs = _source_inputs(stem)
+    return _fingerprint(inputs), inputs
+
+
+def _annotation_snapshot(stem: str) -> tuple[str, dict[str, str]]:
+    source = _read_layer(stem, _SOURCE_KEY)
+    inputs = _annotation_inputs()
+    key = _drawing_key(source, _fingerprint(inputs))
+    return key, {
+        **inputs,
+        **{_shown(_entry(stem) / name): sha for name, sha in source.files.items()},
+        "geometry source key": source.key or "missing",
     }
 
 
 def _changed_inputs(
-    stem: str, key_file: str, current_inputs: Callable[[str], dict[str, str]]
+    previous: Mapping[str, str], current: Mapping[str, str]
 ) -> list[str]:
-    try:
-        previous = json.loads((_entry(stem) / key_file).read_text(encoding="utf-8"))[
-            "inputs"
-        ]
-        if not isinstance(previous, dict) or any(
-            not isinstance(name, str) or not isinstance(value, str)
-            for name, value in previous.items()
-        ):
-            raise ValueError("Invalid input history")
-    except (ValueError, KeyError, TypeError, OSError):
-        return ["cache input history missing or invalid"]
-    current = current_inputs(stem)
     changes = []
     for name in sorted(previous.keys() | current.keys()):
         if name not in previous:
@@ -358,7 +367,10 @@ def _miss(reasons: list[str] | None, *messages: str) -> bool:
 
 def _missing_manifest(stem: str, key_file: str) -> str:
     path = _entry(stem) / key_file
-    status = "invalid or unreadable" if path.exists() else "missing"
+    try:
+        status = "invalid or unreadable" if path.exists() else "missing"
+    except OSError:
+        status = "invalid or unreadable"
     return f"cache manifest {status}: {_shown(path)}"
 
 
@@ -375,135 +387,194 @@ def _dest_dir(name: str) -> Path:
     return {".step": STEP_DIR, ".svg": SVG_DIR, ".md": BOM_DIR}[Path(name).suffix]
 
 
+def check_output_directories() -> None:
+    """Reject links at the roots of the assembly output directories."""
+    for directory in (STEP_DIR, SVG_DIR, ANNOTATION_DIR, BOM_DIR):
+        require_local_directory(directory)
+
+
 # Layer membership — one predicate per layer, shared by store (which old
 # files to drop), restore (which to copy back), and the completeness checks.
-def _is_source(stem: str, name: str, *, want_bom: bool = True) -> bool:
+def _is_source(
+    stem: str, name: str, *, want_bom: bool = True, want_delta: bool = True
+) -> bool:
     """``name`` belongs to ``stem``'s source layer (.step / raw .svg / BOM)."""
     return (
         name in {f"{stem}_{v}.step" for v in VARIANTS}
         or bool(raw_svg_re(stem).match(name))
-        or (want_bom and name in {f"{stem}.md", f"{stem}_delta.md"})
+        or (want_bom and name == f"{stem}.md")
+        or (want_delta and name == f"{stem}_delta.md")
     )
 
 
 def _is_annotation(stem: str, name: str) -> bool:
     """``name`` belongs to ``stem``'s generated annotation layer."""
-    return bool(
-        annotated_svg_re(stem).match(
-            name.removesuffix(".paths.svg") + ".svg"
-            if name.endswith(".paths.svg")
-            else name
-        )
-    )
+    if name.endswith(".paths.svg"):
+        name = name.removesuffix(".paths.svg") + ".svg"
+    return annotated_svg_re(stem).fullmatch(name) is not None
 
 
 def _svgs(stem: str, pat: re.Pattern[str]) -> list[Path]:
-    return [p for p in SVG_DIR.glob(f"{stem}_*_cam*.svg") if pat.match(p.name)]
+    return [p for p in SVG_DIR.glob(f"{escape(stem)}_*_cam*.svg") if pat.match(p.name)]
+
+
+def _step_and_bom_paths(
+    stem: str, *, want_bom: bool = True, want_delta: bool = True
+) -> Iterator[Path]:
+    for variant in VARIANTS:
+        yield STEP_DIR / f"{stem}_{variant}.step"
+    if want_bom:
+        yield BOM_DIR / f"{stem}.md"
+    if want_delta:
+        yield BOM_DIR / f"{stem}_delta.md"
 
 
 def _source_outputs(
     stem: str, *, want_bom: bool = True, want_delta: bool = True
 ) -> list[Path]:
     """``.step`` + raw ``.svg`` + BOM ``.md`` for ``stem`` currently on disk."""
-    files = [p for v in VARIANTS for p in STEP_DIR.glob(f"{stem}_{v}.step")]
-    files += _svgs(stem, raw_svg_re(stem))
-    files += [
-        p
-        for p, wanted in (
-            (BOM_DIR / f"{stem}.md", want_bom),
-            (BOM_DIR / f"{stem}_delta.md", want_delta),
-        )
-        if wanted and p.exists()
-    ]
-    return files
+    paths = _step_and_bom_paths(stem, want_bom=want_bom, want_delta=want_delta)
+    return [p for p in paths if p.exists(follow_symlinks=False)] + _svgs(
+        stem, raw_svg_re(stem)
+    )
 
 
 def _annotation_outputs(stem: str) -> list[Path]:
     return _svgs(stem, annotated_svg_re(stem)) + [
         p
-        for p in ANNOTATION_DIR.glob(f"{stem}_*_cam*.paths.svg")
+        for p in ANNOTATION_DIR.glob(f"{escape(stem)}_*_cam*.paths.svg")
         if _is_annotation(stem, p.name)
     ]
 
 
+def _temporary_outputs(stem: str) -> Iterator[Path]:
+    """Yield possible staging paths for exports and cache restores."""
+    for output in _step_and_bom_paths(stem):
+        yield output.with_suffix(".tmp")
+        yield output.with_suffix(output.suffix + ".tmp")
+
+    for directory in (SVG_DIR, ANNOTATION_DIR):
+        for path in directory.glob(f"{escape(stem)}_*_cam*.tmp"):
+            # Export replaces .svg with .tmp, while restore appends .tmp.
+            name = path.name.removesuffix(".tmp").removesuffix(".svg") + ".svg"
+            if directory == ANNOTATION_DIR:
+                if name.endswith(".paths.svg") and _is_annotation(stem, name):
+                    yield path
+            elif raw_svg_re(stem).match(name) or annotated_svg_re(stem).match(name):
+                yield path
+
+
+def clear_transients(stem: str) -> None:
+    """Discard interrupted work without invalidating complete outputs."""
+    check_output_directories()
+    # Never follow a linked work root into another build's checkpoints.
+    if is_link(RENDER_WORK_DIR):
+        remove_path(RENDER_WORK_DIR)
+    else:
+        for variant in VARIANTS:
+            remove_path(RENDER_WORK_DIR / f"{stem}_{variant}")
+    for f in _temporary_outputs(stem):
+        # Use unlink so an unexpected directory and its contents stay intact.
+        f.unlink(missing_ok=True)
+
+
 def clear_outputs(stem: str) -> None:
-    """Remove ``stem``'s output files (.step / .svg / .md), so a rebuild that
-    now emits fewer cameras/variants doesn't leave a stale file behind.
-    Sweeps the stem's in-progress .tmp files too (a SIGSEGV'd render or
-    export can leave one)."""
-    for variant in VARIANTS:
-        shutil.rmtree(RENDER_WORK_DIR / f"{stem}_{variant}", ignore_errors=True)
-    tmps = list(SVG_DIR.glob(f"{stem}_*_cam*.tmp"))
-    tmps += ANNOTATION_DIR.glob(f"{stem}_*_cam*.tmp")
-    tmps += STEP_DIR.glob(f"{stem}_*.tmp")
-    for f in _source_outputs(stem) + _annotation_outputs(stem) + tmps:
-        f.unlink()
+    """Remove all outputs for one step, including any stale views."""
+    clear_transients(stem)
+    for path in _source_outputs(stem) + _annotation_outputs(stem):
+        remove_path(path)
 
 
 def _restore(files: Iterable[tuple[Path, str]]) -> None:
+    check_output_directories()
     for f, sha in files:
-        dest = _dest_dir(f.name)
-        dest.mkdir(parents=True, exist_ok=True)
-        restored = dest / f.name
-        staged = restored.with_suffix(restored.suffix + ".tmp")
-        try:
+        if not is_nonempty_file(f):
+            raise RuntimeError(f"Cached artifact changed before restore: {f}")
+        restored = _dest_dir(f.name) / f.name
+        with atomic_output(restored, suffix=restored.suffix + ".tmp") as staged:
             shutil.copy2(f, staged)
-            if _sha256_file(staged) != sha:
+            if sha256_file(staged) != sha:
                 raise RuntimeError(f"Cached artifact changed during restore: {f}")
-            staged.replace(restored)
-        finally:
-            staged.unlink(missing_ok=True)
 
 
-def _sha256_file(p: Path) -> str:
-    """sha256 of a file's bytes, streamed (the .step files run to ~18 MB)."""
-    with p.open("rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest()
+def invalid_output(files: Mapping[str, str]) -> str | None:
+    """Return the first missing, unreadable or modified output."""
+    for name, digest in files.items():
+        path = _dest_dir(name) / name
+        try:
+            if not is_nonempty_file(path) or sha256_file(path) != digest:
+                return name
+        except OSError:
+            return name
+    return None
+
+
+def verify_output_files(files: Mapping[str, str]) -> None:
+    if (name := invalid_output(files)) is not None:
+        raise RuntimeError(f"Missing or invalid restored output: {name}")
+
+
+def verify_outputs(
+    stem: str,
+    source: str,
+    annotations: str,
+    *,
+    want_bom: bool,
+    want_delta: bool,
+) -> None:
+    """Check the published files against both manifests at the end of a build."""
+    layer = _read_layer(stem, _SOURCE_KEY)
+    drawing_key, figures = _read_layer(stem, _ANNOTATION_KEY)
+    if layer.key != source or drawing_key != _drawing_key(layer, annotations):
+        raise RuntimeError(f"Cached manifests changed during the run; rebuild {stem}")
+    requested = {
+        name: digest
+        for name, digest in layer.files.items()
+        if _is_source(stem, name, want_bom=want_bom, want_delta=want_delta)
+    }
+    if figures.keys() != annotation_outputs_for(stem):
+        raise RuntimeError(f"Cached figures changed during the run; rebuild {stem}")
+    verify_output_files(requested | figures)
 
 
 def _store_layer(
     stem: str,
     *,
     key_file: str,
-    current_key: Callable[[str], str],
-    inputs: Callable[[str], dict[str, str]],
+    snapshot: Callable[[str], tuple[str, dict[str, str]]],
     expected_key: str | None = None,
-    belongs: Callable[[str], object],
+    belongs: Callable[[str], bool],
     outputs: Iterable[Path],
 ) -> None:
-    """Replace one layer of ``stem``'s entry: drop its old files (the layer's
-    key + everything it ``belongs`` to), copy in the current ``outputs``, then
-    write the key file LAST with the key, file digests and diagnostic input history.
-    The other layer is untouched.
+    """Replace one layer and publish its manifest only after verifying every copy.
 
-    Writing the manifest last makes the layer self-describing and crash-safe;
-    the per-file digests let a reader verify integrity. A hit demands the key
-    match AND every listed file be present with its recorded hash — so a partial
-    entry (store killed mid-copy), a deleted file, or a corrupted/edited one all
-    read as a miss, never a hit that restores a bad set."""
-    key_value = current_key(stem)
+    An interrupted write leaves a missing manifest or mismatched file hashes,
+    so the next build will regenerate the layer.
+    """
+    check_output_directories()
+    key_value, fingerprints = snapshot(stem)
     if expected_key is not None and key_value != expected_key:
         raise RuntimeError(f"Build inputs changed before caching: {stem}")
-    fingerprints = inputs(stem)
     entry = _entry(stem)
+    # Releases deliberately share CACHE_DIR via a directory link. Each
+    # individual entry must be local before we delete or replace its files.
+    if is_link(entry) or entry.is_file():
+        remove_path(entry)
     entry.mkdir(parents=True, exist_ok=True)
     for f in entry.iterdir():
         if f.name == key_file or belongs(f.name):
-            # A malformed entry must not prevent the next rebuild from healing
-            # it. Unlink symlinks without touching their targets.
-            if f.is_dir() and not f.is_symlink():
-                shutil.rmtree(f)
-            else:
-                f.unlink()
+            remove_path(f)
     files: dict[str, str] = {}
     for f in outputs:
+        if not is_nonempty_file(f):
+            raise RuntimeError(f"Invalid build artifact: {f}")
         dest = entry / f.name
-        digest = _sha256_file(f)
+        digest = sha256_file(f)
         shutil.copy2(f, dest)
-        if _sha256_file(dest) != digest:
+        if sha256_file(dest) != digest:
             raise RuntimeError(f"Artifact changed while caching: {f}")
         files[f.name] = digest
-    if current_key(stem) != key_value or inputs(stem) != fingerprints:
+    if snapshot(stem) != (key_value, fingerprints):
         raise RuntimeError(f"Build inputs changed while caching: {stem}")
     (entry / key_file).write_text(
         json.dumps({"key": key_value, "files": files, "inputs": fingerprints}),
@@ -511,33 +582,42 @@ def _store_layer(
     )
 
 
-def _read_layer(stem: str, key_file: str) -> tuple[str | None, dict[str, str]]:
-    """``(stored key, {filename: sha256})`` for a layer, or ``(None, {})`` when
-    the key file is missing, invalid or left half-written by a killed store."""
+class _Manifest(TypedDict):
+    key: str
+    files: dict[str, str]
+    inputs: dict[str, str]
+
+
+def _read_manifest(stem: str, key_file: str) -> _Manifest | None:
+    """Read the cache key, file hashes and diagnostic inputs together."""
     p = _entry(stem) / key_file
-    if not p.is_file():
-        return None, {}
     try:
-        m = json.loads(p.read_text(encoding="utf-8"))
-        if not isinstance(m, dict) or not isinstance(m.get("files"), dict):
-            return None, {}
-        if not isinstance(m.get("key"), str):
-            return None, {}
-        if not isinstance(m.get("inputs"), dict) or any(
-            not isinstance(name, str) or not isinstance(value, str)
-            for name, value in m["inputs"].items()
+        if is_link(p.parent) or not is_nonempty_file(p):
+            return None
+        data = json.loads(p.read_text(encoding="utf-8"))
+        key, files, inputs = data["key"], data["files"], data["inputs"]
+    except (ValueError, KeyError, TypeError, OSError, RecursionError):
+        return None
+    if not isinstance(key, str) or not isinstance(files, dict):
+        return None
+    if not isinstance(inputs, dict) or not all(
+        isinstance(v, str) for v in inputs.values()
+    ):
+        return None
+    for name, sha in files.items():
+        if (
+            Path(name).name != name
+            or not isinstance(sha, str)
+            or not re.fullmatch(r"[a-f0-9]{64}", sha)
         ):
-            return None, {}
-        for name, sha in m["files"].items():
-            if (
-                Path(name).name != name
-                or not isinstance(sha, str)
-                or not re.fullmatch(r"[a-f0-9]{64}", sha)
-            ):
-                return None, {}
-        return m["key"], m["files"]
-    except (ValueError, KeyError, TypeError, OSError):
-        return None, {}
+            return None
+    return _Manifest(key=key, files=files, inputs=inputs)
+
+
+def _read_layer(stem: str, key_file: str) -> Layer:
+    """Only the key and file hashes identify an artifact layer."""
+    manifest = _read_manifest(stem, key_file)
+    return Layer(manifest["key"], manifest["files"]) if manifest else Layer(None, {})
 
 
 def _entry_intact(
@@ -550,12 +630,15 @@ def _entry_intact(
     for name, sha in files.items():
         p = entry / name
         try:
-            if p.is_symlink():
+            info = p.lstat()
+            if stat.S_ISLNK(info.st_mode):
                 return _miss(reasons, f"cached artifact is a symlink: {_shown(p)}")
-            if not p.is_file():
+            if not stat.S_ISREG(info.st_mode):
                 return _miss(reasons, f"cached artifact missing: {_shown(p)}")
-            if p.stat().st_size == 0 or _sha256_file(p) != sha:
+            if info.st_size == 0 or sha256_file(p) != sha:
                 return _miss(reasons, f"cached artifact damaged: {_shown(p)}")
+        except FileNotFoundError:
+            return _miss(reasons, f"cached artifact missing: {_shown(p)}")
         except OSError:
             return _miss(reasons, f"cached artifact unreadable: {_shown(p)}")
     return True
@@ -572,8 +655,7 @@ def store_source(
     _store_layer(
         stem,
         key_file=_SOURCE_KEY,
-        current_key=source_key,
-        inputs=_source_inputs,
+        snapshot=_source_snapshot,
         expected_key=expected_key,
         belongs=lambda n: _is_source(stem, n),
         outputs=_source_outputs(stem, want_bom=want_bom, want_delta=want_delta),
@@ -585,8 +667,7 @@ def store_annotations(stem: str, *, expected_annotation_key: str | None = None) 
     _store_layer(
         stem,
         key_file=_ANNOTATION_KEY,
-        current_key=illustration_key,
-        inputs=_annotation_inputs,
+        snapshot=_annotation_snapshot,
         expected_key=illustration_key(stem, inputs_key=expected_annotation_key)
         if expected_annotation_key is not None
         else None,
@@ -606,30 +687,37 @@ def source_cached(
 ) -> bool:
     """Check the source key, required outputs, and hashes of stored files.
 
-    When expected_svgs is supplied, the manifest must include those views.
+    When expected_svgs is supplied, the recorded views must match exactly.
     Both STEP variants and any requested BOMs must also be present.
     """
-    key, files = _read_layer(stem, _SOURCE_KEY)
-    if key is None:
+    manifest = _read_manifest(stem, _SOURCE_KEY)
+    if manifest is None:
         return _miss(reasons, _missing_manifest(stem, _SOURCE_KEY))
-    if key != (source_key(stem) if expected_key is None else expected_key):
+    if manifest["key"] != (source_key(stem) if expected_key is None else expected_key):
         if reasons is not None:
-            reasons.extend(_changed_inputs(stem, _SOURCE_KEY, _source_inputs))
+            reasons.extend(_changed_inputs(manifest["inputs"], _source_inputs(stem)))
         return False
-    required = {f"{stem}_{v}.step" for v in VARIANTS}
+    files = manifest["files"]
+    paths = _step_and_bom_paths(stem, want_bom=want_bom, want_delta=want_delta)
+    required = {path.name for path in paths}
     if expected_svgs is not None:
         required.update(expected_svgs)
-    if want_bom:
-        required.add(f"{stem}.md")
-    if want_delta:
-        required.add(f"{stem}_delta.md")
     missing = required - files.keys()
     if missing:
         return _miss(
             reasons,
             *(f"cached output not recorded: {name}" for name in sorted(missing)),
         )
-    unexpected = sorted(name for name in files if not _is_source(stem, name))
+    unexpected = sorted(
+        name
+        for name in files
+        if not _is_source(stem, name)
+        or (
+            expected_svgs is not None
+            and name.endswith(".svg")
+            and name not in expected_svgs
+        )
+    )
     if unexpected:
         return _miss(
             reasons, *(f"unexpected cached artifact: {name}" for name in unexpected)
@@ -637,19 +725,31 @@ def source_cached(
     return _entry_intact(stem, files, reasons)
 
 
+def annotation_outputs_for(stem: str) -> set[str]:
+    """Expected final figures and their path-only intermediates."""
+    names = figure_names(stem)
+    return names | {annotation_filename(name) for name in names}
+
+
 def annotations_cached(stem: str, *, reasons: list[str] | None = None) -> bool:
     """True only if the annotation key and every generated file hash match.
     A stem with no annotated figures records an empty set."""
-    key, files = _read_layer(stem, _ANNOTATION_KEY)
-    if key is None:
+    manifest = _read_manifest(stem, _ANNOTATION_KEY)
+    if manifest is None:
         return _miss(reasons, _missing_manifest(stem, _ANNOTATION_KEY))
-    if key != illustration_key(stem):
+    key, inputs = _annotation_snapshot(stem)
+    if manifest["key"] != key:
         if reasons is not None:
-            reasons.extend(_changed_inputs(stem, _ANNOTATION_KEY, _annotation_inputs))
+            reasons.extend(_changed_inputs(manifest["inputs"], inputs))
         return False
-    names = figure_names(stem)
-    expected = names | {name.removesuffix(".svg") + ".paths.svg" for name in names}
-    if set(files) != expected:
+    return _annotations_intact(stem, manifest["files"], reasons)
+
+
+def _annotations_intact(
+    stem: str, files: Mapping[str, str], reasons: list[str] | None = None
+) -> bool:
+    expected = annotation_outputs_for(stem)
+    if files.keys() != expected:
         return _miss(
             reasons,
             *(
@@ -664,14 +764,22 @@ def annotations_cached(stem: str, *, reasons: list[str] | None = None) -> bool:
     return _entry_intact(stem, files, reasons)
 
 
-def restore_source(stem: str, *, want_bom: bool = True) -> None:
+def restore_source(
+    stem: str, *, want_bom: bool = True, want_delta: bool | None = None
+) -> None:
+    """Restore STEP files, raw SVGs and the requested BOMs.
+
+    If omitted, ``want_delta`` takes the value of ``want_bom``.
+    """
+    if want_delta is None:
+        want_delta = want_bom
     key, files = _read_layer(stem, _SOURCE_KEY)
     if key != source_key(stem):
         raise RuntimeError(f"Source cache changed before restore: {stem}")
     _restore(
         (_entry(stem) / name, sha)
         for name, sha in files.items()
-        if _is_source(stem, name, want_bom=want_bom)
+        if _is_source(stem, name, want_bom=want_bom, want_delta=want_delta)
     )
 
 
@@ -687,14 +795,25 @@ def restore_annotations(stem: str) -> None:
 
 
 def prune(valid_stems: Iterable[str]) -> int:
-    """Drop cache entries for stems not in ``valid_stems``. Returns count."""
+    """Drop obsolete procedure entries, leaving unrelated directories alone."""
     if not CACHE_DIR.is_dir():
         return 0
+    check_output_directories()
     valid = set(valid_stems)
     removed = 0
     for entry in CACHE_DIR.iterdir():
-        if entry.is_dir() and entry.name not in valid:
-            clear_outputs(entry.name)
-            shutil.rmtree(entry)
-            removed += 1
+        if entry.name in valid or not STEM_RE.fullmatch(entry.name):
+            continue
+        if not is_link(entry):
+            if not entry.is_dir():
+                continue
+            # The cache can be shared. A nonempty directory needs a hardware
+            # cache manifest before we can identify it as an obsolete entry.
+            if any(entry.iterdir()) and not any(
+                (entry / key).is_file() for key in (_SOURCE_KEY, _ANNOTATION_KEY)
+            ):
+                continue
+        remove_path(entry)
+        clear_outputs(entry.name)
+        removed += 1
     return removed

@@ -14,21 +14,28 @@ filename suffix and listed in the manifests. Run from the repo root::
 from __future__ import annotations
 
 import argparse
-import tempfile
 import zipfile
 from collections.abc import Sequence
 from pathlib import Path
-from typing import TypedDict
-
-from build123d import export_step
+from typing import Literal, NamedTuple, TypedDict
 
 from hardware import buildlog
 from hardware.build_lock import locked_main
 from hardware.parts.catalog import CUSTOM_PARTS as CUSTOM_PARTS
-from hardware.scheme import OUTPUT_DIR
+from hardware.port.filesystem import require_local_directory, staged_file
+from hardware.scheme import OUTPUT_DIR, PRINT_GUIDES, PRINT_ZIP
 
 OUT_DIR = OUTPUT_DIR / "print_3d"
-ZIP_PATH = OUT_DIR / "physiclaw_custom_parts.zip"
+ZIP_PATH = OUT_DIR / PRINT_ZIP
+
+type _Language = Literal["en", "zh"]
+
+
+class _ManifestRow(NamedTuple):
+    filename: str
+    qty: int
+    name_en: str
+    name_zh: str
 
 
 # Per-language manifest strings. Process and material are separate lines.
@@ -45,7 +52,7 @@ class _Manifest(TypedDict):
     unit: str
 
 
-_MANIFEST: dict[str, _Manifest] = {
+_MANIFEST: dict[_Language, _Manifest] = {
     "en": {
         "title": "PhysiClaw — Custom 3D-printed parts",
         "process": "Process:  Selective Laser Sintering (SLS) or Multi Jet Fusion (MJF)",
@@ -73,13 +80,13 @@ _MANIFEST: dict[str, _Manifest] = {
 }
 
 
-def _manifest(rows: Sequence[tuple[str, int, str, str]], lang: str) -> str:
+def _manifest(rows: Sequence[_ManifestRow], lang: _Language) -> str:
     """Single-language parts manifest (file · qty · name). The name is the last
     column so a CJK name (double-width) never throws off the file/qty columns."""
     m = _MANIFEST[lang]
     c_file, c_qty, c_name = m["cols"]
-    fw = max(len(c_file), *(len(f) for f, *_ in rows))
-    head = f"{c_file:<{fw}}  {c_qty:>3}  {c_name}"
+    file_width = max([len(c_file), *(len(row.filename) for row in rows)])
+    head = f"{c_file:<{file_width}}  {c_qty:>3}  {c_name}"
     out = [
         m["title"],
         "",
@@ -95,44 +102,41 @@ def _manifest(rows: Sequence[tuple[str, int, str, str]], lang: str) -> str:
         "-" * len(head),
     ]
     total = 0
-    for fname, qty, en, zh in rows:
-        out.append(f"{fname:<{fw}}  {qty:>3}  {en if lang == 'en' else zh}")
-        total += qty
-    out += ["-" * len(head), f"{m['total']:<{fw}}  {total:>3}  {m['unit']}"]
+    for row in rows:
+        name = row.name_en if lang == "en" else row.name_zh
+        out.append(f"{row.filename:<{file_width}}  {row.qty:>3}  {name}")
+        total += row.qty
+    out += ["-" * len(head), f"{m['total']:<{file_width}}  {total:>3}  {m['unit']}"]
     return "\n".join(out) + "\n"
 
 
 def build() -> Path:
     """Export each custom part to STEP and write the zip. Returns the zip path."""
+    require_local_directory(OUT_DIR)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    rows: list[tuple[str, int, str, str]] = []
-    with tempfile.TemporaryDirectory(dir=OUT_DIR) as tmp:
-        staged_zip = Path(tmp) / ZIP_PATH.name
+    rows: list[_ManifestRow] = []
+    with staged_file(ZIP_PATH) as staged_zip:
         with zipfile.ZipFile(staged_zip, "w", zipfile.ZIP_DEFLATED) as zf:
             for cls, qty, en, zh in CUSTOM_PARTS:
                 part = cls(qty=qty)
-                with buildlog.step(part.output_path().stem):
-                    shape = part.build()
-                    # Exports are included in this task's elapsed duration.
-                    fname = f"physiclaw_{part.output_path().name}"
-                    step = Path(tmp) / fname
-                    if not export_step(shape, str(step)):
-                        raise RuntimeError(f"Could not export STEP: {step}")
-                zf.write(step, arcname=fname)
-                rows.append((fname, qty, en, zh))
+                path = part.output_path()
+                step = staged_zip.parent / f"physiclaw_{path.name}"
+                with buildlog.step(path.stem):
+                    part.export(path=step)
+                zf.write(step, arcname=step.name)
+                rows.append(_ManifestRow(step.name, qty, en, zh))
                 buildlog.event(
                     "part_packaged",
-                    fname,
+                    step.name,
                     level="debug",
-                    filename=fname,
+                    filename=step.name,
                     quantity=qty,
                     name_en=en,
                     name_zh=zh,
                 )
-            zf.writestr("3d_printed_parts_guide.txt", _manifest(rows, "en"))
-            zf.writestr("3d打印零件说明.txt", _manifest(rows, "zh"))
-        staged_zip.replace(ZIP_PATH)
-    total = sum(qty for _, qty, _, _ in rows)
+            for lang in _MANIFEST:
+                zf.writestr(PRINT_GUIDES[lang], _manifest(rows, lang))
+    total = sum(row.qty for row in rows)
     buildlog.event(
         "package_written",
         str(ZIP_PATH),

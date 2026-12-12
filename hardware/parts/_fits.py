@@ -12,6 +12,16 @@ by ~0.2 mm above NORMAL, or use LOOSE, when the target is FDM rather
 than machined. Test-print a tolerance gauge if unsure.
 """
 
+import math
+
+
+def positive_mm(name: str, value: float) -> float:
+    """Validate a dimension before it reaches a CAD operation or parts list."""
+    if isinstance(value, bool) or not math.isfinite(value) or value <= 0:
+        raise ValueError(f"{name} must be finite and positive, got {value!r} mm")
+    return value
+
+
 #                              CLOSE     NORMAL    LOOSE
 M3_CLOSE, M3_NORMAL, M3_LOOSE = 3.2, 3.4, 3.6
 M4_CLOSE, M4_NORMAL, M4_LOOSE = 4.3, 4.5, 4.8
@@ -28,21 +38,22 @@ M3_CSK_HEAD, M4_CSK_HEAD, M5_CSK_HEAD = 6.0, 8.0, 10.0
 CSK_ANGLE = 90
 
 
-# ── Square nut nominal dimensions (DIN 557) ───────────────────────────────────
-# W = width across flats (side of the square)
-# T = thickness (axial dimension)
-# For 3D-printed nut sockets, add ~0.2 mm clearance on each dimension so the
-# nut slides in.
-
+# Square nut pockets. W is the width across flats and T is the depth
+# along the screw axis. See standard/nut.py for the nut dimensions.
 #                    W         T
 M3_NUT_W, M3_NUT_T = 5.7, 2.7
 M4_NUT_W, M4_NUT_T = 7.3, 3.3
 M5_NUT_W, M5_NUT_T = 8.3, 4.0
 
 
-# ── 0.1" pin-header / driver-carrier interface ────────────────────────────────
-# Standard 0.1-inch header pitch, and the row-to-row spacing of a 2×8
-# stepper-driver carrier (StepStick / Pololu form factor = 5 × 2.54 mm). Shared
-# by the controller board's driver sockets and the driver module so they mate.
+# The controller board and holder share a centered four-hole pattern.
+PCB_HOLE_PITCH = (82.0, 62.0)
+
+# The carrier pins and board sockets use the same header layout.
 HDR_PITCH = 2.54
+DRIVER_PINS_PER_ROW = 8
 DRIVER_ROW_PITCH = 12.7
+# The plastic spacer rests on the socket. Only the exposed pin length enters it.
+DRIVER_PIN_PROTRUSION = 8.0
+DRIVER_SPACER_HEIGHT = 2.5
+DRIVER_PIN_INSERTION = DRIVER_PIN_PROTRUSION - DRIVER_SPACER_HEIGHT

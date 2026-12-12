@@ -1,7 +1,7 @@
 (function () {
   var KEY = document.body.dataset.storeKey;
   var PREFIX = document.body.dataset.storePrefix;
-  var bought = {};
+  var bought = Object.create(null);
   try {
     Object.keys(localStorage).forEach(function (k) {
       if (k.indexOf(PREFIX) === 0 && k !== KEY)
@@ -79,7 +79,7 @@
   });
   reset.addEventListener('click', function () {
     if (!confirm(reset.dataset.confirm)) return;
-    bought = {};
+    bought = Object.create(null);
     render();
     save();
   });

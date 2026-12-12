@@ -15,7 +15,7 @@ from hardware.assembly.procedures.frame_10_extrusion_tnut import (
     LONG_TOP_GAP,
     SHORT_LENGTH,
 )
-from hardware.assembly.procedures.linear_10_y import LI10Y, RAIL_LENGTH
+from hardware.assembly.procedures.linear_10_y import LI10Y
 from hardware.assembly.procedures.motor_30_pulley import MO30Pulley
 from hardware.assembly.projection import MAIN_FRAME_VIEW, Camera
 from hardware.parts.custom.idler_mount_front import (
@@ -28,11 +28,16 @@ from hardware.parts.custom.idler_mount_motor import length as lu_block_length
 from hardware.parts.standard.mgn9h import (
     block_top_z as slider_top_z,
 )
-from hardware.parts.standard.mgn9h import (
-    slider_position,
-)
 
 RAIL_EXPLODE = 40  # mm — exploded: outboard air gap, slot face → rail bottom
+
+# Center each rail between the facing edges of the two idler blocks.
+# The front block mounts through an offset slot. The motor-side block
+# is centered on its T-nut.
+_FRONT_BLOCK_TOP_Z = LONG_BOT_GAP - ld_slot_center_y + ld_block_width / 2
+_MOTOR_BLOCK_BOTTOM_Z = LONG_LENGTH - LONG_TOP_GAP - lu_block_length / 2
+RAIL_CENTER_Z = (_FRONT_BLOCK_TOP_Z + _MOTOR_BLOCK_BOTTOM_Z) / 2
+SLIDER_CENTER_Z = RAIL_CENTER_Z + (LI10Y.slider_position - 0.5) * LI10Y.rail_length
 
 
 class LI11Y(BaseAssembly):
@@ -46,35 +51,17 @@ class LI11Y(BaseAssembly):
         half_w = SHORT_LENGTH / 2 + EXT_THICKNESS / 2
         slot_face_y = -EXT_THICKNESS
 
-        # World-Z extents of the corner-mount blocks on each long.
-        # LU/RU block (IdlerMountMotor) is centered on the top t-nut
-        # at world z = LONG_LENGTH - LONG_TOP_GAP with its 42 mm
-        # length axis along world Z, so its bottom edge sits length/2
-        # below that. LD/RD block (IdlerMountFront) is centered at
-        # world z = LONG_BOT_GAP - slot_center_y (off-centre BHCS)
-        # with its 20 mm width axis along world Z, so its top edge
-        # sits width/2 above that. Center the rail in the gap between.
-        lu_block_bottom_z = (LONG_LENGTH - LONG_TOP_GAP) - lu_block_length / 2
-        ld_block_top_z = (LONG_BOT_GAP - ld_slot_center_y) + ld_block_width / 2
-        rail_center_z = (ld_block_top_z + lu_block_bottom_z) / 2
-
         rail_bottom_y = slot_face_y - RAIL_EXPLODE if self.exploded else slot_face_y
 
-        # Slider position along the rail (MGN9H places it at
-        # slider_position * RAIL_LENGTH from the -X end of the rail).
-        slider_x_offset = -RAIL_LENGTH / 2 + slider_position * RAIL_LENGTH
-
         rails = []
-        # Hook for downstream consumers (linear_20_joint): world (x, y, z)
-        # of each slider's M3 mount-hole grid center (which coincides
-        # with the slider top-face center).
-        self.slider_mount_centers = []
+        # World centers of the two M3 mount-hole grids, left slider first.
+        self.slider_mount_centers: list[tuple[float, float, float]] = []
         for world_x in (-half_w, +half_w):
             rail_compound = LI10Y(exploded=False).build()
             rail_compound.move(
                 Location(
                     Plane(
-                        origin=(world_x, rail_bottom_y, rail_center_z),
+                        origin=(world_x, rail_bottom_y, RAIL_CENTER_Z),
                         x_dir=(0, 0, +1),  # rail native +X (length) → world +Z
                         z_dir=(0, -1, 0),  # rail native +Z (top)    → world -Y
                     )
@@ -82,11 +69,7 @@ class LI11Y(BaseAssembly):
             )
             rails.append(rail_compound)
             self.slider_mount_centers.append(
-                (
-                    world_x,
-                    rail_bottom_y - slider_top_z,
-                    rail_center_z + slider_x_offset,
-                )
+                (world_x, rail_bottom_y - slider_top_z, SLIDER_CENTER_Z)
             )
 
         return Compound(label="linear_11_y", children=[base_compound, *rails])

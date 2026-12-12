@@ -17,22 +17,28 @@ import math
 import sys
 from collections.abc import Mapping, Sequence
 from collections.abc import Set as AbstractSet
+from dataclasses import dataclass
+from importlib.util import resolve_name
+from pathlib import Path
 
 from hardware import buildlog
 from hardware.assembly.annotation.specs import FIGURES
 from hardware.documents import BuildError
-from hardware.documents.bom.loader import bom_row_findings, read_bom_rows
+from hardware.documents.bom.loader import (
+    bom_row_findings,
+    read_bom_rows,
+    validate_purchasing_rows,
+)
+from hardware.documents.common import manual_version
 from hardware.documents.dimensions import resolve_dimensions
 from hardware.documents.drawing.extrusion_parts import cut_list
 from hardware.documents.manual.assets import HAND_FIGURES
 from hardware.documents.manual.pages import CONTENT_DIR, load_chapter
 from hardware.documents.manual.schema import validate_page_links
 from hardware.documents.manual.types import Page
-from hardware.documents.sourcing import (
-    VENDOR_FILES,
-    index_vendor_entries,
-    load_sourcing_data,
-)
+from hardware.documents.sourcing import VENDOR_FILES, load_sourcing_data
+from hardware.documents.sourcing.loader import load_optional_tools
+from hardware.documents.sourcing.rows import resolve_columns, sync_vendor_ids
 from hardware.scheme import (
     FAMILY_PRIORITY,
     NAMED_VIEW_TAGS,
@@ -43,31 +49,43 @@ from hardware.scheme import (
     validate_view_tag,
 )
 
-# Sentinel for "views not declared on this class" (inherit / render-all).
-_UNDECLARED = object()
-
-
 # ── procedures ────────────────────────────────────────────────────────────────
 
+type _Views = set[tuple[str, int]] | None  # None selects every camera.
+type _ViewIndex = Mapping[str, AbstractSet[tuple[str, int]] | None]
+_BASE_MODULE = "hardware.assembly.base"
+_BASE_ASSEMBLY = f"{_BASE_MODULE}.BaseAssembly"
+_PROCEDURE_PACKAGE = "hardware.assembly.procedures"
 
-def _parse_views(node: ast.expr, where: str, findings: list[str]) -> object:
-    """Read a views declaration and report malformed tags.
 
-    Return the set of declared (variant, camera index) pairs. None means all
-    cameras. An unreadable list expression returns _UNDECLARED.
-    """
+@dataclass(frozen=True)
+class _ProcedureClass:
+    bases: tuple[str, ...]
+    # An absent assignment inherits the parent's views. An explicit
+    # `views = None` is an ast.Constant that selects all cameras.
+    views: ast.expr | None
+    view_tags: Mapping[str, tuple[str, int]]
+
+
+def _parse_views(
+    node: ast.expr,
+    view_tags: Mapping[str, tuple[str, int]],
+    where: str,
+    findings: list[str],
+) -> _Views:
+    """Read a literal views declaration, reporting malformed or duplicate tags."""
     if isinstance(node, ast.Constant) and node.value is None:
         return None
     if not isinstance(node, ast.List):
         findings.append(f"{where}: views is not a plain list literal")
-        return _UNDECLARED
+        return None
     views: list[tuple[str, int]] = []
     for elt in node.elts:
         if isinstance(elt, ast.Name):
-            if elt.id not in NAMED_VIEW_TAGS:
+            if elt.id not in view_tags:
                 findings.append(f"{where}: unknown view name {elt.id}")
                 continue
-            tag = NAMED_VIEW_TAGS[elt.id]
+            tag = view_tags[elt.id]
         elif isinstance(elt, ast.Tuple):
             try:
                 tag = ast.literal_eval(elt)
@@ -81,88 +99,109 @@ def _parse_views(node: ast.expr, where: str, findings: list[str]) -> object:
             views.append(validate_view_tag(tag))
         except ValueError as exc:
             findings.append(f"{where}: {exc}")
-    if len(set(views)) != len(views):
+    unique = set(views)
+    if len(unique) != len(views):
         findings.append(f"{where}: duplicate view tags")
-    return set(views)
+    return unique
 
 
-def check_procedures() -> tuple[list[str], dict[str, set[tuple[str, int]] | None]]:
-    """Validate procedures/ and return (findings, declared views by stem).
-    A stem mapping to ``None`` renders every camera (permissive downstream)."""
+def _views_expression(node: ast.ClassDef) -> ast.expr | None:
+    """Return the last assigned value. An annotation alone does not override it."""
+    for stmt in reversed(node.body):
+        if isinstance(stmt, ast.Assign):
+            targets, value = stmt.targets, stmt.value
+        elif isinstance(stmt, ast.AnnAssign) and stmt.value is not None:
+            targets, value = [stmt.target], stmt.value
+        else:
+            continue
+        if any(isinstance(t, ast.Name) and t.id == "views" for t in targets):
+            return value
+    return None
+
+
+def _procedure_classes(path: Path) -> dict[str, _ProcedureClass]:
+    """Resolve base classes and view shortcuts using imports without loading CAD."""
+    module = f"{_PROCEDURE_PACKAGE}.{path.stem}"
+    names = {"BaseAssembly": _BASE_ASSEMBLY}
+    view_tags = NAMED_VIEW_TAGS.copy()
+    classes = {}
+    for node in ast.parse(path.read_bytes(), filename=str(path)).body:
+        if isinstance(node, ast.ImportFrom):
+            source = resolve_name(
+                "." * node.level + (node.module or ""), _PROCEDURE_PACKAGE
+            )
+            for alias in node.names:
+                local = alias.asname or alias.name
+                names[local] = f"{source}.{alias.name}"
+                if source == _BASE_MODULE and alias.name in NAMED_VIEW_TAGS:
+                    view_tags[local] = NAMED_VIEW_TAGS[alias.name]
+                else:
+                    view_tags.pop(local, None)
+        elif isinstance(node, ast.ClassDef):
+            bases = tuple(
+                names[base.id]
+                for base in node.bases
+                if isinstance(base, ast.Name) and base.id in names
+            )
+            name = f"{module}.{node.name}"
+            names[node.name] = name
+            classes[name] = _ProcedureClass(
+                bases, _views_expression(node), view_tags.copy()
+            )
+    return classes
+
+
+def check_procedures() -> tuple[list[str], dict[str, _Views]]:
+    """Validate procedure modules and resolve inherited views by procedure stem."""
     findings: list[str] = []
-    # Per stem: the module's classes as {name: (bases, views)}.
-    modules: dict[str, dict[str, tuple[list[str], object]]] = {}
-
+    modules: dict[str, dict[str, _ProcedureClass]] = {}
     for path in sorted(PROCEDURES_DIR.glob("*.py")):
         if path.stem.startswith("_"):
             continue
-        m = STEM_RE.match(path.stem)
+        m = STEM_RE.fullmatch(path.stem)
         if not m or m["family"] not in FAMILY_PRIORITY:
             findings.append(
                 f"procedures: {path.name} doesn't match "
                 f"{STEM_CONVENTION}.py with a known family"
             )
             continue
-        classes: dict[str, tuple[list[str], object]] = {}
-        for node in ast.parse(path.read_bytes(), filename=str(path)).body:
-            if not isinstance(node, ast.ClassDef):
-                continue
-            bases = [b.id for b in node.bases if isinstance(b, ast.Name)]
-            views: object = _UNDECLARED
-            for stmt in node.body:
-                if isinstance(stmt, ast.Assign):
-                    targets, value = stmt.targets, stmt.value
-                elif isinstance(stmt, ast.AnnAssign) and stmt.value is not None:
-                    targets, value = [stmt.target], stmt.value
-                else:
+        try:
+            modules[path.stem] = _procedure_classes(path)
+        except (ImportError, OSError, SyntaxError) as exc:
+            findings.append(f"procedures: {path.name}: {exc}")
+
+    # Resolve subclasses only after their parent. File order need not match
+    # inheritance order, and unrelated procedures can use the same class name.
+    resolved: dict[str, _Views] = {_BASE_ASSEMBLY: None}
+    while True:
+        previous = len(resolved)
+        for stem, classes in modules.items():
+            for name, cls in classes.items():
+                if name in resolved:
                     continue
-                if any(isinstance(t, ast.Name) and t.id == "views" for t in targets):
-                    views = _parse_views(
-                        value, f"procedures: {path.name} {node.name}", findings
+                parent = next((base for base in cls.bases if base in resolved), None)
+                if parent is None:
+                    continue
+                if cls.views is None:
+                    resolved[name] = resolved[parent]
+                else:
+                    where = f"procedures: {stem}.py {name.rsplit('.', 1)[-1]}"
+                    resolved[name] = _parse_views(
+                        cls.views, cls.view_tags, where, findings
                     )
-            classes[node.name] = (bases, views)
-        modules[path.stem] = classes
+        if len(resolved) == previous:
+            break
 
-    # Which classes are assemblies? Fixpoint over base names, since a
-    # procedure may subclass another procedure's class rather than
-    # BaseAssembly directly (e.g. ID20Ru(ID10Lu)).
-    class_stem = {name: stem for stem, cls in modules.items() for name in cls}
-    assembly = {"BaseAssembly"}
-    changed = True
-    while changed:
-        changed = False
-        for classes in modules.values():
-            for name, (bases, _) in classes.items():
-                if name not in assembly and assembly.intersection(bases):
-                    assembly.add(name)
-                    changed = True
-
-    views_by_stem: dict[str, set[tuple[str, int]] | None] = {}
+    views_by_stem: dict[str, _Views] = {}
     for stem, classes in modules.items():
-        asm = [n for n in classes if n in assembly]
-        if len(asm) != 1:
+        assemblies = [name for name in classes if name in resolved]
+        if len(assemblies) != 1:
             findings.append(
-                f"procedures: {stem}.py defines {len(asm)} assembly classes "
+                f"procedures: {stem}.py defines {len(assemblies)} assembly classes "
                 f"(need exactly 1)"
             )
             continue
-        # Resolve an undeclared ``views`` up the inheritance chain: a
-        # procedure subclassing another procedure's class (ID20Ru(ID10Lu))
-        # inherits its declaration unless it overrides.
-        name = asm[0]
-        views = classes[name][1]
-        seen = {name}
-        while views is _UNDECLARED:
-            bases, _ = modules[class_stem[name]][name]
-            parent = next((b for b in bases if b in class_stem and b not in seen), None)
-            if parent is None:
-                views = None  # reached BaseAssembly: default renders all
-                break
-            seen.add(parent)
-            name = parent
-            views = modules[class_stem[name]][name][1]
-        assert views is None or isinstance(views, set)
-        views_by_stem[stem] = views
+        views_by_stem[stem] = resolved[assemblies[0]]
     return findings, views_by_stem
 
 
@@ -176,7 +215,7 @@ def _view_declared(
 
 
 def check_annotations(
-    views_by_stem: Mapping[str, AbstractSet[tuple[str, int]] | None],
+    views_by_stem: _ViewIndex,
 ) -> tuple[list[str], set[str]]:
     """Validate generated figures against the procedure views, without CAD."""
     findings = []
@@ -200,8 +239,7 @@ def check_annotations(
         if figure.crop is not None and (
             len(figure.crop) != 4
             or any(
-                not isinstance(v, (int, float)) or not math.isfinite(v)
-                for v in figure.crop
+                type(v) not in (int, float) or not math.isfinite(v) for v in figure.crop
             )
             or figure.crop[2] <= 0
             or figure.crop[3] <= 0
@@ -219,11 +257,13 @@ def load_content() -> tuple[list[str], dict[str, list[Page]]]:
     (validation findings, pages keyed by filename)."""
     findings: list[str] = []
     pages_by_file: dict[str, list[Page]] = {}
+    try:
+        manual_version()
+    except BuildError as exc:
+        findings.append(f"manual: {exc}")
     for path in sorted(CONTENT_DIR.glob("*.json")):
         try:
             pages_by_file[path.name] = load_chapter(path)
-        except ValueError as exc:
-            findings.append(f"manual: {path.name} is not valid JSON ({exc})")
         except (BuildError, OSError) as exc:
             findings.append(f"manual: {exc}")
     try:
@@ -257,7 +297,7 @@ def _figure_refs(pages: object) -> set[str]:
 
 
 def check_manual(
-    views_by_stem: Mapping[str, AbstractSet[tuple[str, int]] | None],
+    views_by_stem: _ViewIndex,
     generated_figures: AbstractSet[str],
     pages_by_file: Mapping[str, list[Page]],
 ) -> list[str]:
@@ -267,7 +307,7 @@ def check_manual(
         for ref in sorted(_figure_refs(pages)):
             if ref in hand:
                 continue
-            m = SVG_NAME_RE.match(ref)
+            m = SVG_NAME_RE.fullmatch(ref)
             if not m or m["stem"] not in views_by_stem:
                 findings.append(
                     f"manual: {filename} references {ref!r}, which is neither "
@@ -301,39 +341,51 @@ def check_manual(
 
 def load_purchasing_bom() -> tuple[list[str], list[object]]:
     """Check the purchasing list independently of the manual's page structure."""
+    rows: list[object] = []
     try:
-        return [], read_bom_rows()
+        rows = read_bom_rows()
+        validate_purchasing_rows(rows, "bom.json")
     except BuildError as exc:
-        return [f"bom: {exc}"], []
+        return [f"bom: {exc}"], rows
+    return [], rows
 
 
 def check_sourcing(rows: Sequence[object]) -> list[str]:
-    """Check that each vendor file has one entry per purchasing part ID."""
+    """Check optional tools and join each vendor file to the purchasing list."""
     findings = [f"sourcing: {finding}" for finding in bom_row_findings(rows)]
-    row_set = {
+    try:
+        load_optional_tools()
+    except BuildError as exc:
+        findings.append(f"sourcing: {exc}")
+    row_ids = [
         row["part_id"]
         for row in rows
         if isinstance(row, dict)
         and isinstance(row.get("part_id"), str)
         and row["part_id"]
-    }
+    ]
     for lang, vendor_file in VENDOR_FILES.items():
         try:
             entries = load_sourcing_data(vendor_file, missing_ok=False)
-            entries = resolve_dimensions(entries, source=str(vendor_file))
-            vendor_set = set(index_vendor_entries(entries, source=vendor_file.name))
+            ordered, absent, stale = sync_vendor_ids(
+                row_ids, entries, source=vendor_file.name
+            )
+            if not absent and not stale:
+                resolve_columns(
+                    resolve_dimensions(ordered, source=str(vendor_file)), lang
+                )
         except BuildError as exc:
-            findings.append(f"sourcing: {exc}")
+            findings.append(f"sourcing [{lang}]: {exc}")
             continue
-        if stale := sorted(vendor_set - row_set):
+        if stale:
             findings.append(
                 f"sourcing: {vendor_file.name} has stale part_id(s) with no BOM "
-                f"row: {', '.join(stale)}"
+                f"row: {', '.join(sorted(stale))}"
             )
-        if absent := sorted(row_set - vendor_set):
+        if absent:
             findings.append(
                 f"sourcing: BOM part_id(s) missing from {vendor_file.name}: "
-                f"{', '.join(absent)} (run `python -m hardware sourcing --lang {lang} --scaffold`)"
+                f"{', '.join(sorted(absent))} (run `python -m hardware sourcing --lang {lang} --scaffold`)"
             )
     return findings
 
@@ -344,13 +396,7 @@ def check_sourcing(rows: Sequence[object]) -> list[str]:
 def check_extrusions(rows: Sequence[object]) -> list[str]:
     """Check that both language editions of each extrusion spec match its cut length."""
     try:
-        cut_list(
-            [
-                row
-                for row in rows
-                if isinstance(row, dict) and isinstance(row.get("part_id"), str)
-            ]
-        )
+        cut_list(row for row in rows if isinstance(row, dict))
     except BuildError as exc:
         return [f"extrusions: {exc}"]
     return []

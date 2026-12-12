@@ -1,4 +1,5 @@
 import math
+from typing import TypedDict
 
 from build123d import (
     BuildLine,
@@ -14,12 +15,19 @@ from build123d import (
 
 from hardware.parts.base import BaseStandardPart, BomKey, built_part
 
+
+class _HexDimensions(TypedDict):
+    s: float
+    short_arm: float
+    long_arm: float
+
+
 # ── Dimension tables (mm) ─────────────────────────────────────────────────────
 # Metric L-shape hex driver (Allen key), DIN 911 short-arm series. `s` is the
 # across-flats hex dimension — must match the screw socket size. Arm lengths
 # are from the bend centerline to the tip; the bend itself is a circular arc
 # of radius ≈ s so the sweep stays tangent-continuous.
-HEX_DIMS = {
+HEX_DIMS: dict[str, _HexDimensions] = {
     "2mm": {"s": 2.0, "short_arm": 16.0, "long_arm": 50.0},
     "3mm": {"s": 3.0, "short_arm": 20.0, "long_arm": 63.0},
     "4mm": {"s": 4.0, "short_arm": 25.0, "long_arm": 70.0},

@@ -15,15 +15,7 @@ from hardware.assembly.procedures.frame_10_extrusion_tnut import (
 )
 from hardware.assembly.projection import FRONT_LEFT_HIGH, Camera
 from hardware.assembly.travel_ranges import X_BEAM_LENGTH as X_BEAM_LENGTH
-from hardware.parts.custom.xy_joint_left import (
-    big_csk_dx_from_extra2,
-    csk_hole_from_left,
-    csk_x_spacing,
-    extra_hole2_dx_from_csk,
-)
-from hardware.parts.custom.xy_joint_left import (
-    length as joint_length,
-)
+from hardware.parts.custom.xy_joint_left import big_csk_x, csk_center_x
 from hardware.parts.standard.extrusion import Extrusion1020
 from hardware.parts.standard.t_nut import (
     ENGAGEMENT_Y as TNUT_ENGAGEMENT_Y,
@@ -42,17 +34,9 @@ TNUT_EXPLODE = 30  # mm — exploded: each t-nut slid further toward open end
 # catch from below — the slot narrows above this).
 BEAM_CAVITY_TOP_Y_NATIVE = 8
 
-# SCREW_SPACING = distance between LEFT and RIGHT joint big-CSK
-# world X centers in linear_31_x. Derived from frame half-width +
-# XyJoint hole-grid X offset + big-CSK X offset in joint native:
-#   right_csk_world_x = half_w + grid_center_x - big_csk_native_x
-#   (where grid_center_x is XyJointLeft's, = -9 mm).
-_half_w = SHORT_LENGTH / 2 + EXT_THICKNESS / 2
-_csk_ll_x = -joint_length / 2 + csk_hole_from_left
-_csk_ur_x = _csk_ll_x + csk_x_spacing
-_grid_center_x = (_csk_ll_x + _csk_ur_x) / 2
-_big_csk_x = _csk_ur_x + extra_hole2_dx_from_csk + big_csk_dx_from_extra2
-SCREW_SPACING = 2 * (_half_w + _grid_center_x - _big_csk_x)
+# Each joint's local X axis points toward world −X.
+_half_w = (SHORT_LENGTH + EXT_THICKNESS) / 2
+SCREW_SPACING = 2 * (_half_w + csk_center_x - big_csk_x)
 
 # T-nut centers in 1020 native Z (= world X after placement, with
 # the 1020 centered on world X = 0).

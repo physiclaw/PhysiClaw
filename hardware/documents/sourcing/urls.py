@@ -12,7 +12,6 @@ import json
 import random
 import shutil
 import sys
-import tempfile
 import webbrowser
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
@@ -25,9 +24,10 @@ from urllib.parse import urlsplit
 from hardware.build_lock import locked_main
 from hardware.documents import BuildError
 from hardware.documents.bom import PurchasingRow
-from hardware.documents.bom.loader import load_bom_rows
+from hardware.documents.bom.loader import load_purchasing_rows
 from hardware.documents.common import LocalizedText, loc
 from hardware.documents.dimensions import resolve_dimensions
+from hardware.documents.source import read_json, write_json
 from hardware.documents.sourcing import VENDOR_FILES, load_sourcing_data
 from hardware.documents.sourcing.links import (
     clean_supplier_url,
@@ -38,8 +38,13 @@ from hardware.documents.sourcing.loader import (
     OPTIONAL_TOOLS_FILE as OPTIONAL_TOOLS_FILE,
 )
 from hardware.documents.sourcing.loader import load_optional_tools
-from hardware.documents.sourcing.rows import ditto_walk, supplier_columns, sync_entries
-from hardware.documents.sourcing.types import OptionalTool, Supplier
+from hardware.documents.sourcing.rows import (
+    has_offer,
+    offer_description,
+    resolve_columns,
+    sync_entries,
+)
+from hardware.documents.sourcing.types import Accessory, OptionalTool, Supplier
 from hardware.log_style import _color_enabled, _encode, _fit_line
 from hardware.port import terminal
 from hardware.port.locks import file_lock
@@ -130,51 +135,57 @@ def collect_candidates[Entry](
     optional_tools: Sequence[OptionalTool] | None = None,
 ) -> list[Candidate]:
     by_url: dict[str, Candidate] = {}
-    ids = [row["part_id"] for row in rows]
 
     def add_links(
-        value: object,
         row: PurchasingRow | _ToolRow,
         index: int,
         lang: str,
         *,
-        supplier: Supplier | None = None,
+        value: object = None,
+        supplier: Supplier | Accessory | None = None,
         position: int = 1,
         source: str = "supplier",
     ) -> None:
         primary_url = None
-        if supplier is not None and source == "supplier":
-            primary_url = clean_supplier_url(supplier.get("url", ""))
+        name = None
+        product = ""
+        if supplier is not None:
+            name = loc(supplier.get("name") or "", lang)
+            product = offer_description(supplier, lang)
+            offer_url = supplier.get("url", "")
+            fields: list[object] = [
+                name,
+                supplier.get("product"),
+                supplier.get("spec"),
+                offer_url,
+            ]
+            # Only the main supplier cells open ordering dialogs.
+            if source == "supplier":
+                primary_url = clean_supplier_url(offer_url)
+                fields.append(supplier.get("details"))
+            value = fields
         for url in extract_urls(value, lang):
             platform = platform_for(url)
             if platform not in PLATFORMS:
                 continue
-            vendor: Supplier = (
-                supplier
-                if supplier is not None
-                else {"name": urlsplit(url).hostname or ""}
-            )
-            link_source = source
-            if supplier is not None and source == "supplier" and url != primary_url:
-                link_source = "details"
+            detail = primary_url is not None and url != primary_url
             usage = Usage(
                 part_id=row["part_id"],
                 component=loc(row.get("component", ""), lang),
                 spec=loc(row.get("spec", ""), lang),
                 qty=row.get("qty", ""),
-                supplier=loc(vendor.get("name") or "", lang),
-                product=loc(vendor.get("product") or vendor.get("spec") or "", lang),
+                supplier=name if name is not None else urlsplit(url).hostname or "",
+                product=product,
                 bom_position=index + 1,
                 vendor_position=position,
                 bom_count=len(rows),
-                source=link_source,
+                source="details" if detail else source,
             )
             candidate = by_url.setdefault(url, Candidate(url, platform, []))
             if usage not in candidate.usages:
                 candidate.usages.append(usage)
 
     for lang, authored in vendors.items():
-        authored = resolve_dimensions(authored, source=str(VENDOR_FILES[lang]))
         entries, added, stale = sync_entries(
             rows, authored, source=VENDOR_FILES[lang].name
         )
@@ -182,15 +193,15 @@ def collect_candidates[Entry](
             raise BuildError(
                 f"Supplier rows for {lang} are out of sync; run make hw-check"
             )
-        for vendor_index, column in enumerate(supplier_columns(entries)):
-            _, resolved = ditto_walk(column, "suppliers", ids)
+        entries = resolve_dimensions(entries, source=str(VENDOR_FILES[lang]))
+        columns = resolve_columns(entries, lang)
+        for vendor_index, column in enumerate(columns.suppliers):
             for bom_index, (row, supplier) in enumerate(
-                zip(rows, resolved, strict=True)
+                zip(rows, column.values, strict=True)
             ):
-                if not isinstance(supplier, dict):
+                if supplier is None or not has_offer(supplier, lang):
                     continue
                 add_links(
-                    supplier,
                     row,
                     bom_index,
                     lang,
@@ -198,18 +209,19 @@ def collect_candidates[Entry](
                     position=vendor_index + 1,
                 )
 
-        # Ditto notes inherit the owning BOM context, just like supplier cells.
-        for key in sorted(
-            {key for entry in entries for key in entry}
-            - {"part_id", "suppliers", "accessories"}
+        # Associate each shared link with every part it covers.
+        for key, values in (
+            ("inquiry", columns.inquiries),
+            ("note", columns.notes.values),
+            ("ref", columns.refs.values),
         ):
-            _, values = ditto_walk([entry.get(key) for entry in entries], key, ids)
             for index, (row, value) in enumerate(zip(rows, values, strict=True)):
-                add_links(value, row, index, lang, source=key)
-        for index, (row, entry) in enumerate(zip(rows, entries, strict=True)):
-            for position, accessory in enumerate(entry.get("accessories", []), 1):
+                if key == "inquiry" and "{inquiry}" not in columns.notes.values[index]:
+                    continue
+                add_links(row, index, lang, value=value, source=key)
+        for index, row in enumerate(rows):
+            for position, accessory in enumerate(columns.accessories[index], 1):
                 add_links(
-                    accessory,
                     row,
                     index,
                     lang,
@@ -217,7 +229,7 @@ def collect_candidates[Entry](
                     position=position,
                     source="accessory",
                 )
-            add_links(row, row, index, lang, source="bom")
+            add_links(row, index, lang, value=row, source="bom")
 
         for index, tool in enumerate(optional_tools or []):
             tool_row: _ToolRow = {
@@ -228,8 +240,9 @@ def collect_candidates[Entry](
             for position, supplier in enumerate(
                 tool.get("sources", {}).get(lang, []), 1
             ):
+                if not has_offer(supplier, lang):
+                    continue
                 add_links(
-                    supplier,
                     tool_row,
                     index,
                     lang,
@@ -237,8 +250,8 @@ def collect_candidates[Entry](
                     position=position,
                     source="optional",
                 )
-            metadata = {key: value for key, value in tool.items() if key != "sources"}
-            add_links(metadata, tool_row, index, lang, source="optional")
+            metadata = [tool["name"], tool.get("spec", ""), tool["purpose"]]
+            add_links(tool_row, index, lang, value=metadata, source="optional")
     return list(by_url.values())
 
 
@@ -263,17 +276,20 @@ class ReviewHistory(TypedDict):
 
 
 def load_state(path: Path) -> ReviewHistory:
-    if not path.exists():
-        return {"version": 1, "round_index": 0, "checks": {}}
     try:
-        state = json.loads(path.read_text(encoding="utf-8"))
-        if state["version"] != 1:
+        state = read_json(path)
+        if not isinstance(state, dict):
+            raise ValueError("expected a history object")
+        if type(state["version"]) is not int or state["version"] != 1:
             raise ValueError("unsupported version")
         round_index = state["round_index"]
         if type(round_index) is not int or round_index < 0:
             raise ValueError("invalid recommendation round")
-        for url, check in state["checks"].items():
-            if not isinstance(url, str) or not isinstance(check["fingerprint"], str):
+        checks = state["checks"]
+        if not isinstance(checks, dict):
+            raise ValueError("expected a URL-to-check mapping")
+        for check in checks.values():
+            if not isinstance(check, dict) or not isinstance(check["fingerprint"], str):
                 raise ValueError("invalid check record")
             parse_time(check["checked_at"])
             if not isinstance(check["shown_at"], list):
@@ -283,25 +299,16 @@ def load_state(path: Path) -> ReviewHistory:
             last_round = check["last_round"]
             if type(last_round) is not int or not 0 <= last_round <= round_index:
                 raise ValueError("invalid URL recommendation round")
-        return {"version": 1, "round_index": round_index, "checks": state["checks"]}
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        return {"version": 1, "round_index": round_index, "checks": checks}
+    except FileNotFoundError:
+        return {"version": 1, "round_index": 0, "checks": {}}
+    except (BuildError, OSError, ValueError, KeyError, TypeError) as exc:
         raise BuildError(f"Cannot read URL review history {path}: {exc}") from exc
 
 
 def save_state(path: Path, state: ReviewHistory) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    # A failed/interrupted write must not erase previous verification dates.
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", dir=path.parent, delete=False
-        ) as stream:
-            temporary = Path(stream.name)
-            stream.write(json.dumps(state, ensure_ascii=False, indent=2) + "\n")
-        temporary.replace(path)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+    write_json(path, state)
 
 
 @contextmanager
@@ -561,12 +568,12 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         candidates = collect_candidates(
-            load_bom_rows(),
+            load_purchasing_rows(),
             {
                 lang: load_sourcing_data(path, missing_ok=False)
                 for lang, path in VENDOR_FILES.items()
             },
-            load_optional_tools(),
+            load_optional_tools(OPTIONAL_TOOLS_FILE),
         )
         with history_lock(args.state) as state_path:
             state = load_state(state_path)

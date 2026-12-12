@@ -11,12 +11,16 @@ import base64
 import shutil
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from functools import cache
 from pathlib import Path
 from typing import Protocol
 
 from hardware.documents import BuildError
 from hardware.documents.assets import figure, icon
+from hardware.port.filesystem import (
+    atomic_output,
+    is_nonempty_file,
+    require_local_directory,
+)
 from hardware.scheme import SVG_DIR, SVG_NAME_RE
 
 ASSETS_SUBDIR = "assets"  # where external mode writes images, relative to the HTML.
@@ -28,19 +32,15 @@ HAND_FIGURES: dict[str, Callable[[], str]] = {
 
 
 def _render_stem(basename: str) -> str:
-    """The procedure stem behind a render filename, e.g.
-    ``camera_40_frame_assembled_cam0_annotated_wiring_connections.svg`` -> ``camera_40_frame``.
-    A name that isn't a render (e.g. a hand figure) passes through whole."""
+    """Return the procedure stem for a render or the original name for other SVGs."""
     m = SVG_NAME_RE.match(basename)
     return m["stem"] if m else basename
 
 
 def _require_renders(names: Iterable[str]) -> None:
-    """Raise a clear ``BuildError`` if any referenced SVG render is absent from
-    the selected render pool. Those files come from the assembly pipeline (not this
-    package), so the message names exactly what's missing and the command that
-    regenerates precisely those stems."""
-    missing = sorted(n for n in names if not (SVG_DIR / n).exists())
+    """Report all referenced SVGs that are missing, empty or not regular files."""
+    require_local_directory(SVG_DIR)
+    missing = sorted(n for n in names if not is_nonempty_file(SVG_DIR / n))
     if not missing:
         return
     stems = sorted({_render_stem(n) for n in missing})
@@ -54,19 +54,12 @@ def _require_renders(names: Iterable[str]) -> None:
     )
 
 
-@cache
-def _read_svg(basename: str) -> str:
-    """Read one SVG from the selected pool (cached — several are reused)."""
-    _require_renders([basename])
-    return (SVG_DIR / basename).read_text(encoding="utf-8")
-
-
 def prepare_figures() -> None:
-    """Start a new figure cache and copy the current authored SVGs into the pool."""
-    _read_svg.cache_clear()
-    SVG_DIR.mkdir(parents=True, exist_ok=True)
+    """Copy the current authored SVGs into the render pool."""
     for name, read_svg in HAND_FIGURES.items():
-        (SVG_DIR / name).write_text(read_svg(), encoding="utf-8")
+        path = SVG_DIR / name
+        with atomic_output(path) as tmp:
+            tmp.write_text(read_svg(), encoding="utf-8")
 
 
 def _data_uri(svg_text: str) -> str:
@@ -87,10 +80,16 @@ class Assets(Protocol):
 
 @dataclass
 class InlineAssets:
-    """Embed every image directly in the HTML as a ``data:`` URI."""
+    """Share encoded figures across all editions of this build."""
+
+    _figures: dict[str, str] = field(default_factory=dict, init=False, repr=False)
 
     def figure(self, basename: str) -> str:
-        return _data_uri(_read_svg(basename))
+        if basename not in self._figures:
+            _require_renders([basename])
+            svg = (SVG_DIR / basename).read_text(encoding="utf-8")
+            self._figures[basename] = _data_uri(svg)
+        return self._figures[basename]
 
     @property
     def crab(self) -> str:

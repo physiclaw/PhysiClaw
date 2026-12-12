@@ -6,19 +6,23 @@ import json
 import re
 from copy import deepcopy
 from html.parser import HTMLParser
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
+from hardware.assembly.travel_ranges import X_RAIL_LENGTH
 from hardware.documents import BuildError
 from hardware.documents.bom import PurchasingRow
 from hardware.documents.common import loc
 from hardware.documents.filenames import SOURCING as LANG_FILENAME
-from hardware.documents.sourcing import VENDOR_FILES
+from hardware.documents.sourcing import VENDOR_FILES, urls
 from hardware.documents.sourcing import build as bsg
 from hardware.documents.sourcing.links import clean_supplier_url
+from hardware.documents.sourcing.loader import load_optional_tools, write_sourcing_file
 from hardware.documents.sourcing.rows import ditto_walk, supplier_columns, sync_entries
 from hardware.documents.sourcing.types import (
+    Accessory,
     GuideDetails,
     OptionalTool,
     Supplier,
@@ -35,6 +39,19 @@ def bom_row(pid: str) -> PurchasingRow:
         "spec": {"en": "spec"},
         "cls": {"en": "Frame"},
     }
+
+
+def _vendor_file(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    rows: list[PurchasingRow],
+    content: str,
+) -> Path:
+    vendor = tmp_path / "global.json"
+    vendor.write_text(content, encoding="utf-8")
+    monkeypatch.setattr(bsg, "VENDOR_FILES", {"en": vendor})
+    monkeypatch.setattr(bsg, "load_purchasing_rows", lambda: rows)
+    return vendor
 
 
 def test_sync_entries_adds_bare_entries_for_missing_rows():
@@ -61,6 +78,74 @@ def test_sync_entries_reorders_authored_entries_to_bom_order():
     assert [e["part_id"] for e in synced] == ["p1", "p2"]
 
 
+@pytest.mark.parametrize("scaffold", [False, True])
+@pytest.mark.parametrize(
+    "ids",
+    [
+        ["printed", "rail-x", "rail-y"],
+        ["printed", "rail-x"],
+        ["printed", "rail-y", "new", "rail-x"],
+    ],
+)
+def test_changed_ditto_offer_cannot_replace_guide_or_vendor_data(
+    tmp_path, monkeypatch, ids, scaffold
+):
+    rows = [bom_row(pid) for pid in ids]
+    entries = [
+        {"part_id": "printed", "suppliers": [{"name": "Print shop"}]},
+        {"part_id": "rail-y", "suppliers": [{"name": "Rail shop"}]},
+        {"part_id": "rail-x", "suppliers": "Ditto"},
+    ]
+    original = json.dumps(entries)
+    vendor = _vendor_file(tmp_path, monkeypatch, rows, original)
+    guide = tmp_path / LANG_FILENAME["en"]
+    guide.write_text("previous guide", encoding="utf-8")
+    message = r"global.json.*suppliers\[0\].*rail-x.*change value"
+    with pytest.raises(BuildError, match=message):
+        bsg.build(["en"], tmp_path, scaffold=scaffold)
+    with pytest.raises(BuildError, match=message):
+        urls.collect_candidates(rows, {"en": entries})
+    assert vendor.read_text(encoding="utf-8") == original
+    assert guide.read_text(encoding="utf-8") == "previous guide"
+
+
+@pytest.mark.parametrize("field", ["ref", "note", "inquiry"])
+def test_reordered_ditto_chain_must_keep_the_same_value(field):
+    entries = [
+        {"part_id": "a", field: "original"},
+        {"part_id": "b", field: "Ditto"},
+        {"part_id": "c", field: "Ditto"},
+        {"part_id": "d", field: "different"},
+    ]
+    rows = [bom_row(pid) for pid in "abdc"]
+    with pytest.raises(BuildError, match=rf"{field}.*'c'.*change value"):
+        sync_entries(rows, entries)
+    entries[3][field] = "original"
+    ordered, added, stale = sync_entries(rows, entries)
+    assert [entry["part_id"] for entry in ordered] == list("abdc")
+    assert not added and not stale
+
+
+@pytest.mark.parametrize(
+    "original",
+    [
+        {"note": "{inquiry}", "inquiry": "Quote for A"},
+        {
+            "note": "Same note",
+            "accessories": [{"name": "Adapter", "url": "https://shop.test"}],
+        },
+    ],
+)
+def test_ditto_note_keeps_its_accessories_and_copy_button(original):
+    entries = [
+        {"part_id": "a", **original},
+        {"part_id": "b", "note": "Ditto"},
+        {"part_id": "c", "note": original["note"], "inquiry": "Quote for C"},
+    ]
+    with pytest.raises(BuildError, match="note.*'b'.*change value"):
+        sync_entries([bom_row(pid) for pid in "acb"], entries)
+
+
 def test_sync_entries_drops_and_reports_stale_ids():
     synced, _, stale = sync_entries([bom_row("p1")], [{"part_id": "gone"}])
 
@@ -79,40 +164,166 @@ def test_sync_entries_requires_a_json_array():
         sync_entries([bom_row("p1")], ({"part_id": "p1"},))  # type: ignore[arg-type]  # Exercise malformed vendor input.
 
 
-def test_scaffold_preserves_vendor_file_when_an_entry_has_no_id(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("suppliers", "Shop"),
+        ("suppliers", ["Shop"]),
+        ("suppliers", [{}, {}, {}, {"name": "Hidden fourth slot"}]),
+        ("suppliers", [{"url": 123}]),
+        ("note", {"en": ["bad"]}),
+        ("accessories", [{"name": "Adapter"}]),
+    ],
+)
+def test_vendor_data_errors_identify_the_row_before_rendering(field, value):
+    with pytest.raises(BuildError, match=rf"global.json row 1 .*p1.*{field}"):
+        sync_entries(
+            [bom_row("p1")],
+            [{"part_id": "p1", field: value}],
+            source="global.json",
+        )
+
+
+def test_failed_vendor_replacement_preserves_source(tmp_path, monkeypatch):
     path = tmp_path / "global.json"
-    original = json.dumps([{"part_id": "p1"}, {"suppliers": [{"name": "Shop"}]}])
-    path.write_text(original, encoding="utf-8")
-    monkeypatch.setattr(bsg, "VENDOR_FILES", {"en": path})
-    monkeypatch.setattr(bsg, "load_bom_rows", lambda: [bom_row("p1")])
+    path.write_text("[]", encoding="utf-8")
+    before = set(tmp_path.iterdir())
 
-    with pytest.raises(BuildError, match=r"global\.json row 2.*part_id"):
-        bsg.build(["en"], tmp_path / "out", scaffold=True)
+    def fail(*args):
+        raise OSError("cannot replace file")
 
-    assert path.read_text(encoding="utf-8") == original
-
-
-def test_invalid_vendor_json_is_reported_before_scaffolding(tmp_path, monkeypatch):
-    path = tmp_path / "global.json"
-    path.write_text("{", encoding="utf-8")
-    monkeypatch.setattr(bsg, "VENDOR_FILES", {"en": path})
-    monkeypatch.setattr(bsg, "load_bom_rows", lambda: [bom_row("p1")])
-    with pytest.raises(BuildError, match="global.json is not valid JSON"):
-        bsg.build(["en"], tmp_path / "out", scaffold=True)
-    assert path.read_text(encoding="utf-8") == "{"
+    monkeypatch.setattr(Path, "replace", fail)
+    with pytest.raises(OSError, match="cannot replace file"):
+        write_sourcing_file([{"part_id": "p1"}], path)
+    assert path.read_text(encoding="utf-8") == "[]"
+    assert set(tmp_path.iterdir()) == before
 
 
-def test_scaffold_preserves_source_when_a_vendor_dimension_is_unknown(
-    tmp_path, monkeypatch
+def test_optional_tool_dimensions_and_nested_validation(tmp_path):
+    path = tmp_path / "tools.json"
+    tool = {"name": "Key", "purpose": "Assembly", "spec": "{X_RAIL_LENGTH} mm"}
+    path.write_text(json.dumps([tool]), encoding="utf-8")
+    assert load_optional_tools(path)[0]["spec"] == f"{X_RAIL_LENGTH:g} mm"
+    invalid = {**tool, "sources": {"zh": ["Shop"]}}
+    path.write_text(json.dumps([invalid]), encoding="utf-8")
+    with pytest.raises(BuildError, match=r"tools.json row 1\.sources\.zh\[0\]"):
+        load_optional_tools(path)
+
+
+def test_optional_tools_reject_unknown_source_languages(tmp_path):
+    path = tmp_path / "tools.json"
+    tool = {"name": "Key", "purpose": "Assembly", "sources": {"cn": []}}
+    path.write_text(json.dumps([tool]), encoding="utf-8")
+    with pytest.raises(
+        BuildError, match=r"tools.json row 1\.sources\.cn: unknown field"
+    ):
+        load_optional_tools(path)
+
+
+@pytest.mark.parametrize(
+    ("entry", "message"),
+    [
+        ({"note": "{inquiry}"}, "no inquiry message"),
+        (
+            {"accessories": [{"name": " ", "url": "https://shop.test"}]},
+            "empty accessory name",
+        ),
+        ({"suppliers": ["Ditto"]}, "no row above"),
+        ({"suppliers": [{"url": "https://[bad"}]}, "invalid URL"),
+        ({"suppliers": [{"url": "https://shop name/"}]}, "invalid URL"),
+        (
+            {"suppliers": [{"name": "Shop", "product": "https://[bad"}]},
+            "product: invalid URL",
+        ),
+        (
+            {"suppliers": [{"name": "Shop", "spec": "https://[bad"}]},
+            "spec: invalid URL",
+        ),
+        ({"note": "{inquiry}", "inquiry": "Send https://[bad"}, "inquiry: invalid URL"),
+        ({"ref": "See https://[bad"}, "ref: invalid URL"),
+        ({"note": '<a href="https://[bad">Parts</a>'}, "note: invalid URL"),
+        ({"note": '<a href="https:///shop">Shop</a>'}, "note: invalid URL"),
+    ],
+)
+def test_sourcing_and_link_review_reject_the_same_invalid_rows(
+    tmp_path, monkeypatch, entry, message
 ):
-    path = tmp_path / "global.json"
-    original = json.dumps([{"part_id": "p1", "note": "{UNKNOWN_LENGTH}"}])
-    path.write_text(original, encoding="utf-8")
-    monkeypatch.setattr(bsg, "VENDOR_FILES", {"en": path})
-    monkeypatch.setattr(bsg, "load_bom_rows", lambda: [bom_row("p1"), bom_row("p2")])
-    with pytest.raises(BuildError, match="unknown hardware dimension"):
+    rows = [bom_row("part")]
+    authored = [{"part_id": "part", **entry}]
+    _vendor_file(tmp_path, monkeypatch, rows, json.dumps(authored))
+    with pytest.raises(BuildError, match=message):
+        bsg.build(["en"], tmp_path / "out", scaffold=False)
+    with pytest.raises(BuildError, match=message):
+        urls.collect_candidates(rows, {"en": authored})
+
+
+def test_merged_note_cannot_hide_an_accessory():
+    entries: list[VendorEntry] = [
+        {"part_id": "one", "note": "See the guide"},
+        {
+            "part_id": "two",
+            "note": "Ditto",
+            "accessories": [{"name": "Adapter", "url": "https://example.com"}],
+        },
+    ]
+    rows = [bom_row("one"), bom_row("two")]
+    with pytest.raises(BuildError, match="two.*accessories on a merged note"):
+        bsg.render_table(rows, entries, "en")
+
+
+def test_merged_note_cannot_hide_a_different_inquiry():
+    rows = [bom_row("one"), bom_row("two")]
+    entries: list[VendorEntry] = [
+        {"part_id": "one", "note": "{inquiry}", "inquiry": "Quote A"},
+        {
+            "part_id": "two",
+            "note": "Ditto",
+            "inquiry": {"en": "Quote A", "zh": "Quote B"},
+        },
+    ]
+    assert bsg.render_table(rows, entries, "en").count('data-q="Quote A"') == 1
+    with pytest.raises(BuildError, match="two.*conflicting inquiry"):
+        bsg.render_table(rows, entries, "zh")
+    with pytest.raises(BuildError, match="two.*conflicting inquiry"):
+        urls.collect_candidates(rows, {"zh": entries})
+
+
+def test_render_table_rejects_mismatched_part_order():
+    rows = [bom_row("one"), bom_row("two")]
+    with pytest.raises(BuildError, match="purchasing list in order"):
+        bsg.render_table(rows, [{"part_id": "two"}, {"part_id": "one"}], "en")
+
+
+@pytest.mark.parametrize(
+    ("original", "message"),
+    [
+        (
+            '[{"part_id":"p1"},{"suppliers":[{"name":"Shop"}]}]',
+            r"global\.json row 2.*part_id",
+        ),
+        ("{", "global.json is not valid JSON"),
+        (
+            '[{"part_id":"p1","suppliers":[{"url":"first","url":"second"}]}]',
+            "global.json: duplicate JSON field 'url'",
+        ),
+        ('[{"part_id":"p1","note":"{UNKNOWN_LENGTH}"}]', "unknown hardware dimension"),
+    ],
+    ids=["missing-id", "invalid-json", "duplicate-field", "unknown-dimension"],
+)
+def test_invalid_vendor_data_survives_scaffolding(
+    tmp_path, monkeypatch, original, message
+):
+    path = _vendor_file(tmp_path, monkeypatch, [bom_row("p1"), bom_row("p2")], original)
+
+    with pytest.raises(BuildError, match=message):
         bsg.build(["en"], tmp_path / "out", scaffold=True)
     assert path.read_text(encoding="utf-8") == original
+
+
+def test_checklist_preserves_quoted_part_ids():
+    pid = 'hinge-1/2"&pin'
+    table = bsg.render_table([bom_row(pid)], [{"part_id": pid}], "en")
+    assert 'data-pid="hinge-1/2&quot;&amp;pin"' in table
 
 
 # ── ditto_walk / supplier_columns ─────────────────────────────────────────────
@@ -206,6 +417,9 @@ def test_clean_aliexpress_item_url_removes_query_and_fragment(domain):
         "https://www.aliexpress.us/store/123?sort=price",
         "https://notaliexpress.us/item/123.html?sku_id=456",
         "https://www.aliexpress.us.example.com/item/123.html?sku_id=456",
+        "https://nottaobao.com/item.htm?id=4&color=blue",
+        "https://nottmall.com/item.htm?id=4&color=blue",
+        "ftp://item.taobao.com/item.htm?id=4&color=blue",
     ],
 )
 def test_clean_supplier_url_leaves_other_links_unchanged(url):
@@ -331,6 +545,31 @@ def test_accessory_report_carries_its_own_vendor_and_selection():
     assert "vendors/global.json" in body
 
 
+@pytest.mark.parametrize(
+    ("field", "offer_class", "fields", "expected"),
+    [
+        ("suppliers", "v-prod", {"spec": "8 mm"}, "8 mm"),
+        ("accessories", "accessory-spec", {"product": "Adapter"}, "Adapter"),
+        ("suppliers", "v-prod", {"product": "Bolt", "spec": "8 mm"}, "Bolt · 8 mm"),
+    ],
+)
+def test_guide_report_and_url_review_show_the_same_option(
+    field, offer_class, fields, expected
+):
+    offer = {"name": "Shop", "url": "https://item.taobao.com/item.htm?id=1", **fields}
+    rows = [bom_row("p1")]
+    entries, _, _ = sync_entries(rows, [{"part_id": "p1", field: [offer]}])
+    table = bsg.render_table(rows, entries, "en")
+    assert f'class="{offer_class}">{expected}</div>' in table
+    (link,) = report_links(table)
+    assert (
+        f"Product / option: {expected}"
+        in parse_qs(urlsplit(link["href"]).query)["body"][0]
+    )
+    (candidate,) = urls.collect_candidates(rows, {"en": entries})
+    assert candidate.usages[0].product == expected
+
+
 @pytest.mark.parametrize("lang", ["en", "zh"])
 def test_optional_tool_reports_point_to_tool_data_in_the_selected_market(lang):
     tool: OptionalTool = {
@@ -364,7 +603,7 @@ def test_optional_supplier_without_url_has_no_report_action_or_reserved_corner()
 @pytest.mark.parametrize("lang", ["en", "zh"])
 def test_accessories_stay_in_notes_without_changing_bom_or_checklist(lang):
     rows = [bom_row("tip")]
-    accessory: Supplier = {
+    accessory: Accessory = {
         "name": "Adapter <M3 & M5>",
         "url": "https://www.aliexpress.us/item/123.html?spm=tracking#details",
     }
@@ -406,7 +645,7 @@ def test_accessories_render_without_note_text(note):
 
 
 def test_accessory_vendors_each_show_link_above_localized_spec():
-    accessories: list[Supplier] = [
+    accessories: list[Accessory] = [
         {"name": "Vendor 1", "url": "https://example.com/1", "spec": "M3-M5 <5pcs>"},
         {"name": "Vendor 2", "url": "https://example.com/2", "spec": "M3-M5 <5pcs>"},
         {
@@ -474,6 +713,34 @@ def test_empty_optional_tools_omit_the_section():
     assert bsg.render_optional_tools([], "en") == ""
 
 
+def test_checklists_and_issue_links_share_one_version_per_build(tmp_path, mocker):
+    files = {lang: tmp_path / path.name for lang, path in VENDOR_FILES.items()}
+    for path in files.values():
+        write_sourcing_file(
+            [
+                {
+                    "part_id": "p1",
+                    "suppliers": [{"name": "Shop", "url": "https://example.com"}],
+                }
+            ],
+            path,
+        )
+    mocker.patch.object(bsg, "VENDOR_FILES", files)
+    mocker.patch.object(bsg, "load_purchasing_rows", return_value=[bom_row("p1")])
+    dates = ["2026-10-15", "2026-10-16"]
+    mocker.patch.object(bsg, "manual_version", side_effect=dates)
+    for revision in dates:
+        guides = bsg.build(["en", "zh"], tmp_path, scaffold=False)
+        for guide in guides:
+            markup = guide.read_text(encoding="utf-8")
+            assert f'data-store-key="{bsg.STORE_PREFIX}{revision}"' in markup
+            links = report_links(markup)
+            assert links
+            for link in links:
+                body = parse_qs(urlsplit(link["href"]).query)["body"][0]
+                assert f"Guide version: {revision}" in body
+
+
 @pytest.mark.parametrize("langs", [["en"], ["zh"], ["en", "zh"]])
 @pytest.mark.parametrize("scaffold", [False, True])
 def test_build_uses_and_scaffolds_only_selected_vendor_files(
@@ -491,9 +758,11 @@ def test_build_uses_and_scaffolds_only_selected_vendor_files(
         )
         originals[lang] = path.read_bytes()
     monkeypatch.setattr(bsg, "VENDOR_FILES", files)
-    monkeypatch.setattr(bsg, "load_bom_rows", lambda: [bom_row("p1"), bom_row("p2")])
+    monkeypatch.setattr(
+        bsg, "load_purchasing_rows", lambda: [bom_row("p1"), bom_row("p2")]
+    )
 
-    def render(rows, entries, css, lang):
+    def render(rows, entries, css, lang, *, version):
         assert entries[0]["suppliers"][0]["name"] == f"shop-{lang}"
         assert entries[1] == {"part_id": "p2"}
         return lang
@@ -524,6 +793,34 @@ def ordering_supplier():
             ],
         },
     }
+
+
+@pytest.mark.parametrize(
+    ("changes", "field"),
+    [
+        ({"label": None}, "label"),
+        ({"title": []}, "title"),
+        ({"heading": {"zh": "示例"}}, "heading.en"),
+        ({"instructions": {"en": "Order", "zh": "https://[bad"}}, "instructions"),
+        ({"parts": {}}, "parts"),
+        ({"parts": [{}]}, "parts[0].part_number"),
+        ({"parts": [{"part_number": "A", "qty": True}]}, "parts[0].qty"),
+        ({"parts": [{"part_number": "A", "qty": 1}]}, "parts[0].description"),
+        ({"steps": [None]}, "steps[0]"),
+        ({"steps": [{"title": "A"}]}, "steps[0].text"),
+        ({"steps": [{"title": "A", "text": "https://[bad"}]}, "steps[0].text"),
+        (
+            {"steps": [{"title": "A", "text": "B", "settings": [{"label": "C"}]}]},
+            "steps[0].settings[0].value",
+        ),
+    ],
+)
+def test_ordering_errors_identify_nested_fields(ordering_supplier, changes, field):
+    ordering_supplier["details"].update(changes)
+    entries = [{"part_id": "p1", "suppliers": [ordering_supplier]}]
+    with pytest.raises(BuildError) as error:
+        sync_entries([bom_row("p1")], entries, source="global.json")
+    assert f"global.json row 1 ('p1').suppliers[0].details.{field}:" in str(error.value)
 
 
 @pytest.mark.parametrize("ditto", ["Ditto", ["Ditto"]])
@@ -608,7 +905,7 @@ def test_rebuild_follows_supplier_changes(
         json.dumps([{"part_id": row["part_id"]} for row in rows]), encoding="utf-8"
     )
     monkeypatch.setattr(bsg, "VENDOR_FILES", files)
-    monkeypatch.setattr(bsg, "load_bom_rows", lambda: rows)
+    monkeypatch.setattr(bsg, "load_purchasing_rows", lambda: rows)
     output = tmp_path / "output"
     bsg.build(["en", "zh"], output, scaffold=False)
     path = output / LANG_FILENAME[guide_lang]

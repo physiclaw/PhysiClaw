@@ -29,8 +29,10 @@ def test_vendor_scaffold_preserves_dimension_tokens(tmp_path, monkeypatch):
     entries = [{"part_id": "rail", "inquiry": "{X_RAIL_LENGTH} mm"}]
     path.write_text(json.dumps(entries), encoding="utf-8")
     monkeypatch.setattr(sourcing, "VENDOR_FILES", {"en": path})
-    monkeypatch.setattr(sourcing, "load_bom_rows", lambda: [{"part_id": "rail"}])
-    monkeypatch.setattr(sourcing, "render_document", lambda *args: "<html></html>")
+    monkeypatch.setattr(sourcing, "load_purchasing_rows", lambda: [{"part_id": "rail"}])
+    monkeypatch.setattr(
+        sourcing, "render_document", lambda *args, **kwargs: "<html></html>"
+    )
     sourcing.build(["en"], tmp_path / "output", scaffold=True)
     assert json.loads(path.read_text(encoding="utf-8")) == entries
 
@@ -67,7 +69,7 @@ def test_check_scaffold_and_url_review_match_the_same_literal_part_id(
     for module in (check, sourcing, urls):
         monkeypatch.setattr(module, "VENDOR_FILES", {"en": path})
 
-    rows = bom.load_bom_rows()
+    rows = bom.load_purchasing_rows()
     assert check.check_sourcing(rows) == []
     candidates = urls.collect_candidates(rows, {"en": entries})
     [usage] = candidates[0].usages

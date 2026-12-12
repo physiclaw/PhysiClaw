@@ -203,6 +203,7 @@ def test_optional_null_header_and_inset_still_render(tmp_path):
         None,
         {},
         {"title": "Parts"},
+        {"title": {"en": "Parts"}},
         {"title": {"en": "Parts", "zh": None}},
         {"title": {"en": "Parts", "zh": ""}},
     ],

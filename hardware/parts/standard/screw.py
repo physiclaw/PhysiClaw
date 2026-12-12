@@ -1,5 +1,6 @@
 import math
 from collections.abc import Mapping
+from typing import TypedDict
 
 from build123d import (
     MM,
@@ -25,11 +26,28 @@ from build123d import (
     revolve,
 )
 
+from hardware.parts._fits import positive_mm
 from hardware.parts.base import BaseStandardPart, BomKey, built_part
 
+
+class _Thread(TypedDict):
+    d: float  # nominal diameter
+    P: float  # coarse pitch
+
+
+class _Head(TypedDict):
+    dk: float  # maximum head diameter
+    k: float  # head height excluding any rim added by the model
+    s: float  # socket across flats
+
+
+class _ShoulderHead(_Head):
+    shoulder_d: float
+    thread_len: float
+
+
 # ── Dimension tables (mm) ─────────────────────────────────────────────────────
-# d = nominal Ø, P = coarse pitch.
-COMMON = {
+COMMON: dict[str, _Thread] = {
     "M2": {"d": 2.0, "P": 0.40},
     "M2.5": {"d": 2.5, "P": 0.45},
     "M3": {"d": 3.0, "P": 0.50},
@@ -41,9 +59,8 @@ COMMON = {
     "1/4-20": {"d": 6.35, "P": 1.27},
 }
 
-# dk = max head Ø, k = head height, s = hex socket across-flats (Allen key).
 # SHCS — ISO 4762 / DIN 912 (head height ≈ d).
-SHCS_DIMS = {
+SHCS_DIMS: dict[str, _Head] = {
     "M2": {"dk": 3.8, "k": 2.0, "s": 1.5},
     "M2.5": {"dk": 4.5, "k": 2.5, "s": 2.0},
     "M3": {"dk": 5.5, "k": 3.0, "s": 2.5},
@@ -55,8 +72,9 @@ SHCS_DIMS = {
     "1/4-20": {"dk": 9.53, "k": 6.35, "s": 4.76},
 }
 
-# FHCS — ISO 10642 / DIN 7991 (90° countersunk).
-FHCS_DIMS = {
+# FHCS — ISO 10642 / DIN 7991, nominally 90° countersunk.
+# The model derives the cone angle from d, dk and k.
+FHCS_DIMS: dict[str, _Head] = {
     "M3": {"dk": 6.0, "k": 1.86, "s": 2.0},
     "M4": {"dk": 8.0, "k": 2.48, "s": 2.5},
     "M5": {"dk": 10.0, "k": 3.10, "s": 3.0},
@@ -67,7 +85,7 @@ FHCS_DIMS = {
 # BHCS — ISO 7380-1 / DIN 7380. Button heads have head height ≈ 0.5 d and the
 # shallowest socket of the three (lowest torque ceiling). Not a drop-in for
 # SHCS in clamp-critical joints (CoreXY corners, NEMA17 mounts).
-BHCS_DIMS = {
+BHCS_DIMS: dict[str, _Head] = {
     "M3": {"dk": 5.7, "k": 1.65, "s": 2.0},
     "M4": {"dk": 7.6, "k": 2.20, "s": 2.5},
     "M5": {"dk": 9.5, "k": 2.75, "s": 3.0},
@@ -79,7 +97,7 @@ BHCS_DIMS = {
 # shoulder, then a shorter threaded section. Keyed by THREAD size; the
 # shoulder diameter is larger than the thread. `length` on the Screw class
 # is the shoulder length (the smooth rod).
-SHOULDER_DIMS = {
+SHOULDER_DIMS: dict[str, _ShoulderHead] = {
     "M4": {
         "dk": 9.0,  # head diameter
         "k": 3.5,  # head height
@@ -89,7 +107,7 @@ SHOULDER_DIMS = {
     },
 }
 
-TABLES = {
+TABLES: dict[str, Mapping[str, _Head]] = {
     "SHCS": SHCS_DIMS,
     "FHCS": FHCS_DIMS,
     "BHCS": BHCS_DIMS,
@@ -118,7 +136,7 @@ pocket_depth_margin = 0.05 * MM
 
 
 # ── Half-profile builders (called inside BuildLine on Plane.XZ; r ≥ 0) ────────
-def _shcs_profile(d: float, length: float, dim: Mapping[str, float]) -> None:
+def _shcs_profile(d: float, length: float, dim: _Head) -> None:
     # Cylindrical shank + cylindrical cap head.
     dk, k = dim["dk"], dim["k"]
     Polyline(
@@ -132,10 +150,8 @@ def _shcs_profile(d: float, length: float, dim: Mapping[str, float]) -> None:
     )
 
 
-def _fhcs_profile(d: float, length: float, dim: Mapping[str, float]) -> None:
-    # FHCS length is OVERALL; head occupies z ∈ [0, k + head_skirt] and the
-    # shank fills the rest. Profile bottom-up: shank → cone (z = 0 → k) →
-    # rim cylinder of height head_skirt at radius dk/2 → flat top.
+def _fhcs_profile(d: float, length: float, dim: _Head) -> None:
+    # The specified length includes both the cone and the flat rim.
     dk, k = dim["dk"], dim["k"]
     top_z = k + head_skirt
     shank = length - top_z
@@ -150,7 +166,7 @@ def _fhcs_profile(d: float, length: float, dim: Mapping[str, float]) -> None:
     )
 
 
-def _bhcs_profile(d: float, length: float, dim: Mapping[str, float]) -> None:
+def _bhcs_profile(d: float, length: float, dim: _Head) -> None:
     # Dome = spherical cap of height k spanning radial 0 → dk/2. With the
     # rim skirt added, the dome itself sits in z ∈ [head_skirt, apex_z];
     # geometry is unchanged, just shifted up by head_skirt. Sphere center
@@ -183,7 +199,7 @@ def _bhcs_profile(d: float, length: float, dim: Mapping[str, float]) -> None:
     Line((0, apex_z), (0, -length))
 
 
-def _shoulder_profile(d: float, length: float, dim: Mapping[str, float]) -> None:
+def _shoulder_profile(d: float, length: float, dim: _ShoulderHead) -> None:
     # Thread (Ø d, len thread_len) → smooth shoulder (Ø shoulder_d, len `length`)
     # → cylindrical head (Ø dk × k). z=0 sits at the underhead seating plane
     # (top of shoulder); thread occupies z ∈ [−length−thread_len, −length].
@@ -200,14 +216,6 @@ def _shoulder_profile(d: float, length: float, dim: Mapping[str, float]) -> None
         (0, k),
         close=True,
     )
-
-
-_PROFILE_FNS = {
-    "SHCS": _shcs_profile,
-    "FHCS": _fhcs_profile,
-    "BHCS": _bhcs_profile,
-    "SHOULDER": _shoulder_profile,
-}
 
 
 class Screw(BaseStandardPart):
@@ -244,7 +252,7 @@ class Screw(BaseStandardPart):
             )
         self.screw_type = screw_type
         self.size = size
-        self.length = length
+        self.length = positive_mm("length", length)
 
     def name_suffix(self) -> str:
         # Sanitize the size for the filename ("1/4-20" → "1-4-20").
@@ -253,13 +261,13 @@ class Screw(BaseStandardPart):
 
     def bom_key(self) -> BomKey:
         if self.screw_type == "SHOULDER":
-            shoulder_d = TABLES[self.screw_type][self.size]["shoulder_d"]
+            shoulder_d = SHOULDER_DIMS[self.size]["shoulder_d"]
             return ("Screw", self.screw_type, shoulder_d, self.size, self.length)
         return ("Screw", self.screw_type, self.size, self.length)
 
     def bom_display(self) -> str | None:
         if self.screw_type == "SHOULDER":
-            shoulder_d = TABLES[self.screw_type][self.size]["shoulder_d"]
+            shoulder_d = SHOULDER_DIMS[self.size]["shoulder_d"]
             return f"Shoulder Screw {shoulder_d:g}x{self.size}x{self.length:g}"
         return None
 
@@ -272,7 +280,15 @@ class Screw(BaseStandardPart):
             # Half-profile in Plane.XZ, revolved around the Z axis.
             with BuildSketch(Plane.XZ):
                 with BuildLine():
-                    _PROFILE_FNS[self.screw_type](d, self.length, dim)
+                    match self.screw_type:
+                        case "SHCS":
+                            _shcs_profile(d, self.length, dim)
+                        case "FHCS":
+                            _fhcs_profile(d, self.length, dim)
+                        case "BHCS":
+                            _bhcs_profile(d, self.length, dim)
+                        case "SHOULDER":
+                            _shoulder_profile(d, self.length, SHOULDER_DIMS[self.size])
                 make_face()
             revolve(axis=Axis.Z)
 

@@ -1,17 +1,20 @@
 """Package hardware artifacts and verify the contents of an offline release bundle."""
 
 import re
+import shutil
 import zipfile
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from collections.abc import Set as AbstractSet
 from html.parser import HTMLParser
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from urllib.parse import unquote, urlsplit
 from xml.etree import ElementTree as ET
 
 from hardware.documents.filenames import DRAWING_PDFS, DRAWINGS, MANUALS, SOURCING
+from hardware.port.filesystem import is_link, is_nonempty_file
+from hardware.scheme import PRINT_GUIDES
+from hardware.scheme import PRINT_ZIP as PRINT_ZIP
 
-PRINT_ZIP = "physiclaw_custom_parts.zip"
 FRAME_STEP = "camera_40_frame_assembled.step"
 FRAME_ZIP = "physiclaw_camera_frame_assembled.zip"
 MANUAL_ZIP = "physiclaw-assembly-manual.zip"
@@ -26,8 +29,20 @@ class ReleaseError(RuntimeError):
     """A hardware release could not be prepared, verified, or published."""
 
 
-def require_artifact(path: Path) -> None:
-    if path.is_symlink() or not path.is_file() or path.stat().st_size == 0:
+def require_artifact(path: Path, *, root: Path | None = None) -> None:
+    """Check the file and the directory chain inside its packaging root."""
+    if root is None:
+        root = path.parent
+    if not path.is_relative_to(root) or not _relative_path(
+        path.relative_to(root).as_posix()
+    ):
+        raise ReleaseError(f"Unsafe artifact path: {path}")
+    for directory in path.parents:
+        if is_link(directory):
+            raise ReleaseError(f"Refusing to use linked output directory: {directory}")
+        if directory == root:
+            break
+    if not is_nonempty_file(path):
         raise ReleaseError(f"Missing, empty or symlink artifact: {path}")
 
 
@@ -49,7 +64,7 @@ def _validate_bytes(name: str, data: bytes) -> None:
             root = ET.fromstring(data)
             if root.tag.split("}")[-1] != "svg":
                 raise ValueError("not an SVG")
-        except (ET.ParseError, ValueError) as exc:
+        except (ET.ParseError, ValueError, LookupError) as exc:
             raise ReleaseError(f"Invalid SVG: {name}: {exc}") from exc
     if suffix == ".html" and b"</html>" not in data.lower():
         raise ReleaseError(f"Incomplete HTML: {name}")
@@ -69,34 +84,60 @@ class _AssetReferences(HTMLParser):
 
 def _document_assets(name: str, data: bytes) -> set[str]:
     parser = _AssetReferences()
-    parser.feed(data.decode("utf-8"))
+    try:
+        parser.feed(data.decode("utf-8"))
+        parser.close()
+    except (ValueError, AssertionError) as exc:
+        raise ReleaseError(f"Invalid HTML: {name}: {exc}") from exc
     assets = set()
     for ref in parser.refs:
-        url = urlsplit(ref)
+        try:
+            url = urlsplit(ref)
+        except ValueError as exc:
+            raise ReleaseError(f"Invalid document asset URL: {name}: {ref}") from exc
         if url.scheme == "data":
             continue
         if url.scheme or url.netloc:
             raise ReleaseError(f"Offline document depends on remote asset: {ref}")
         local = unquote(url.path)
-        target = Path(name).parent / local
-        if target.is_absolute() or ".." in target.parts or "\\" in local:
+        if not _relative_path(local):
             raise ReleaseError(f"Missing or unsafe document asset: {name}: {ref}")
-        assets.add(target.as_posix())
+        assets.add((PurePosixPath(name).parent / local).as_posix())
     return assets
 
 
-def _validate_members(members: Mapping[str, bytes]) -> None:
+def _relative_path(name: str) -> bool:
+    """Reject empty names, anchored paths, parent traversal, backslashes and NULs."""
+    return (
+        bool(name)
+        and not PureWindowsPath(name).anchor
+        and ".." not in PurePosixPath(name).parts
+        and "\\" not in name
+        and "\x00" not in name
+    )
+
+
+def _validate_members(members: Mapping[str, bytes], *, archive: str = "") -> None:
+    """Check every member and collect the files referenced by required HTML."""
+    required = DOCUMENTS.get(archive, set())
+    expected = set(required)
     for name, data in members.items():
-        path = Path(name)
-        if path.is_absolute() or ".." in path.parts or "\\" in name:
+        if not _relative_path(name):
             raise ReleaseError(f"Unsafe archive path: {name}")
         _validate_bytes(name, data)
-        if path.suffix == ".html":
-            for target in _document_assets(name, data):
-                if target not in members:
-                    raise ReleaseError(
-                        f"Missing or unsafe document asset: {name}: {target}"
-                    )
+        if not name.endswith(".html"):
+            continue
+        for target in _document_assets(name, data):
+            if target not in members:
+                raise ReleaseError(
+                    f"Missing or unsafe document asset: {name}: {target}"
+                )
+            if name in required:
+                expected.add(target)
+    if not required.issubset(members):
+        raise ReleaseError(f"Document package is missing required files: {archive}")
+    if required and members.keys() != expected:
+        raise ReleaseError(f"Document package contains unexpected files: {archive}")
 
 
 def _read_zip(path: Path) -> dict[str, bytes]:
@@ -109,7 +150,7 @@ def _read_zip(path: Path) -> dict[str, bytes]:
             members = {name: zf.read(name) for name in names}
     except zipfile.BadZipFile as exc:
         raise ReleaseError(f"Corrupt archive: {path.name}") from exc
-    _validate_members(members)
+    _validate_members(members, archive=path.name)
     return members
 
 
@@ -129,63 +170,39 @@ DOCUMENTS = {
 }
 
 
-def _document_names(
-    required: AbstractSet[str], read: Callable[[str], bytes]
-) -> set[str]:
+def document_files(output: Path, required: AbstractSet[str]) -> list[Path]:
     names = set(required)
     for name in sorted(required):
-        if Path(name).suffix == ".html":
-            names.update(_document_assets(name, read(name)))
-    return names
+        path = output / name
+        require_artifact(path, root=output)
+        if path.suffix == ".html":
+            names.update(_document_assets(name, path.read_bytes()))
+    for name in sorted(names - required):
+        require_artifact(output / name, root=output)
+    return [output / name for name in sorted(names)]
 
 
-def document_files(output: Path, required: AbstractSet[str]) -> list[Path]:
-    for name in sorted(required):
-        require_artifact(output / name)
-    names = _document_names(required, lambda name: (output / name).read_bytes())
-    return [output / name for name in names]
-
-
-def _print_inventory(
-    members: Mapping[str, bytes], guides: AbstractSet[str]
-) -> set[str]:
-    """Both generated guides must declare the same filenames and print quantities."""
-    inventories = []
-    for name in sorted(guides):
-        try:
-            lines = members[name].decode("utf-8").splitlines()
-        except UnicodeDecodeError as exc:
-            raise ReleaseError(f"Invalid print parts guide: {name}") from exc
-        rows = [
-            match
-            for line in lines
-            if (
-                match := re.fullmatch(
-                    r"(\S+_x([1-9][0-9]*)\.step)\s+([1-9][0-9]*)\s+.+", line.strip()
-                )
-            )
-        ]
-        filenames = {row[1] for row in rows}
-        if (
-            not rows
-            or len(filenames) != len(rows)
-            or any(row[2] != row[3] for row in rows)
-        ):
+def _print_inventory(name: str, data: bytes) -> set[str]:
+    """Read a guide and check each quantity against its STEP filename."""
+    try:
+        lines = data.decode("utf-8").splitlines()
+    except UnicodeDecodeError as exc:
+        raise ReleaseError(f"Invalid print parts guide: {name}") from exc
+    filenames = set()
+    for line in lines:
+        if ".step" not in line:
+            continue
+        row = re.fullmatch(
+            r"(\S+_x([1-9][0-9]*)\.step)\s+([1-9][0-9]*)\s+.+", line.strip()
+        )
+        if not row or row[1] in filenames or row[2] != row[3]:
             raise ReleaseError(f"Invalid print parts guide inventory: {name}")
-        inventories.append(filenames)
-    if inventories[0] != inventories[1]:
-        raise ReleaseError("Bilingual print parts guides list different parts")
-    return inventories[0]
+        filenames.add(row[1])
+    return filenames
 
 
-def validate_assets(bundle: Path) -> None:
-    for name in ASSETS:
-        path = bundle / name
-        require_artifact(path)
-        if path.suffix == ".pdf":
-            _validate_bytes(name, path.read_bytes())
-    print_parts = _read_zip(bundle / PRINT_ZIP)
-    guides = {"3d_printed_parts_guide.txt", "3d打印零件说明.txt"}
+def _validate_print_package(print_parts: Mapping[str, bytes]) -> None:
+    guides = set(PRINT_GUIDES.values())
     steps = {
         name
         for name in print_parts
@@ -193,36 +210,41 @@ def validate_assets(bundle: Path) -> None:
     }
     if not guides.issubset(print_parts) or not steps:
         raise ReleaseError("Print package is missing its parts or bilingual guides")
-    if set(print_parts) != guides | steps:
+    if print_parts.keys() != guides | steps:
         raise ReleaseError("Print package contains unexpected files")
-    if steps != _print_inventory(print_parts, guides):
-        raise ReleaseError("Print package contains missing or unexpected STEP files")
-    frame = _read_zip(bundle / FRAME_ZIP)
-    if set(frame) != {FRAME_STEP}:
+    for name in sorted(guides):
+        if _print_inventory(name, print_parts[name]) != steps:
+            raise ReleaseError(f"Missing or unexpected STEP files for guide: {name}")
+
+
+def validate_assets(bundle: Path) -> None:
+    """Validate archives separately to keep only one set of STEP files in memory."""
+    _validate_print_package(_read_zip(bundle / PRINT_ZIP))
+    if set(_read_zip(bundle / FRAME_ZIP)) != {FRAME_STEP}:
         raise ReleaseError(
             "Camera-frame archive must contain exactly its assembled STEP"
         )
-    documents = {name: _read_zip(bundle / name) for name in DOCUMENTS}
-    for archive, required in DOCUMENTS.items():
-        members = documents[archive]
-        if not required.issubset(members):
-            raise ReleaseError(f"Document package is missing required files: {archive}")
-        expected = _document_names(required, members.__getitem__)
-        if set(members) != expected:
-            raise ReleaseError(f"Document package contains unexpected files: {archive}")
+    _read_zip(bundle / MANUAL_ZIP)
+    sourcing = _read_zip(bundle / SOURCING_ZIP)
     for pdf in DRAWING_PDFS.values():
-        if documents[SOURCING_ZIP][f"drawing/{pdf}"] != (bundle / pdf).read_bytes():
+        path = bundle / pdf
+        require_artifact(path)
+        if sourcing[f"drawing/{pdf}"] != path.read_bytes():
             raise ReleaseError(f"Direct and bundled extrusion drawings differ: {pdf}")
 
 
 def write_zip(path: Path, root: Path, files: Iterable[Path]) -> None:
+    entries = sorted(files)
+    for file in entries:
+        require_artifact(file, root=root)
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
-        for file in sorted(files):
-            require_artifact(file)
+        for file in entries:
             # Stable zip metadata; repeated packaging doesn't change hashes.
             info = zipfile.ZipInfo(
                 file.relative_to(root).as_posix(), (1980, 1, 1, 0, 0, 0)
             )
             info.compress_type = zipfile.ZIP_DEFLATED
             info.external_attr = 0o100644 << 16
-            zf.writestr(info, file.read_bytes())
+            info.file_size = file.stat().st_size
+            with file.open("rb") as source, zf.open(info, "w") as member:
+                shutil.copyfileobj(source, member)

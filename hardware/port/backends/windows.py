@@ -64,7 +64,7 @@ def _inherited_lock() -> Iterator[tuple[BinaryIO, int] | None]:
         duplicate = winapi.DuplicateHandle(
             process, handle, process, 0, False, winapi.DUPLICATE_SAME_ACCESS
         )
-    except (OSError, ValueError):
+    except (OSError, ValueError, OverflowError):
         yield None
         return
     try:
@@ -129,8 +129,13 @@ def child_inheritance() -> Iterator[ChildInheritance]:
         yield {}
         return
     with _SPAWN_LOCK:
-        value = int(handle)
-        previous = getattr(os, "get_handle_inheritable")(value)
+        try:
+            value = int(handle)
+            previous = getattr(os, "get_handle_inheritable")(value)
+        except (OSError, ValueError, OverflowError):
+            # A stale environment value cannot identify a lock to pass on.
+            yield {}
+            return
         getattr(os, "set_handle_inheritable")(value, True)
         try:
             startup = getattr(subprocess, "STARTUPINFO")()

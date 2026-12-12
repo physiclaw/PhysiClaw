@@ -98,10 +98,31 @@ def test_raw_svg_re_rejects_other_stem_with_shared_prefix():
     )
 
 
+def test_filename_matchers_reject_trailing_newlines():
+    stem = "belt_20_clamp"
+    view = f"{stem}_assembled_cam0"
+    assert not scheme.STEM_RE.match(stem + "\n")
+    assert not scheme.SVG_NAME_RE.match(f"{view}.svg\n")
+    assert not scheme.raw_svg_re(stem).match(f"{view}.svg\n")
+    assert not scheme.annotated_svg_re(stem).match(f"{view}_annotated_detail.svg\n")
+
+
 def test_annotated_svg_re_rejects_raw_render_name():
     assert not scheme.annotated_svg_re("belt_20_clamp").match(
         "belt_20_clamp_exploded_cam0.svg"
     )
+
+
+@pytest.mark.parametrize("index", ["00", "01", "２", "٠"])
+def test_svg_names_only_accept_camera_numbers_emitted_by_renderer(index):
+    stem = "belt_20_clamp"
+    view = f"{stem}_assembled_cam{index}"
+    raw = f"{view}.svg"
+    annotated = f"{view}_annotated_clamp_fasteners.svg"
+    assert not scheme.SVG_NAME_RE.fullmatch(raw)
+    assert not scheme.SVG_NAME_RE.fullmatch(annotated)
+    assert not scheme.raw_svg_re(stem).fullmatch(raw)
+    assert not scheme.annotated_svg_re(stem).fullmatch(annotated)
 
 
 def test_annotated_svg_re_matches_named_annotation():

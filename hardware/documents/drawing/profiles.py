@@ -6,13 +6,14 @@ from hardware.documents import BuildError
 from hardware.parts.standard import extrusion_spec as spec
 
 Point = tuple[float, float]
+type Symmetry = tuple[Callable[[float, float], Point], bool]
 
 # The square's eight symmetries in order round the profile, each with
 # whether it reverses the traversal direction (the reflections do). The
 # 2020 cell's eighth-wedge chain runs from the +X slot floor to the
 # top-right corner; its images under these, joined in this order, are the
 # cell's boundary.
-SYMMETRIES = (
+SYMMETRIES: tuple[Symmetry, ...] = (
     (lambda x, y: (x, y), False),
     (lambda x, y: (y, x), True),
     (lambda x, y: (-y, x), False),
@@ -26,7 +27,7 @@ SYMMETRIES = (
 
 def _trace(
     chain: Sequence[Point],
-    groups: Iterable[tuple[tuple[Callable[[float, float], Point], bool], Point]],
+    groups: Iterable[tuple[Symmetry, Point]],
 ) -> list[Point]:
     """Join the images of ``chain`` under ``groups`` — (symmetry, offset)
     pairs, in order — into one closed polygon. Each image continues from

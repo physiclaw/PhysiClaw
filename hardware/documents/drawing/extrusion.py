@@ -24,7 +24,13 @@ from pathlib import Path
 from hardware import buildlog
 from hardware.build_lock import locked_main
 from hardware.documents import BuildError
-from hardware.documents.common import HTML_LANG, URL_MARK, loc, manual_version
+from hardware.documents.common import (
+    HTML_LANG,
+    URL_MARK,
+    loc,
+    manual_version,
+    write_html,
+)
 
 # Re-export the established drawing API; cut-list validation is independent of SVG.
 from hardware.documents.drawing.extrusion_parts import (
@@ -110,9 +116,9 @@ UI: dict[str, dict[str, str]] = {
 MACHINING = {
     CB: {
         "en": "4×{screw} counterbore (two per end): Ø{shaft} through, Ø{head} × {depth} deep, "
-        "on the 40 mm face, {off} mm from the end · for {screw} socket head cap screws",
+        "on the 40 mm face, {cb_offset} mm from the end · for {screw} socket head cap screws",
         "zh": "4×{screw} 沉孔（每端 2 个）：Ø{shaft} 通孔，沉孔 Ø{head} 深 {depth}，"
-        "开在 40 mm 宽面，距端面 {off} mm，配合 {screw} 圆柱头螺栓使用",
+        "开在 40 mm 宽面，距端面 {cb_offset} mm，配合 {screw} 圆柱头螺栓使用",
     },
     TAP: {
         "en": "Both ends: tap the two center bores (Ø{bore} tap drill) {thread}, {tap_depth} mm deep",
@@ -120,8 +126,8 @@ MACHINING = {
     },
     PLAIN: {"en": "Cut to length only", "zh": "仅下料"},
     HOLE: {
-        "en": "2×Ø{d} through, square to the slot face, centered, {off} mm from each end",
-        "zh": "2×Ø{d} 通孔，垂直槽面钻穿，位于截面中心，距两端 {off} mm",
+        "en": "2×Ø{d} through, square to the slot face, centered, {hole_offset} mm from each end",
+        "zh": "2×Ø{d} 通孔，垂直槽面钻穿，位于截面中心，距两端 {hole_offset} mm",
     },
 }
 CALLOUT: dict[str, dict[str, tuple[str, ...]]] = {
@@ -151,7 +157,8 @@ FILL = {
     "shaft": fmt(spec.cb_shaft_d),
     "head": fmt(spec.cb_head_d),
     "depth": fmt(spec.cb_head_depth),
-    "off": fmt(spec.cb_end_offset),
+    "cb_offset": fmt(spec.cb_end_offset),
+    "hole_offset": fmt(spec.end_hole_offset),
     "thread": f"{spec.end_tap}×{fmt(spec.end_tap_pitch)}-{spec.end_tap_class}",
     "tap_depth": fmt(spec.end_tap_depth),
     "bore": fmt(spec.bore_diameter),
@@ -678,7 +685,11 @@ def render_table(
 
 
 def render_sheet(
-    items: Sequence[CutItem], lang: str, *, include_defs: bool = True
+    items: Sequence[CutItem],
+    lang: str,
+    *,
+    include_defs: bool = True,
+    version: str | None = None,
 ) -> str:
     """The whole A4 page as one SVG; later sheets reuse the first sheet's defs."""
     x0, w = MARGIN, PAGE_W - 2 * MARGIN
@@ -816,11 +827,10 @@ def render_sheet(
     # The footer is one line in the bottom-right corner.
     pad = 1.5
     fy = PAGE_H - MARGIN - pad
-    parts.append(
-        text(
-            x0 + w - 4, fy, ui("footer", lang, version=manual_version()), "foot", "end"
-        )
+    footer = ui(
+        "footer", lang, version=manual_version() if version is None else version
     )
+    parts.append(text(x0 + w - 4, fy, footer, "foot", "end"))
 
     # The rows share the band between the cut list and the footer with equal
     # gaps. The rule between the two profiles splits the gap before row 3,
@@ -857,11 +867,15 @@ def render_sheet(
     )
 
 
-def render_document(items: Sequence[CutItem], lang: str) -> str:
-    sheets = render_sheet(items, lang)
+def render_document(
+    items: Sequence[CutItem], lang: str, *, version: str | None = None
+) -> str:
+    if version is None:
+        version = manual_version()
+    sheets = render_sheet(items, lang, version=version)
     css = CSS
     if lang == "en":
-        sheets += "\n" + render_sheet(items, "zh", include_defs=False)
+        sheets += "\n" + render_sheet(items, "zh", include_defs=False, version=version)
         css += "@media print { .sheet + .sheet { break-before: page; } }\n"
     return (
         f'<!DOCTYPE html>\n<html lang="{HTML_LANG[lang]}">\n<head>\n'
@@ -879,6 +893,7 @@ def build(langs: Iterable[str], out_dir: Path, pdf: bool = False) -> list[Path]:
     """Write selected editions as HTML; optionally print PDFs if Chrome is available."""
     with buildlog.step("Load cut list"):
         items = cut_list()
+        version = manual_version()
     chrome = find_browser() if pdf else None
     if pdf and chrome is None:
         raise BuildError("PDF requested but no Chrome/Chromium found")
@@ -887,8 +902,8 @@ def build(langs: Iterable[str], out_dir: Path, pdf: bool = False) -> list[Path]:
     for lang in langs:
         path = out_dir / LANG_FILENAME[lang]
         with buildlog.step(f"Render HTML [{lang}]"):
-            doc = render_document(items, lang)
-            path.write_text(doc, encoding="utf-8", newline="\n")
+            doc = render_document(items, lang, version=version)
+            write_html(path, doc)
         written.append(path)
         if chrome:
             pdf_path = out_dir / PDF_FILENAME[lang]
@@ -923,7 +938,7 @@ def main() -> None:
     args = parser.parse_args()
 
     langs = ["en", "zh"] if args.lang == "all" else [args.lang]
-    out = args.out.resolve()
+    out = args.out.absolute()
     with buildlog.command(
         "Hardware extrusion drawings", args, name="drawing", output_dir=out
     ) as run:

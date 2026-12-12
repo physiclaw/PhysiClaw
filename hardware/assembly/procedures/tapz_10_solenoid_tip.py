@@ -4,7 +4,7 @@ In the exploded view the solid outline shows the tip below the rod,
 and the dashed outline shows its final position on the grooved end.
 """
 
-from build123d import Compound, Location, RigidJoint
+from build123d import MM, Compound, Location, RigidJoint
 
 from hardware.assembly.base import (
     ASSEMBLED_CAM1,
@@ -23,6 +23,8 @@ PREP_OFFSET_Z = -25  # mm — prep tip dropped below the seated position
 class TZ10SolenoidTip(BaseAssembly):
     camera = [FRONT_LEFT_LOW_R70, Camera(-36.53, 5.28, 3.80)]
     views = [EXPLODED_CAM1, ASSEMBLED_CAM1]
+    # Round stroke caps turn tiny projection remnants on each coil into dots.
+    min_spline_length = 0.005 * MM
 
     def _build(self) -> Compound:
         solenoid = Solenoid().build()

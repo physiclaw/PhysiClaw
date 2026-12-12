@@ -20,6 +20,8 @@ Run from the repo root:
     uv run --group cad python -m hardware.parts.standard.teflon
 """
 
+from functools import cached_property
+
 from build123d import (
     MM,
     BuildPart,
@@ -35,7 +37,8 @@ from build123d import (
     sweep,
 )
 
-from hardware.parts.base import BaseStandardPart, BomKey, built_part
+from hardware.parts._fits import positive_mm
+from hardware.parts.base import BaseStandardPart, BomKey, GeometryKey, built_part
 
 # ── Defaults ──────────────────────────────────────────────────────────────────
 default_od = 4 * MM  # outer diameter (generic PTFE bowden)
@@ -72,10 +75,13 @@ class Teflon(BaseStandardPart):
         self.direction1 = direction1
         self.point2 = point2
         self.direction2 = direction2
-        self.od = od
-        self.id = id
+        self.od = positive_mm("od", od)
+        self.id = positive_mm("id", id)
+        if id >= od:
+            raise ValueError("Tube inner diameter must be smaller than outer diameter")
         self.tangent_scalars = tangent_scalars
 
+    @cached_property
     def _spline(self) -> Spline:
         """The routing spine as a standalone edge (drives length + sweep).
 
@@ -97,12 +103,10 @@ class Teflon(BaseStandardPart):
             tangent_scalars=self.tangent_scalars,
         )
 
-    @property
+    @cached_property
     def cut_length(self) -> float:
-        """Tube length along the spine (the purchase dimension), cached."""
-        if (cached := getattr(self, "_cut_length", None)) is None:
-            cached = self._cut_length = self._spline().length
-        return cached
+        """Tube length along the spine in millimetres."""
+        return self._spline.length
 
     def name_suffix(self) -> str:
         return f"_OD{self.od:g}xID{self.id:g}_{round(self.cut_length)}mm_x{self.qty}"
@@ -115,7 +119,7 @@ class Teflon(BaseStandardPart):
     def bom_display(self) -> str:
         return f"PTFE tube Ø{self.od:g}/{self.id:g} ({round(self.cut_length)} mm)"
 
-    def geom_key(self) -> tuple[object, ...]:
+    def geom_key(self) -> GeometryKey:
         # Geometry depends on the full routing, not just the spec (the apex is
         # derived from these, so it needn't be keyed separately).
         return (
@@ -130,7 +134,7 @@ class Teflon(BaseStandardPart):
         )
 
     def _build(self) -> Part:
-        spine = self._spline()
+        spine = self._spline
         # Annular profile, square to the path start. Rotationally symmetric →
         # no frenet/twist needed. (`spine` is a plain edge, so `@`/`%` work.)
         start_plane = Plane(origin=spine @ 0, z_dir=spine % 0)

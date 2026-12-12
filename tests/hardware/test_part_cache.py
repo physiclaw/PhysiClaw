@@ -1,6 +1,7 @@
 """Leaf geometry reuse must preserve independent placement and BOM quantities."""
 
 from dataclasses import dataclass
+from pathlib import Path
 
 import pytest
 
@@ -92,21 +93,51 @@ def test_cached_leaves_have_independent_placement_labels_and_bom_entries(monkeyp
     ]
 
 
+def test_different_models_can_share_a_purchase_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(base, "_BUILD_CACHE", {})
+    monkeypatch.setattr(base, "BOM_REGISTRY", [])
+
+    class LongSpacer(base.BaseStandardPart):
+        def bom_key(self) -> base.BomKey:
+            return ("Spacer",)
+
+        def _build(self) -> Box:
+            return Box(1, 1, 5)
+
+    class TrimmedSpacer(LongSpacer):
+        def _build(self) -> Box:
+            return Box(1, 1, 3)
+
+    assert LongSpacer().build().volume == pytest.approx(5)
+    assert TrimmedSpacer().build().volume == pytest.approx(3)
+    assert [entry[0] for entry in base.BOM_REGISTRY] == [("Spacer",), ("Spacer",)]
+
+
+@pytest.mark.parametrize("quantity", [0, -1, 0.5, True])
+def test_invalid_quantity_is_rejected_before_export(quantity):
+    with pytest.raises(ValueError, match="positive integer"):
+        Nema17Motor(qty=quantity)
+
+
 @pytest.mark.parametrize("raises", [False, True])
+@pytest.mark.parametrize("destination", [None, "part.step", "part.tmp"])
 def test_failed_step_export_preserves_previous_output_and_removes_partial_file(
-    tmp_path, monkeypatch, raises
+    tmp_path, monkeypatch, raises, destination
 ):
     tmp_path = tmp_path / "exports"
     tmp_path.mkdir()
-    target = tmp_path / "part.step"
+    target = tmp_path / (destination or "part.step")
     target.write_bytes(b"previous complete STEP")
+    if destination == "part.step":
+        (tmp_path / "part.tmp").write_bytes(b"unrelated")
+    previous = {p: p.read_bytes() for p in tmp_path.iterdir()}
     part: base.BasePart[base.ModelShape] = base.BasePart()
     monkeypatch.setattr(part, "build", lambda: object())
     monkeypatch.setattr(part, "output_path", lambda: target)
 
     def fail(shape, path):
-        from pathlib import Path
-
         Path(path).write_bytes(b"partial export")
         if raises:
             raise RuntimeError("export failed")
@@ -114,6 +145,5 @@ def test_failed_step_export_preserves_previous_output_and_removes_partial_file(
 
     monkeypatch.setattr(base, "export_step", fail)
     with pytest.raises(RuntimeError):
-        part.export()
-    assert target.read_bytes() == b"previous complete STEP"
-    assert list(tmp_path.iterdir()) == [target]
+        part.export(path=target if destination else None)
+    assert {p: p.read_bytes() for p in tmp_path.iterdir()} == previous

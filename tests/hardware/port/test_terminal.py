@@ -1,8 +1,24 @@
 import os
+import select
 
 import pytest
 
 from hardware.port import terminal
+from hardware.port.backends import posix
+
+
+@pytest.mark.parametrize(
+    "sequence,expected",
+    [(b"\x1b", "\x1b"), (b"\x1b[1;", "special"), (b"\x1bO", "special")],
+)
+def test_posix_escape_sequence_ends_at_eof(mocker, sequence, expected):
+    stream = mocker.Mock(encoding="utf-8")
+    # EOF remains readable. Supply exactly one EOF so a repeated read fails.
+    chunks = [bytes([byte]) for byte in sequence] + [b""]
+    mocker.patch.object(os, "read", side_effect=chunks)
+    mocker.patch.object(select, "select", return_value=([1], [], []))
+
+    assert posix.read_key(stream) == expected
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Native Windows console input")

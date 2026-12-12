@@ -26,6 +26,7 @@ from hardware.parts._fits import (
     M3_NUT_W,
     M5_CSK_HEAD,
     M5_NORMAL,
+    PCB_HOLE_PITCH,
 )
 from hardware.parts.base import BaseCustomPart, built_part
 
@@ -33,12 +34,9 @@ from hardware.parts.base import BaseCustomPart, built_part
 thickness = 3 * MM
 
 # ── PCB mounting pattern ──────────────────────────────────────────────────────
-# PCB is 90 × 70 with four corner M3 holes spaced 82 × 62 (i.e. 4 mm in from
-# each PCB edge). Holder mirrors that pattern about its center.
-hole_pitch_x = 82 * MM
-hole_pitch_y = 62 * MM
-hole_x = hole_pitch_x / 2  # 41
-hole_y = hole_pitch_y / 2  # 31
+hole_pitch_x, hole_pitch_y = PCB_HOLE_PITCH
+hole_x = hole_pitch_x / 2
+hole_y = hole_pitch_y / 2
 standoff_xy = [(sx, sy) for sx in (-hole_x, hole_x) for sy in (-hole_y, hole_y)]
 
 # Standoff: the PCB rests on top of these; the screw passes through the bore
@@ -46,10 +44,8 @@ standoff_xy = [(sx, sy) for sx in (-hole_x, hole_x) for sy in (-hole_y, hole_y)]
 cyl_d = 8 * MM
 cyl_h = 4 * MM
 
-# Square-nut locating mark: a shallow square recess on the plate's underside
-# (opposite the cylinder side), centered under each bore — shows where to seat
-# the M3 square nut. A locating mark, not a deep capture pocket.
-nut_mark_size = M3_NUT_W  # square nut width across flats
+# A shallow square recess under each bore locates the M3 nut.
+nut_mark_size = M3_NUT_W
 nut_mark_depth = 1.0 * MM
 
 # Plate sized to enclose the standoffs with a small margin.

@@ -6,7 +6,8 @@ from itertools import pairwise
 
 from build123d import MM, Solid, Vector, Wire
 
-from hardware.parts.base import BaseStandardPart, BomKey, ModelShape
+from hardware.parts._fits import positive_mm
+from hardware.parts.base import BaseStandardPart, BomKey, GeometryKey, ModelShape
 from hardware.parts.standard.pulley import belt_width as pulley_belt_width
 from hardware.parts.standard.pulley import pitch_diameter as pulley_pitch_diameter
 
@@ -20,75 +21,113 @@ wrap_r = idler_pitch_r + belt_thickness / 2  # belt centerline radius at wrap
 type _Point3D = tuple[float, float, float]
 
 
-def _expand_wraps[Waypoint: Sequence[float]](
-    waypoints: Sequence[tuple[Waypoint, float | None]], step_deg: float = 10
-) -> list[Waypoint | _Point3D]:
-    """Convert a list of (position, radius) waypoints into a denser polyline
-    that has straight tangent segments between waypoints and short
-    polyline approximations of the wrap arcs at each interior waypoint.
+def _point3d(point: Sequence[float]) -> _Point3D:
+    """Use Z = 0 for two-coordinate waypoints, as build123d does."""
+    if len(point) not in (2, 3) or any(
+        isinstance(value, bool) or not math.isfinite(value) for value in point
+    ):
+        raise ValueError("Belt points need two or three finite coordinates")
+    return point[0], point[1], point[2] if len(point) == 3 else 0.0
 
-    Each interior waypoint is wrapped with its own radius. A radius of None
-    marks an explicit path point with no wrap; endpoints are always explicit.
-    Wrap direction (CCW vs CW in XZ) follows the path's turn at that waypoint —
-    positive cross product of (entry-direction × exit-direction) ⇒ CCW.
 
-    Y is preserved per waypoint; the connecting segments carry any
-    Y-twist between waypoints.
+def _tangent_angle(start: _Point3D, end: _Point3D, radius_delta: float) -> float:
+    """Return the forward tangent angle in radians from +X toward +Z."""
+    dx, dz = end[0] - start[0], end[2] - start[2]
+    span = math.hypot(dx, dz)
+    if span < 1e-9:
+        raise ValueError("Belt wraps need distinct neighboring points in XZ")
+    if span <= abs(radius_delta):
+        raise ValueError("Belt wrap radii leave no straight tangent between points")
+    # The offset magnitude is the difference in radii for an external
+    # tangent and their sum for an internal tangent.
+    return math.atan2(dz, dx) + math.asin(radius_delta / span)
+
+
+def _wrap_points(
+    center: _Point3D,
+    signed_radius: float,
+    entry_angle: float,
+    exit_angle: float,
+    step_deg: float,
+) -> list[_Point3D]:
+    """Intersect consecutive tangents so the polygon stays outside the pulley."""
+    sweep = math.remainder(exit_angle - entry_angle, math.tau)
+    if abs(sweep) <= 1e-6:
+        # Almost coincident tangents must not round into a complete turn.
+        sweep = 0.0
+    elif sweep * signed_radius < 0:
+        # Follow the chosen wrap direction even when the arc exceeds 180°.
+        sweep += math.copysign(math.tau, signed_radius)
+    count = max(2, math.ceil(math.degrees(abs(sweep)) / step_deg)) if sweep else 1
+    step = sweep / count
+    # Each vertex lies on the angle bisector. Its distance projected onto
+    # either tangent's normal must equal the wrap radius.
+    radius = signed_radius / math.cos(step / 2)
+    x, y, z = center
+    points = []
+    for k in range(count):
+        angle = entry_angle + (k + 0.5) * step
+        points.append((x + radius * math.sin(angle), y, z - radius * math.cos(angle)))
+    return points
+
+
+def _level_run(start: _Point3D, end: _Point3D, fraction: float) -> _Point3D:
+    """Interpolate in XZ while holding the starting point's Y coordinate."""
+    x, y, z = start
+    return x + fraction * (end[0] - x), y, z + fraction * (end[2] - z)
+
+
+def _expand_wraps(
+    waypoints: Sequence[tuple[Sequence[float], float | None]], step_deg: float = 10
+) -> list[_Point3D]:
+    """Join pulley wraps with straight tangents in the XZ plane.
+
+    The belt passes through the endpoints and any waypoint with radius None.
+    At each pulley, the turn through the three neighboring waypoints sets
+    the wrap direction. Changes in Y occur only on straight runs.
     """
-
-    def _norm_xz(vx: float, vz: float) -> tuple[float, float]:
-        n = math.sqrt(vx * vx + vz * vz)
-        return (vx / n, vz / n) if n > 1e-9 else (0.0, 0.0)
-
-    n = len(waypoints)
-    if n < 2:
-        return [p for p, _ in waypoints]
-
-    out: list[Waypoint | _Point3D] = [waypoints[0][0]]
-    for i in range(1, n - 1):
-        A = waypoints[i - 1][0]
-        C, r = waypoints[i]
-        B = waypoints[i + 1][0]
-        if r is None:
-            out.append(C)
+    if isinstance(step_deg, bool) or not math.isfinite(step_deg) or step_deg <= 0:
+        raise ValueError("step_deg must be finite and positive")
+    points = [_point3d(point) for point, _ in waypoints]
+    # Signed radii encode the side of the tangent on which each center lies.
+    # Explicit points (including the endpoints) have zero radius.
+    radii = [0.0] * len(points)
+    for i in range(1, len(points) - 1):
+        radius = waypoints[i][1]
+        if radius is None:
             continue
-        D_in_x, D_in_z = _norm_xz(C[0] - A[0], C[2] - A[2])
-        D_out_x, D_out_z = _norm_xz(B[0] - C[0], B[2] - C[2])
-        cross = D_in_x * D_out_z - D_in_z * D_out_x
-        ccw = cross >= 0  # default CCW for the 180° (cross ≈ 0) case
-        if ccw:
-            in_rx, in_rz = (D_in_z, -D_in_x)
-            out_rx, out_rz = (D_out_z, -D_out_x)
+        positive_mm("Belt wrap radius", radius)
+        (ax, _, az), (x, _, z), (bx, _, bz) = points[i - 1 : i + 2]
+        cross = (x - ax) * (bz - z) - (z - az) * (bx - x)
+        radii[i] = radius if cross >= 0 else -radius
+
+    out: list[_Point3D] = []
+    for i, center in enumerate(points):
+        r = radii[i]
+        if r:
+            entry_angle = _tangent_angle(points[i - 1], center, radii[i - 1] - r)
+            exit_angle = _tangent_angle(center, points[i + 1], r - radii[i + 1])
+            section = _wrap_points(center, r, entry_angle, exit_angle, step_deg)
         else:
-            in_rx, in_rz = (-D_in_z, D_in_x)
-            out_rx, out_rz = (-D_out_z, D_out_x)
-
-        theta_in = math.atan2(in_rz, in_rx)
-        theta_out = math.atan2(out_rz, out_rx)
-        sweep = theta_out - theta_in if ccw else theta_in - theta_out
-        if sweep <= 1e-6:
-            sweep += 2 * math.pi
-
-        n_steps = max(2, int(math.degrees(sweep) / step_deg))
-        for k in range(n_steps + 1):
-            t = k / n_steps
-            theta = theta_in + (sweep if ccw else -sweep) * t
-            ax = C[0] + r * math.cos(theta)
-            az = C[2] + r * math.sin(theta)
-            ay = C[1]
-            out.append((ax, ay, az))
-
-    out.append(waypoints[-1][0])
+            section = [center]
+        if out and out[-1][1] != center[1]:
+            # Reserve half the connecting run for one pulley, or one third
+            # at each end when joining two pulleys on different planes.
+            start, end = out[-1], section[0]
+            fraction = 1 / 3 if radii[i - 1] and r else 1 / 2
+            if radii[i - 1]:
+                out.append(_level_run(start, end, fraction))
+            if r:
+                out.append(_level_run(end, start, fraction))
+        out.extend(section)
     return out
 
 
 def _perp_y(z_dir: Sequence[float]) -> tuple[float, float, float]:
-    """Direction perpendicular to z_dir with maximum +Y projection — used as
-    the cross-section x-axis so the belt's width axis tracks world Y. For
-    segments lying in world XZ this returns (0, 1, 0) exactly; segments
-    that shift in Y get a small tilt so the section stays perpendicular
-    to the centerline. Falls back to +X for the degenerate case where
-    z_dir is parallel to world Y."""
+    """Project world +Y onto the belt's cross section to orient its width.
+
+    Use +X when the belt runs parallel to Y.
+    """
     zx, zy, zz = z_dir
     px, py, pz = -zy * zx, 1 - zy * zy, -zy * zz
     length = math.sqrt(px * px + py * py + pz * pz)
@@ -115,22 +154,23 @@ class Belt(BaseStandardPart):
     ) -> None:
         super().__init__(qty=qty)
         self.path = tuple((tuple(point), radius) for point, radius in path)
+        # Validate before cache lookup because True and 1 compare equal in keys.
+        self._centerline = tuple(_expand_wraps(self.path))
         self.name = name
 
     def name_suffix(self) -> str:
         return f"_{self.name}_x{self.qty}" if self.name else f"_x{self.qty}"
 
     def bom_key(self) -> BomKey:
-        # Belt is a continuous strip cut to length; one BOM line per machine.
+        # Both routes share a BOM line because they use the same belt stock.
         return ("Belt", "GT2", "loop")
 
-    def geom_key(self) -> tuple[object, ...]:
-        # Purchasable identity is shared; each routed shape is distinct.
-        return ("Belt", self.path)
+    def geom_key(self) -> GeometryKey:
+        return ("Belt", self._centerline)
 
     def _build(self) -> ModelShape:
         points: list[Vector] = []
-        for point in map(Vector, _expand_wraps(self.path)):
+        for point in map(Vector, self._centerline):
             if not points or (point - points[-1]).length > 1e-6:
                 points.append(point)
         if len(points) < 2:
@@ -144,6 +184,7 @@ class Belt(BaseStandardPart):
             if bisector.length < 1e-6:
                 raise ValueError("Belt path reversals need a rounded bend")
             normal = bisector.normalized()
+            projection = normal.dot(incoming)
             width = Vector(_perp_y(tuple(incoming))) * (belt_width / 2)
             thickness = incoming.cross(width.normalized()) * (belt_thickness / 2)
             corners = []
@@ -151,7 +192,7 @@ class Belt(BaseStandardPart):
                 offset = w * width + t * thickness
                 # Intersect the incoming segment's four longitudinal edges
                 # with the common bisector plane to form a true miter.
-                offset -= incoming * (normal.dot(offset) / normal.dot(incoming))
+                offset -= incoming * (normal.dot(offset) / projection)
                 corners.append(point + offset)
             sections.append(Wire.make_polygon(corners, close=True))
         segments = [Solid.make_loft([a, b], ruled=True) for a, b in pairwise(sections)]
@@ -161,7 +202,6 @@ class Belt(BaseStandardPart):
 
 
 if __name__ == "__main__":
-    # Preserve the standalone exporter as an explicit composition entry point.
     from hardware.assembly.belt_routing import motor_path
 
     for motor in ("A", "B"):

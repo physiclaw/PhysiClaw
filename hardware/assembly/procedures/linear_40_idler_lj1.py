@@ -57,13 +57,14 @@ class LI40IdlerLj1(BaseAssembly):
             part.move(Location((0, 0, cursor_z)))
             placed.append(part)
             cursor_z += h + sep
-        idler_top_z = cursor_z - sep  # top face of the topmost stack part
-
         if self.exploded:
+            idler_top_z = cursor_z - sep
             thread_tip_z = idler_top_z + SCREW_GAP
             screw_z = thread_tip_z + thread_len + self.shoulder_len
         else:
-            screw_z = idler_top_z
+            # The shoulder seats on the joint at Z = 0. The gap under the
+            # screw head is the shoulder length minus the stack height.
+            screw_z = self.shoulder_len
 
         screw = Screw("SHOULDER", "M4", self.shoulder_len).build()
         screw.move(Location((0, 0, screw_z)))

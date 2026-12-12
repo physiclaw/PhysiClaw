@@ -14,10 +14,12 @@ from hardware.parts.custom.xy_joint_left import (
     XyJointLeft,
     big_csk_x,
     big_csk_y,
-    csk_hole_from_bottom,
-    csk_hole_from_left,
-    csk_x_spacing,
-    csk_y_spacing,
+    csk_center_x,
+    csk_center_y,
+    csk_ll_x,
+    csk_ll_y,
+    csk_ur_x,
+    csk_ur_y,
     extra_hole2_x,
     extra_hole2_y,
     extra_hole_x,
@@ -31,9 +33,6 @@ from hardware.parts.custom.xy_joint_left import (
     slant_z_dir,
 )
 from hardware.parts.custom.xy_joint_left import (
-    length as joint_length,
-)
-from hardware.parts.custom.xy_joint_left import (
     thickness as joint_thickness,
 )
 from hardware.parts.custom.xy_joint_left import (
@@ -42,7 +41,7 @@ from hardware.parts.custom.xy_joint_left import (
 from hardware.parts.custom.xy_joint_right import XyJointRight
 from hardware.parts.standard.screw import FHCS_DIMS, Screw, head_skirt
 
-Vector3 = tuple[float, float, float]
+type Vector3 = tuple[float, float, float]
 
 FHCS_LENGTH = 10  # mm — M3 FHCS overall length
 JOINT_EXPLODE = 30  # mm — exploded: joint lifted outboard along world -Y
@@ -55,19 +54,11 @@ def _csk_positions(mirrored: bool) -> list[tuple[float, float]]:
     """Four CSK M3 hole positions (X, Y) in joint native frame.
     ``mirrored=False`` for XyJointLeft; ``mirrored=True`` flips X for
     XyJointRight (which is XyJointLeft mirrored across YZ)."""
-    csk_ll_x = -joint_length / 2 + csk_hole_from_left
-    csk_ll_y = -joint_width / 2 + csk_hole_from_bottom
-    csk_ur_x = csk_ll_x + csk_x_spacing
-    csk_ur_y = csk_ll_y + csk_y_spacing
-    positions = [
-        (csk_ll_x, csk_ll_y),
-        (csk_ll_x, csk_ur_y),
-        (csk_ur_x, csk_ll_y),
-        (csk_ur_x, csk_ur_y),
+    return [
+        (-x if mirrored else x, y)
+        for x in (csk_ll_x, csk_ur_x)
+        for y in (csk_ll_y, csk_ur_y)
     ]
-    if mirrored:
-        positions = [(-x, y) for x, y in positions]
-    return positions
 
 
 class LI20Joint(BaseAssembly):
@@ -135,11 +126,6 @@ class LI20Joint(BaseAssembly):
             (self.base.slider_mount_centers[1], XyJointLeft, False),
         ):
             csk_positions = _csk_positions(mirrored)
-            # In-part hole-grid center — used to compute the placement
-            # origin so the hole grid lands on the slider mount grid.
-            grid_center_x = sum(p[0] for p in csk_positions) / 4
-            grid_center_y = sum(p[1] for p in csk_positions) / 4
-
             joint = joint_cls().build()
             screws = [Screw("FHCS", "M3", FHCS_LENGTH).build() for _ in range(4)]
             for screw, (px, py) in zip(screws, csk_positions, strict=True):
@@ -149,22 +135,14 @@ class LI20Joint(BaseAssembly):
                 children=[joint, *screws],
             )
 
-            # Placement origin — derived so:
-            #   * Joint hole grid center (part (grid_center_x,
-            #     grid_center_y, 0)) lands at the slider mount-grid
-            #     world (sx, _, sz).  With x_dir = (-1, 0, 0) the
-            #     joint's native +X maps to world -X, so the +X-axis
-            #     grid_center contribution flips sign in origin_x;
-            #     same for grid_center_y → origin_z via y_dir =
-            #     (0, 0, -1).
-            #   * Joint bottom face (native Z = -thickness/2) lands at
-            #     slider top world Y (= sy).
+            # Center the hole grid on the slider. Local X and Y point along
+            # world −X and −Z. Mirroring the joint reverses only the X offset.
             sx, sy, sz = slider_center
-            origin_x = sx + grid_center_x
+            origin_x = sx + (-csk_center_x if mirrored else csk_center_x)
             origin_y = sy - joint_thickness / 2
             if self.exploded:
                 origin_y -= JOINT_EXPLODE
-            origin_z = sz + grid_center_y
+            origin_z = sz + csk_center_y
 
             joint_compound.move(
                 Location(
@@ -187,9 +165,9 @@ class LI20Joint(BaseAssembly):
                 ny: float,
                 nz: float,
                 *,
-                origin: tuple[float, float, float] = (origin_x, origin_y, origin_z),
+                origin: Vector3 = (origin_x, origin_y, origin_z),
                 mirrored: bool = mirrored,
-            ) -> tuple[float, float, float]:
+            ) -> Vector3:
                 if mirrored:
                     nx = -nx
                 ox, oy, oz = origin
@@ -197,7 +175,7 @@ class LI20Joint(BaseAssembly):
 
             def native_dir_to_world(
                 dx: float, dy: float, dz: float, *, mirrored: bool = mirrored
-            ) -> tuple[float, float, float]:
+            ) -> Vector3:
                 if mirrored:
                     dx = -dx
                 return (-dx, -dz, -dy)

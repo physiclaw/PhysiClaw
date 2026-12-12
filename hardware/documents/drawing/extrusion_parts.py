@@ -4,9 +4,9 @@ This standard-library module owns cut-list validation, shared by hw-check and
 the drawing renderer. It does not import CAD geometry or document rendering.
 """
 
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import Any
 
 from hardware.assembly.travel_ranges import (
     PHONE_BED_BEAM_LENGTH,
@@ -17,6 +17,7 @@ from hardware.assembly.travel_ranges import (
 from hardware.documents import BuildError
 from hardware.documents.bom.loader import load_bom_rows
 from hardware.documents.common import LocalizedText, loc
+from hardware.documents.source import text_value
 from hardware.parts.standard import extrusion_spec as spec
 
 # --------------------------------------------------------------------------- #
@@ -84,32 +85,41 @@ def fmt(value: float) -> str:
     return f"{value:g}"
 
 
-def cut_list(rows: Iterable[Mapping[str, Any]] | None = None) -> list[CutItem]:
+def cut_list(rows: Iterable[Mapping[str, object]] | None = None) -> list[CutItem]:
     """Return cut specifications in drawing order with their BOM quantities and uses.
 
-    hw-check supplies raw BOM rows after checking only their part IDs. Both
-    translations of each extrusion spec must state the model's cut length.
+    Both translations of each extrusion spec must state the model's cut length.
     """
     rows = load_bom_rows() if rows is None else rows
-    by_id = {r.get("part_id"): r for r in rows}
+    by_id = {pid: row for row in rows if isinstance(pid := row.get("part_id"), str)}
     items: list[CutItem] = []
     for cut in SPECS:
         row = by_id.get(cut.part_id)
         if row is None:
             raise BuildError(f"no BOM row with part_id {cut.part_id!r}")
+        where = f"BOM row {cut.part_id!r}"
+        description = text_value(row.get("desc"), f"{where}.desc")
+        specification = text_value(row.get("spec"), f"{where}.spec")
         stated = f"{fmt(cut.length)} mm"
+        # A different cut such as 1345 mm or 0.345 mm must not match 345 mm.
+        length = re.compile(rf"(?<![\d.+-]){re.escape(stated)}(?![A-Za-z0-9])")
         for lang in ("en", "zh"):
-            if stated not in loc(row.get("spec", ""), lang):
+            if not length.search(loc(specification, lang)):
                 raise BuildError(
-                    f"BOM row {cut.part_id!r} spec [{lang}] does not state "
+                    f"{where} spec [{lang}] does not state "
                     f"{stated!r} — the model cuts {stated} "
                     f"(hardware/assembly/travel_ranges.py); update hardware/documents/bom/bom.json"
                 )
-        try:
-            qty = int(row.get("qty", ""))
-        except ValueError:
+        raw_qty = row.get("qty")
+        if not isinstance(raw_qty, str) or not raw_qty.isdecimal():
             raise BuildError(
-                f"BOM row {cut.part_id!r} qty {row.get('qty')!r} is not a number"
-            ) from None
-        items.append(CutItem(cut, qty, row.get("desc", "")))
+                f"{where} qty {raw_qty!r} must be a positive integer string"
+            )
+        try:
+            qty = int(raw_qty)
+        except ValueError:
+            raise BuildError(f"{where} qty {raw_qty!r} is not a number") from None
+        if qty < 1:
+            raise BuildError(f"{where} qty {raw_qty!r} must be positive")
+        items.append(CutItem(cut, qty, description))
     return items

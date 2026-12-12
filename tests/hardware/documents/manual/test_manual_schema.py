@@ -5,6 +5,7 @@ import json
 
 import pytest
 
+from hardware import check
 from hardware.documents import BuildError
 from hardware.documents.bom import loader as bom
 from hardware.documents.manual import pages as manual_pages
@@ -201,6 +202,25 @@ def test_multiple_bom_tables_are_rejected(tmp_path, monkeypatch):
         manual_pages.load_pages()
 
 
+@pytest.fixture
+def content(tmp_path, monkeypatch):
+    content = tmp_path / "content"
+    monkeypatch.setattr(manual_pages, "CONTENT_DIR", content)
+    monkeypatch.setattr(check, "CONTENT_DIR", content)
+    return content
+
+
+@pytest.mark.parametrize("empty_chapter", [False, True])
+def test_static_and_build_loaders_reject_a_manual_without_pages(content, empty_chapter):
+    if empty_chapter:
+        content.mkdir()
+        (content / "chapter.json").write_text("[]", encoding="utf-8")
+
+    with pytest.raises(BuildError, match="no manual pages") as error:
+        manual_pages.load_pages()
+    assert check.load_content()[0] == [f"manual: {error.value}"]
+
+
 @pytest.mark.parametrize(
     ("kind", "target", "reason"),
     [
@@ -211,14 +231,8 @@ def test_multiple_bom_tables_are_rejected(tmp_path, monkeypatch):
     ],
 )
 def test_static_and_build_loaders_agree_on_generated_bom_ids(
-    tmp_path, monkeypatch, kind, target, reason
+    tmp_path, monkeypatch, content, kind, target, reason
 ):
-    from hardware import check
-    from hardware.documents.manual.paginate import (
-        assign_page_numbers,
-        paginate_bom_pages,
-    )
-
     rows = [
         {
             "part_id": f"part-{i}",
@@ -233,10 +247,7 @@ def test_static_and_build_loaders_agree_on_generated_bom_ids(
     ]
     monkeypatch.setattr(bom, "BOM_FILE", tmp_path / "bom.json")
     bom.BOM_FILE.write_text(json.dumps(rows), encoding="utf-8")
-    content = tmp_path / "content"
     content.mkdir()
-    monkeypatch.setattr(manual_pages, "CONTENT_DIR", content)
-    monkeypatch.setattr(check, "CONTENT_DIR", content)
     page = (
         {"type": "solo", "page": target, "figures": []}
         if kind == "solo"

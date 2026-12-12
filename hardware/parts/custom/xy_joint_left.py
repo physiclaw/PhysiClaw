@@ -92,6 +92,8 @@ csk_ll_x = -length / 2 + csk_hole_from_left
 csk_ll_y = -width / 2 + csk_hole_from_bottom
 csk_ur_x = csk_ll_x + csk_x_spacing
 csk_ur_y = csk_ll_y + csk_y_spacing
+csk_center_x = (csk_ll_x + csk_ur_x) / 2
+csk_center_y = (csk_ll_y + csk_ur_y) / 2
 
 extra_hole_x = csk_ll_x + extra_hole_dx_from_csk
 extra_hole_y = csk_ll_y + extra_hole_dy_from_csk
@@ -143,12 +145,7 @@ def _build_shape() -> Part:
             make_face()
         extrude(amount=-thickness, mode=Mode.SUBTRACT)
 
-        # Top: 2×2 grid of CSK holes. The lower-left (LL) hole of the grid sits at
-        # corner-relative (csk_hole_from_left, csk_hole_from_bottom); the upper-right
-        # (UR) hole is one spacing diagonally above.
-        with Locations(
-            ((csk_ll_x + csk_ur_x) / 2, (csk_ll_y + csk_ur_y) / 2, thickness / 2)
-        ):
+        with Locations((csk_center_x, csk_center_y, thickness / 2)):
             with GridLocations(csk_x_spacing, csk_y_spacing, 2, 2):
                 CounterSinkHole(
                     radius=csk_hole_diameter / 2,

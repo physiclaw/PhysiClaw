@@ -1,11 +1,15 @@
-"""Shared localization, typography and table grouping."""
+"""Shared localization, typography, table grouping and HTML output."""
 
 from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Mapping
+from datetime import date
 from itertools import groupby
 from pathlib import Path
+
+from hardware.documents import BuildError
+from hardware.port.filesystem import require_local_directory, staged_file
 
 MANUAL_VERSION_FILE = Path(__file__).resolve().parent / "MANUAL_VERSION"
 
@@ -16,6 +20,13 @@ URL_MARK = "PhysiClaw.ai"  # masthead mark, never localized.
 
 
 type LocalizedText = str | Mapping[str, str | None]
+
+
+def write_html(path: Path, markup: str) -> None:
+    """Publish a complete document without writing through an old file link."""
+    require_local_directory(path.parent)
+    with staged_file(path) as staged:
+        staged.write_text(markup, encoding="utf-8", newline="\n")
 
 
 def loc(value: LocalizedText, lang: str) -> str:
@@ -53,8 +64,16 @@ def typeset_quantities(markup: str) -> str:
 
 
 def manual_version() -> str:
-    """The manual's cover version stamp; MANUAL_VERSION is the single source of truth."""
-    return MANUAL_VERSION_FILE.read_text(encoding="utf-8").strip()
+    """Read the shared date for manual covers, drawings and sourcing guides."""
+    try:
+        version = MANUAL_VERSION_FILE.read_text(encoding="utf-8").strip()
+        if date.fromisoformat(version).isoformat() != version:
+            raise ValueError
+    except OSError as exc:
+        raise BuildError(f"Cannot read {MANUAL_VERSION_FILE}: {exc}") from exc
+    except ValueError as exc:
+        raise BuildError("MANUAL_VERSION must be a date in YYYY-MM-DD format") from exc
+    return version
 
 
 def _rowspans[T](rows: Iterable[T], key: Callable[[T], object]) -> list[int]:

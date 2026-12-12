@@ -1,5 +1,6 @@
 """Generated CAD highlights, path intermediates and manual composition."""
 
+from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
 import pytest
@@ -17,6 +18,7 @@ from hardware.assembly.annotation import (
 from hardware.assembly.annotation.specs import Figure, Highlight
 from hardware.assembly.base import BaseAssembly
 from hardware.assembly.projection import Camera
+from tests.symlink_helpers import symlink_to
 
 SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="-20 -20 40 40"><path id="art" d="M 0 0 L 1 1"/></svg>'
 NAME = "frame_10_demo_exploded_cam0"
@@ -50,20 +52,20 @@ def test_occlusion_preserves_the_same_continuous_curve_on_both_sides():
     assert all(line.distance(Point(0, 0)) > 1.9 for line in lines)
 
 
-@pytest.fixture
-def mount_routes(mocker):
+@pytest.fixture(scope="module")
+def mount_routes():
     from hardware.assembly.procedures.tapz_11_solenoid_attach import TZ11SolenoidAttach
     from hardware.assembly.projection import camera_view
 
     assembly = TZ11SolenoidAttach(exploded=True)
     root = assembly.build()
-    project = mocker.patch.object(
-        callouts, "visible_routes", return_value={specs.GREEN: []}
-    )
     projection = geometry.Projection(camera_view(root, assembly.cameras[1]))
-    callouts.draw_callouts(
-        "mount-wiring", root=root, projection=projection, drawing=svg.Drawing()
-    )
+    with patch.object(
+        callouts, "visible_routes", return_value={specs.GREEN: []}
+    ) as project:
+        callouts.draw_callouts(
+            "mount-wiring", root=root, projection=projection, drawing=svg.Drawing()
+        )
     return root, projection, project.call_args.args[2]
 
 
@@ -242,6 +244,32 @@ def test_missing_path_intermediate_is_regenerated_even_when_final_exists(pool):
     assert generator.generate(asm, only_missing=True) == []
     (paths / f"{NAME}_annotated_screws.paths.svg").unlink()
     assert generator.generate(asm, only_missing=True) == [figure]
+
+
+@pytest.mark.parametrize("damage", ["empty", "link"])
+@pytest.mark.parametrize("kind", ["figure", "paths"])
+def test_recovery_repairs_invalid_annotations_without_following_links(
+    pool, kind, damage
+):
+    svg, paths = pool
+    assembly = Demo(exploded=True)
+    [figure] = generator.generate(assembly)
+    intermediate = paths / f"{NAME}_annotated_screws.paths.svg"
+    damaged = figure if kind == "figure" else intermediate
+    original = damaged.read_bytes()
+    external = svg.parent / "external"
+    external.write_bytes(b"keep")
+    if damage == "empty":
+        damaged.write_bytes(b"")
+    else:
+        damaged.unlink()
+        symlink_to(damaged, external)
+        symlink_to(damaged.with_suffix(".tmp"), external)
+
+    assert generator.generate(assembly, only_missing=True) == [figure]
+    assert not damaged.is_symlink()
+    assert damaged.read_bytes() == original
+    assert external.read_bytes() == b"keep"
 
 
 def test_highlight_follows_current_model_instead_of_saved_coordinates(
@@ -815,6 +843,33 @@ def test_frame_head_recesses_follow_the_slot_lip_cuts():
         rim = next(edge for edge in face.edges() if edge.geom_type == GeomType.CIRCLE)
         tip = rim.arc_center + Vector(0, 0, cb_head_d / 2 - 0.1)
         assert not marker.covers(Point(projection.point(tip)))
+
+
+def test_idler_seat_markers_match_actual_joint_bores():
+    from hardware.assembly.procedures.linear_47_idler_rj2 import LI47IdlerRj2
+    from hardware.assembly.projection import camera_view
+
+    assembly = LI47IdlerRj2()
+    model = assembly.build()
+    projection = geometry.Projection(camera_view(model, assembly.cameras[1]))
+    joints = geometry.select_parts(model, "**/XyJointRight|**/XyJointLeft")
+    for stem in (
+        "linear_40_idler_lj1",
+        "linear_42_idler_lj2",
+        "linear_44_idler_rj1",
+        "linear_46_idler_rj2",
+    ):
+        [stack] = geometry.select_parts(model, f"**/{stem}")
+        circles = [
+            circle for joint in joints for circle in _coaxial_circles(joint, stack)
+        ]
+        opening, z = max(circles, key=lambda item: item[1])
+        assert z == pytest.approx(0)
+        marker = features.feature_region(stack, projection, "stack-seat")
+        assert (
+            marker.symmetric_difference(_project_circle(opening, projection)).area
+            < 0.03
+        )
 
 
 def test_belt_clamp_marks_all_four_slider_openings_behind_belt():

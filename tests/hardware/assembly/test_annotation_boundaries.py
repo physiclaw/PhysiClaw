@@ -118,7 +118,18 @@ def test_implementation_helpers_belong_to_annotation_cache_only():
     annotation = assembly / "annotation"
     helpers = set(annotation.glob("*.py"))
     annotation_sources = cache._annotation_files()
-    cad_sources = cache._source_files("frame_20_SHCS")
+    cad_sources, _ = cache._source_dependencies("frame_20_SHCS")
 
     assert helpers <= annotation_sources
     assert helpers.isdisjoint(cad_sources)
+
+
+def test_geometry_cache_tracks_projection_and_step_specific_parts():
+    assembly = REPO_ROOT / "hardware/assembly"
+    parts = REPO_ROOT / "hardware/parts/standard"
+    belt, _ = cache._source_dependencies("belt_10_motor_a")
+    wiring, _ = cache._source_dependencies("wire_10_tmc2209")
+
+    assert assembly / "projection.py" in belt & wiring
+    assert {assembly / "belt_routing.py", parts / "belt.py"} <= belt - wiring
+    assert {parts / "board.py", parts / "tmc2209.py"} <= wiring - belt

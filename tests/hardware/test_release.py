@@ -80,6 +80,7 @@ def build_outputs(root):
 
 @pytest.fixture
 def preparation(tmp_path, monkeypatch):
+    monkeypatch.setattr(scheme, "OUTPUT_DIR", tmp_path / "output")
     monkeypatch.setattr(rel, "RELEASE_DIR", tmp_path / "release")
     cache_dir = tmp_path / "cache"
     monkeypatch.setattr(rel, "CACHE_DIR", cache_dir)
@@ -134,8 +135,7 @@ def test_prepare_builds_in_private_tree_and_seals_exact_assets(
     verified, manifest = rel.verify(VERSION)
     assert verified == bundle
     assert manifest["commit"] == COMMIT
-    assert isinstance(manifest["artifacts"], (list, dict))
-    assert set(manifest["artifacts"]) == ASSETS
+    assert manifest["artifacts"].keys() == ASSETS
     assert manifest["toolchain"] == {
         name: package_version(name)
         for name in ("build123d", "cadquery-ocp-novtk", "shapely")
@@ -318,10 +318,49 @@ def test_bundle_damage_blocks_verification(bundle, damage):
         rel.prepare(VERSION)
 
 
+@pytest.mark.parametrize("linked", ["manual", "assets"])
+def test_packaging_rejects_linked_document_directories(tmp_path, linked):
+    output = tmp_path / "output"
+    manual = output / "manual"
+    assets = manual / "assets"
+    assets.mkdir(parents=True)
+    (manual / "index.html").write_bytes(b'<html><img src="assets/view.svg"></html>')
+    figure = assets / "view.svg"
+    figure.write_bytes(b"<svg/>")
+    directory = manual if linked == "manual" else assets
+    external = directory.rename(tmp_path / "external")
+    symlink_to(directory, external, target_is_directory=True)
+
+    with pytest.raises(ReleaseError, match="linked output directory"):
+        release_bundle.document_files(output, {"manual/index.html"})
+    with pytest.raises(ReleaseError, match="linked output directory"):
+        release_bundle.write_zip(tmp_path / "manual.zip", output, [figure])
+    assert not (tmp_path / "manual.zip").exists()
+
+
 def test_stale_source_bundle_is_rejected(bundle, monkeypatch):
     monkeypatch.setattr(rel, "source_digest", lambda: "different")
     with pytest.raises(ReleaseError, match="different sources"):
         rel.prepare(VERSION)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("schema", True),
+        ("schema", 1.0),
+        ("python", None),
+        ("toolchain", {"build123d": "0.13.0"}),
+        ("artifacts", []),
+    ],
+)
+def test_incomplete_or_mistyped_manifest_fails_verification(bundle, field, value):
+    path = bundle / MANIFEST
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    manifest[field] = value
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(ReleaseError, match="manifest"):
+        rel.verify(VERSION)
 
 
 def test_manifest_cannot_bless_broken_offline_document(bundle):
@@ -362,6 +401,7 @@ def test_manifest_cannot_bless_unexpected_archive_files(bundle, archive, name, d
         b"no inventory",
         b"part_x1.step  2  Wrong quantity\n",
         b"part_x1.step  1  Part\npart_x1.step  1  Duplicate\n",
+        b"part_x1.step  1  Part\nextra_x2.step  invalid quantity\n",
         b"part_x2.step  2  Different part\n",
         b"\xffinvalid UTF-8",
     ],
@@ -381,6 +421,7 @@ def test_print_inventory_must_match_bilingual_guides(bundle, guide):
         ("x.pdf", b"%PDF-1.7 partial"),
         ("x.step", b"ISO-10303-21; partial"),
         ("x.svg", b"<svg>"),
+        ("x.svg", b'<?xml version="1.0" encoding="bogus"?><svg/>'),
         ("x.html", b"<html>"),
     ],
 )
@@ -389,11 +430,27 @@ def test_truncated_formats_are_rejected(name, data):
         release_bundle._validate_bytes(name, data)
 
 
-def test_archive_traversal_rejected(tmp_path):
+@pytest.mark.parametrize("name", ["../outside.txt", "C:/outside.txt", "C:outside.txt"])
+def test_archive_traversal_rejected(tmp_path, name):
     path = tmp_path / "bad.zip"
-    write_zip(path, {"../outside.txt": b"bad"})
+    write_zip(path, {name: b"bad"})
     with pytest.raises(ReleaseError, match="Unsafe archive"):
         release_bundle._read_zip(path)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b'<html><img src="C%3A/outside.svg"></html>',
+        b'<html><img src="%2E%2E/outside.svg"></html>',
+        b'<html><img src="https://[broken"></html>',
+        b"<![broken]></html>",
+        b"<html>\xff</html>",
+    ],
+)
+def test_invalid_document_asset_fails_during_packaging(data):
+    with pytest.raises(ReleaseError):
+        release_bundle._document_assets("manual/index.html", data)
 
 
 def draft(bundle, names=None):
@@ -526,7 +583,8 @@ def github(bundle, monkeypatch):
                 name = args[args.index("--pattern") + 1]
                 shutil.copyfile(bundle / name, target / name)
                 if state["failure"] == "checksum":
-                    (target / name).write_bytes(b"bad upload")
+                    with (target / name).open("r+b") as downloaded:
+                        downloaded.write(b"!")
                 assert state is not None
                 assert state["release"] is not None
                 for asset in state["release"]["assets"]:
@@ -563,6 +621,43 @@ def test_preflight_fails_closed(github, field, value):
     state, calls = github
     state[field] = value
     with pytest.raises((ReleaseError, subprocess.CalledProcessError)):
+        rel.publish(VERSION)
+    assert not any(c[:2] == ("gh", "release") for c in calls)
+
+
+@pytest.mark.parametrize("response", ["null", "[]", "{}", "{", "{}\n{}"])
+def test_invalid_github_response_is_never_a_missing_draft(monkeypatch, response):
+    monkeypatch.setattr(rel, "run", lambda *args: response)
+    with pytest.raises(ReleaseError, match="GitHub release"):
+        rel._release("github.com/physiclaw/PhysiClaw", rel.tag_for(VERSION))
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("id", True), ("assets", {}), ("assets", [None]), ("assets", [{"name": []}])],
+)
+def test_invalid_draft_fields_prevent_any_mutation(github, bundle, field, value):
+    state, calls = github
+    remote = state["release"] = draft(bundle)
+    remote[field] = value
+    with pytest.raises(ReleaseError, match="GitHub release"):
+        rel.publish(VERSION)
+    assert not any(c[:2] == ("gh", "release") or "PATCH" in c for c in calls)
+
+
+def test_head_moving_before_preflight_cannot_create_a_mismatched_draft(
+    github, monkeypatch
+):
+    state, calls = github
+    verify = rel.verify
+
+    def move_head_after_verification(version):
+        verified = verify(version)
+        state["head"] = state["remote"] = "b" * 40
+        return verified
+
+    monkeypatch.setattr(rel, "verify", move_head_after_verification)
+    with pytest.raises(ReleaseError, match="HEAD changed"):
         rel.publish(VERSION)
     assert not any(c[:2] == ("gh", "release") for c in calls)
 
@@ -683,12 +778,13 @@ def test_upload_failure_never_publishes_or_deletes_draft(github, failure):
     assert not any(c[:3] == ("gh", "release", "delete") for c in calls)
 
 
+@pytest.mark.parametrize("partial", [False, True])
 @pytest.mark.parametrize("failure", [None, "download", "checksum"])
 def test_download_fallback_only_for_asset_without_server_digest(
-    github, bundle, failure
+    github, bundle, failure, partial
 ):
     state, calls = github
-    state["release"] = draft(bundle)
+    state["release"] = draft(bundle, [FRAME_ZIP] if partial else None)
     asset = state["release"]["assets"][0]
     asset["digest"] = None
     state["failure"] = failure
@@ -696,12 +792,56 @@ def test_download_fallback_only_for_asset_without_server_digest(
         with pytest.raises((ReleaseError, subprocess.CalledProcessError)):
             rel.publish(VERSION)
         assert state["release"]["draft"] is True
+        assert not any(
+            c[:3] == ("gh", "release", "upload") or "PATCH" in c for c in calls
+        )
     else:
         rel.publish(VERSION)
         assert state["release"]["draft"] is False
     downloads = [c for c in calls if c[:3] == ("gh", "release", "download")]
     assert len(downloads) == 1
     assert downloads[0][downloads[0].index("--pattern") + 1] == asset["name"]
+
+
+def test_resume_checks_retained_and_new_assets_without_digests_once(github, bundle):
+    state, calls = github
+    remote = state["release"] = draft(bundle, [FRAME_ZIP])
+    remote["assets"][0].pop("digest")
+
+    def omit_new_digest():
+        new = next(asset for asset in remote["assets"] if asset["name"] == MANIFEST)
+        new["digest"] = None
+
+    state["after_upload"] = omit_new_digest
+    rel.publish(VERSION)
+
+    transfers = [c for c in calls if c[:2] == ("gh", "release")]
+    assert [c[2] for c in transfers] == ["download", "upload", "download"]
+    assert transfers[0][transfers[0].index("--pattern") + 1] == FRAME_ZIP
+    assert transfers[2][transfers[2].index("--pattern") + 1] == MANIFEST
+    assert remote["draft"] is False
+
+
+@pytest.mark.parametrize("changed", ["draft_id", "asset_id", "updated_at"])
+def test_changed_retained_asset_blocks_publication(github, bundle, changed):
+    state, calls = github
+    remote = state["release"] = draft(bundle, [FRAME_ZIP])
+    retained = remote["assets"][0]
+    retained["digest"] = None
+
+    def replace_during_upload():
+        if changed == "draft_id":
+            remote["id"] += 1
+        elif changed == "asset_id":
+            retained["id"] += 100
+        else:
+            retained["updated_at"] = "2026-10-16T00:00:00Z"
+
+    state["after_upload"] = replace_during_upload
+    with pytest.raises(ReleaseError, match="changed during upload"):
+        rel.publish(VERSION)
+    assert remote["draft"] is True
+    assert not any("PATCH" in c for c in calls)
 
 
 @pytest.mark.parametrize(

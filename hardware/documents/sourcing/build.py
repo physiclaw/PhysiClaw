@@ -39,8 +39,8 @@ from hardware import buildlog
 from hardware.build_lock import locked_main
 from hardware.documents import BuildError
 from hardware.documents.assets import icon
-from hardware.documents.bom import PurchasingRow
-from hardware.documents.bom.loader import load_bom_rows
+from hardware.documents.bom import PurchasingRow, component_key
+from hardware.documents.bom.loader import load_purchasing_rows
 from hardware.documents.common import (
     HTML_LANG,
     URL_MARK,
@@ -48,10 +48,9 @@ from hardware.documents.common import (
     loc,
     manual_version,
     typeset_quantities,
+    write_html,
 )
 from hardware.documents.dimensions import resolve_dimensions
-
-# Shared localization, table grouping, timing and document chrome conventions.
 from hardware.documents.filenames import SOURCING as LANG_FILENAME
 from hardware.documents.sourcing import (
     VENDOR_FILES,
@@ -63,14 +62,16 @@ from hardware.documents.sourcing.loader import (
     load_optional_tools,
     write_sourcing_file,
 )
-from hardware.documents.sourcing.rows import DITTO as DITTO
 from hardware.documents.sourcing.rows import (
-    SUPPLIERS_PER_ROW,
-    ditto_walk,
-    supplier_columns,
+    has_offer,
+    offer_description,
+    resolve_columns,
     sync_entries,
 )
+from hardware.documents.sourcing.types import DITTO as DITTO
 from hardware.documents.sourcing.types import (
+    SUPPLIERS_PER_ROW,
+    Accessory,
     GuideDetails,
     OptionalTool,
     Supplier,
@@ -173,19 +174,25 @@ def _inquiry_button(
     )
 
 
-def _report_link(supplier: Supplier, lang: str, item: str, source: str = "") -> str:
+def _report_link(
+    lang: str,
+    item: str,
+    *,
+    name: str,
+    product: str,
+    url: str,
+    version: str | None,
+    source: str = "",
+) -> str:
     """Return a link to an editable issue draft with this supplier's details."""
-    name = loc(supplier.get("name") or "", lang)
-    if not supplier.get("url") or not name or name == "—":
+    if not url or not name or name == "—":
         return ""
     fields = {
         "Item / part IDs": item,
         "Supplier": name,
-        "Product / option": loc(
-            supplier.get("product") or supplier.get("spec") or "", lang
-        ),
-        "URL": clean_supplier_url(supplier["url"]),
-        "Guide version": manual_version(),
+        "Product / option": product,
+        "URL": url,
+        "Guide version": manual_version() if version is None else version,
         "Market": VENDOR_FILES[lang].stem,
         "Source": source
         or f"hardware/documents/sourcing/vendors/{VENDOR_FILES[lang].name}",
@@ -210,21 +217,33 @@ def _report_link(supplier: Supplier, lang: str, item: str, source: str = "") -> 
     )
 
 
+def _vendor_link(name: str, url: str) -> str:
+    label = html.escape(name)
+    if not url:
+        return label
+    return f'<a href="{html.escape(url)}" target="_blank" rel="noopener">{label}</a>'
+
+
 def render_supplier_offer(
-    supplier: Supplier, lang: str, *, item: str = "", source: str = ""
+    supplier: Supplier,
+    lang: str,
+    *,
+    item: str = "",
+    source: str = "",
+    version: str | None = None,
 ) -> str:
     """Shared supplier name/link and product spec for required and optional items."""
-    name = html.escape(loc(supplier.get("name") or "", lang))
-    if supplier.get("url"):
-        href = html.escape(clean_supplier_url(supplier["url"]), quote=True)
-        name = f'<a href="{href}" target="_blank" rel="noopener">{name}</a>'
-    product = loc(supplier.get("product") or "", lang)
+    name = loc(supplier.get("name") or "", lang)
+    url = clean_supplier_url(supplier.get("url", ""))
+    product = offer_description(supplier, lang)
     product_html = (
         f'<div class="v-prod">{html.escape(product)}</div>' if product else ""
     )
+    report = _report_link(
+        lang, item, name=name, product=product, url=url, version=version, source=source
+    )
     return (
-        f'<div class="v-vendor">{name}</div>{product_html}'
-        f"{_report_link(supplier, lang, item, source)}"
+        f'<div class="v-vendor">{_vendor_link(name, url)}</div>{product_html}{report}'
     )
 
 
@@ -235,9 +254,10 @@ def render_supplier_cell(
     guide_id: str = "",
     *,
     item: str = "",
+    version: str | None = None,
 ) -> str:
     """One supplier cell: the shop name (linked to its url) over its product spec."""
-    name = loc(supplier.get("name") or "", lang) if supplier else ""
+    name = loc(supplier.get("name") or "", lang).strip() if supplier else ""
     if supplier is None or not name:
         return f'<td class="offer pending"{_span_attr(span)}>{ui("pending", lang)}</td>'
     if name == "—":
@@ -252,7 +272,7 @@ def render_supplier_cell(
     cell_class = "offer reportable" if supplier.get("url") else "offer"
     return (
         f'<td class="{cell_class}"{_span_attr(span)}>'
-        f"{render_supplier_offer(supplier, lang, item=item)}{details_html}</td>"
+        f"{render_supplier_offer(supplier, lang, item=item, version=version)}{details_html}</td>"
     )
 
 
@@ -310,9 +330,8 @@ def render_supplier_guides(entries: Sequence[VendorEntry], lang: str) -> str:
         for slot, supplier in enumerate(suppliers[:SUPPLIERS_PER_ROW]):
             if not isinstance(supplier, dict) or not supplier.get("details"):
                 continue
-            name = loc(supplier.get("name") or "", lang)
-            if not name or name == "—":
-                continue  # Match the pending/empty cells, which have no dialog action.
+            if not has_offer(supplier, lang):
+                continue
             details = supplier["details"]
             guide_id = f"supplier-guide-{idx}-{slot}"
             title = html.escape(loc(details["title"], lang))
@@ -330,26 +349,34 @@ def render_supplier_guides(entries: Sequence[VendorEntry], lang: str) -> str:
 
 
 def render_accessories(
-    accessories: Iterable[Supplier], lang: str, *, item: str = ""
+    accessories: Iterable[Accessory],
+    lang: str,
+    *,
+    item: str = "",
+    version: str | None = None,
 ) -> str:
     """Variant-specific purchases within a part's note; never checklist rows."""
     offers = []
     for accessory in accessories:
-        spec = loc(accessory.get("spec") or "", lang)
-        name = html.escape(loc(accessory["name"], lang))
-        href = html.escape(clean_supplier_url(accessory["url"]), quote=True)
+        spec = offer_description(accessory, lang)
+        name = loc(accessory["name"], lang)
+        url = clean_supplier_url(accessory["url"])
         spec_html = (
             f'<div class="accessory-spec">{html.escape(spec)}</div>' if spec else ""
         )
+        report = _report_link(
+            lang, item, name=name, product=spec, url=url, version=version
+        )
         offers.append(
             '<div class="accessory-offer reportable">'
-            f'<a href="{href}" target="_blank" rel="noopener">{name}</a>'
-            f"{spec_html}{_report_link(accessory, lang, item)}</div>"
+            f"{_vendor_link(name, url)}{spec_html}{report}</div>"
         )
     return f'<div class="note-accessory">{"".join(offers)}</div>'
 
 
-def render_optional_tools(tools: Sequence[OptionalTool], lang: str) -> str:
+def render_optional_tools(
+    tools: Sequence[OptionalTool], lang: str, *, version: str | None = None
+) -> str:
     """Use the sourcing table's cells and supplier renderer, with one supplier column."""
     if not tools:
         return ""
@@ -364,9 +391,9 @@ def render_optional_tools(tools: Sequence[OptionalTool], lang: str) -> str:
             item += f" ({spec})"
         offers = "".join(
             f'<div class="supplier-offer{" reportable" if supplier.get("url") else ""}">'
-            f"{render_supplier_offer(supplier, lang, item=item, source='hardware/documents/sourcing/optional_tools.json')}</div>"
+            f"{render_supplier_offer(supplier, lang, item=item, version=version, source='hardware/documents/sourcing/optional_tools.json')}</div>"
             for supplier in tool.get("sources", {}).get(lang, [])
-            if loc(supplier.get("name") or "", lang).strip()
+            if has_offer(supplier, lang)
         )
         offer_class = "offer" if offers else "offer pending"
         rows.append(
@@ -388,25 +415,21 @@ def render_optional_tools(tools: Sequence[OptionalTool], lang: str) -> str:
 
 
 def render_table(
-    rows: Sequence[PurchasingRow], entries: Sequence[VendorEntry], lang: str
+    rows: Sequence[PurchasingRow],
+    entries: Sequence[VendorEntry],
+    lang: str,
+    *,
+    version: str | None = None,
 ) -> str:
     """Render the shared purchasing rows and their matching vendor entries.
 
     Consecutive rows can share supplier, reference-price, or note cells.
     """
-    ids = [r["part_id"] for r in rows]
+    if [row["part_id"] for row in rows] != [entry["part_id"] for entry in entries]:
+        raise BuildError("Supplier rows must match the purchasing list in order")
     cls_span = _rowspans(rows, lambda r: r["cls"]["en"])
-    comp_span = _rowspans(rows, lambda r: (r["cls"]["en"], r["component"]["en"]))
-
-    ref_spans, refs = ditto_walk([e.get("ref") for e in entries], "ref", ids)
-    note_spans, notes = ditto_walk([e.get("note") for e in entries], "note", ids)
-    sup_walks = [
-        ditto_walk(col, f"suppliers[{j}]", ids)
-        for j, col in enumerate(supplier_columns(entries))
-    ]
-    # The inquiry has no cell of its own — it rides as a copy control inside
-    # the part's note ({inquiry}), so only its resolved values are used.
-    _, inquiries = ditto_walk([e.get("inquiry") for e in entries], "inquiry", ids)
+    comp_span = _rowspans(rows, component_key)
+    columns = resolve_columns(entries, lang)
 
     def report_item(index: int, span: int) -> str:
         return "; ".join(
@@ -432,45 +455,41 @@ def render_table(
             f'<td class="get"><input type="checkbox" aria-label="{aria}"></td>'
         )
 
-        message = loc(inquiries[idx] or "", lang)
-        for slot, (spans, col) in enumerate(sup_walks):
-            if spans[idx]:
+        for slot, column in enumerate(columns.suppliers):
+            if span := column.spans[idx]:
                 cells += render_supplier_cell(
-                    col[idx],
+                    column.values[idx],
                     lang,
-                    spans[idx],
+                    span,
                     f"supplier-guide-{idx}-{slot}",
-                    item=report_item(idx, spans[idx]),
+                    item=report_item(idx, span),
+                    version=version,
                 )
-        if ref_spans[idx]:
-            ref = loc(refs[idx] or "", lang) or "—"
-            cells += (
-                f'<td class="ref"{_span_attr(ref_spans[idx])}>{html.escape(ref)}</td>'
-            )
-        if note_spans[idx]:
+        if ref_span := columns.refs.spans[idx]:
+            ref = columns.refs.values[idx] or "—"
+            cells += f'<td class="ref"{_span_attr(ref_span)}>{html.escape(ref)}</td>'
+        if note_span := columns.notes.spans[idx]:
             # Notes are prose — emitted as trusted HTML, like the manual's
             # content strings.
-            note = loc(notes[idx] or "", lang)
+            note = columns.notes.values[idx]
             if "{inquiry}" in note:
-                if not message:
-                    raise BuildError(
-                        f"note of entry {ids[idx]!r} uses "
-                        "{inquiry} but the part has no inquiry message"
-                    )
                 note = note.replace(
-                    "{inquiry}", _inquiry_button(message, lang, flip=True)
+                    "{inquiry}",
+                    _inquiry_button(columns.inquiries[idx], lang, flip=True),
                 )
-            accessories = entries[idx].get("accessories")
+            accessories = columns.accessories[idx]
             if accessories:
                 note += render_accessories(
-                    accessories, lang, item=report_item(idx, note_spans[idx])
+                    accessories, lang, item=report_item(idx, note_span), version=version
                 )
-            cells += f'<td class="note"{_span_attr(note_spans[idx])}>{note or "—"}</td>'
+            cells += f'<td class="note"{_span_attr(note_span)}>{note or "—"}</td>'
 
         # Only class starts get a heavier separator; the full cell grid
         # already delineates components, so no `sub` class here.
         row_cls = ' class="grp"' if cls_span[idx] else ""
-        body.append(f'<tr{row_cls} data-pid="{row["part_id"]}">{cells}</tr>')
+        body.append(
+            f'<tr{row_cls} data-pid="{html.escape(row["part_id"])}">{cells}</tr>'
+        )
 
     supplier_ths = "".join(
         f"<th>{ui('supplier_n', lang)} {j + 1}</th>" for j in range(SUPPLIERS_PER_ROW)
@@ -496,8 +515,15 @@ PAGE_JS = (ASSETS_DIR / "checklist.js").read_text(encoding="utf-8")
 
 
 def render_document(
-    rows: Sequence[PurchasingRow], entries: list[VendorEntry], css: str, lang: str
+    rows: Sequence[PurchasingRow],
+    entries: list[VendorEntry],
+    css: str,
+    lang: str,
+    *,
+    version: str | None = None,
 ) -> str:
+    if version is None:
+        version = manual_version()
     entries = resolve_dimensions(entries, source=str(VENDOR_FILES[lang]))
     optional_tools = load_optional_tools(OPTIONAL_TOOLS_FILE)
     # The checklist line sits left-aligned just above the table: the tally
@@ -519,14 +545,14 @@ def render_document(
         '<div class="wrap">'
         f'<header class="mast"><h1>{ui("h1", lang)}</h1>'
         f'<span class="url">{URL_MARK}</span></header>'
-        f"{checklist}{render_table(rows, entries, lang)}"
-        f"{render_optional_tools(optional_tools, lang)}</div>"
+        f"{checklist}{render_table(rows, entries, lang, version=version)}"
+        f"{render_optional_tools(optional_tools, lang, version=version)}</div>"
         f"{render_supplier_guides(entries, lang)}"
     )
     body = typeset_quantities(body)
     # A revision starts clean; both languages share the same state key.
     # The prefix lets the script remove stale revisions.
-    store_key = f"{STORE_PREFIX}{manual_version()}"
+    store_key = f"{STORE_PREFIX}{version}"
     return (
         f'<!DOCTYPE html>\n<html lang="{HTML_LANG[lang]}">\n<head>\n'
         '<meta charset="UTF-8">\n'
@@ -544,7 +570,8 @@ def render_document(
 # Build
 # --------------------------------------------------------------------------- #
 def build(langs: Iterable[str], out_dir: Path, scaffold: bool) -> list[Path]:
-    rows = load_bom_rows()
+    rows = load_purchasing_rows()
+    version = manual_version()
     css = STYLES_CSS.read_text(encoding="utf-8")
     out_dir.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
@@ -557,11 +584,7 @@ def build(langs: Iterable[str], out_dir: Path, scaffold: bool) -> list[Path]:
         # Finish this edition before replacing its authored vendor rows.
         path = out_dir / LANG_FILENAME[lang]
         with buildlog.step(f"Render HTML [{lang}]"):
-            path.write_text(
-                render_document(rows, entries, css, lang),
-                encoding="utf-8",
-                newline="\n",
-            )
+            write_html(path, render_document(rows, entries, css, lang, version=version))
         if scaffold or not vendor_file.exists():
             write_sourcing_file(entries, vendor_file)
             buildlog.event(
@@ -615,7 +638,7 @@ def main() -> None:
     args = parser.parse_args()
 
     langs = ["en", "zh"] if args.lang == "all" else [args.lang]
-    out = args.out.resolve()
+    out = args.out.absolute()
     with buildlog.command(
         "Hardware sourcing guide", args, name="sourcing", output_dir=out
     ) as run:

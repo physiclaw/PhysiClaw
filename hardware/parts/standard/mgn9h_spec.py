@@ -1,10 +1,13 @@
 """MGN9H rail mounting-hole pitch and layout, in millimetres."""
 
+from hardware.parts._fits import positive_mm
+
 rail_hole_pitch = 20.0
 
 
 def rail_hole_count(rail_length: float) -> int:
     """Use one hole per full pitch and at least one for short rails."""
+    positive_mm("rail_length", rail_length)
     return max(1, int(rail_length // rail_hole_pitch))
 
 

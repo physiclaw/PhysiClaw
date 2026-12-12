@@ -4,6 +4,8 @@ import importlib.machinery as _machinery
 import py_compile as _py_compile
 import sys as _sys
 from collections.abc import Sequence
+from hashlib import sha256 as _sha256
+from pathlib import Path as _Path
 from types import CodeType, ModuleType
 
 # The bootstrap loads before our finder; protect its next import with a hash.
@@ -16,11 +18,25 @@ if not _sys.dont_write_bytecode:
         pass  # Read-only checkouts can still execute their source modules.
 
 
+_loaded_sources: dict[_Path, bytes] = {}
+
+
+def check_loaded_sources() -> None:
+    """Prevent a running build from caching old code under an edited file's hash."""
+    for path, digest in _loaded_sources.items():
+        if _sha256(path.read_bytes()).digest() != digest:
+            raise RuntimeError(
+                f"Hardware source changed after import: {path}. Restart the build."
+            )
+
+
 class _SourceLoader(_machinery.SourceFileLoader):
     def get_code(self, fullname: str) -> CodeType:
         # Execute the source bytes that CAD cache keys hash, ignoring stale .pyc.
         path = self.get_filename(fullname)
-        return self.source_to_code(self.get_data(path), path)
+        source = self.get_data(path)
+        _loaded_sources[_Path(path)] = _sha256(source).digest()
+        return self.source_to_code(source, path)
 
 
 class _SourceFinder:

@@ -1,6 +1,6 @@
 """Manual page fields used by pagination and rendering."""
 
-from typing import NotRequired, Required, TypedDict, cast
+from typing import Literal, NotRequired, Required, TypedDict, cast
 
 from hardware.documents.bom import PurchasingRow
 from hardware.documents.common import LocalizedText
@@ -44,7 +44,7 @@ class PageHead(TypedDict, total=False):
 
 
 class IntroLink(TypedDict):
-    logo: str
+    logo: Literal["github", "crab"]
     word: LocalizedText
     url: str
 
@@ -74,7 +74,7 @@ class Page(TypedDict, total=False):
     type: Required[str]
     page: Required[str]
     _pageno: int
-    head: PageHead
+    head: PageHead | None
     render: Figure
     title: LocalizedText
     tag: LocalizedText
@@ -90,7 +90,7 @@ class Page(TypedDict, total=False):
     figures: list[Figure]
     main: Figure
     inset: Figure | None
-    variant: str
+    variant: Literal["hero"]
     gridStyle: str
     notesInside: bool
     labels: list[Label]

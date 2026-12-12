@@ -43,8 +43,7 @@ slot_depth = 8 * MM  # down from the rod top face
 hole_diameter = 2 * MM
 hole_z_from_top = 2.8 * MM
 
-# Retaining flange around the rod (id matches rod, forms a collar).
-ring_id = 5.8 * MM
+# Retaining flange fused to the rod.
 ring_od = 8 * MM
 ring_thick = 1 * MM
 ring_z_from_top = 9 * MM
@@ -69,9 +68,9 @@ bottom_ring_id = 3 * MM
 bottom_ring_od = 4 * MM
 bottom_ring_thick = 2 * MM
 
-# Two M3 mounting holes on the left face, drilled along +X.
+# Two M3 mounting holes through the left shell wall.
 mount_hole_dia = 3 * MM
-mount_hole_depth = 1 * MM
+mount_hole_depth = (outer_w - inner_w) / 2
 mount_hole_z_spacing = 15 * MM
 
 # Two lead wires exiting the shell back face (-Y), near the bottom.
@@ -116,13 +115,11 @@ class Solenoid(BaseStandardPart):
                     rotation=(0, 90, 0),
                     mode=Mode.SUBTRACT,
                 )
-            # Retaining flange around the rod, 9 mm below the rod top.
+            # Cutting a bore through the flange here would also cut the rod.
             ring_z = rod_top_z - ring_z_from_top
             with Locations((0, -depth / 2, ring_z)):
                 Cylinder(radius=ring_od / 2, height=ring_thick)
-                Cylinder(radius=ring_id / 2, height=ring_thick, mode=Mode.SUBTRACT)
-            # Two M3 blind holes on the left face, drilled into +X.
-            # Centers symmetric about Z=0 (face midpoint), spaced 15 mm vertically.
+            # The hole centers are symmetric about the shell's Z midpoint.
             hole_center_x = -outer_w / 2 + mount_hole_depth / 2
             with Locations(
                 (hole_center_x, -depth / 2, -mount_hole_z_spacing / 2),
@@ -185,11 +182,7 @@ class Solenoid(BaseStandardPart):
                 )
         bottom_ring_part = built_part(bottom_ring)
 
-        # Two lead wires: circles drawn on the XZ plane (offset back to the
-        # coil's Y center so each wire roots *inside* the coil) and extruded
-        # out along -Y, through the open back face, to protrude as leads.
-        # Plane.XZ normal is -Y, so a positive extrude amount runs outward
-        # to the back; the tip sits wire_length beyond the back face.
+        # Start at the coil center, then trim both leads to its curved surface.
         coil_y = -depth / 2
         tip_y = -depth - wire_length
         with BuildPart() as wires:
@@ -209,7 +202,8 @@ class Solenoid(BaseStandardPart):
                 (wire_x_offset, tip_y, wire_z),
             ):
                 Sphere(radius=wire_radius)
-        wires_part = built_part(wires)
+        wires_part = built_part(wires).cut(part)
+        wires_part.label = "leads"
 
         body = Compound(
             label="Solenoid",

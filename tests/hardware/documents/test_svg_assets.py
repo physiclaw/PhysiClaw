@@ -19,8 +19,7 @@ def asset_root(tmp_path, monkeypatch):
     for folder in ("icon", "figure"):
         (tmp_path / folder).mkdir()
     monkeypatch.setattr(svg, "ASSET_DIR", tmp_path)
-    yield tmp_path
-    manual_assets._read_svg.cache_clear()
+    return tmp_path
 
 
 @pytest.mark.parametrize(

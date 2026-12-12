@@ -15,15 +15,19 @@ from __future__ import annotations
 
 import argparse
 import re
+import tempfile
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from html import escape
 from pathlib import Path
+from typing import Literal
 
 from hardware import buildlog
 from hardware.build_lock import locked_main
 from hardware.documents import BuildError
 from hardware.documents.assets import NOTE_ICONS as NOTE_ICONS
 from hardware.documents.assets import icon
+from hardware.documents.bom import component_key
 from hardware.documents.common import (
     HTML_LANG,
     URL_MARK,
@@ -54,6 +58,7 @@ from hardware.documents.manual.types import (
 )
 from hardware.documents.pdf import render_pdf
 from hardware.port.desktop import find_browser
+from hardware.port.filesystem import is_link, require_local_directory
 from hardware.scheme import OUTPUT_DIR as _OUTPUT_ROOT
 from hardware.scheme import SVG_NAME_RE
 
@@ -66,15 +71,14 @@ ASSETS_DIR = SCRIPT_DIR.parent / "assets" / "manual"
 STYLES_CSS = ASSETS_DIR / "styles.css"
 OUTPUT_DIR = _OUTPUT_ROOT / "manual"
 
-# Output filename per language.
-
 
 @dataclass(frozen=True)
 class Ctx:
-    """Per-render context: the active language and the asset strategy."""
+    """Language, assets and document date for one manual edition."""
 
     lang: str
     assets: Assets
+    version: str = field(default_factory=manual_version)
 
 
 # --------------------------------------------------------------------------- #
@@ -147,7 +151,10 @@ def figure_alt(fig: Figure) -> str:
 
 
 def render_figure(
-    fig: Figure, ctx: Ctx, extra_class: str = "", style_on: str = "img"
+    fig: Figure,
+    ctx: Ctx,
+    extra_class: str = "",
+    style_on: Literal["img", "fig"] = "img",
 ) -> str:
     """Render a `.fig` cell wrapping a lazily-loaded `<img>` for one SVG render.
 
@@ -163,7 +170,7 @@ def render_figure(
     img_attr = attr if style_on == "img" else ""
     src = ctx.assets.figure(fig["src"])
     return (
-        f'<div class="{cls}"{fig_attr}><img src="{src}" alt="{figure_alt(fig)}" '
+        f'<div class="{cls}"{fig_attr}><img src="{src}" alt="{escape(figure_alt(fig))}" '
         f'loading="lazy"{img_attr}></div>'
     )
 
@@ -223,7 +230,7 @@ def page_shell(page: Page, ctx: Ctx, body: str, section_class: str = "") -> str:
     # Each page's semantic ``page`` id doubles as its HTML anchor (so TOC and
     # any cross-links can target it); the printed number comes from position.
     # ``assign_page_numbers`` guarantees every page carries a ``page`` id.
-    anchor = f' id="{page["page"]}"'
+    anchor = f' id="{escape(page["page"])}"'
     bespoke = section_class in ("cover", "back")
     head = "" if bespoke else render_head(page.get("head"), ctx)
     # Every interior page carries a numbered footer; the cover and back don't.
@@ -253,7 +260,7 @@ def render_cover(page: Page, ctx: Ctx) -> str:
         f"<h1>{loc(page['title'], ctx.lang)}</h1>"
         f'<p class="tag"> {loc(page["tag"], ctx.lang)} </p>'
         '<div class="red-rule"></div></div>'
-        f'<div class="ver">VERSION {manual_version()}</div>'
+        f'<div class="ver">VERSION {ctx.version}</div>'
     )
     return page_shell(page, ctx, body, "cover")
 
@@ -263,7 +270,7 @@ def render_toc(page: Page, ctx: Ctx) -> str:
     # resolved from that page's position (see assign_page_numbers), so the TOC
     # never hardcodes page numbers either.
     rows = "".join(
-        f'<a class="toc-row" href="#{r.get("page", "")}">'
+        f'<a class="toc-row" href="#{escape(r["page"])}">'
         f"<span>{loc(r['label'], ctx.lang)}</span>"
         f'<span class="pg">{r["_pgno"]:02d}</span></a>'
         for r in contents_rows(page)
@@ -283,7 +290,7 @@ def render_intro(page: Page, ctx: Ctx) -> str:
         link_cells.append(
             f'<div class="intro-logo">{logo}'
             f'<span class="word">{loc(link["word"], ctx.lang)}</span></div>'
-            f'<a class="intro-url" href="{link["url"]}">{link["url"]}</a>'
+            f'<a class="intro-url" href="{escape(link["url"])}">{escape(link["url"])}</a>'
         )
     body = (
         f'<div class="intro-body">{notes}'
@@ -302,7 +309,7 @@ def render_hardware_ref(page: Page, ctx: Ctx) -> str:
         if e.get("src"):
             icon_markup = (
                 f'<img src="{ctx.assets.figure(e["src"])}" '
-                f'alt="{loc(e["h3"], ctx.lang)}" loading="lazy" decoding="async">'
+                f'alt="{escape(loc(e["h3"], ctx.lang))}" loading="lazy" decoding="async">'
             )
         else:
             icon_markup = icon.hardware_placeholder_svg(e["iconLabel"])
@@ -414,7 +421,7 @@ def render_bom_page(page: Page, ctx: Ctx) -> str:
     over-long list across continuation pages."""
     rows = purchasing_rows(page)
     cls_span = _rowspans(rows, lambda r: r["cls"]["en"])
-    comp_span = _rowspans(rows, lambda r: (r["cls"]["en"], r["component"]["en"]))
+    comp_span = _rowspans(rows, component_key)
 
     body_parts: list[str] = []
     for idx, r in enumerate(rows):
@@ -516,20 +523,24 @@ def _clear_output_dir(out_dir: Path) -> None:
     Cleanup matches by extension, including files left by a different language
     or asset mode. Use a directory dedicated to manual output.
     """
+    assets = out_dir / ASSETS_SUBDIR
+    if is_link(assets):
+        raise BuildError(f"Cannot clean a linked assets directory: {assets}")
+    if assets.exists() and not assets.is_dir():
+        raise BuildError(f"Expected an assets directory: {assets}")
     targets = [
         (out_dir, "*.html"),
         (out_dir, "*.pdf"),
-        (out_dir / ASSETS_SUBDIR, "*.svg"),
+        (assets, "*.svg"),
     ]
-    cleared = 0
-    for d, pattern in targets:
-        if not d.exists():
-            continue
-        for f in d.glob(pattern):
-            f.unlink()
-            cleared += 1
+    files = [path for directory, pattern in targets for path in directory.glob(pattern)]
+    for path in files:
+        if not path.is_symlink() and not path.is_file():
+            raise BuildError(f"Expected a manual output file: {path}")
+    for path in files:
+        path.unlink()
     buildlog.event(
-        "outputs_cleared", "Cleared stale files", level="debug", count=cleared
+        "outputs_cleared", "Cleared stale files", level="debug", count=len(files)
     )
 
 
@@ -543,10 +554,8 @@ def build(
 ) -> list[Path]:
     """Render the requested languages into ``out_dir`` and return written files.
 
-    Validate content and, for PDF requests, locate the selected browser before
-    clearing existing outputs. Write HTML and, when requested, a PDF per language.
-    PDFs are printed from the generated HTML. External assets load from the
-    emitted ``assets/`` directory; inline assets are embedded as data URIs.
+    Finish all selected editions in a temporary directory before clearing old
+    outputs. A missing illustration or a failed print keeps the last build usable.
     """
     browser_path = find_browser(browser) if pdf else None
     if pdf and browser_path is None:
@@ -554,38 +563,61 @@ def build(
     with buildlog.step("Load and number pages"):
         css = STYLES_CSS.read_text(encoding="utf-8")
         pages = load_pages()
-        paginate_bom_pages(
-            pages
-        )  # split the authored BOM rows across pages (may add pages)
-        assign_page_numbers(
-            pages
-        )  # position-derived footer + TOC numbers (after BOM split)
-    _clear_output_dir(out_dir)  # start from a clean output dir (no stale files)
+        # Split the BOM before assigning the footer and contents page numbers.
+        paginate_bom_pages(pages)
+        assign_page_numbers(pages)
+    require_local_directory(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     prepare_figures()
     assets: Assets = InlineAssets() if inline else ExternalAssets()
 
+    with tempfile.TemporaryDirectory(dir=out_dir) as staging:
+        stage = Path(staging)
+        written = _render_editions(langs, stage, assets, pages, css, browser_path)
+        if not written:
+            return []
+        _clear_output_dir(out_dir)
+        for source in sorted(stage.rglob("*")):
+            target = out_dir / source.relative_to(stage)
+            if source.is_dir():
+                target.mkdir(exist_ok=True)
+            else:
+                source.replace(target)
+    return [out_dir / path.name for path in written]
+
+
+def _render_editions(
+    langs: Iterable[str],
+    out_dir: Path,
+    assets: Assets,
+    pages: Sequence[Page],
+    css: str,
+    browser_path: str | None,
+) -> list[Path]:
+    """Write HTML and shared illustrations before printing any PDFs."""
+    version = manual_version()
     written: list[Path] = []
-    docs: dict[str, tuple[Path, str]] = {}
+    docs: dict[str, Path] = {}
     for lang in langs:
         path = out_dir / LANG_FILENAME[lang]
         with buildlog.step(f"Render HTML [{lang}]"):
-            html = render_document(pages, css, Ctx(lang, assets))
-            path.write_text(html, encoding="utf-8", newline="\n")
+            path.write_text(
+                render_document(pages, css, Ctx(lang, assets, version)),
+                encoding="utf-8",
+                newline="\n",
+            )
         written.append(path)
-        docs[lang] = (path, html)
+        docs[lang] = path
     with buildlog.step("Write assets"):
         assets.emit(out_dir)  # external mode writes the shared assets/ dir once.
 
-    # PDFs print from the just-written HTML against the on-disk assets/, so
-    # the browser parses a light ~100 KB document (not a multi-MB inline one) and
-    # loads each figure as its own file; the rendered PDF still embeds them.
     if browser_path is not None:
-        for lang in langs:
-            path, html = docs[lang]
+        for lang, path in docs.items():
             pdf_path = path.with_suffix(".pdf")
             with buildlog.step(f"Render PDF [{lang}]"):
-                if not render_pdf(html, pdf_path, browser_path):
+                if not render_pdf(
+                    path.read_text(encoding="utf-8"), pdf_path, browser_path
+                ):
                     raise BuildError(f"PDF render failed: {pdf_path.name}")
             written.append(pdf_path)
     return written
@@ -628,7 +660,7 @@ def main() -> None:
     args = parser.parse_args()
 
     langs = ["en", "zh"] if args.lang == "all" else [args.lang]
-    out = args.out.resolve()
+    out = args.out.absolute()
     with buildlog.command(
         "Hardware manual", args, name="manual", output_dir=out
     ) as run:

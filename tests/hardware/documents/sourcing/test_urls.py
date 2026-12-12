@@ -22,7 +22,7 @@ from pathlib import Path
 import pytest
 
 from hardware.documents import BuildError
-from hardware.documents.bom.loader import load_bom_rows
+from hardware.documents.bom.loader import load_purchasing_rows
 from hardware.documents.sourcing import VENDOR_FILES, load_sourcing_data, urls
 from hardware.documents.sourcing.links import (
     clean_supplier_url,
@@ -30,7 +30,7 @@ from hardware.documents.sourcing.links import (
     platform_for,
 )
 from hardware.documents.sourcing.loader import index_vendor_entries, load_optional_tools
-from hardware.documents.sourcing.types import OptionalTool
+from hardware.documents.sourcing.types import OptionalTool, Supplier
 from hardware.log_style import _fit_line
 from hardware.port import terminal
 from hardware.scheme import REPO_ROOT
@@ -160,20 +160,26 @@ def test_collects_notes_nested_details_accessories_and_optional_tools():
     rows = bom_rows(2)
     main = supplier(1)
     main["details"] = {
+        "label": "Details",
+        "title": "Ordering details",
+        "heading": "How to order",
         "steps": [
             {
-                "text": '<a href="https://detail.tmall.com/item.htm?id=2&amp;skuId=3">Order</a>'
+                "title": "Order",
+                "text": '<a href="https://detail.tmall.com/item.htm?id=2&amp;skuId=3">Order</a>',
             },
             {
-                "text": '<a href="https://example.com/order?a=1&amp;b=2">Instructions</a>'
+                "title": "Instructions",
+                "text": '<a href="https://example.com/order?a=1&amp;b=2">Instructions</a>',
             },
-        ]
+        ],
     }
     entries = [
         {
             "part_id": "p0",
             "suppliers": [main],
-            "note": '<a href="https://item.taobao.com/item.htm?id=77&amp;skuId=8">Note</a>',
+            "note": '<a href="https://item.taobao.com/item.htm?id=77&amp;skuId=8">Note</a> {inquiry}',
+            "inquiry": "Quote HTTPS://item.taobao.com/item.htm?id=78",
             "accessories": [
                 {
                     "name": "Adapter",
@@ -197,21 +203,87 @@ def test_collects_notes_nested_details_accessories_and_optional_tools():
     ]
     items = urls.collect_candidates(rows, {"zh": entries}, tools)
     by_url = {item.url: item for item in items}
-    note = by_url["https://item.taobao.com/item.htm?id=77&skuId=8"]
-    assert [usage.part_id for usage in note.usages] == ["p0", "p1"]
-    assert all(usage.source == "note" for usage in note.usages)
+    note_url = "https://item.taobao.com/item.htm?id=77&skuId=8"
+    for source, url in (
+        ("note", note_url),
+        ("inquiry", "https://item.taobao.com/item.htm?id=78"),
+        ("accessory", "https://www.aliexpress.us/item/99.html"),
+    ):
+        assert [usage.part_id for usage in by_url[url].usages] == ["p0", "p1"]
+        assert all(usage.source == source for usage in by_url[url].usages)
     assert "https://example.com/order?a=1&b=2" not in by_url
     assert (
         by_url["https://detail.tmall.com/item.htm?id=2&skuId=3"].usages[0].source
         == "details"
     )
-    assert (
-        by_url["https://www.aliexpress.us/item/99.html"].usages[0].source == "accessory"
-    )
     optional = next(item for item in items if item.usages[0].source == "optional")
     assert optional.usages[0].part_id == "扳手"
-    assert optional.importance < note.importance
+    assert optional.importance < by_url[note_url].importance
     assert not any("890.html" in item.url for item in items)
+
+
+@pytest.mark.parametrize("name", ["", "  ", "—"])
+def test_review_skips_hidden_supplier_links(name):
+    hidden: Supplier = {"name": name, "url": "https://item.taobao.com/item.htm?id=1"}
+    entries = [{"part_id": "p0", "suppliers": [hidden]}]
+    tool: OptionalTool = {
+        "name": "Key",
+        "purpose": "Assembly",
+        "sources": {"en": [hidden]},
+    }
+    assert urls.collect_candidates(bom_rows(1), {"en": entries}, [tool]) == []
+
+
+def test_review_follows_inquiry_buttons_in_each_language():
+    entries = [
+        {
+            "part_id": "p0",
+            "note": {"en": "Ask {inquiry}", "zh": "直接购买"},
+            "inquiry": "See https://item.taobao.com/item.htm?id=1",
+        },
+        {"part_id": "p1", "note": "Ditto"},
+        {"part_id": "p2", "inquiry": "See https://item.taobao.com/item.htm?id=2"},
+    ]
+    rows = bom_rows(3)
+    (candidate,) = urls.collect_candidates(rows, {"en": entries})
+    assert [usage.part_id for usage in candidate.usages] == ["p0", "p1"]
+    assert urls.collect_candidates(rows, {"zh": entries}) == []
+
+
+def test_review_skips_ordering_dialogs_for_accessories_and_optional_tools():
+    offer: Supplier = {
+        "name": "Shop",
+        "url": "https://item.taobao.com/item.htm?id=1",
+        "details": {
+            "label": "Details",
+            "title": "Ordering",
+            "heading": "How to order",
+            "instructions": "See https://item.taobao.com/item.htm?id=2",
+        },
+    }
+    entries = [{"part_id": "p0", "accessories": [offer]}]
+    tool: OptionalTool = {
+        "name": "Key",
+        "purpose": "Assembly",
+        "sources": {"en": [offer]},
+    }
+    (candidate,) = urls.collect_candidates(bom_rows(1), {"en": entries}, [tool])
+    assert candidate.url == offer["url"]
+    assert [usage.source for usage in candidate.usages] == ["accessory", "optional"]
+
+
+def test_link_extraction_reports_a_malformed_inline_url():
+    with pytest.raises(BuildError, match="invalid URL"):
+        extract_urls('<a href="https://[bad">Instructions</a>', "en")
+
+
+def test_link_extraction_identifies_the_field_when_html_parsing_fails(mocker):
+    # Python versions differ in which malformed declarations they reject.
+    mocker.patch.object(
+        HTMLParser, "feed", side_effect=AssertionError("bad declaration")
+    )
+    with pytest.raises(BuildError, match="part.note: invalid inline HTML"):
+        extract_urls("<![bad]>", where="part.note")
 
 
 def test_link_extraction_handles_localization_bare_links_and_url_punctuation():
@@ -221,12 +293,14 @@ def test_link_extraction_handles_localization_bare_links_and_url_punctuation():
             "zh": "https://example.com/chinese",
         },
         "nested": [
+            "HTTPS://item.taobao.com/item.htm?id=1&spm=tracking",
             "See https://example.com/item(foo).",
             "[Link](https://example.com/guide)",
             "mailto:a@example.com",
         ],
     }
     assert set(extract_urls(data, "en")) == {
+        "https://item.taobao.com/item.htm?id=1",
         "https://example.com/a?x=1&y=2",
         "https://example.com/item(foo)",
         "https://example.com/guide",
@@ -542,7 +616,7 @@ def test_repeated_sweeps_cover_every_url_with_stopped_or_reversing_clock(
 
 
 def test_real_inventory_is_complete_and_rolling_rounds_reach_every_url(tmp_path):
-    rows = load_bom_rows()
+    rows = load_purchasing_rows()
     vendors = {
         lang: list(
             index_vendor_entries(load_sourcing_data(path), source=str(path)).values()
@@ -616,8 +690,11 @@ def test_history_requires_current_fields(tmp_path, field):
         "{",
         "[]",
         '{"version": 2}',
+        '{"version": true, "round_index": 0, "checks": {}}',
+        '{"version": 1.0, "round_index": 0, "checks": {}}',
         '{"version": 1, "round_index": -1, "checks": {}}',
         '{"version": 1, "round_index": true, "checks": {}}',
+        '{"version": 1, "round_index": 1, "checks": {"old": {}}, "checks": {}}',
     ],
 )
 def test_malformed_history_is_not_silently_discarded(tmp_path, content):
@@ -746,7 +823,7 @@ def test_cli_error_respects_stderr_encoding(monkeypatch, encoding):
     def fail():
         raise BuildError(message)
 
-    monkeypatch.setattr(urls, "load_bom_rows", fail)
+    monkeypatch.setattr(urls, "load_purchasing_rows", fail)
     data = io.BytesIO()
     with io.TextIOWrapper(data, encoding=encoding, errors="strict") as stream:
         with monkeypatch.context() as patch:

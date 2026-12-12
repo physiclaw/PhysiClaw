@@ -14,10 +14,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Mapping
+from collections import Counter
+from collections.abc import Iterable, Mapping
 from importlib.metadata import version as package_version
 from pathlib import Path
-from typing import NotRequired, TypedDict
+from typing import NotRequired, TypedDict, TypeGuard
 
 from hardware import buildlog
 from hardware.build_lock import locked_main
@@ -47,10 +48,38 @@ from hardware.release_bundle import (
 from hardware.release_bundle import (
     SOURCING_ZIP as SOURCING_ZIP,
 )
-from hardware.scheme import CACHE_DIR, REPO_ROOT
+from hardware.scheme import CACHE_DIR, CAD_PACKAGES, REPO_ROOT
 
 # This location is deliberately independent of the subprocess output override.
 RELEASE_DIR = REPO_ROOT / "hardware" / "output" / "release"
+digest = filesystem.sha256_file
+
+
+class _Manifest(TypedDict):
+    schema: int
+    version: str
+    commit: str
+    sources: str
+    toolchain: dict[str, str]
+    python: str
+    artifacts: dict[str, str]
+
+
+def _is_manifest(value: object) -> TypeGuard[_Manifest]:
+    if not isinstance(value, dict) or type(value.get("schema")) is not int:
+        return False
+    if not all(
+        isinstance(value.get(key), str) and value[key]
+        for key in ("version", "commit", "sources", "python")
+    ):
+        return False
+    for key in ("toolchain", "artifacts"):
+        entries = value.get(key)
+        if not isinstance(entries, dict) or not all(
+            isinstance(item, str) and item for item in entries.values()
+        ):
+            return False
+    return all(name in value["toolchain"] for name in CAD_PACKAGES)
 
 
 def validate_version(value: str) -> str:
@@ -69,11 +98,6 @@ def run(*args: str, timeout: int = 120) -> str:
     return buildlog.run_process(
         args, cwd=REPO_ROOT, timeout=timeout, merge_stderr=False
     ).strip()
-
-
-def digest(path: Path) -> str:
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def source_digest() -> str:
@@ -172,7 +196,9 @@ def prepare(version: str) -> Path:
                 _stage(output, *args)
         finally:
             buildlog.retain_logs(output / "logs")
-        shutil.copyfile(output / "print_3d" / PRINT_ZIP, bundle / PRINT_ZIP)
+        print_zip = output / "print_3d" / PRINT_ZIP
+        require_artifact(print_zip, root=output)
+        shutil.copyfile(print_zip, bundle / PRINT_ZIP)
         write_zip(bundle / FRAME_ZIP, output / "step", [output / "step" / FRAME_STEP])
         for name, required in DOCUMENTS.items():
             write_zip(bundle / name, output, document_files(output, required))
@@ -183,15 +209,12 @@ def prepare(version: str) -> Path:
             raise ReleaseError(
                 "Sources changed during the build; discard and prepare again"
             )
-        manifest = {
+        manifest: _Manifest = {
             "schema": 1,
             "version": version,
             "commit": commit,
             "sources": sources,
-            "toolchain": {
-                name: package_version(name)
-                for name in ("build123d", "cadquery-ocp-novtk", "shapely")
-            },
+            "toolchain": {name: package_version(name) for name in CAD_PACKAGES},
             "python": sys.version,
             "artifacts": {name: digest(bundle / name) for name in sorted(ASSETS)},
         }
@@ -205,28 +228,28 @@ def prepare(version: str) -> Path:
     return destination
 
 
-def verify(version: str) -> tuple[Path, dict[str, object]]:
+def verify(version: str) -> tuple[Path, _Manifest]:
     bundle = RELEASE_DIR / tag_for(version)
     require_artifact(bundle / MANIFEST)
     try:
-        manifest = json.loads((bundle / MANIFEST).read_text(encoding="utf-8"))
+        manifest: object = json.loads((bundle / MANIFEST).read_text(encoding="utf-8"))
     except (ValueError, OSError) as exc:
         raise ReleaseError(f"Unreadable release manifest: {exc}") from exc
     if (
-        not isinstance(manifest, dict)
-        or manifest.get("schema") != 1
-        or manifest.get("version") != version
+        not _is_manifest(manifest)
+        or manifest["schema"] != 1
+        or manifest["version"] != version
     ):
         raise ReleaseError("Wrong release manifest schema or version")
     if (
-        manifest.get("commit") != run("git", "rev-parse", "HEAD")
-        or manifest.get("sources") != source_digest()
+        manifest["commit"] != run("git", "rev-parse", "HEAD")
+        or manifest["sources"] != source_digest()
     ):
         raise ReleaseError(
             "Bundle was built from different sources; prepare a new bundle"
         )
-    hashes = manifest.get("artifacts")
-    if not isinstance(hashes, dict) or set(hashes) != ASSETS:
+    hashes = manifest["artifacts"]
+    if hashes.keys() != ASSETS:
         raise ReleaseError(
             "Manifest does not contain exactly the required release assets"
         )
@@ -292,6 +315,31 @@ class _RemoteRelease(TypedDict):
     assets: list[_ReleaseAsset]
 
 
+def _is_release_asset(value: object) -> TypeGuard[_ReleaseAsset]:
+    return (
+        isinstance(value, dict)
+        and isinstance(value.get("name"), str)
+        and isinstance(value.get("state"), str)
+        and type(value.get("size")) is int
+        and isinstance(value.get("digest"), str | None)
+        and ("id" not in value or type(value["id"]) is int)
+        and ("updated_at" not in value or isinstance(value["updated_at"], str))
+    )
+
+
+def _is_remote_release(value: object) -> TypeGuard[_RemoteRelease]:
+    return (
+        isinstance(value, dict)
+        and type(value.get("id")) is int
+        and isinstance(value.get("tag_name"), str)
+        and isinstance(value.get("draft"), bool)
+        and isinstance(value.get("prerelease"), bool)
+        and isinstance(value.get("target_commitish"), str)
+        and isinstance(value.get("assets"), list)
+        and all(_is_release_asset(asset) for asset in value["assets"])
+    )
+
+
 def _release(
     repo: str, tag: str, release_id: int | str | None = None
 ) -> _RemoteRelease | None:
@@ -309,7 +357,15 @@ def _release(
     else:
         args += [f"repos/{slug}/releases/{release_id}"]
     result = run(*args)
-    return json.loads(result) if result else None
+    if not result:
+        return None
+    try:
+        remote: object = json.loads(result)
+    except ValueError as exc:
+        raise ReleaseError(f"Unreadable GitHub release for {tag}: {exc}") from exc
+    if not _is_remote_release(remote):
+        raise ReleaseError(f"Invalid GitHub release data for {tag}")
+    return remote
 
 
 def _check_draft(remote: Mapping[str, object], tag: str, commit: str) -> None:
@@ -357,12 +413,48 @@ def _check_assets(
     return assets
 
 
-def _asset_signature(remote: _RemoteRelease) -> list[tuple[object, ...]]:
-    # download_count changes during fallback verification; content identity must not.
-    return sorted(
-        tuple(
-            asset.get(key)
-            for key in ("name", "id", "size", "state", "digest", "updated_at")
+def _verify_downloads(
+    repo: str, tag: str, bundle: Path, assets: Iterable[_ReleaseAsset]
+) -> int:
+    """Check the bytes of assets for which GitHub supplied no SHA-256 digest."""
+    names = [asset["name"] for asset in assets if not asset.get("digest")]
+    if not names:
+        return 0
+    with tempfile.TemporaryDirectory(prefix="physiclaw-release-check-") as tmp:
+        for name in names:
+            run(
+                "gh",
+                "release",
+                "download",
+                tag,
+                "--repo",
+                repo,
+                "--pattern",
+                name,
+                "--dir",
+                tmp,
+                timeout=600,
+            )
+            downloaded = Path(tmp) / name
+            require_artifact(downloaded)
+            if digest(downloaded) != digest(bundle / name):
+                raise ReleaseError(f"Uploaded artifact checksum mismatch: {name}")
+    return len(names)
+
+
+type _AssetSignature = tuple[str, int | None, int, str, str | None, str | None]
+
+
+def _asset_signature(remote: _RemoteRelease) -> Counter[_AssetSignature]:
+    # Preserve duplicate counts while ignoring order and download statistics.
+    return Counter(
+        (
+            asset["name"],
+            asset.get("id"),
+            asset["size"],
+            asset["state"],
+            asset.get("digest"),
+            asset.get("updated_at"),
         )
         for asset in remote["assets"]
     )
@@ -403,6 +495,8 @@ def _confirm_publication(
 def publish(version: str) -> None:
     bundle, manifest = verify(version)
     commit, repo, remote = preflight(version)
+    if commit != manifest["commit"]:
+        raise ReleaseError("HEAD changed after bundle verification")
     tag = tag_for(version)
     if remote is None:
         run(
@@ -421,15 +515,18 @@ def publish(version: str) -> None:
             f"Bilingual assembly manual, sourcing guide, extrusion drawings and custom STEP parts.\n\nSource commit: {commit}\nArtifact SHA-256 checksums and build provenance: manifest.json.",
         )
         remote = _release(repo, tag)
-    if remote is None:
-        raise ReleaseError(
-            "Created draft could not be found; inspect it before retrying"
-        )
-    _check_draft(remote, tag, commit)
+        if remote is None:
+            raise ReleaseError(
+                "Created draft could not be found; inspect it before retrying"
+            )
+        _check_draft(remote, tag, commit)
     assets = _check_assets(remote, bundle)
+    # Check every retained asset before making any changes to an existing draft.
+    downloads = _verify_downloads(repo, tag, bundle, assets.values())
     missing = sorted((ASSETS | {MANIFEST}) - assets.keys())
     release_id = remote["id"]
     if missing:
+        retained = _asset_signature(remote)
         buildlog.event(
             "release_upload",
             f"Upload {len(missing)} missing assets",
@@ -452,32 +549,15 @@ def publish(version: str) -> None:
             raise ReleaseError("Draft disappeared during upload")
         _check_draft(remote, tag, commit)
         assets = _check_assets(remote, bundle, complete=True)
-    fallback = [name for name, asset in assets.items() if not asset.get("digest")]
-    if fallback:
-        # Older GitHub servers may omit SHA-256. Download only those assets.
-        with tempfile.TemporaryDirectory(prefix="physiclaw-release-check-") as tmp:
-            for name in fallback:
-                run(
-                    "gh",
-                    "release",
-                    "download",
-                    tag,
-                    "--repo",
-                    repo,
-                    "--pattern",
-                    name,
-                    "--dir",
-                    tmp,
-                    timeout=600,
-                )
-                downloaded = Path(tmp) / name
-                require_artifact(downloaded)
-                if digest(downloaded) != digest(bundle / name):
-                    raise ReleaseError(f"Uploaded artifact checksum mismatch: {name}")
+        if remote["id"] != release_id or not retained <= _asset_signature(remote):
+            raise ReleaseError("Draft or retained assets changed during upload")
+        downloads += _verify_downloads(
+            repo, tag, bundle, (assets[name] for name in missing)
+        )
     buildlog.event(
         "release_assets_verified",
         f"Verified {len(assets)} assets",
-        downloads=len(fallback),
+        downloads=downloads,
     )
     # Re-check source, live origin/main and draft content after transfers.
     _, current = verify(version)

@@ -25,6 +25,7 @@ from build123d import (
     mirror,
 )
 
+from hardware.parts._fits import positive_mm
 from hardware.parts.base import BaseStandardPart, BomKey, built_part
 
 # Every number — the cell outline, the 2040 channel and counterbores, the
@@ -118,7 +119,7 @@ def _rib_edges(z_edges: Sequence[Edge], cell_offsets: Sequence[float]) -> list[E
 class Extrusion2020(BaseStandardPart):
     def __init__(self, length: float = default_length, qty: int = 1) -> None:
         super().__init__(qty=qty)
-        self.length = length
+        self.length = positive_mm("length", length)
 
     def name_suffix(self) -> str:
         return f"_2020_{int(self.length)}mm_x{self.qty}"
@@ -159,7 +160,7 @@ class Extrusion2040(BaseStandardPart):
         cb: bool = False,
     ) -> None:
         super().__init__(qty=qty)
-        self.length = length
+        self.length = positive_mm("length", length)
         self.cb = cb
 
     def name_suffix(self) -> str:
@@ -269,7 +270,7 @@ class Extrusion1020(BaseStandardPart):
         hole: bool = False,
     ) -> None:
         super().__init__(qty=qty)
-        self.length = length
+        self.length = positive_mm("length", length)
         self.hole = hole
 
     def name_suffix(self) -> str:

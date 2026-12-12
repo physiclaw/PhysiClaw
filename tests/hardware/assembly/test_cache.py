@@ -14,6 +14,7 @@ import os
 import platform
 import random
 import shutil
+from importlib.metadata import version
 from itertools import count, permutations
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,6 +22,7 @@ from types import SimpleNamespace
 import pytest
 
 from hardware.assembly import cache
+from hardware.port.filesystem import sha256_file
 from tests.symlink_helpers import symlink_to
 
 STEM = "frame_10_base"
@@ -31,10 +33,11 @@ CHECKED_VIEWS = {
 
 @pytest.fixture
 def warm_build(repo, monkeypatch):
-    from hardware import cached_build
+    from hardware import cached_build, scheme
 
     monkeypatch.setattr(cached_build, "list_procedures", lambda: [STEM])
     monkeypatch.setattr(cached_build, "OUTPUT_DIR", repo.STEP_DIR.parent)
+    monkeypatch.setattr(scheme, "OUTPUT_DIR", repo.STEP_DIR.parent)
     write_outputs(repo, bom=False)
     _set_figures(repo)
     (repo.SVG_DIR / f"{STEM}_exploded_cam0_annotated_screws.svg").write_text(
@@ -236,6 +239,58 @@ def test_warm_build_rejects_incomplete_receipt(repo, warm_build, contents):
     assert warm_build._cached_plan() is None
 
 
+@pytest.mark.parametrize("damage", ["duplicate", "missing", "wrong schema type"])
+def test_warm_build_rejects_inconsistent_receipt(repo, warm_build, damage):
+    path = repo.CACHE_DIR / warm_build.RECEIPT
+    receipt = json.loads(path.read_text(encoding="utf-8"))
+    views = receipt["steps"][STEM]["svgs"]
+    if damage == "duplicate":
+        views[1] = views[0]
+    elif damage == "missing":
+        views.pop()
+    else:
+        receipt["schema"] = float(receipt["schema"])
+    path.write_text(json.dumps(receipt), encoding="utf-8")
+
+    assert warm_build._cached_plan() is None
+
+
+def test_unreadable_receipt_is_a_cache_miss(repo, warm_build, monkeypatch):
+    def denied(path):
+        raise PermissionError(path)
+
+    monkeypatch.setattr(Path, "lstat", denied)
+    assert warm_build._read_receipt() is None
+
+
+@pytest.mark.parametrize(
+    "name", ["complete-build.json", f"{STEM}/source.key", f"{STEM}/annotation.key"]
+)
+def test_deeply_nested_cache_metadata_is_a_miss(repo, warm_build, name):
+    (repo.CACHE_DIR / name).write_bytes(b"[" * 10000)
+    assert warm_build._cached_plan() is None
+
+
+@pytest.mark.parametrize("layer", ["source", "annotation"])
+def test_unreadable_manifest_is_a_cache_miss(repo, warm_build, monkeypatch, layer):
+    path = repo.CACHE_DIR / STEM / f"{layer}.key"
+    original_stat = Path.stat
+
+    def denied(candidate, **kwargs):
+        if candidate == path:
+            raise PermissionError(path)
+        return original_stat(candidate, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", denied)
+    assert warm_build._cached_plan() is None
+    reasons: list[str] = []
+    if layer == "source":
+        assert not cache.source_cached(STEM, want_bom=False, reasons=reasons)
+    else:
+        assert not cache.annotations_cached(STEM, reasons=reasons)
+    assert "invalid or unreadable" in reasons[0]
+
+
 def test_warm_build_does_not_hide_new_procedures(repo, warm_build, monkeypatch):
     monkeypatch.setattr(warm_build, "list_procedures", lambda: [STEM, "frame_20_new"])
 
@@ -247,6 +302,8 @@ def test_warm_build_does_not_hide_new_procedures(repo, warm_build, monkeypatch):
     [
         ("helper", "SIZE = 2\n", "Build inputs changed"),
         ("manifest", "{interrupted", "Cached manifests changed"),
+        ("output", "", "Missing or invalid restored output"),
+        ("output", "not a STEP file", "Missing or invalid restored output"),
     ],
 )
 def test_warm_build_rechecks_after_restoring(
@@ -256,11 +313,11 @@ def test_warm_build_rechecks_after_restoring(
 
     def edit_during_restore(plan):
         restore(plan)
-        path = (
-            repo.helper
-            if target == "helper"
-            else repo.CACHE_DIR / STEM / "annotation.key"
-        )
+        path = {
+            "helper": repo.helper,
+            "manifest": repo.CACHE_DIR / STEM / "annotation.key",
+            "output": repo.STEP_DIR / f"{STEM}_assembled.step",
+        }[target]
         path.write_text(contents, encoding="utf-8")
 
     monkeypatch.setattr(warm_build, "_restore", edit_during_restore)
@@ -302,7 +359,8 @@ def test_warm_build_falls_back_to_existing_dispatcher(
 ):
     import sys
 
-    (repo.CACHE_DIR / warm_build.RECEIPT).unlink()
+    if not arguments:
+        (repo.CACHE_DIR / warm_build.RECEIPT).unlink()
     calls = []
 
     def dispatch(args):
@@ -389,6 +447,7 @@ def test_warm_build_does_not_trust_old_receipt_schema(repo, warm_build):
 def test_warm_build_receipt_publish_is_atomic(repo, warm_build, monkeypatch, failure):
     path = repo.CACHE_DIR / warm_build.RECEIPT
     original = path.read_bytes()
+    entries = set(repo.CACHE_DIR.iterdir())
 
     def interrupted_replace(*args):
         raise failure("interrupted receipt publication")
@@ -403,7 +462,7 @@ def test_warm_build_receipt_publish_is_atomic(repo, warm_build, monkeypatch, fai
             warm_build._record_build(CHECKED_VIEWS, {STEM: cache.source_key(STEM)})
 
     assert path.read_bytes() == original
-    assert not list(repo.CACHE_DIR.glob(".complete-build-*"))
+    assert set(repo.CACHE_DIR.iterdir()) == entries
 
 
 def test_warm_build_recovers_from_interrupted_restore(repo, warm_build, monkeypatch):
@@ -427,7 +486,7 @@ def test_warm_build_recovers_from_interrupted_restore(repo, warm_build, monkeypa
     _, _, resumed = warm_build._cached_plan()
     warm_build._restore(resumed)
     assert all(
-        cache._sha256_file(cache._dest_dir(name) / name) == sha
+        sha256_file(cache._dest_dir(name) / name) == sha
         for name, sha in resumed[STEM].files.items()
     )
     assert not list(repo.STEP_DIR.glob("*.tmp"))
@@ -451,8 +510,8 @@ def test_warm_build_checks_bytes_copied_after_cache_validation(
     assert not list(repo.STEP_DIR.glob("*.tmp"))
 
 
-@pytest.mark.parametrize("kind", ["step", "raw", "paths", "checkpoint"])
-def test_warm_build_clears_interrupted_build_transients(repo, warm_build, kind):
+@pytest.mark.parametrize("kind", ["step", "raw", "paths", "bom", "delta", "checkpoint"])
+def test_warm_build_clears_interrupted_build_transients(repo, warm_build, kind, mocker):
     if kind == "checkpoint":
         leftover = repo.RENDER_WORK_DIR / f"{STEM}_assembled"
         leftover.mkdir()
@@ -460,6 +519,8 @@ def test_warm_build_clears_interrupted_build_transients(repo, warm_build, kind):
     else:
         directory, suffix = {
             "step": (repo.STEP_DIR, "_assembled.step.tmp"),
+            "bom": (repo.BOM_DIR, ".tmp"),
+            "delta": (repo.BOM_DIR, "_delta.md.tmp"),
             "raw": (repo.SVG_DIR, "_assembled_cam0.svg.tmp"),
             "paths": (
                 repo.ANNOTATION_DIR,
@@ -470,10 +531,81 @@ def test_warm_build_clears_interrupted_build_transients(repo, warm_build, kind):
         leftover.write_text("interrupted output", encoding="utf-8")
     _, _, plan = warm_build._cached_plan()
 
+    restore = mocker.spy(cache, "_restore")
     warm_build._restore(plan)
 
+    restore.assert_not_called()
     assert not leftover.exists()
     assert (repo.STEP_DIR / f"{STEM}_assembled.step").is_file()
+
+
+@pytest.mark.parametrize("name", ["STEP_DIR", "SVG_DIR", "BOM_DIR", "ANNOTATION_DIR"])
+def test_linked_output_directory_blocks_cleanup_and_restore(repo, warm_build, name):
+    _, _, plan = warm_build._cached_plan()
+    directory = getattr(repo, name)
+    target = directory.rename(repo.root / "external")
+    symlink_to(directory, target, target_is_directory=True)
+    marker = target / f"{STEM}.md"
+    marker.write_bytes(b"external")
+    before = {path: path.read_bytes() for path in target.iterdir()}
+
+    with pytest.raises(OSError, match="linked output directory"):
+        warm_build._restore(plan)
+    with pytest.raises(OSError, match="linked output directory"):
+        cache.clear_outputs(STEM)
+    with pytest.raises(OSError, match="linked output directory"):
+        cache.restore_source(STEM)
+
+    assert {path: path.read_bytes() for path in target.iterdir()} == before
+    assert (repo.STEP_DIR / f"{STEM}_assembled.step").is_file()
+
+
+def test_cleanup_only_removes_owned_staging_names(repo):
+    notes = repo.SVG_DIR / f"{STEM}_assembled_camera_notes.tmp"
+    notes.mkdir()
+    marker = notes / "keep"
+    marker.write_bytes(b"unrelated")
+    sibling = repo.SVG_DIR / f"{STEM}_assembled_cam0_copy.tmp"
+    sibling.write_bytes(b"unrelated")
+    figure = f"{STEM}_assembled_cam0_annotated_screws"
+    staging = [
+        repo.SVG_DIR / f"{figure}.tmp",
+        repo.ANNOTATION_DIR / f"{figure}.paths.tmp",
+    ]
+    for path in staging:
+        path.write_bytes(b"incomplete")
+
+    cache.clear_outputs(STEM)
+
+    assert marker.read_bytes() == sibling.read_bytes() == b"unrelated"
+    assert not any(path.exists() for path in staging)
+
+
+def test_warm_build_leaves_checkpoints_under_linked_work_root_intact(repo, warm_build):
+    target = repo.root / "external"
+    checkpoint = target / f"{STEM}_assembled"
+    checkpoint.mkdir(parents=True)
+    repo.RENDER_WORK_DIR.rmdir()
+    symlink_to(repo.RENDER_WORK_DIR, target, target_is_directory=True)
+    _, _, plan = warm_build._cached_plan()
+    warm_build._restore(plan)
+    assert checkpoint.is_dir()
+    assert not repo.RENDER_WORK_DIR.is_symlink()
+
+
+def test_warm_build_unlinks_checkpoint_without_removing_target(repo, warm_build):
+    link = repo.RENDER_WORK_DIR / f"{STEM}_assembled"
+    target = repo.root / "external"
+    target.mkdir()
+    marker = target / "valuable"
+    marker.write_bytes(b"keep")
+    symlink_to(link, target, target_is_directory=True)
+    _, _, plan = warm_build._cached_plan()
+
+    warm_build._restore(plan)
+
+    assert not link.is_symlink()
+    assert marker.read_bytes() == b"keep"
 
 
 def test_warm_build_obeys_cancellation_before_restoring(repo, warm_build, monkeypatch):
@@ -516,6 +648,18 @@ def test_delta_bom_tracks_unimported_predecessor_and_its_dependencies(repo):
     assert cache.source_key(STEM) != before
 
 
+def test_delta_bom_tracks_predecessor_already_imported_as_a_package(repo):
+    package = repo.PROCEDURES_DIR / "frame_05_previous"
+    package.mkdir()
+    (package / "__init__.py").write_bytes(b"PARTS = 1")
+    repo.procedure.write_bytes(b"from . import frame_05_previous")
+    before = cache.source_key(STEM)
+
+    # Discovery now selects the package as the delta baseline.
+    package.with_suffix(".py").touch()
+    assert cache.source_key(STEM) != before
+
+
 def test_delta_bom_tracks_added_removed_and_reselected_predecessor(repo):
     first = cache.source_key(STEM)
     previous = repo.PROCEDURES_DIR / "frame_05_previous.py"
@@ -534,14 +678,13 @@ def test_delta_bom_tracks_added_removed_and_reselected_predecessor(repo):
 def test_unreadable_cached_artifact_is_a_miss(repo, monkeypatch):
     write_outputs(repo)
     cache.store_source(STEM)
-    original = cache._sha256_file
 
     def unreadable(path):
         if path.is_relative_to(repo.CACHE_DIR):
             raise PermissionError("unreadable cache file")
-        return original(path)
+        return sha256_file(path)
 
-    monkeypatch.setattr(cache, "_sha256_file", unreadable)
+    monkeypatch.setattr(cache, "sha256_file", unreadable)
     reasons: list[str] = []
     assert not cache.source_cached(STEM, want_bom=False, reasons=reasons)
     assert any("cached artifact unreadable" in reason for reason in reasons)
@@ -595,6 +738,26 @@ def test_unchanged_imports_resolve_new_and_removed_modules_on_every_check(repo):
     assert cache.source_key(STEM) == before
 
 
+@pytest.mark.parametrize("target", ["helper", "procedure", "predecessor"])
+def test_package_shadows_sibling_module_in_cache_key(repo, target):
+    if target == "predecessor":
+        module = repo.PROCEDURES_DIR / "frame_05_previous.py"
+        module.write_bytes(b"SIZE = 1")
+    else:
+        module = getattr(repo, target)
+    before = cache.source_key(STEM)
+    package = module.with_suffix("") / "__init__.py"
+    package.parent.mkdir()
+    package.write_bytes(module.read_bytes())
+    shadowed = cache.source_key(STEM)
+    assert shadowed != before
+
+    module.write_bytes(b"SIZE = 2")
+    assert cache.source_key(STEM) == shadowed
+    package.write_bytes(b"SIZE = 3")
+    assert cache.source_key(STEM) != shadowed
+
+
 def test_source_key_changes_when_hardware_travel_changes(repo):
     travel = repo.PROCEDURES_DIR.parent / "travel_ranges.py"
     travel.write_text("X_TRAVEL = 110\nY_TRAVEL = 200\n", encoding="utf-8")
@@ -639,6 +802,14 @@ def test_source_cached_after_store_is_true(repo):
 
 def test_source_cached_without_any_store_is_false(repo):
     assert not cache.source_cached(STEM, want_bom=False)
+
+
+def test_cache_rejects_empty_artifacts_before_publishing_manifest(repo):
+    write_outputs(repo)
+    (repo.STEP_DIR / f"{STEM}_assembled.step").write_bytes(b"")
+    with pytest.raises(RuntimeError, match="Invalid build artifact"):
+        cache.store_source(STEM)
+    assert not (repo.CACHE_DIR / STEM / "source.key").exists()
 
 
 def test_restore_source_reconstructs_deleted_outputs(repo):
@@ -825,6 +996,85 @@ def test_prune_drops_entries_for_unknown_stems(repo):
     removed = cache.prune({STEM})
 
     assert (removed, (cache.CACHE_DIR / STEM).is_dir()) == (1, True)
+
+
+def test_prune_treats_cache_names_literally(repo):
+    write_outputs(repo)
+    (repo.CACHE_DIR / "frame_10_bas[e]").mkdir()
+
+    assert cache.prune({STEM}) == 1
+    assert (repo.STEP_DIR / f"{STEM}_assembled.step").is_file()
+
+
+def test_prune_preserves_unrelated_content_in_shared_cache(repo):
+    write_outputs(repo)
+    cache.store_source(STEM)
+    shared = repo.CACHE_DIR.rename(repo.root / "shared")
+    symlink_to(repo.CACHE_DIR, shared, target_is_directory=True)
+    for name in ("unrelated", "frame_30_notes"):
+        (shared / name).mkdir()
+        (shared / name / "original").write_bytes(b"keep")
+
+    assert cache.prune(set()) == 1
+
+    assert not (shared / STEM).exists()
+    for name in ("unrelated", "frame_30_notes"):
+        assert (shared / name / "original").read_bytes() == b"keep"
+
+
+def test_rebuild_repairs_cache_entry_replaced_by_a_file(repo):
+    write_outputs(repo)
+    (repo.CACHE_DIR / STEM).write_bytes(b"damaged")
+    assert not cache.source_cached(STEM, want_bom=False)
+    cache.store_source(STEM)
+    assert cache.source_cached(STEM, want_bom=False)
+
+
+def test_entry_link_is_a_miss_and_rebuild_and_prune_leave_target_intact(repo):
+    write_outputs(repo)
+    cache.store_source(STEM)
+    entry = repo.CACHE_DIR / STEM
+    target = entry.rename(repo.root / "external")
+    symlink_to(entry, target, target_is_directory=True)
+    assert not cache.source_cached(STEM, want_bom=True)
+
+    name = f"{STEM}_assembled.step"
+    previous = (target / name).read_bytes()
+    (repo.STEP_DIR / name).write_bytes(b"new")
+    cache.store_source(STEM)
+    assert not entry.is_symlink()
+    assert (entry / name).read_bytes() == b"new"
+    assert (target / name).read_bytes() == previous
+
+    stale = repo.CACHE_DIR / "frame_20_stale"
+    symlink_to(stale, target, target_is_directory=True)
+    assert cache.prune({STEM}) == 1
+    assert not stale.is_symlink()
+    assert (target / name).read_bytes() == previous
+
+
+def test_manifest_link_is_a_miss(repo):
+    write_outputs(repo)
+    cache.store_source(STEM)
+    manifest = repo.CACHE_DIR / STEM / "source.key"
+    target = manifest.rename(repo.root / "external")
+    symlink_to(manifest, target)
+    assert not cache.source_cached(STEM, want_bom=True)
+
+
+def test_bom_restore_does_not_follow_staging_links(repo):
+    write_outputs(repo)
+    cache.store_source(STEM)
+    target = repo.root / "external"
+    target.write_bytes(b"original")
+    staging = repo.BOM_DIR / f"{STEM}.md.tmp"
+    symlink_to(staging, target)
+
+    cache.restore_source(STEM)
+
+    assert target.read_bytes() == b"original"
+    assert not staging.is_symlink()
+    assert (repo.BOM_DIR / f"{STEM}.md").read_bytes() == b"| bom |"
 
 
 def test_cumulative_cache_does_not_satisfy_delta_request(repo):
@@ -1157,6 +1407,7 @@ def test_implicit_initializer_eager_imports_remain_dependencies(repo, lazy_packa
     [
         "from hardware.lazy import PhysiClaw\n",
         "import hardware.lazy\n",
+        "import hardware.lazy.arm_geometry\nSIZE = hardware.lazy.PhysiClaw\n",
     ],
 )
 def test_explicit_package_import_tracks_lazy_exports(repo, lazy_package, imports):
@@ -1410,6 +1661,18 @@ def test_cache_miss_explains_python_version_change(repo, monkeypatch):
 
     assert not cache.source_cached(STEM, want_bom=True, reasons=reasons)
     assert reasons == ["input changed: Python version"]
+
+
+@pytest.mark.parametrize("package", ["build123d", "cadquery-ocp-novtk", "shapely"])
+def test_installed_cad_package_change_invalidates_cache(repo, monkeypatch, package):
+    write_outputs(repo)
+    cache.store_source(STEM)
+    monkeypatch.setattr(
+        cache, "version", lambda name: "changed" if name == package else version(name)
+    )
+    reasons: list[str] = []
+    assert not cache.source_cached(STEM, want_bom=False, reasons=reasons)
+    assert reasons == [f"input changed: {package} version"]
 
 
 @pytest.mark.parametrize("change", ["missing", "damaged", "empty"])

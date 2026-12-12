@@ -7,28 +7,52 @@ dispatcher clears these checkpoints before a fresh build of the step.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
-import shutil
 from collections.abc import Iterable
 from pathlib import Path
+from typing import TypeGuard
 
-from build123d import Compound, export_brep, import_brep
+from build123d import Compound, Vector, export_brep, import_brep
+
+from hardware.port.filesystem import (
+    atomic_output,
+    is_link,
+    is_nonempty_file,
+    remove_path,
+    sha256_file,
+)
+
+type CameraViews = dict[str, list[list[float]]]
 
 
-def _digest(path: Path) -> str:
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+def _valid_camera(camera: object) -> TypeGuard[list[list[float]]]:
+    """Check that the saved view direction and up vector define a camera frame."""
+    if not isinstance(camera, list) or len(camera) != 3:
+        return False
+    for vector in camera:
+        if not isinstance(vector, list) or len(vector) != 3:
+            return False
+        if not all(type(v) in (int, float) and math.isfinite(v) for v in vector):
+            return False
+    position, up, target = map(Vector, camera)
+    direction = position - target
+    # Even finite coordinates can overflow when computing the view length.
+    if not (0 < direction.length < math.inf and 0 < up.length < math.inf):
+        return False
+    # Parallel vectors can leave a tiny residual after normalization.
+    return direction.normalized().cross(up.normalized()).length > 1e-12
 
 
 def save(
     directory: Path,
     solid: Compound,
     ghost: Compound | None,
-    views: dict[str, list[list[float]]],
+    views: CameraViews,
 ) -> None:
     """Write the manifest after the geometry files and their hashes are ready."""
+    if is_link(directory):
+        clear(directory)
     directory.mkdir(parents=True, exist_ok=True)
     manifest = directory / "checkpoint.json"
     manifest.unlink(missing_ok=True)
@@ -37,46 +61,50 @@ def save(
         if shape is None:
             continue
         path = directory / f"{name}.brep"
-        tmp = path.with_suffix(".tmp")
-        if not export_brep(shape, tmp):
-            raise RuntimeError(f"Could not checkpoint render geometry: {path}")
-        tmp.replace(path)
-        layers[name] = _digest(path)
-    tmp = manifest.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"layers": layers, "views": views}), encoding="utf-8")
-    tmp.replace(manifest)
+        with atomic_output(path) as tmp:
+            if not export_brep(shape, tmp) or not is_nonempty_file(tmp):
+                raise RuntimeError(f"Could not checkpoint render geometry: {path}")
+        layers[name] = sha256_file(path)
+    with atomic_output(manifest) as tmp:
+        tmp.write_text(json.dumps({"layers": layers, "views": views}), encoding="utf-8")
 
 
 def load(
     directory: Path, view_indices: Iterable[int]
-) -> tuple[Compound, Compound | None, dict[str, list[list[float]]]] | None:
+) -> tuple[Compound, Compound | None, CameraViews] | None:
     """Load the geometry and views, or return None if the checkpoint is missing or invalid."""
     try:
-        data = json.loads((directory / "checkpoint.json").read_text(encoding="utf-8"))
-        layers, views = data["layers"], data["views"]
+        manifest = directory / "checkpoint.json"
+        if is_link(directory) or not is_nonempty_file(manifest):
+            return None
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        layers, raw_views = data["layers"], data["views"]
         if (
             not isinstance(layers, dict)
             or set(layers) not in ({"solid"}, {"solid", "ghost"})
-            or not isinstance(views, dict)
-            or set(views) != {str(i) for i in view_indices}
+            or not isinstance(raw_views, dict)
+            or set(raw_views) != {str(i) for i in view_indices}
         ):
             return None
-        for camera in views.values():
-            if len(camera) != 3 or any(
-                len(vector) != 3 or not all(math.isfinite(value) for value in vector)
-                for vector in camera
-            ):
+        views: CameraViews = {}
+        for name, camera in raw_views.items():
+            if not _valid_camera(camera):
                 return None
+            views[name] = camera
         for name, digest in layers.items():
             path = directory / f"{name}.brep"
-            if path.is_symlink() or _digest(path) != digest:
+            if not is_nonempty_file(path) or sha256_file(path) != digest:
                 return None
-        shapes = {name: import_brep(directory / f"{name}.brep") for name in layers}
+        shapes = {}
+        for name in layers:
+            shape = import_brep(directory / f"{name}.brep")
+            if not isinstance(shape, Compound):
+                return None
+            shapes[name] = shape
         return shapes["solid"], shapes.get("ghost"), views
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
         return None
 
 
 def clear(directory: Path) -> None:
-    if directory.exists():
-        shutil.rmtree(directory)
+    remove_path(directory)

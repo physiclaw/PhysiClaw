@@ -13,8 +13,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from hardware import check
+from hardware import check, scheme
 from hardware.assembly.annotation.specs import Figure
+from hardware.documents import BuildError, common
 from hardware.documents.bom import loader as bom
 from hardware.documents.drawing.extrusion import SPECS
 
@@ -55,6 +56,7 @@ def world(tmp_path, monkeypatch):
     content = manual / "content"
     for d in (procedures, content, vendors, bom_dir):
         d.mkdir(parents=True)
+    monkeypatch.setattr(scheme, "OUTPUT_DIR", tmp_path / "output")
     monkeypatch.setattr(check, "PROCEDURES_DIR", procedures)
     monkeypatch.setattr(check, "FIGURES", figures)
     monkeypatch.setattr(check, "CONTENT_DIR", content)
@@ -213,6 +215,14 @@ def test_procedure_with_no_assembly_class_is_flagged(world):
     assert_finding("frame_20_none.py defines 0 assembly classes")
 
 
+def test_procedure_syntax_error_does_not_hide_other_findings(world):
+    (world.procedures / "frame_20_broken.py").write_text("class =", encoding="utf-8")
+    (world.procedures / "frame_30_empty.py").write_text("", encoding="utf-8")
+    findings = run_check()
+    assert any("frame_20_broken.py" in f and "syntax" in f for f in findings)
+    assert any("frame_30_empty.py defines 0 assembly classes" in f for f in findings)
+
+
 def test_duplicate_view_tags_are_flagged(world):
     (world.procedures / "frame_20_dup.py").write_text(
         "class A(BaseAssembly):\n    views = [EXPLODED_CAM0, EXPLODED_CAM0]\n",
@@ -280,6 +290,55 @@ def test_subclassing_procedure_inherits_parent_views(world, body):
     }
 
 
+def test_views_resolve_by_import_even_with_duplicate_names_and_aliases(world):
+    # The child sorts before its parent. A third module also defines FR10Base.
+    (world.procedures / "frame_05_child.py").write_text(
+        "from hardware.assembly.procedures.frame_10_base import FR10Base as Parent\n"
+        "class Child(Parent): pass\n",
+        encoding="utf-8",
+    )
+    (world.procedures / "frame_30_other.py").write_text(
+        "class FR10Base(BaseAssembly): views = []\n", encoding="utf-8"
+    )
+    findings, views = check.check_procedures()
+    assert findings == []
+    assert views["frame_05_child"] == views["frame_10_base"]
+    assert views["frame_30_other"] == set()
+
+
+def test_view_shortcuts_follow_import_aliases_just_like_base_classes(world):
+    (world.procedures / "frame_20_extra.py").write_text(
+        "from ..base import BaseAssembly as Parent, EXPLODED_CAM1 as OTHER_VIEW\n"
+        "class Extra(Parent): views = [OTHER_VIEW]\n",
+        encoding="utf-8",
+    )
+    findings, views = check.check_procedures()
+    assert findings == []
+    assert views["frame_20_extra"] == {("exploded", 1)}
+
+
+def test_unrelated_class_name_cannot_make_a_helper_an_assembly(world):
+    (world.procedures / "frame_20_other.py").write_text(
+        "class FR10Base: pass\n", encoding="utf-8"
+    )
+    assert_finding("frame_20_other.py defines 0 assembly classes")
+
+
+def test_procedure_relative_imports_resolve_in_the_procedures_package(world):
+    (world.procedures / "frame_20_parent.py").write_text(
+        "from ..base import BaseAssembly\n"
+        "class Parent(BaseAssembly): views = [ASSEMBLED_CAM0]\n",
+        encoding="utf-8",
+    )
+    (world.procedures / "frame_30_child.py").write_text(
+        "from .frame_20_parent import Parent\nclass Child(Parent): pass\n",
+        encoding="utf-8",
+    )
+    findings, views = check.check_procedures()
+    assert findings == []
+    assert views["frame_30_child"] == {("assembled", 0)}
+
+
 def test_explicit_views_none_renders_all_and_is_permissive(world):
     (world.procedures / "frame_20_all.py").write_text(
         "class A(BaseAssembly):\n    views = None\n", encoding="utf-8"
@@ -319,6 +378,12 @@ def test_explicit_views_none_renders_all_and_is_permissive(world):
         (
             Figure(
                 view="frame_10_base_assembled_cam0", name="screws", crop=(0, 0, -1, 2)
+            ),
+            "invalid crop",
+        ),
+        (
+            Figure(
+                view="frame_10_base_assembled_cam0", name="screws", crop=(0, 0, True, 2)
             ),
             "invalid crop",
         ),
@@ -491,6 +556,17 @@ def vendor_filename(request):
     return request.param
 
 
+def test_invalid_optional_tools_do_not_hide_vendor_errors(world, monkeypatch):
+    def invalid_tools():
+        raise BuildError("bad optional tool")
+
+    monkeypatch.setattr(check, "load_optional_tools", invalid_tools)
+    (world.vendors / "cn.json").unlink()
+    findings = run_check()
+    assert "sourcing: bad optional tool" in findings
+    assert any("cn.json not found" in finding for finding in findings)
+
+
 def test_bom_row_without_part_id_is_flagged(world):
     write_bom(world.content, world.vendors, [{"part_id": "p1"}, {"spec": "x"}])
 
@@ -516,6 +592,21 @@ def test_malformed_bom_row_is_flagged_not_crashed(world):
     write_bom(world.content, world.vendors, [{"part_id": "p1"}, "stray string"])
 
     assert_finding("malformed BOM row(s)")
+
+
+def test_check_validates_the_document_date(world, monkeypatch, tmp_path):
+    version = tmp_path / "MANUAL_VERSION"
+    version.write_text("2026-02-29", encoding="utf-8")
+    monkeypatch.setattr(common, "MANUAL_VERSION_FILE", version)
+    assert_finding("MANUAL_VERSION must be a date")
+
+
+def test_bom_fields_are_checked_even_without_a_manual_bom_page(world):
+    (world.content / "11_bom.json").unlink()
+    rows = json.loads(world.bom.read_text(encoding="utf-8"))
+    del rows[0]["component"]
+    world.bom.write_text(json.dumps(rows), encoding="utf-8")
+    assert_finding("bom.json[0].component: required field is missing")
 
 
 def test_missing_shared_bom_is_flagged(world):
@@ -560,6 +651,45 @@ def test_missing_vendor_file_is_flagged(world, vendor_filename):
     (world.vendors / vendor_filename).unlink()
 
     assert_finding(f"{vendor_filename} not found")
+
+
+@pytest.mark.parametrize(
+    ("fields", "message"),
+    [
+        ({"suppliers": "Ditto"}, "has no row above"),
+        ({"note": {"en": "{inquiry}", "zh": "OK"}}, "no inquiry message"),
+        ({"suppliers": [{"url": "https://[bad"}]}, "suppliers[0].url: invalid URL"),
+        ({"note": '<a href="https:///shop">Shop</a>'}, "note: invalid URL"),
+    ],
+)
+def test_check_validates_supplier_cells_in_purchasing_order(world, fields, message):
+    path = world.vendors / "global.json"
+    rows = json.loads(path.read_text(encoding="utf-8"))
+    rows[0].update(fields)
+    # The first purchasing row is last in the vendor file.
+    path.write_text(json.dumps(rows[::-1]), encoding="utf-8")
+    assert_finding(message)
+
+
+def test_check_allows_a_merged_row_that_precedes_its_anchor_in_vendor_json(world):
+    path = world.vendors / "global.json"
+    rows = json.loads(path.read_text(encoding="utf-8"))
+    rows[0]["suppliers"] = [{"name": "Shop"}]
+    rows[1]["suppliers"] = "Ditto"
+    rows[0], rows[1] = rows[1], rows[0]
+    path.write_text(json.dumps(rows), encoding="utf-8")
+    assert run_check() == []
+
+
+def test_check_rejects_a_changed_supplier_slot_after_reordering(world):
+    path = world.vendors / "global.json"
+    rows = json.loads(path.read_text(encoding="utf-8"))
+    rows[0]["suppliers"] = [None, {"name": "Original shop"}]
+    rows[1]["suppliers"] = [None, {"name": "Different shop"}]
+    rows[2]["suppliers"] = [None, "Ditto"]
+    rows[0], rows[1] = rows[1], rows[0]
+    path.write_text(json.dumps(rows), encoding="utf-8")
+    assert_finding(f"suppliers[1]' of entry '{rows[2]['part_id']}' would change value")
 
 
 def test_vendor_file_with_invalid_json_is_flagged(world, vendor_filename):

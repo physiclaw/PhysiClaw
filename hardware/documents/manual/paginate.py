@@ -1,17 +1,17 @@
 """Page numbering and BOM pagination for the manual build.
 
-Pure page-list transforms: number pages by position (so the content JSON
-never hardcodes a number) and split the authored BOM rows across as many
-pages as fit.
+Split the purchasing table before numbering pages and updating the table
+of contents. Both operations modify the page list in place.
 """
 
 from __future__ import annotations
 
-import copy
 from collections.abc import Iterable
-from itertools import pairwise
+from itertools import groupby, pairwise
+from typing import NamedTuple
 
-from hardware.documents.bom import PurchasingRow
+from hardware.documents import BuildError
+from hardware.documents.bom import PurchasingRow, component_key
 from hardware.documents.common import loc
 from hardware.documents.manual.types import Page, contents_rows, purchasing_rows
 
@@ -20,23 +20,18 @@ from hardware.documents.manual.types import Page, contents_rows, purchasing_rows
 # pages are added automatically.
 BOM_ROWS_PER_PAGE = 16
 
-# Per-language "continued" marker appended to a BOM page's label on overflow
-# pages. Falls back to the English form for any unlisted language.
+# A missing translated title still gets its own language's continuation marker.
 BOM_CONT_SUFFIX = {"en": " (cont.)", "zh": "（续）"}
 
 
 def assign_page_numbers(pages: Iterable[Page]) -> None:
-    """Number pages by position so the content JSON never hardcodes a page
-    number — inserting or reordering a page needs no number edits anywhere.
+    """Number pages from one and resolve table of contents entries by page ID.
 
-    Each page is identified by a unique semantic ``page`` id (e.g. "frame_20",
-    "hardware-reference"); the printed number is its 1-based position, stored
-    in ``_pageno`` (cover and back render no footer). A TOC row references a
-    page by that same ``page`` id, and the number it prints is resolved here
-    from the referenced page's position into ``_pgno``."""
-    # Build position map, validating the two invariants a new page can break:
-    # every page carries a ``page`` id and those ids are unique (they double as
-    # HTML anchors, so a collision would silently misroute links).
+    Store each page's position in ``_pageno`` and the number referenced by
+    each table of contents row in ``_pgno``. The cover and back count toward
+    page numbers even though they have no footer.
+    """
+    # Page IDs also serve as HTML anchors, so they must be unique.
     id_to_no: dict[str, int] = {}
     toc_pages: list[Page] = []
     for i, page in enumerate(pages, start=1):
@@ -63,48 +58,55 @@ def assign_page_numbers(pages: Iterable[Page]) -> None:
             row["_pgno"] = id_to_no[ref]
 
 
+class _PageBreak(NamedTuple):
+    page_count: int
+    squared_gaps: int
+    start: int
+
+
 def _balanced_split(
     rows: list[PurchasingRow], per_page: int
 ) -> list[list[PurchasingRow]]:
-    """Partition rows into balanced pages without splitting any component's
-    spec-rows (its rowspan must stay on one page). Uses ``ceil(total/per_page)``
-    pages and places each evenly-spaced cut at the component boundary nearest its
-    ideal position, so pages come out balanced and the last one is never left
-    sparse. A class spanning a break repeats its label (spans recomputed per
-    page)."""
+    """Fit whole component groups on as few pages as possible, then balance them."""
     if not rows:
         return [[]]
-    total = len(rows)
-    n_pages = max(1, -(-total // per_page))  # ceil
-    # Component boundaries — the only row indices a page may break at.
-    free = [
-        i
-        for i in range(1, total)
-        if (rows[i]["cls"]["en"], rows[i]["component"]["en"])
-        != (rows[i - 1]["cls"]["en"], rows[i - 1]["component"]["en"])
-    ]
-    # Snap each evenly-spaced cut to the nearest unused boundary (n_pages == 1
-    # makes this loop a no-op, leaving a single full-page chunk).
-    cuts: list[int] = []
-    for k in range(1, n_pages):
-        if not free:
-            break
-        ideal = k * total / n_pages
-        best = min(free, key=lambda s: abs(s - ideal))
-        free.remove(best)
-        cuts.append(best)
-    points = [0, *sorted(cuts), total]
-    return [rows[a:b] for a, b in pairwise(points)]
+    # At each component boundary, try all final pages that fit. The best
+    # layout for the preceding rows is already known. Squaring each page's
+    # unused space penalizes sparse pages when page counts are equal.
+    best = {0: _PageBreak(0, 0, 0)}
+    end = 0
+    for (_, component), group in groupby(rows, component_key):
+        end += sum(1 for _ in group)
+        choices = []
+        for start in reversed(best):
+            gap = per_page - (end - start)
+            if gap < 0:
+                break
+            previous = best[start]
+            choices.append(
+                _PageBreak(
+                    previous.page_count + 1, previous.squared_gaps + gap**2, start
+                )
+            )
+        if not choices:
+            raise BuildError(
+                f"BOM component {component!r} exceeds {per_page} rows per page. "
+                "Set break_before on a row to split the group."
+            )
+        best[end] = min(choices)
+
+    pages = []
+    while end:
+        start = best[end].start
+        pages.append(rows[start:end])
+        end = start
+    return pages[::-1]
 
 
 def _paginate_bom(
     rows: list[PurchasingRow], per_page: int
 ) -> list[list[PurchasingRow]]:
-    """Partition the consolidated rows into pages. A row carrying
-    ``"break_before": true`` forces a hard page break (it always starts a new
-    page); the spans between forced breaks are then balanced independently by
-    ``_balanced_split`` so each one still respects ``per_page``. Empty input
-    falls through as a single empty span to ``_balanced_split``'s own ``[[]]``."""
+    """Balance rows between forced breaks. Each break_before row starts a page."""
     forced = [
         0,
         *(i for i in range(1, len(rows)) if rows[i].get("break_before")),
@@ -117,11 +119,7 @@ def _paginate_bom(
 
 
 def paginate_bom_pages(pages: list[Page]) -> None:
-    """Split the ``bom`` page's authored rows (the hand-maintained parts list in
-    ``documents/bom/bom.json``) across as many pages as fit, cloning the page shell
-    for any overflow. This is layout only — it does NOT derive the list from the
-    per-section BOMs; the consolidated BOM is kept consistent by hand. Must run
-    BEFORE ``assign_page_numbers`` so any added pages get numbered."""
+    """Split the purchasing table into continuation pages before numbering."""
     idx = next((i for i, p in enumerate(pages) if p["type"] == "bom"), None)
     if idx is None:
         return
@@ -129,22 +127,18 @@ def paginate_bom_pages(pages: list[Page]) -> None:
     chunks = _paginate_bom(purchasing_rows(template), BOM_ROWS_PER_PAGE)
     template["rows"] = chunks[0]
 
-    # Build continuation pages for any overflow chunks and splice them in.
     extras: list[Page] = []
     for n, chunk in enumerate(chunks[1:], start=2):
-        cont = copy.deepcopy(template)
+        cont = template.copy()
         cont["page"] = f"{template['page']}-{n}"
         cont["rows"] = chunk
-        # Tag the continuation in the masthead title (the in-body label was
-        # dropped to give the table more room), per translation.
-        title = (cont.get("head") or {}).get("title")
-        if title:
-            languages = title if not isinstance(title, str) else BOM_CONT_SUFFIX
-            cont["head"]["title"] = {
-                lang: loc(title, lang)
-                + BOM_CONT_SUFFIX.get(lang, BOM_CONT_SUFFIX["en"])
-                for lang in languages
-            }
+        if (original := template.get("head")) is not None:
+            head = original.copy()
+            if title := head.get("title"):
+                head["title"] = {
+                    lang: loc(title, lang) + suffix
+                    for lang, suffix in BOM_CONT_SUFFIX.items()
+                }
+            cont["head"] = head
         extras.append(cont)
-    if extras:
-        pages[idx + 1 : idx + 1] = extras
+    pages[idx + 1 : idx + 1] = extras

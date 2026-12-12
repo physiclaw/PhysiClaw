@@ -9,23 +9,20 @@ from __future__ import annotations
 
 import argparse
 import json
-import shutil
 import sys
-import tempfile
 import time
 from collections.abc import Mapping
 from collections.abc import Set as AbstractSet
-from contextlib import suppress
 from dataclasses import dataclass
-from pathlib import Path
-from typing import TypedDict, cast
+from typing import TypedDict
 
 from hardware import buildlog
 from hardware.assembly import cache
 from hardware.assembly.discovery import list_procedures
 from hardware.build_lock import locked_main
+from hardware.port.filesystem import is_nonempty_file, staged_file
 from hardware.port.processes import CancellationEvent
-from hardware.scheme import OUTPUT_DIR, VARIANTS, svg_path_for
+from hardware.scheme import OUTPUT_DIR
 
 RECEIPT = "complete-build.json"
 RECEIPT_SCHEMA = 2
@@ -38,14 +35,14 @@ class _Step(TypedDict):
 
 @dataclass(frozen=True)
 class _Entry:
-    source: tuple[str | None, dict[str, str]]
-    annotations: tuple[str | None, dict[str, str]]
+    source: cache.Layer
+    annotations: cache.Layer
 
     @property
     def files(self) -> dict[str, str]:
         return {
             name: sha
-            for name, sha in (self.source[1] | self.annotations[1]).items()
+            for name, sha in (self.source.files | self.annotations.files).items()
             if not name.endswith(".md")
         }
 
@@ -62,80 +59,72 @@ def _check_cancelled() -> None:
 
 
 def _read_receipt() -> dict[str, _Step] | None:
+    path = cache.CACHE_DIR / RECEIPT
     try:
-        path = cache.CACHE_DIR / RECEIPT
-        if path.is_symlink():
+        if not is_nonempty_file(path):
             return None
         receipt = json.loads(path.read_text(encoding="utf-8"))
-        if (
-            not isinstance(receipt, dict)
-            or receipt.get("schema") != RECEIPT_SCHEMA
-            or not isinstance(receipt.get("steps"), dict)
-            or set(receipt["steps"]) != set(list_procedures())
-        ):
-            return None
-        for stem, step in receipt["steps"].items():
-            if (
-                not isinstance(step, dict)
-                or not isinstance(step.get("key"), str)
-                or not isinstance(step.get("svgs"), list)
-            ):
-                return None
-            if any(not cache.raw_svg_re(stem).fullmatch(name) for name in step["svgs"]):
-                return None
-        return cast(dict[str, _Step], receipt["steps"])
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, RecursionError):
         return None
+    if (
+        not isinstance(receipt, dict)
+        or type(receipt.get("schema")) is not int
+        or receipt["schema"] != RECEIPT_SCHEMA
+    ):
+        return None
+    raw_steps = receipt.get("steps")
+    if not isinstance(raw_steps, dict) or raw_steps.keys() != set(list_procedures()):
+        return None
+    steps: dict[str, _Step] = {}
+    for stem, step in raw_steps.items():
+        if not isinstance(step, dict):
+            return None
+        key, svgs = step.get("key"), step.get("svgs")
+        if not isinstance(key, str) or not isinstance(svgs, list):
+            return None
+        pattern = cache.raw_svg_re(stem)
+        if not all(isinstance(name, str) and pattern.fullmatch(name) for name in svgs):
+            return None
+        if len(svgs) != len(set(svgs)):
+            return None
+        steps[stem] = {"key": key, "svgs": svgs}
+    return steps
 
 
 def _record_build(
     checked_views: Mapping[str, AbstractSet[str]], source_keys: Mapping[str, str]
 ) -> bool:
     """Record the dispatcher's verified view declarations, never infer completeness."""
-    if set(checked_views) != set(list_procedures()) or set(source_keys) != set(
-        checked_views
+    if (
+        checked_views.keys() != set(list_procedures())
+        or source_keys.keys() != checked_views.keys()
     ):
         return False
-    steps = {}
+    steps: dict[str, _Step] = {}
     for stem, views in checked_views.items():
         _check_cancelled()
         key = source_keys[stem]
         if cache.source_key(stem) != key or not cache.source_cached(
-            stem, expected_key=key, expected_svgs=set(views), want_bom=False
+            stem, expected_key=key, expected_svgs=views, want_bom=False
         ):
             return False
-        steps[stem] = {
-            "key": key,
-            "svgs": sorted(views),
-        }
+        steps[stem] = {"key": key, "svgs": sorted(views)}
     path = cache.CACHE_DIR / RECEIPT
-    staged = None
     try:
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            dir=path.parent,
-            prefix=".complete-build-",
-            delete=False,
-        ) as stream:
-            staged = Path(stream.name)
-            json.dump({"schema": RECEIPT_SCHEMA, "steps": steps}, stream)
-        staged.replace(path)
+        with staged_file(path) as staged:
+            receipt = {"schema": RECEIPT_SCHEMA, "steps": steps}
+            staged.write_text(json.dumps(receipt), encoding="utf-8")
         return True
     except OSError:
         # The receipt is optional; its failure must not undo a successful build.
         return False
-    finally:
-        if staged is not None:
-            with suppress(OSError):
-                staged.unlink(missing_ok=True)
 
 
 def _cached_plan() -> tuple[dict[str, _Step], str, dict[str, _Entry]] | None:
     steps = _read_receipt()
     if steps is None:
         return None
-    annotation_key = cache.annotation_key("")
+    annotation_key = cache.annotation_key()
     plan = {}
     for stem, step in steps.items():
         _check_cancelled()
@@ -144,23 +133,16 @@ def _cached_plan() -> tuple[dict[str, _Step], str, dict[str, _Entry]] | None:
             cache._read_layer(stem, cache._ANNOTATION_KEY),
         )
         if (
-            entry.source[0] != step["key"]
+            entry.source.key != step["key"]
+            or entry.annotations.key != cache._drawing_key(entry.source, annotation_key)
             or cache.source_key(stem) != step["key"]
+            or not cache._annotations_intact(stem, entry.annotations.files)
             or not cache.source_cached(
                 stem,
                 expected_key=step["key"],
                 expected_svgs=set(step["svgs"]),
                 want_bom=False,
             )
-        ):
-            return None
-        key, annotations = entry.annotations
-        names = cache.figure_names(stem)
-        expected = names | {name.removesuffix(".svg") + ".paths.svg" for name in names}
-        if (
-            key != cache.illustration_key(stem, inputs_key=annotation_key)
-            or annotations.keys() != expected
-            or not cache._entry_intact(stem, annotations)
             or not entry.unchanged(stem)
         ):
             return None
@@ -169,6 +151,7 @@ def _cached_plan() -> tuple[dict[str, _Step], str, dict[str, _Entry]] | None:
 
 
 def _restore(plan: Mapping[str, _Entry]) -> None:
+    cache.check_output_directories()
     for stem, entry in plan.items():
         _check_cancelled()
         if not entry.unchanged(stem):
@@ -178,34 +161,9 @@ def _restore(plan: Mapping[str, _Entry]) -> None:
         files = entry.files
         existing = cache._source_outputs(stem) + cache._annotation_outputs(stem)
         expected = {cache._dest_dir(name) / name for name in files}
-        transient = any(
-            any(directory.glob(pattern))
-            for directory, pattern in (
-                (cache.STEP_DIR, f"{stem}_*.tmp"),
-                (cache.SVG_DIR, f"{stem}_*_cam*.tmp"),
-                (cache.ANNOTATION_DIR, f"{stem}_*_cam*.tmp"),
-            )
-        ) or any(
-            (cache.RENDER_WORK_DIR / f"{stem}_{variant}").exists()
-            for variant in VARIANTS
-        )
-        try:
-            intact = (
-                set(existing) == expected
-                and not transient
-                and all(
-                    not path.is_symlink()
-                    and path.is_file()
-                    and cache._sha256_file(path) == files[path.name]
-                    for path in existing
-                )
-            )
-        except OSError:
-            intact = False
-        if not intact:
-            for path in existing:
-                if path.is_dir() and not path.is_symlink():
-                    shutil.rmtree(path)
+        if set(existing) == expected and cache.invalid_output(files) is None:
+            cache.clear_transients(stem)
+        else:
             cache.clear_outputs(stem)
             cache._restore(
                 (cache._entry(stem) / name, sha) for name, sha in files.items()
@@ -233,19 +191,10 @@ def main(argv: list[str] | None = None) -> int:
 
         rc = build_procedures.main(argv)
         if rc == 0 and eligible:
-            _record_build(
-                {
-                    stem: {
-                        svg_path_for(stem, variant == "exploded", index=index).name
-                        for variant in VARIANTS
-                        for index in build_procedures._view_indices(
-                            stem, variant == "exploded"
-                        )
-                    }
-                    for stem in source_keys
-                },
-                source_keys,
-            )
+            views = {
+                stem: build_procedures.expected_svg_names(stem) for stem in source_keys
+            }
+            _record_build(views, source_keys)
         return rc
 
     steps, annotation_key, plan = hit
@@ -270,7 +219,8 @@ def main(argv: list[str] | None = None) -> int:
                 raise RuntimeError(
                     f"Cached manifests changed during the run; rebuild {stem}"
                 )
-        if cache.annotation_key("") != annotation_key:
+            cache.verify_output_files(plan[stem].files)
+        if cache.annotation_key() != annotation_key:
             raise RuntimeError("Annotation inputs changed during the run; rebuild")
         if set(list_procedures()) != set(steps):
             raise RuntimeError("Procedures changed during the run; rebuild")

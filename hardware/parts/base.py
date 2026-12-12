@@ -1,5 +1,6 @@
 import copy
 import sys
+from collections.abc import Hashable
 from pathlib import Path
 from typing import Literal, cast
 
@@ -7,9 +8,16 @@ from build123d import BuildPart, Compound, Part, Solid, export_step
 
 from hardware.parts.export import export_all as export_all
 from hardware.parts.export import export_main as export_main
+from hardware.port.filesystem import (
+    atomic_output,
+    is_nonempty_file,
+    require_local_directory,
+    staged_file,
+)
 from hardware.scheme import STEP_DIR
 
 type ModelShape = Compound | Solid
+type GeometryKey = tuple[Hashable, ...]
 type BomKey = tuple[str, *tuple[str | int | float, ...]]
 
 type BomCategory = Literal["standard", "custom"]
@@ -18,11 +26,9 @@ type BomCategory = Literal["standard", "custom"]
 # count moved or rotated parts without tracking their shape objects.
 BOM_REGISTRY: list[tuple[BomKey, int, BomCategory, str | None]] = []
 
-# Geometry cache: geom_key → pristine _build() shape. Each instance gets a
-# separate wrapper so assembly parenting and labels cannot mutate the template.
-# Only leaf parts opt in; assemblies recompose leaves to retain their anchors.
-# Subprocess batching in build_procedures bounds this cache's lifetime.
-_BUILD_CACHE: dict[tuple[object, ...], ModelShape] = {}
+# Cache one template per part class and geometry. Each instance gets its own
+# wrapper so placement and labeling leave the template unchanged.
+_BUILD_CACHE: dict[tuple[type[object], GeometryKey], ModelShape] = {}
 
 
 def built_part(builder: BuildPart) -> Part:
@@ -47,6 +53,8 @@ class BasePart[ShapeT: ModelShape]:
     _built: ShapeT | None = None
 
     def __init__(self, qty: int = 1) -> None:
+        if isinstance(qty, bool) or not isinstance(qty, int) or qty < 1:
+            raise ValueError(f"Part quantity must be a positive integer, got {qty!r}")
         self.qty = qty
 
     @classmethod
@@ -62,12 +70,11 @@ class BasePart[ShapeT: ModelShape]:
         return STEP_DIR / f"{self._module_stem()}{self.name_suffix()}.step"
 
     def bom_key(self) -> BomKey | None:
-        """Hashable identity used to aggregate this part in the BOM.
+        """Return the key used to group parts in the BOM.
 
-        Default uses the class name alone — fine for zero-arg parts
-        (Bumper, Tip). Override to include parameters that distinguish
-        instances (size, length, kind). Return None to exclude this part
-        from the BOM (assemblies do this)."""
+        The default key is the class name. Include dimensions that distinguish
+        variants. Assemblies return None so only their components are counted.
+        """
         return (type(self).__name__,)
 
     def bom_display(self) -> str | None:
@@ -77,7 +84,7 @@ class BasePart[ShapeT: ModelShape]:
         when that default doesn't read naturally for a specific part."""
         return None
 
-    def geom_key(self) -> tuple[object, ...] | None:
+    def geom_key(self) -> GeometryKey | None:
         """Return the geometry cache key, or None to build a fresh shape.
 
         Standard and custom parts default to their BOM key. Override this when a
@@ -100,38 +107,39 @@ class BasePart[ShapeT: ModelShape]:
         """
         if (cached := self._built) is not None:
             return cached
-        gkey = self.geom_key()
         shape: ShapeT | None
-        if gkey is None:
+        if (geometry := self.geom_key()) is None:
             shape = self._build()
         else:
-            shape = cast(ShapeT | None, _BUILD_CACHE.get(gkey))
+            # Including the concrete class in the key preserves the shape type.
+            cache_key = (type(self), geometry)
+            shape = cast(ShapeT | None, _BUILD_CACHE.get(cache_key))
             if shape is None:
                 shape = self._build()
-                _BUILD_CACHE[gkey] = shape
+                _BUILD_CACHE[cache_key] = shape
             shape = copy.copy(shape)
-        if not getattr(shape, "label", None):
+        if not shape.label:
             shape.label = type(self).__name__
-        self._built = shape
         key = self.bom_key()
         if key is not None:
             BOM_REGISTRY.append((key, self.qty, self.bom_category, self.bom_display()))
+        self._built = shape
         return shape
 
-    def export(self) -> ShapeT:
+    def export(self, *, path: Path | None = None) -> ShapeT:
+        """Write a complete STEP file to the chosen or default destination."""
         shape = self.build()
-        path = self.output_path()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        # Write via a temp name and rename into place so the final path
-        # only ever holds a complete STEP — the build pipeline's crash
-        # retries trust an existing file as done.
-        tmp = path.with_suffix(".tmp")
-        try:
-            if not export_step(shape, str(tmp)):
+        if path is None:
+            path = self.output_path()
+            output = atomic_output(path)
+        else:
+            # A caller's directory may already contain a file named part.tmp.
+            require_local_directory(path.parent)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            output = staged_file(path)
+        with output as tmp:
+            if not export_step(shape, str(tmp)) or not is_nonempty_file(tmp):
                 raise RuntimeError(f"Could not export STEP: {path}")
-            tmp.replace(path)
-        finally:
-            tmp.unlink(missing_ok=True)
         return shape
 
 
@@ -141,7 +149,7 @@ class BaseStandardPart(BasePart[ModelShape]):
     BOM keys always produce identical geometry. Parts whose geometry
     varies within a BOM key override ``geom_key`` in the subclass."""
 
-    def geom_key(self) -> tuple[object, ...] | None:
+    def geom_key(self) -> GeometryKey | None:
         return self.bom_key()
 
 
@@ -152,5 +160,5 @@ class BaseCustomPart(BasePart[ModelShape]):
 
     bom_category: BomCategory = "custom"
 
-    def geom_key(self) -> tuple[object, ...] | None:
+    def geom_key(self) -> GeometryKey | None:
         return self.bom_key()

@@ -5,6 +5,33 @@ from __future__ import annotations
 import pytest
 
 from hardware.documents import common
+from tests.symlink_helpers import symlink_to
+
+
+def test_html_output_replaces_a_link_without_writing_through_it(tmp_path):
+    original = tmp_path / "original"
+    original.write_bytes(b"keep")
+    output = tmp_path / "guide.html"
+    symlink_to(output, original)
+
+    common.write_html(output, "<html>更新</html>\n")
+
+    assert original.read_bytes() == b"keep"
+    assert not output.is_symlink()
+    assert output.read_bytes() == "<html>更新</html>\n".encode()
+
+
+def test_html_output_does_not_follow_a_linked_directory(tmp_path):
+    original = tmp_path / "original"
+    original.mkdir()
+    directory = tmp_path / "sourcing"
+    symlink_to(directory, original, target_is_directory=True)
+
+    with pytest.raises(OSError, match="linked output directory"):
+        common.write_html(directory / "guide.html", "<html/>")
+
+    assert not list(original.iterdir())
+
 
 # ── loc ───────────────────────────────────────────────────────────────────────
 

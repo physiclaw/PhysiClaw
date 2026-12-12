@@ -23,7 +23,7 @@ from datetime import UTC, datetime
 from io import BytesIO, StringIO
 from pathlib import Path
 from threading import Event
-from typing import IO, Literal, Self, TextIO, overload
+from typing import IO, TYPE_CHECKING, Literal, Self, TextIO, Unpack, overload
 from uuid import uuid4
 
 from hardware.log_style import (
@@ -35,7 +35,49 @@ from hardware.log_style import (
     EventRecord,
 )
 
+if TYPE_CHECKING:
+    from hardware.port.processes import ProcessOptions
+
 CRASH_LOG_ENV = "PHYSICLAW_HW_CRASH_LOG"
+
+
+def _worker_record(line: str, stems: Sequence[str]) -> EventRecord | None:
+    """Decode worker output without letting malformed lines affect build progress."""
+    if not line.startswith(WORKER_PREFIX):
+        return None
+    try:
+        record = json.loads(line[len(WORKER_PREFIX) :])
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(record, dict) or not all(
+        isinstance(record.get(key), str) for key in ("event", "message", "level")
+    ):
+        return None
+    # Only the coordinator can report its plan, child process status and summary.
+    event = record["event"]
+    if event in {
+        "build_started",
+        "build_plan",
+        "command_started",
+        "step_cached",
+        "annotations_generated",
+        "cache_checked",
+        "worker_running",
+        "worker_timeout",
+        "worker_exited",
+        "worker_failed",
+        "build_summary",
+        "build_finished",
+        "command_finished",
+    }:
+        return None
+    if "stem" in record or event in ("step_started", "step_finished"):
+        stem = record.get("stem")
+        if not isinstance(stem, str) or stem not in stems:
+            return None
+    if event == "step_finished" and record.get("status") not in ("failed", "success"):
+        return None
+    return record
 
 
 class BuildLog:
@@ -101,41 +143,39 @@ class BuildLog:
             }
         )
 
+    def _track_progress(self, record: EventRecord) -> BuildState:
+        """Update run totals and the outcome of each step's latest attempt."""
+        event = record["event"]
+        total = record.get("total")
+        if event == "build_summary":
+            self._summary = record
+        elif (
+            event in ("build_started", "build_plan")
+            and "worker_pid" not in record
+            and isinstance(total, int)
+        ):
+            self._total = total
+
+        stem = record.get("stem")
+        repeated = False
+        if isinstance(stem, str):
+            if event in ("step_started", "step_finished"):
+                self._successful.discard(stem)
+            if event == "step_finished":
+                repeated = stem in self._complete
+                if record.get("status") == "success":
+                    self._successful.add(stem)
+                    self._complete.add(stem)
+                else:
+                    self._complete.discard(stem)
+            elif event in ("step_cached", "annotations_generated"):
+                self._complete.add(stem)
+        return BuildState(self._total, len(self._complete), self._summary, repeated)
+
     def write(self, record: EventRecord) -> None:
         with self._lock:
             self._sequence += 1
-            repeated = (
-                record["event"] == "step_finished"
-                and record.get("stem") in self._complete
-            )
-            if record["event"] == "build_summary":
-                self._summary = record
-            if record["event"] in ("step_started", "step_finished"):
-                self._successful.discard(record["stem"])
-                if (
-                    record["event"] == "step_finished"
-                    and record.get("status") == "success"
-                ):
-                    self._successful.add(record["stem"])
-            if (
-                record["event"] in ("build_started", "build_plan")
-                and record.get("total") is not None
-                and "worker_pid" not in record
-            ):
-                self._total = record["total"]
-            if record["event"] in (
-                "step_cached",
-                "annotations_generated",
-            ) or (
-                record["event"] == "step_finished" and record.get("status") == "success"
-            ):
-                self._complete.add(record["stem"])
-            if self._total is not None and record.get("stem"):
-                record = {
-                    **record,
-                    "completed": len(self._complete),
-                    "total": self._total,
-                }
+            state = self._track_progress(record)
             record = {
                 **record,
                 "command": self.command,
@@ -144,9 +184,11 @@ class BuildLog:
                 "sequence": self._sequence,
                 "elapsed_s": round(time.monotonic() - self.started, 3),
             }
+            if state.total is not None and record.get("stem"):
+                record.update(completed=state.completed, total=state.total)
             entry = self._logger.makeRecord(
                 self._logger.name,
-                LEVELS.get(record["level"], logging.INFO),
+                LEVELS.get(str(record["level"]), logging.INFO),
                 "",
                 0,
                 record["message"],
@@ -154,26 +196,17 @@ class BuildLog:
                 None,
                 extra={
                     "hardware_event": record,
-                    "hardware_state": BuildState(
-                        self._total, len(self._complete), self._summary, repeated
-                    ),
+                    "hardware_state": state,
                 },
             )
             # The run owns this logger; host/root verbosity must not discard events.
             self._logger.handle(entry)
 
     def worker_line(self, line: str, *, stems: Sequence[str], worker_pid: int) -> None:
-        if line.startswith(WORKER_PREFIX):
-            try:
-                record = json.loads(line[len(WORKER_PREFIX) :])
-                if isinstance(record, dict) and all(
-                    isinstance(record.get(k), str)
-                    for k in ("event", "message", "level")
-                ):
-                    self.write({**record, "worker_pid": worker_pid})
-                    return
-            except ValueError:
-                pass
+        record = _worker_record(line, stems)
+        if record is not None:
+            self.write({**record, "worker_pid": worker_pid})
+            return
         self.emit(
             "worker_output",
             line.rstrip("\n"),
@@ -221,7 +254,6 @@ class Command:
         self.details: list[str] = []
 
     def artifacts(self, paths: Collection[Path]) -> None:
-        paths = list(paths)
         for path in paths:
             event("artifact_written", str(path), level="debug", path=str(path))
         self.summary = f"{len(paths)} {'file' if len(paths) == 1 else 'files'}"
@@ -265,7 +297,7 @@ def command(
             raise SystemExit(130) from None
         except (Exception, SystemExit) as exc:
             code = exc.code if isinstance(exc, SystemExit) else 1
-            result.exit_code = code if isinstance(code, int) else int(bool(code))
+            result.exit_code = code if isinstance(code, int) else int(code is not None)
             if result.exit_code:
                 event(
                     "command_error",
@@ -331,7 +363,7 @@ def run_process(
     merge_stderr: bool = True,
     cancelled: Event | None = None,
     text: Literal[True] = True,
-    **kwargs: object,
+    **kwargs: Unpack[ProcessOptions],
 ) -> str: ...
 
 
@@ -343,7 +375,7 @@ def run_process(
     merge_stderr: bool = True,
     cancelled: Event | None = None,
     text: Literal[False],
-    **kwargs: object,
+    **kwargs: Unpack[ProcessOptions],
 ) -> bytes: ...
 
 
@@ -354,7 +386,7 @@ def run_process(
     merge_stderr: bool = True,
     cancelled: Event | None = None,
     text: bool = True,
-    **kwargs: object,
+    **kwargs: Unpack[ProcessOptions],
 ) -> str | bytes:
     """Stream child diagnostics to the run log and clean up its process group."""
     from hardware.port.processes import ignore_interrupts, is_interrupted, owned_process

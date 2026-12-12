@@ -36,7 +36,7 @@ def _probe() -> None:
     )
     from hardware import check
     from hardware.assembly import travel_ranges as t
-    from hardware.documents.bom.loader import load_bom_rows
+    from hardware.documents.bom.loader import load_purchasing_rows
     from hardware.documents.common import loc
     from hardware.documents.dimensions import resolve_dimensions
     from hardware.documents.drawing import extrusion as drawing
@@ -49,7 +49,7 @@ def _probe() -> None:
     )
     from hardware.documents.sourcing import build as sourcing
 
-    rows = load_bom_rows()
+    rows = load_purchasing_rows()
     from hardware.scheme import OUTPUT_DIR
 
     assert (t.X_TRAVEL, t.Y_TRAVEL) == (110, 200)

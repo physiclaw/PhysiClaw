@@ -1,20 +1,9 @@
-"""TMC2209 stepper-driver module (StepStick / Pololu carrier form factor).
+"""Model a TMC2209 stepper driver on a StepStick carrier.
 
-A purchased part, modeled as a positional/visual stand-in: the black
-carrier PCB, the exposed gold chip thermal pad, the black plastic header
-bodies that brace the pins, the teardrop solder joints on the top face,
-and the 2×8 male header pins that plug down into the board's driver slots.
-
-Dimensions follow the standard StepStick carrier (e.g. BIGTREETECH
-TMC2209 V1.3): 20.32 × 15.24 mm PCB (0.8" × 0.6"), 16 pins on a 2.54 mm
-pitch arranged 2×8, the two rows 12.7 mm apart. The pin pitch and
-row-to-row spacing are the shared ``_fits`` interface constants, so this
-module is guaranteed to mate with the board's ``_female_header`` sockets.
-
-Canonical frame: carrier PCB bottom on z = 0 (the mating plane), pins
-protrude in -Z (into the sockets). The 8-pin rows run along X; the two
-rows straddle Y. A ``mount`` joint at the carrier-bottom center seats the
-module on top of a driver slot.
+The underside of the carrier PCB is at Z = 0. Two rows of eight pins run
+along X and extend through the spacers toward -Z. The ``mount`` joint lies
+on the lower face of the spacers, where they rest on the board sockets.
+The carrier and board use the same pin and row pitches from ``_fits``.
 
 Run from the repo root:
 
@@ -37,7 +26,13 @@ from build123d import (
     RigidJoint,
 )
 
-from hardware.parts._fits import DRIVER_ROW_PITCH, HDR_PITCH
+from hardware.parts._fits import (
+    DRIVER_PIN_PROTRUSION,
+    DRIVER_PINS_PER_ROW,
+    DRIVER_ROW_PITCH,
+    DRIVER_SPACER_HEIGHT,
+    HDR_PITCH,
+)
 from hardware.parts.base import BaseStandardPart, built_part
 
 # ── Carrier PCB ───────────────────────────────────────────────────────────────
@@ -47,24 +42,22 @@ carrier_th = 1.6 * MM
 
 # ── Pins (2×8 male headers) ───────────────────────────────────────────────────
 pin_w = 0.64 * MM  # square header pin
-pin_protrude = 8 * MM  # exposed pin length below the carrier (into socket)
-pin_stickout = 0.6 * MM  # how far the pin tip pokes above the solder mound
+pin_protrude = DRIVER_PIN_PROTRUSION * MM  # total length below the carrier
+pin_stickout = 0.6 * MM  # pin length above the solder joint
 pin_rows = 2
-pin_cols = 8
+pin_cols = DRIVER_PINS_PER_ROW
 
-# ── Header plastic ─ the black spacer strip that braces each pin row. Sits on
-# the underside of the carrier; the pins pass through it.
-hdr_strip_len = pin_cols * HDR_PITCH  # 20.32 mm — full 8-pin span + end margins
-hdr_strip_w = 2.54 * MM
-hdr_plastic_h = 2.5 * MM  # depth below the carrier
+# One plastic spacer supports each row of pins below the carrier.
+hdr_strip_len = pin_cols * HDR_PITCH
+hdr_strip_w = HDR_PITCH
+hdr_plastic_h = DRIVER_SPACER_HEIGHT * MM
 
-# ── Solder joints ─ shiny squat mounds on the TOP face, one per pin,
-# anchoring the pins to the board. A flat-top frustum (not spiky, not domed).
+# Each solder joint is a truncated cone on the top face.
 solder_base_r = 1.0 * MM
 solder_tip_r = 0.55 * MM
 solder_h = 0.9 * MM
 
-# ── Chip thermal pad ─ the exposed gold copper square under the QFN driver.
+# Exposed thermal pad under the driver chip.
 pad_x, pad_y, pad_h = 9 * MM, 7 * MM, 0.1 * MM
 
 # Colors (black solder mask, black header plastic, silver metal, gold pad).
@@ -97,8 +90,7 @@ def _pad() -> Part:
 
 
 def _pins() -> Part:
-    """2×8 male pins: tips poke just above the solder mounds, then run down
-    through the carrier and out -Z into the sockets."""
+    """Extend the pins from above the solder joints through the carrier."""
     pin_top = carrier_th + solder_h + pin_stickout
     with BuildPart() as p:
         with Locations(Plane.XY.offset(pin_top)):
@@ -126,7 +118,6 @@ def _header_plastic() -> Part:
 
 
 def _solder() -> Part:
-    """Squat flat-top solder mound (frustum) on the top face at each pin."""
     with BuildPart() as p:
         with Locations(Plane.XY.offset(carrier_th)):
             with GridLocations(*_PIN_GRID):
@@ -141,12 +132,13 @@ def _solder() -> Part:
 
 class Tmc2209(BaseStandardPart):
     def _build(self) -> Compound:
+        pins = _pins()
         parts = [
-            ("carrier", _carrier(), COL_PCB),
+            ("carrier", _carrier().cut(pins), COL_PCB),
             ("pad", _pad(), COL_PAD),
-            ("plastic", _header_plastic(), COL_PLASTIC),
-            ("pins", _pins(), COL_METAL),
-            ("solder", _solder(), COL_METAL),
+            ("plastic", _header_plastic().cut(pins), COL_PLASTIC),
+            ("pins", pins, COL_METAL),
+            ("solder", _solder().cut(pins), COL_METAL),
         ]
         children = []
         for label, part, color in parts:
@@ -156,8 +148,9 @@ class Tmc2209(BaseStandardPart):
 
         module = Compound(label="Tmc2209", children=children)
 
-        # Seats on top of a driver slot; pins drop into the sockets below.
-        RigidJoint("mount", to_part=module, joint_location=Location((0, 0, 0)))
+        RigidJoint(
+            "mount", to_part=module, joint_location=Location((0, 0, -hdr_plastic_h))
+        )
         return module
 
 
