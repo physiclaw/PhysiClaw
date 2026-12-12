@@ -120,6 +120,15 @@ def test_read_provenance_returns_none_when_missing(tmp_path: Path) -> None:
     assert skills_mod.read_provenance(tmp_path) is None
 
 
+def test_read_provenance_does_not_trust_uninspectable_links(tmp_path, mocker):
+    (tmp_path / skills_mod.PROVENANCE_FILE).write_text(
+        '{"source":"x"}', encoding="utf-8"
+    )
+    mocker.patch.object(Path, "is_symlink", side_effect=PermissionError)
+
+    assert skills_mod.read_provenance(tmp_path) is None
+
+
 def test_read_provenance_returns_dict_when_valid(tmp_path: Path) -> None:
     (tmp_path / skills_mod.PROVENANCE_FILE).write_text(
         json.dumps({"source": "x", "sha": "abc"}),

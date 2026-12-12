@@ -14,6 +14,7 @@ from physiclaw.common.pack_format import (
 )
 from physiclaw.common.placeholders import placeholder_values
 from physiclaw.common.text import read_text
+from physiclaw.common.yaml import yaml_error
 from physiclaw.conductor.spec.manifest import check_manifest_keys, check_manifest_meta
 from physiclaw.conductor.spec.model import PlaybookError
 from physiclaw.conductor.spec.specfile import bind, load_yaml, yaml_loader
@@ -71,15 +72,11 @@ def load_playbook_docs(
     root: Path | None = None,
     values: dict[str, str] | None = None,
 ) -> tuple[dict[str, object], dict[str, str]]:
-    """Return parsed playbook documents and per-file errors keyed by playbook ID.
+    """Load playbooks by ID and report errors without discarding valid siblings.
 
-    An entry takes its directory name. Other playbooks beside its PLAYBOOK.yml use
-    entry.name IDs. A bad file or a misplaced file or directory is reported
-    separately, so valid siblings remain available. Draft names beginning with a
-    dot or underscore are skipped.
-
-    A caller loading several documents can supply the pack root and previously read
-    installation values.
+    Each entry uses its directory name as its ID. Siblings use `entry.name`.
+    Errors use the playbook ID or the path of a misplaced file or folder.
+    Names beginning with a dot or underscore are skipped.
     """
     root = paths.pack_root(app) if root is None else root
     name_check = bind(error_cls)[3]
@@ -91,13 +88,11 @@ def load_playbook_docs(
     docs: dict[str, object] = {}
     errors: dict[str, str] = {}
 
-    def read(playbook: str, path: Path, role: str) -> None:
-        """Store the parsed document under its playbook ID or record the validation or
-        read error for that ID.
-        """
+    def read(playbook: str, path: Path) -> None:
         where = f"{app}/{playbook_file(playbook)}"
         try:
-            name_check(own_name(playbook), f"{where}: {role}")
+            if "." in playbook:
+                name_check(own_name(playbook), f"{where}: playbook file name")
             resolved = pack_path(root, path, error_cls)
             data = load_yaml(read_text(resolved), error_cls, where=where, values=values)
             if not isinstance(data, dict):
@@ -105,25 +100,21 @@ def load_playbook_docs(
                     f"{where} must be a YAML mapping (name, description, enabled, "
                     "inputs, route)"
                 )
-        except Exception as e:  # broad: exclude the file, never the pack
+        except Exception as e:  # Isolate failures to the current file.
             errors[playbook] = str(e) or type(e).__name__
             return
         docs[playbook] = data
 
-    for stray in paths.leaf_files(root, PLAYBOOK_SUFFIX):
-        if stray.name != PACK_FILENAME:
-            errors[stray.name] = (
-                f"{app}/{stray.name}: a playbook is a folder — move it to "
-                f"{stray.stem}/{PLAYBOOK_FILENAME}"
-            )
     for folder in paths.leaf_dirs(root):
         name = folder.name
         if name in RESERVED_PACK_DIRS:
             continue
+        # A dotted folder name could collide with a sibling's ID.
         try:
+            name_check(name, f"{app}/{name}/: entry folder name")
             pack_path(root, folder, error_cls)
         except ValueError as e:
-            errors[name] = str(e)
+            errors[f"{name}/" if "." in name else name] = str(e)
             continue
         path = folder / PLAYBOOK_FILENAME
         if not path.is_file():
@@ -131,20 +122,28 @@ def load_playbook_docs(
                 f"{app}/{name}/: a folder with no {PLAYBOOK_FILENAME} is not a playbook"
             )
             continue
-        read(name, path, "entry folder name")
+        read(name, path)
         for sibling in paths.leaf_files(folder, PLAYBOOK_SUFFIX):
             if sibling.name != PLAYBOOK_FILENAME:
-                read(f"{name}.{sibling.stem}", sibling, "playbook file name")
+                read(f"{name}.{sibling.stem}", sibling)
         for sub in paths.leaf_dirs(folder):
             if sub.name not in RESERVED_PACK_DIRS:
-                # Keyed by the offending PATH, as the pack-level stray is:
-                # a playbook of the same name may be valid beside it, and
-                # must not be reported invalid in its place.
+                # A sibling file with the same stem may be valid.
                 errors[f"{name}/{sub.name}/"] = (
                     f"{app}/{name}/{sub.name}/: what an entry runs is a file "
                     f"beside its {PLAYBOOK_FILENAME} — "
                     f"{playbook_file(f'{name}.{sub.name}')}"
                 )
+    # If flow/yml.yml defines the ID flow.yml, report a stray flow.yml as ./flow.yml.
+    for stray in paths.leaf_files(root, PLAYBOOK_SUFFIX):
+        if stray.name != PACK_FILENAME:
+            key = stray.name
+            if key in docs or key in errors:
+                key = f"./{key}"
+            errors[key] = (
+                f"{app}/{stray.name}: a playbook is a folder — move it to "
+                f"{stray.stem}/{PLAYBOOK_FILENAME}"
+            )
     return docs, errors
 
 
@@ -179,7 +178,7 @@ def read_template_manifest(src: Path) -> TemplateManifest:
     try:
         data = yaml_loader.load(read_text(resolved))
     except Exception as e:  # loader errors are not confined to YAMLError
-        raise PlaybookError(f"{path}: invalid YAML: {e or type(e).__name__}") from e
+        raise PlaybookError(f"{path}: {yaml_error(e)}") from e
     if data is None:
         return {}
     if not isinstance(data, dict) or not all(isinstance(key, str) for key in data):

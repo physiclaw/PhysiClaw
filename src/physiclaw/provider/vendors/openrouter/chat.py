@@ -117,11 +117,12 @@ class OpenRouterChatProvider(OpenAICompatibleProvider):
             return {}
         if thinking != "off":
             return {"reasoning": {"effort": thinking}}
-        reasoning = model.get("reasoning") or {}
-        assert isinstance(reasoning, Mapping)
-        if reasoning.get("mandatory"):
-            # "Off" means the model's supported floor, as for native Gemini.
-            efforts = reasoning.get("supported_efforts") or ["low"]
+        reasoning = model.get("reasoning")
+        if isinstance(reasoning, Mapping) and reasoning.get("mandatory") is True:
+            # Use the lowest recognized effort, falling back to "low".
+            efforts = reasoning.get("supported_efforts")
+            if not isinstance(efforts, (list, tuple)):
+                efforts = ()
             floor = next(
                 (e for e in ("minimal", "low", "medium", "high") if e in efforts), "low"
             )

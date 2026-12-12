@@ -16,8 +16,18 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
+def _report_ready_failure(worker: asyncio.Future[dict[str, bool]]) -> None:
+    """Log failures because the readiness route returns without awaiting the worker."""
+    if worker.cancelled():
+        return
+    try:
+        worker.result()
+    except Exception:
+        log.exception("Setup readiness check failed")
+
+
 def register(mcp: "RouteRegistrar", physiclaw: "PhysiClaw") -> None:
-    """Register completion endpoints; requests acknowledge, workers record outcomes."""
+    """Register the home and readiness routes."""
 
     @mcp.custom_route("/api/phone/home", methods=["POST"])
     async def _home(request: Request) -> JSONResponse:
@@ -35,13 +45,13 @@ def register(mcp: "RouteRegistrar", physiclaw: "PhysiClaw") -> None:
 
     @mcp.custom_route("/api/ready", methods=["POST"])
     async def _mark_ready(request: Request) -> JSONResponse:
-        # Tune exposure before reporting readiness without blocking the
-        # wizard. Poll /api/status for completion because a busy or closed rig
-        # can skip the transition.
+        # A busy or closed rig can skip the transition. The wizard must
+        # poll /api/status to learn when the rig is ready.
         def finish() -> dict[str, bool]:
             return {"ready": physiclaw.become_ready()}
 
-        asyncio.get_running_loop().run_in_executor(
+        worker = asyncio.get_running_loop().run_in_executor(
             None, run_setup_step, physiclaw.rig, "finish.ready", finish
         )
+        worker.add_done_callback(_report_ready_failure)
         return JSONResponse({"ok": True})

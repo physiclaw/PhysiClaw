@@ -14,7 +14,7 @@ from physiclaw.common import paths
 from physiclaw.common.config import CONFIG
 from physiclaw.common.logger import save_image
 from physiclaw.common.logger.retention import purge_old_sessions
-from physiclaw.common.text import json_object, read_text
+from physiclaw.common.text import read_json_object
 
 log = logging.getLogger(__name__)
 
@@ -304,15 +304,13 @@ sensitive.
 
 
 def load_summary(d: Path) -> dict[str, object] | None:
-    """A session dir's summary.json, or None when it has none (killed or
-    still running) or it is not a finite JSON object."""
-
+    """Return the session summary, or None if it is missing, invalid or unreadable."""
     try:
         path = (d / "summary.json").resolve()
         if not path.is_relative_to(d.resolve()):
             return None
-        return json_object(read_text(path))
-    except (OSError, ValueError, RuntimeError):  # UTF-8, path or symlink errors
+        return read_json_object(path)
+    except (OSError, ValueError, RuntimeError):
         return None
 
 

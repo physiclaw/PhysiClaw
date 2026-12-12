@@ -219,7 +219,7 @@ def test_invalid_request_choice_set_and_target(request_dto):
         )
 
 
-@pytest.mark.parametrize("value", [nan, inf, True, "0.8", -0.1, 1.1])
+@pytest.mark.parametrize("value", [nan, inf, True, 10**400, "0.8", -0.1, 1.1])
 def test_invalid_confidence_rejected(value):
     with pytest.raises(ValueError, match="decision (numbers|confidence)"):
         DecisionAnswer("home", confidence=value)

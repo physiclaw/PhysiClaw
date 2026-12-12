@@ -1,9 +1,9 @@
 """Immutable runtime input and metadata shared by all turn producers."""
 
-import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
+from physiclaw.common.numbers import is_finite_number
 from physiclaw.contract.decision import DecisionValue, freeze_mapping
 from physiclaw.contract.observation import Observation
 
@@ -90,9 +90,7 @@ class TurnMetadata:
             raise ValueError("turn index must be a nonnegative integer")
         if type(self.turns_remaining) is not int or self.turns_remaining < 1:
             raise ValueError("remaining turns must be a positive integer")
-        if self.deadline is not None and (
-            type(self.deadline) not in (int, float) or not math.isfinite(self.deadline)
-        ):
+        if self.deadline is not None and not is_finite_number(self.deadline):
             raise ValueError("turn deadline must be finite or unknown")
 
 

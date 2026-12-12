@@ -96,6 +96,7 @@ def test_init_scaffolds_a_checkable_macro() -> None:
 
     assert result.exit_code == 0
     assert "my-macro.yml" in result.output
+    assert "physiclaw macros run my-macro -i message=hi" in result.output
     assert "flip `enabled: false` to true" in result.output  # next-steps guidance
     check = runner.invoke(app, ["macros", "check"])
     assert check.exit_code == 0
@@ -561,22 +562,33 @@ def test_regression_pack_rehearsal_keeps_qualified_stats_and_history(
 # ---------- init --app: a hand scaffolded into a pack or a route ----------
 
 
-def test_init_app_scaffolds_into_the_pack_or_the_playbook(monkeypatch) -> None:
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "conductor"))
+@pytest.mark.parametrize(
+    "target, folder, ref",
+    [
+        ("demo", "macros", "demo/mine"),
+        ("demo/flow", "flow/macros", "demo/flow.mine"),
+        ("demo/flow.leg", "flow/macros", "demo/flow.mine"),
+    ],
+)
+def test_init_app_scaffolds_a_rehearsable_macro(target, folder, ref) -> None:
+    from physiclaw.debug.macros import find_macro
+    from physiclaw.macros.parse import parse_macro
     from tests.conductor.conductor_fakes import FLOW, write_pack
 
-    root = write_pack(playbooks={"flow": FLOW})
+    root = write_pack(playbooks={"flow": FLOW, "flow.leg": FLOW})
 
-    pack_level = runner.invoke(app, ["macros", "init", "shared", "--app", "demo"])
-    route_level = runner.invoke(app, ["macros", "init", "mine", "--app", "demo/flow"])
+    result = runner.invoke(app, ["macros", "init", "mine", "--app", target])
 
-    assert pack_level.exit_code == 0, pack_level.output
-    assert route_level.exit_code == 0, route_level.output
-    assert (root / "macros" / "shared.yml").is_file()
-    assert (root / "flow" / "macros" / "mine.yml").is_file()
-    assert "playbooks check" in route_level.output  # the pack's check, not the user one
-    # Neither joins the user macros dir.
-    assert not (paths.macros_dir() / "shared.yml").exists()
+    assert result.exit_code == 0, result.output
+    template = (root / folder / "mine.yml").read_text(encoding="utf-8")
+    assert parse_macro(template, "mine").name == "mine"
+    assert find_macro(ref).name == ref.partition("/")[2]
+    assert not (paths.macros_dir() / "mine.yml").exists()
+    check = "physiclaw playbooks check"
+    run = f"physiclaw macros run {ref} -i message=hi"
+    assert check in result.output and check in template
+    assert run in result.output and run in template
+    assert "physiclaw macros run mine" not in template
 
 
 def test_init_app_refuses_an_unknown_pack_or_playbook(monkeypatch) -> None:

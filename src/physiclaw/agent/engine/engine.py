@@ -112,43 +112,7 @@ async def _run_session(
         images = Images(sid)
         tr = Trace(sid, images=images)
         rlog = RawLog(sid, images=images)
-        tr.write(
-            {
-                "event": "wake",
-                "session": sid,
-                "model_ref": model_ref,
-                "triggers": [
-                    {
-                        "source": t.source,
-                        "description": t.description,
-                        **({"label": t.label} if t.label else {}),
-                    }
-                    for t in triggers
-                ],
-            }
-        )
-        scheduled = bool(triggers) and all(
-            (t.source or "").startswith("cron:") for t in triggers
-        )
-        labels = "; ".join(str(t.label) for t in triggers if t.label)
-        headline = "Scheduled task started" if scheduled else "Task started"
-        if labels:
-            headline += ": " + clip(" ".join(labels.split()), 160)
-        elif triggers and all(t.source == "first-run" for t in triggers):
-            headline = "Learning phone controls"
-        log.info(
-            "Session %s started | model=%s | triggers=%s\nDebug files: %s",
-            sid,
-            model_ref,
-            [t.source or "?" for t in triggers],
-            paths.sessions_dir() / sid,
-            extra={
-                "event": "session.started",
-                "model_ref": model_ref,
-                "console": True,
-                "console_message": headline,
-            },
-        )
+        _record_wake(tr, sid, model_ref, triggers)
         # The provider client exists before plugin setup so the
         # shared services can offer it (plugin chat calls fall back
         # to the session model). Construction is cheap; nothing is sent
@@ -158,10 +122,6 @@ async def _run_session(
         checkpoint()
         mcp_tools = await list_tools_cached()
         checkpoint()
-        # Turn-plugin wake-time setup, fail-open throughout: each
-        # config-listed plugin loads blindly and contributes its gated
-        # macros (dispatchable only by their owner). Nothing model-visible
-        # changes. The loader assigns execution grants.
         plugins = plugin_loader.load_plugins()
         services = PluginServices(
             session_provider=provider,
@@ -169,56 +129,7 @@ async def _run_session(
             wire=rlog,
             decision_provider_factory=make_decision_provider,
         )
-        gated_macros: dict[str, Macro] = {}
-        active_plugins: list[PluginBinding] = []
-        for binding in plugins:
-            checkpoint()
-            try:
-                contribution = await binding.plugin.session_setup(services)
-                owned = (
-                    dict(contribution.gated_macros) if contribution is not None else {}
-                )
-                if any(
-                    not isinstance(name, str)
-                    or name.count("/") != 1
-                    or any(not part or part != part.strip() for part in name.split("/"))
-                    for name in owned
-                ):
-                    raise ValueError(
-                        "plugin-private macros require a trimmed app/name key"
-                    )
-                if any(not isinstance(spec, Macro) for spec in owned.values()):
-                    raise TypeError("plugin-private macros must be Macro instances")
-            except Exception:
-                log.exception("turn plugin setup crashed — plugin skipped")
-                continue
-            taken = gated_macros.keys() & owned.keys()
-            if taken:
-                log.warning(
-                    "gated macro name collision: %s — plugin %s skipped",
-                    sorted(taken),
-                    binding.id,
-                )
-                tr.write(
-                    {
-                        "event": "plugin_macro_collision",
-                        "plugin_id": binding.id,
-                        "macros": sorted(taken),
-                    }
-                )
-                continue
-            gated_macros.update(owned)
-            binding = replace(binding, private_macros=frozenset(owned))
-            active_plugins.append(binding)
-            tr.write(
-                {
-                    "event": "plugin_bound",
-                    "plugin_id": binding.id,
-                    "name": binding.name,
-                    "presentation": binding.presentation,
-                    "private_macros": sorted(binding.private_macros),
-                }
-            )
+        active_plugins, gated_macros = await _setup_plugins(plugins, services, tr)
         # Built-in skills are inlined full-text into SYSTEM; user skills are
         # indexed and loaded on demand via the Skill tool — so only user
         # skills go into the local registry. The first-run screen-layout skill
@@ -269,7 +180,7 @@ async def _run_session(
         )
         engine_run = EngineRun(
             # Off-turn curation and transport lifetime remain host resources.
-            plugins=tuple(active_plugins),
+            plugins=active_plugins,
             mcp=mcp,
             schema_by_name=schema_by_name,
             local_registry=bundle.local_registry,
@@ -340,32 +251,136 @@ async def _run_session(
         session.sentinel_recap = f"session crashed: {e}"
     finally:
         try:
-            # Retain all loaded plugins for cleanup, including partial setup.
-            cancelled: asyncio.CancelledError | None = None
-            # Plugins borrow the session provider: release them before their host.
-            closers = [binding.plugin.aclose for binding in reversed(plugins)]
-            if provider is not None:
-                closers.append(provider.aclose)
-            for close in closers:
-                try:
-                    await close()
-                except asyncio.CancelledError as exc:
-                    # Finish the other resources in this task, then propagate
-                    # cancellation. Moving closes to a new task can break MCP
-                    # transports whose cancellation scopes belong to this one.
-                    cancelled = cancelled or exc
-                except Exception:
-                    log.warning("session resource close failed", exc_info=True)
-            # Trace owns runtime.log and the MCP marker; keep it open until
-            # the wire log closes so its final failures stay in this session.
-            for sink in (rlog, tr):
-                if sink is not None:
-                    try:
-                        sink.close()
-                    except Exception:
-                        log.warning("session log close failed", exc_info=True)
-            if cancelled is not None:
-                raise cancelled
+            await _close_resources(plugins, provider, rlog, tr)
         finally:
             reset_log_context(context)
             writer.close()
+
+
+def _record_wake(tr: Trace, sid: str, model_ref: str, triggers: list[Trigger]) -> None:
+    """Log the session triggers and show a short summary in the terminal."""
+    tr.write(
+        {
+            "event": "wake",
+            "session": sid,
+            "model_ref": model_ref,
+            "triggers": [
+                {
+                    "source": t.source,
+                    "description": t.description,
+                    **({"label": t.label} if t.label else {}),
+                }
+                for t in triggers
+            ],
+        }
+    )
+    scheduled = bool(triggers) and all(
+        (t.source or "").startswith("cron:") for t in triggers
+    )
+    labels = "; ".join(str(t.label) for t in triggers if t.label)
+    headline = "Scheduled task started" if scheduled else "Task started"
+    if labels:
+        headline += ": " + clip(" ".join(labels.split()), 160)
+    elif triggers and all(t.source == "first-run" for t in triggers):
+        headline = "Learning phone controls"
+    log.info(
+        "Session %s started | model=%s | triggers=%s\nDebug files: %s",
+        sid,
+        model_ref,
+        [t.source or "?" for t in triggers],
+        paths.sessions_dir() / sid,
+        extra={
+            "event": "session.started",
+            "model_ref": model_ref,
+            "console": True,
+            "console_message": headline,
+        },
+    )
+
+
+async def _setup_plugins(
+    plugins: tuple[PluginBinding, ...], services: PluginServices, tr: Trace
+) -> tuple[tuple[PluginBinding, ...], dict[str, Macro]]:
+    """Register each plugin and its private macros together.
+
+    The caller closes every plugin, including those that failed to start.
+    """
+    gated_macros: dict[str, Macro] = {}
+    active_plugins: list[PluginBinding] = []
+    for binding in plugins:
+        checkpoint()
+        try:
+            contribution = await binding.plugin.session_setup(services)
+            owned = dict(contribution.gated_macros) if contribution is not None else {}
+            if any(
+                not isinstance(name, str)
+                or name.count("/") != 1
+                or any(not part or part != part.strip() for part in name.split("/"))
+                for name in owned
+            ):
+                raise ValueError("plugin-private macros require a trimmed app/name key")
+            if any(not isinstance(spec, Macro) for spec in owned.values()):
+                raise TypeError("plugin-private macros must be Macro instances")
+        except Exception:
+            log.exception("turn plugin setup crashed — plugin skipped")
+            continue
+        taken = sorted(gated_macros.keys() & owned.keys())
+        if taken:
+            log.warning(
+                "gated macro name collision: %s — plugin %s skipped",
+                taken,
+                binding.id,
+            )
+            tr.write(
+                {
+                    "event": "plugin_macro_collision",
+                    "plugin_id": binding.id,
+                    "macros": taken,
+                }
+            )
+            continue
+        gated_macros.update(owned)
+        active_plugins.append(replace(binding, private_macros=frozenset(owned)))
+        tr.write(
+            {
+                "event": "plugin_bound",
+                "plugin_id": binding.id,
+                "name": binding.name,
+                "presentation": binding.presentation,
+                "private_macros": sorted(owned),
+            }
+        )
+    return tuple(active_plugins), gated_macros
+
+
+async def _close_resources(
+    plugins: tuple[PluginBinding, ...],
+    provider: ChatProvider | None,
+    rlog: RawLog | None,
+    tr: Trace | None,
+) -> None:
+    """Finish session cleanup before propagating cancellation."""
+    cancelled: asyncio.CancelledError | None = None
+    # Plugins may still use the provider during shutdown.
+    closers = [binding.plugin.aclose for binding in reversed(plugins)]
+    if provider is not None:
+        closers.append(provider.aclose)
+    for close in closers:
+        try:
+            await close()
+        except asyncio.CancelledError as exc:
+            # MCP cancellation scopes must exit in the task that opened them.
+            # Save the first cancellation and finish cleanup in this task.
+            cancelled = cancelled or exc
+        except Exception:
+            log.warning("session resource close failed", exc_info=True)
+    # Keep the session trace open to record any failure closing the wire log.
+    for sink in (rlog, tr):
+        if sink is None:
+            continue
+        try:
+            sink.close()
+        except Exception:
+            log.warning("session log close failed", exc_info=True)
+    if cancelled is not None:
+        raise cancelled

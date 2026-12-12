@@ -6,14 +6,13 @@ discarding other entries.
 """
 
 import datetime as dt
-import json
 import logging
 from pathlib import Path
 from typing import NotRequired, TypedDict
 
 from physiclaw.common import paths
 from physiclaw.common.logger import write_json_atomic
-from physiclaw.common.text import read_text
+from physiclaw.common.text import load_json, read_text
 from physiclaw.macros.model import REASON_BAD_INPUT
 from physiclaw.port.locks import FileLockBusy, exclusive_file_lock
 
@@ -53,7 +52,7 @@ def load() -> dict[str, MacroStats]:
     if not path.exists():
         return {}
     try:
-        data = json.loads(read_text(path))
+        data = load_json(read_text(path))
     except (OSError, ValueError):
         log.warning("macro stats unreadable; starting fresh", exc_info=True)
         return {}

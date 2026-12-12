@@ -52,9 +52,10 @@ def test_element_dataclass() -> None:
 # ---------- IconDetector init ----------
 
 
-def test_init_raises_when_model_missing(tmp_path: Path) -> None:
+@pytest.mark.parametrize("filename", ["missing.onnx", "."])
+def test_init_requires_a_model_file(tmp_path: Path, filename: str) -> None:
     with pytest.raises(FileNotFoundError, match="Model not found"):
-        IconDetector(model_path=tmp_path / "missing.onnx")
+        IconDetector(model_path=tmp_path / filename)
 
 
 def test_init_loads_model(tmp_path: Path, mocker) -> None:

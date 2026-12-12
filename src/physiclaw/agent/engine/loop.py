@@ -106,10 +106,10 @@ async def _drive(run: EngineRun, session: Session, state: _LoopState) -> None:
 
         if session.sentinel_status:
             return
-    else:
-        log.warning("engine hit max turns (%d)", run.settings.max_turns)
-        session.sentinel_status = STUCK
-        session.sentinel_recap = f"max turns ({run.settings.max_turns}) reached"
+
+    log.warning("engine hit max turns (%d)", run.settings.max_turns)
+    session.sentinel_status = STUCK
+    session.sentinel_recap = f"max turns ({run.settings.max_turns}) reached"
 
 
 def _stop_if_expired(run: EngineRun, session: Session, turn: int) -> bool:

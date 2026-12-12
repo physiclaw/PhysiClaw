@@ -15,6 +15,7 @@ from dataclasses import dataclass, field, replace
 from typing import Protocol
 
 from physiclaw.common import gesture_vocab, verdict
+from physiclaw.common.bbox import parse_box
 from physiclaw.common.listing import is_header
 from physiclaw.common.mcp_blocks import McpBlock
 from physiclaw.macros.inputs import substitute
@@ -27,12 +28,15 @@ from physiclaw.macros.model import (
     REASON_GUARD_FAILED,
     REASON_TOOL_ERROR,
     RUN,
+    TARGET_BBOX,
     TARGET_LABEL,
     WAIT,
     Clause,
     Macro,
+    MacroError,
     MacroGuard,
     Screen,
+    has_string_coordinates,
     label_readings,
     sub,
 )
@@ -239,9 +243,7 @@ class GestureStep(Step):
     view (image + listing) becomes the screen the next check reads."""
 
     mcp_tool: str = ""
-    # The wire arguments: the object under its server name (`label` for
-    # a press, `direction` for a swipe, `text` for the clipboard) and
-    # `bbox` for the step's `at:`.
+    # Logs and guards use the press label. The server needs only the box.
     args: dict[str, object] = field(default_factory=dict)
 
     @property
@@ -296,13 +298,7 @@ class GestureStep(Step):
         )
 
     def _lowered(self) -> dict[str, builtins.object]:
-        """The wire arguments: the step's args without `label`. The label
-        is the author's half of the target — what the coordinates ARE —
-        and the server knows only `bbox`, so it is stripped. Nothing else
-        changes: the step fires exactly the coordinates the macro
-        declares (a miss shows on the next screen and in the run log,
-        where a person can see and fix it; a silent correction would
-        sometimes land right and sometimes wrong, and read the same)."""
+        """Remove the local label and preserve the recorded coordinates."""
         args = dict(self.args)
         args.pop(TARGET_LABEL, None)
         return args
@@ -324,9 +320,18 @@ class GestureStep(Step):
         return self.mcp_tool != gesture_vocab.SEND_TO_CLIPBOARD
 
     def substituted(self, values: dict[str, str]) -> "Step":
+        args = substitute(self.args, values)
+        box = args.get(TARGET_BBOX)
+        if has_string_coordinates(box):
+            # Validate the resolved box before the runner starts the selected steps.
+            try:
+                coords = [float(v) if isinstance(v, str) else v for v in box]
+                args[TARGET_BBOX] = list(parse_box(coords))
+            except (ValueError, OverflowError) as exc:
+                raise MacroError(f"{self.name}: invalid target box: {exc}") from exc
         return replace(
             self,
-            args=substitute(self.args, values),
+            args=args,
             guard=sub(self.guard, values),
             skip_when=sub(self.skip_when, values),
             when=sub(self.when, values),

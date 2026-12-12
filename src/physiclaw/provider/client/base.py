@@ -8,6 +8,8 @@ from typing import Protocol, cast
 
 import httpx
 
+from physiclaw.common.numbers import is_finite_number
+from physiclaw.common.provider_errors import ProviderConfigurationError
 from physiclaw.provider.client.configuration import CredentialSpec, configured_base_url
 
 
@@ -36,6 +38,10 @@ class BaseAPIProvider:
             raise RuntimeError(
                 f"{type(self).__name__}: PROVIDER_ID and BASE_URL must "
                 "be set on the subclass"
+            )
+        if not is_finite_number(timeout) or timeout <= 0:
+            raise ProviderConfigurationError(
+                "provider timeout must be finite and positive"
             )
         key = self.credentials().require_key(self.PROVIDER_ID)
         self.model = model

@@ -433,7 +433,9 @@ def test_apply_focus_false_without_channel(monkeypatch) -> None:
     assert darwin.camera_apply_focus(MagicMock(), 137.0) is False
 
 
-@pytest.mark.parametrize("value", [float("nan"), float("inf"), -1.0, 65536.0])
+@pytest.mark.parametrize(
+    "value", [float("nan"), float("inf"), -1.0, 65536.0, 137.5, True, 10**400]
+)
 def test_regression_apply_invalid_focus_does_not_touch_channel(
     value, monkeypatch
 ) -> None:

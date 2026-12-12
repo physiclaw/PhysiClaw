@@ -20,7 +20,7 @@ from physiclaw.conductor.spec import model
 from physiclaw.conductor.walk.suspension import SUSPENDED_SCHEMA
 from physiclaw.debug import macros as debug_macros
 from physiclaw.debug import stepping
-from tests.conductor.conductor_fakes import HOME, StepMcp, write_pack
+from tests.conductor.conductor_fakes import HOME, StepMcp, write_local_macro, write_pack
 from tests.support.assertions import present
 
 runner = CliRunner()
@@ -332,6 +332,51 @@ def test_macro_catalog_reports_bad_pack_and_macro():
     assert set(items) == {"broken", "invalid", "zgood/open-app"}
     assert items["broken"]["error"] and items["invalid"]["error"]
     assert items["broken"]["enabled"] is False and items["invalid"]["enabled"] is False
+
+
+def test_local_macro_validation_error_reaches_studio_and_cli() -> None:
+    root = write_pack(playbooks={"flow": FLOW})
+    write_local_macro(
+        root,
+        "flow",
+        "bad",
+        """\
+kind: macro
+schema: 1
+name: bad
+description: invalid target
+inputs:
+  x: {description: left edge}
+steps:
+  - tap: button
+    at: ["{x}", 0, 1]
+""",
+    )
+
+    items = {item["name"]: item for item in debug_macros.macro_catalog()}
+    result = runner.invoke(app, ["macros", "run", "demo/flow.bad"])
+
+    bad = items["demo/flow.bad"]
+    assert bad["enabled"] is False
+    assert bad["error"] and "four coordinates" in bad["error"]
+    assert result.exit_code == 1 and bad["error"] in result.output
+
+
+def test_invalid_local_file_does_not_hide_a_valid_inline_macro() -> None:
+    flow = """\
+description: open home
+route:
+  - start: open
+    macro: {steps: [home_screen]}
+  - page: app.pages.home
+"""
+    root = write_pack(playbooks={"flow": flow})
+    write_local_macro(root, "flow", "open", "[]")
+
+    (item,) = (m for m in debug_macros.macro_catalog() if m["name"] == "demo/flow.open")
+
+    assert item["error"] is None
+    assert debug_macros.find_macro("demo/flow.open").steps[0].tool == "home_screen"
 
 
 def test_macro_catalog_preserves_input_and_macro_descriptions():

@@ -89,11 +89,13 @@ def _show() -> None:
 def _get(
     dotted: Annotated[
         str,
-        typer.Argument(help="Section.key, e.g. engine.max_turns."),
+        typer.Argument(help="Section or section.key, e.g. engine or engine.max_turns."),
     ],
 ) -> None:
-    """Read one dotted key from the effective config."""
+    """Read a section with credentials masked or a single key with its full value."""
     cfg = _load_or_exit()
+    if "." not in dotted:
+        cfg = _redact_secrets(cfg)
     try:
         val = _config.get(cfg, dotted)
     except _config.ConfigError as e:

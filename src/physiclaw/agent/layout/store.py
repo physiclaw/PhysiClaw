@@ -6,7 +6,6 @@ accumulated measurements and completion flag. The Markdown copy presents the lay
 for the agent.
 """
 
-import json
 import logging
 from collections.abc import Mapping, Sequence
 from typing import NotRequired, TypedDict
@@ -14,7 +13,7 @@ from typing import NotRequired, TypedDict
 from physiclaw.common import paths
 from physiclaw.common.bbox import inside, validate_bbox
 from physiclaw.common.logger import write_json_atomic
-from physiclaw.common.text import read_text, write_text
+from physiclaw.common.text import load_json, read_text, write_text
 from physiclaw.contract.dto import Message, UserMessage
 
 log = logging.getLogger(__name__)
@@ -81,7 +80,7 @@ def _load() -> dict[str, object]:
     try:
         if not p.exists():
             return {}
-        data = json.loads(read_text(p))
+        data = load_json(read_text(p))
     except (OSError, ValueError):  # ValueError covers JSON + UTF-8 decode errors
         return {}
     if not isinstance(data, dict):
@@ -212,6 +211,8 @@ def _validate_box(field: str, raw: Sequence[float]) -> str | None:
     """Return an error string if `raw` is not a plausible bbox for `field`,
     else None. Checks geometry then the field's rough region."""
     try:
+        if any(isinstance(v, bool) for v in raw):
+            raise ValueError("boolean coordinate")
         bbox = [float(v) for v in raw]
     except (TypeError, ValueError, OverflowError):
         return f"{field}: bbox must be four numbers [left, top, right, bottom]."

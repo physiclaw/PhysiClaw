@@ -13,7 +13,7 @@ from types import ModuleType
 from typing import TextIO
 
 from physiclaw.port.backends.exposure_units import ticks_from_log2_seconds
-from physiclaw.port.capture import CaptureMutex, CaptureProperties
+from physiclaw.port.capture import CaptureMutex, CaptureProperties, valid_focus_position
 
 log = logging.getLogger(__name__)
 
@@ -241,7 +241,7 @@ def camera_apply_focus(cap: CaptureProperties, value: float) -> bool:
     undefined/ignored while FOCUS_AUTO is on."""
     import cv2
 
-    if not math.isfinite(value) or not 0 <= value <= 2**31 - 1 or int(value) != value:
+    if not valid_focus_position(value):
         return False
     if not cap.set(cv2.CAP_PROP_AUTOFOCUS, 0) or cap.get(cv2.CAP_PROP_AUTOFOCUS) != 0:
         return False

@@ -4,7 +4,6 @@ device API.
 
 import json
 import logging
-import math
 import socket
 import subprocess
 import threading
@@ -12,7 +11,7 @@ import time
 from typing import TYPE_CHECKING, Literal, TextIO
 
 from physiclaw.port.backends.exposure_units import ticks_from_log2_seconds
-from physiclaw.port.capture import CaptureMutex, CaptureProperties
+from physiclaw.port.capture import CaptureMutex, CaptureProperties, valid_focus_position
 
 if TYPE_CHECKING:
     from physiclaw.port.backends.uvc import CameraTerminal
@@ -156,7 +155,7 @@ def camera_controls_match(index: int) -> bool:
             check=True,
         )
         transports = json.loads(result.stdout)
-    except (OSError, subprocess.SubprocessError, ValueError):
+    except (OSError, subprocess.SubprocessError, ValueError, RecursionError):
         log.debug("Could not match AVFoundation capture to USB", exc_info=True)
         return False
     return (
@@ -301,7 +300,7 @@ def camera_read_focus(cap: CaptureProperties) -> float | None:
 def camera_apply_focus(cap: CaptureProperties, value: float) -> bool:
     """Drive the lens to a caller-supplied absolute position via UVC
     (`cap` unused)."""
-    if not math.isfinite(value) or not 0 <= value <= 0xFFFF:
+    if not valid_focus_position(value, 0xFFFF):
         return False
     channel = _camera_terminal()
     return channel is not None and channel.apply_focus(int(value))

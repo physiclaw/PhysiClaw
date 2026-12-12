@@ -15,6 +15,7 @@ from types import MappingProxyType
 from typing import Literal, Protocol, overload
 
 from physiclaw.common.bbox import Bbox, parse_box
+from physiclaw.common.numbers import is_finite_number
 
 type ImageMediaType = Literal["image/jpeg", "image/png"]
 
@@ -37,11 +38,7 @@ def _text(value: str) -> None:
 
 
 def _finite(value: float) -> None:
-    if (
-        isinstance(value, bool)
-        or not isinstance(value, (int, float))
-        or not math.isfinite(value)
-    ):
+    if not is_finite_number(value):
         raise ValueError("decision numbers must be finite")
 
 

@@ -1,14 +1,15 @@
 """Offline accounting for chat and native decision calls in one session."""
 
 import hashlib
-import json
 import math
 import sys
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, Never, NotRequired, TypedDict, TypeGuard
+from typing import Any, NotRequired, TypedDict, TypeGuard
 
+from physiclaw.common.numbers import is_finite_number
+from physiclaw.common.text import strict_json
 from physiclaw.contract.dto import USAGE_BUCKETS
 
 _BILLABLE = {
@@ -64,48 +65,9 @@ class UsageSummary(TypedDict):
     groups: list[_UsageGroup]
 
 
-def _unique_object(pairs: Iterable[tuple[str, object]]) -> dict[str, object]:
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"duplicate JSON key: {key}")
-        result[key] = value
-    return result
-
-
-def _reject_constant(value: str) -> Never:
-    raise ValueError(f"nonfinite JSON value: {value}")
-
-
-def _finite_float(value: str) -> float:
-    number = float(value)
-    if not math.isfinite(number):
-        _reject_constant(value)
-    return number
-
-
 def _parse_json(data: str | bytes) -> object:
-    try:
-        value = json.loads(
-            data,
-            object_pairs_hook=_unique_object,
-            parse_constant=_reject_constant,
-            parse_float=_finite_float,
-        )
-    except RecursionError:
-        raise ValueError("JSON exceeds maximum nesting depth") from None
-    # Bound later hashing/rendering too, independent of a library raising the
-    # interpreter recursion limit. Walking iteratively cannot repeat that crash.
-    pending = [(value, 0)]
-    while pending:
-        item, depth = pending.pop()
-        if depth > 64:
-            raise ValueError("JSON exceeds maximum nesting depth")
-        if isinstance(item, dict):
-            pending.extend((child, depth + 1) for child in item.values())
-        elif isinstance(item, list):
-            pending.extend((child, depth + 1) for child in item)
-    return value
+    # Limit nested trace data before hashing or rendering it.
+    return strict_json(data, max_depth=64)
 
 
 def read_json(path: Path) -> dict[str, object]:
@@ -317,10 +279,7 @@ def usage_rows(events: Iterable[Mapping[str, object]]) -> list[dict[str, object]
 
 
 def valid_elapsed_ms(value: object) -> TypeGuard[int | float]:
-    # JSON integers can overflow float conversion in reports and CLI formatting.
-    return (
-        type(value) is int or type(value) is float
-    ) and 0 <= value <= sys.float_info.max
+    return is_finite_number(value) and value >= 0
 
 
 def usage_error(row: Mapping[str, object]) -> str | None:
@@ -378,10 +337,13 @@ def summarize_usage(rows: Iterable[Mapping[str, object]]) -> UsageSummary:
                 1 if value is None else value
             )
         elapsed = row.get("elapsed_ms")
+        elapsed_total = group["elapsed_ms"]
         if isinstance(elapsed, (int, float)):
-            group["elapsed_ms"]["known"] += elapsed
+            elapsed_total["known"] += elapsed
+            if not is_finite_number(elapsed_total["known"]):
+                raise ValueError("elapsed_ms total exceeds numeric range")
         else:
-            group["elapsed_ms"]["missing"] += 1
+            elapsed_total["missing"] += 1
     return {"calls": calls, "excluded_rows": excluded, "groups": list(groups.values())}
 
 

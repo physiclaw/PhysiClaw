@@ -13,6 +13,7 @@ from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
+from starlette.requests import ClientDisconnect
 
 from physiclaw.core.bridge import handler
 from physiclaw.core.bridge.calib import CalibrationState
@@ -35,6 +36,12 @@ from tests.core.conftest import stream_request
 @pytest.fixture(autouse=True)
 def _no_real_save_screenshot(mocker) -> None:
     mocker.patch("physiclaw.core.bridge.state.save_screenshot")
+
+
+def _armed_bridge() -> BridgeState:
+    bridge = BridgeState()
+    bridge.clear_screenshot()
+    return bridge
 
 
 def _fake_request(
@@ -228,8 +235,7 @@ async def test_handle_screen_dimension_rejects_zero_viewport() -> None:
 
 @pytest.mark.asyncio
 async def test_handle_screenshot_upload_stores_data_and_returns_size() -> None:
-    bridge = BridgeState()
-    bridge.clear_screenshot()  # arms the upload window
+    bridge = _armed_bridge()
 
     resp = await handle_screenshot_upload(_fake_request(body_bytes=PNG), bridge)
 
@@ -241,9 +247,22 @@ async def test_handle_screenshot_upload_stores_data_and_returns_size() -> None:
 
 
 @pytest.mark.asyncio
+async def test_screenshot_upload_accepts_exact_limit_with_leading_zeros(monkeypatch):
+    monkeypatch.setattr(handler, "MAX_UPLOAD_BYTES", len(PNG))
+    bridge = _armed_bridge()
+    request = _fake_request(
+        body_bytes=PNG, headers={"content-length": f"000{len(PNG)}"}
+    )
+
+    response = await handle_screenshot_upload(request, bridge)
+
+    assert response.status_code == 200
+    assert bridge.take_pending_screenshot() == PNG
+
+
+@pytest.mark.asyncio
 async def test_handle_screenshot_upload_400_on_empty_body() -> None:
-    bridge = BridgeState()
-    bridge.clear_screenshot()
+    bridge = _armed_bridge()
 
     resp = await handle_screenshot_upload(_fake_request(body_bytes=b""), bridge)
 
@@ -266,8 +285,7 @@ async def test_handle_screenshot_upload_consumes_the_armed_window(
     silenced_log,
 ) -> None:
     """One armed window admits one upload — the second is rejected."""
-    bridge = BridgeState()
-    bridge.clear_screenshot()
+    bridge = _armed_bridge()
 
     first = await handle_screenshot_upload(_fake_request(body_bytes=PNG), bridge)
     second = await handle_screenshot_upload(_fake_request(body_bytes=PNG), bridge)
@@ -280,8 +298,7 @@ async def test_handle_screenshot_upload_consumes_the_armed_window(
 async def test_handle_screenshot_upload_pins_first_lan_ip(silenced_log) -> None:
     """Trust-on-first-use: with no fresh poller known, the first LAN
     uploader is admitted (and remembered); a different IP is rejected."""
-    bridge = BridgeState()
-    bridge.clear_screenshot()
+    bridge = _armed_bridge()
     first = await handle_screenshot_upload(
         _fake_request(body_bytes=PNG, client_host="192.168.1.30"), bridge
     )
@@ -302,8 +319,7 @@ async def test_handle_screenshot_upload_pins_first_lan_ip(silenced_log) -> None:
 
 @pytest.mark.asyncio
 async def test_handle_screenshot_upload_415_on_non_image(silenced_log) -> None:
-    bridge = BridgeState()
-    bridge.clear_screenshot()
+    bridge = _armed_bridge()
 
     resp = await handle_screenshot_upload(
         _fake_request(body_bytes=b"<html>not an image</html>"), bridge
@@ -318,8 +334,7 @@ async def test_handle_screenshot_upload_413_on_oversized_body(
     monkeypatch: pytest.MonkeyPatch, silenced_log
 ) -> None:
     monkeypatch.setattr(handler, "MAX_UPLOAD_BYTES", 8)
-    bridge = BridgeState()
-    bridge.clear_screenshot()
+    bridge = _armed_bridge()
 
     streamed = await handle_screenshot_upload(_fake_request(body_bytes=PNG), bridge)
     declared = await handle_screenshot_upload(
@@ -329,6 +344,37 @@ async def test_handle_screenshot_upload_413_on_oversized_body(
     assert streamed.status_code == 413
     assert declared.status_code == 413
     assert bridge._screenshot_data is None
+
+
+@pytest.mark.parametrize(
+    ("length", "status"),
+    [("invalid", 400), pytest.param("9" * 5000, 413, id="oversized-length")],
+)
+async def test_rejected_upload_length_preserves_pending_request(length, status):
+    bridge = _armed_bridge()
+    request = _fake_request(body_bytes=PNG, headers={"content-length": length})
+
+    response = await handle_screenshot_upload(request, bridge)
+
+    assert response.status_code == status
+    assert bridge.upload_armed()
+    assert bridge.take_pending_screenshot() is None
+
+
+async def test_interrupted_upload_does_not_publish_partial_screenshot():
+    bridge = _armed_bridge()
+    request = _fake_request()
+
+    async def stream():
+        yield PNG
+        raise ClientDisconnect
+
+    request.stream = stream
+    response = await handle_screenshot_upload(request, bridge)
+
+    assert response.status_code == 400
+    assert bridge.upload_armed()
+    assert bridge.take_pending_screenshot() is None
 
 
 # ---------- handle_recent_screenshots ----------
@@ -452,6 +498,7 @@ async def test_mode_switch_calibrate_with_phase_passes_kwargs() -> None:
                 "phase": "dot",
                 "dot_x": 0.3,
                 "dot_y": 0.7,
+                "self": "unrelated field",
             }
         ),
         phone,
@@ -464,6 +511,28 @@ async def test_mode_switch_calibrate_with_phase_passes_kwargs() -> None:
     assert body == {"ok": True, "mode": "calibrate", "phase": "dot"}
     assert cal.phase == "dot"
     assert cal.dot_position == (0.3, 0.7)
+
+
+async def test_mode_switch_keeps_default_for_omitted_dot_coordinate():
+    phone = PageState(BridgeState(), CalibrationState())
+    request = _fake_request(json_obj={"mode": "calibrate", "phase": "dot"})
+
+    response = await handle_mode_switch(request, phone, nullcontext)
+
+    assert response.status_code == 200
+    assert phone.cal.dot_position == (0.5, 0.5)
+
+
+async def test_mode_switch_passes_assistive_touch_nonce():
+    phone = PageState(BridgeState(), CalibrationState())
+    request = _fake_request(
+        json_obj={"mode": "calibrate", "phase": "assistive_touch", "nonce_bits": [0, 1]}
+    )
+
+    response = await handle_mode_switch(request, phone, nullcontext)
+
+    assert response.status_code == 200
+    assert "nonce" in phone.get_state()
 
 
 @pytest.mark.asyncio
@@ -538,8 +607,7 @@ async def test_handle_calib_touch_records_touch_with_screenshot_pcts() -> None:
     assert json.loads(bytes(resp.body)) == {"ok": True}
     assert len(cal.touches) == 1
     touch = cal.touches[0]
-    assert touch["x"] == 0.5  # 100/200
-    assert touch["y"] == 0.5  # 200/400
+    assert touch == {"x": 0.5, "y": 0.5}
 
 
 @pytest.mark.asyncio
@@ -760,8 +828,7 @@ async def test_touch_requires_rendered_phase_identity(body):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("clear_first", [False, True])
 async def test_regression_old_stream_cannot_overwrite_a_newer_upload(clear_first):
-    bridge = BridgeState()
-    bridge.clear_screenshot()
+    bridge = _armed_bridge()
     request = _fake_request()
     newer = PNG + b"new"
 
@@ -786,8 +853,7 @@ async def test_regression_old_stream_cannot_overwrite_a_newer_upload(clear_first
 
 @pytest.mark.asyncio
 async def test_old_stream_cannot_consume_newly_cleared_window():
-    bridge = BridgeState()
-    bridge.clear_screenshot()
+    bridge = _armed_bridge()
     request = _fake_request()
 
     async def stream():
@@ -809,6 +875,7 @@ async def test_old_stream_cannot_consume_newly_cleared_window():
     [
         {"mode": "calibrate", "phase": ["grid"]},
         {"mode": "calibrate", "phase": "dot", "dot_x": float("nan")},
+        {"mode": "calibrate", "phase": "dot", "dot_y": True},
         {"mode": "calibrate", "phase": "assistive_touch", "nonce_bits": 1},
     ],
 )

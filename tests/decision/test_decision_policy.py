@@ -1,5 +1,6 @@
 """Gesture and target selection scales without executable cross products."""
 
+import sys
 from collections.abc import Mapping
 from dataclasses import replace
 
@@ -203,7 +204,24 @@ def test_source_indices_survive_channel_order_vetoes_and_duplicate_boxes(context
     assert question_profile(reordered, tools=REVIEW_TOOLS) == profile
 
 
-@pytest.mark.parametrize("suffix", ["unknown", "01", "-1", "1:2"])
+@pytest.mark.parametrize(
+    "suffix",
+    [
+        "unknown",
+        "01",
+        "-1",
+        "1:2",
+        "١",
+        pytest.param(
+            "1" * 5000,
+            id="over-integer-limit",
+            marks=pytest.mark.skipif(
+                not 0 < sys.get_int_max_str_digits() < 5000,
+                reason="This interpreter accepts 5000-digit integers",
+            ),
+        ),
+    ],
+)
 def test_noncanonical_target_indices_are_rejected_instead_of_renumbered(
     context, suffix
 ):

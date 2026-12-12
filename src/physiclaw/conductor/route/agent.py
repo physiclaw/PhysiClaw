@@ -113,11 +113,8 @@ def _guard_grants(
                     f"{hit} — this step declares that never_tap, and a macro "
                     "runs its recorded steps without proposing a tap"
                 )
-            if any(isinstance(v, str) for v in tap.bbox):
-                # A box the run fills from an input default is one the
-                # runtime guard cannot judge against the screen (a
-                # placeholder has no centre); under a never_tap it is
-                # refused here rather than let through unjudged.
+            if tap.bbox is None:
+                # The guard needs a fixed box to check this tap against the screen.
                 raise PlaybookError(
                     f"{where}: `tools` grants macro {macro.name!r}, whose "
                     f"{tap.label[0]!r} box carries a placeholder — this step "
@@ -197,7 +194,7 @@ def _parse_context(
         raise PlaybookError(
             f"{where}: `context:` is the block the call is built from — {keys}"
         )
-    unknown = sorted(set(raw) - set(_CONTEXT_KEYS))
+    unknown = sorted(map(str, raw.keys() - _CONTEXT_KEYS))
     if unknown:
         raise PlaybookError(
             f"{where}: `context:` has unknown key(s) {', '.join(unknown)} — "

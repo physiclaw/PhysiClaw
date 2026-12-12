@@ -31,6 +31,7 @@ def _write_memory(text: str = MEMORY) -> None:
         ({"log": 999}, False),
         ({"shopping_prefs": "yes"}, False),  # named to include, or left out
         ({"Bad-Slug": True}, False),
+        ({"prefs\n": True}, False),
         ([], False),
     ],
 )
@@ -51,6 +52,11 @@ def test_memory_slice_is_token_matched_and_fail_closed() -> None:
     # `shopping` is a substring of both headings but a token of neither.
     assert memory.load({"shopping": True}) == {"shopping": ""}
     assert memory.load({"nothing": True}) == {"nothing": ""}
+
+
+def test_load_rejects_a_boolean_log_count() -> None:
+    with pytest.raises(ValueError, match="log entry count must be an integer"):
+        memory.load({"log": True})
 
 
 def test_the_whole_file_and_the_log_load_when_named() -> None:

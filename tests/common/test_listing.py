@@ -187,6 +187,7 @@ def test_element_is_canonical_by_construction() -> None:
         # The numeric grammar closure: either would compose a row the
         # parsers cannot match back (`^\d+` / `[0-9.]+`).
         ({"id": -1}, "non-negative integer"),
+        ({"conf": -0.001}, "finite and ≥ 0"),
         ({"conf": -0.5}, "finite and ≥ 0"),
         ({"conf": float("nan")}, "finite and ≥ 0"),
         ({"bbox": (0.1, 0.2, 0.3, float("inf"))}, "finite"),
@@ -206,6 +207,14 @@ def test_element_rejects_row_grammar_violations(
     }
     with pytest.raises(ValueError, match=match):
         Element(**{**base, **override})
+
+
+def test_element_signed_zero_confidence_round_trips() -> None:
+    element = Element(1, "text", "zero", (0, 0, 1, 1), -0.0)
+
+    row = element.row()
+
+    assert parse_row(row) == element
 
 
 def test_element_dict_round_trip() -> None:

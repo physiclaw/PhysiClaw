@@ -26,13 +26,11 @@ from collections.abc import Callable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import replace
 
-from ruamel.yaml.error import YAMLError
-
 from physiclaw.common import bbox, gesture_vocab
 from physiclaw.common.bbox import Bbox
 from physiclaw.common.pack_format import KIND_MACRO, header_gap
 from physiclaw.common.placeholders import resolve_data_placeholders
-from physiclaw.common.yaml import safe_yaml
+from physiclaw.common.yaml import safe_yaml, yaml_error
 from physiclaw.macros.inputs import resolve_inputs
 from physiclaw.macros.model import (
     ALLOWED_STEP_TOOLS,
@@ -66,6 +64,7 @@ from physiclaw.macros.model import (
     check_name,
     checked_readings,
     handle,
+    has_string_coordinates,
     parse_ref,
     step_handle,
 )
@@ -157,11 +156,7 @@ type _ObjectParser = Callable[
 ]
 
 
-# One record per object-taking verb: how its object (and, for a swipe,
-# the stroke keys beside it) becomes wire arguments, and how the object
-# is spelled — for the error that asks for one. Keyed exactly like
-# `OBJECT_ARG`, which names the wire key; the pin below keeps the two
-# tables the same set of verbs.
+# Pair each parser with the example shown when its argument is missing.
 _OBJECTS: dict[str, tuple[_ObjectParser, str]] = {
     **{
         t: (_press_object, f'`- {t}: "Paste"` with `at: [...]`')
@@ -197,8 +192,8 @@ def parse_macro(
     field — never a partially-valid spec."""
     try:
         data = _yaml.load(io.StringIO(text))
-    except YAMLError as e:
-        raise MacroError(f"invalid YAML: {e}") from e
+    except Exception as e:  # YAML scalar constructors can raise ValueError.
+        raise MacroError(yaml_error(e)) from e
     if not isinstance(data, dict):
         raise MacroError("a macro file must be a YAML mapping (key: value pairs)")
 
@@ -448,10 +443,7 @@ def _argless(i: int, verb: str) -> Step:
 def _step_args(
     tool: str, step: Mapping[str, object], where: str, input_names: set[str]
 ) -> dict[str, object]:
-    """The verb's object and `at:` → the wire arguments, validated per
-    verb: a press wants a label (one string or readings of ONE target)
-    with `at`; a swipe a direction with `at`; the clipboard its text;
-    `wait` its seconds; an argless verb nothing at all."""
+    """Parse step arguments, leaving input-dependent coordinates for substitution."""
     obj = step[tool]
     at = step.get("at")
     if "at" in step and tool not in BOXED_TOOLS:
@@ -479,15 +471,31 @@ def _step_args(
     parse_object, _ = _OBJECTS[tool]
     args = parse_object(tool, obj, where, step)
     if at is not None:
-        if not (isinstance(at, list) and any(isinstance(v, str) for v in at)):
-            # A literal box is judged here so a malformed one never
-            # reaches the wire. A box carrying `{placeholder}` strings
-            # stays server-checked
-            # (the placeholder pass below vets the names).
-            _box(at, f"{where}: `at`")
         _check_placeholders(at, input_names, where)
+        _check_target_box(at, where)
         args[TARGET_BBOX] = at
     return args
+
+
+def _check_target_box(value: object, where: str) -> None:
+    """Validate literal coordinates now and defer only input-dependent checks."""
+    if not has_string_coordinates(value):
+        _box(value, f"{where}: `at`")
+        return
+    if len(value) != 4:
+        raise MacroError(f"{where}: `at` must have four coordinates")
+    # Try the outer bounds for unknown coordinates. Identical expressions
+    # on opposite edges always collapse the box, even if these bounds fit.
+    widest = list(value)
+    for index, coordinate in enumerate(value):
+        if isinstance(coordinate, str) and _names_in(coordinate, where):
+            widest[index] = 0 if index < 2 else 1
+    left, top, right, bottom = value
+    if left == right or top == bottom or not bbox.bbox_on_screen(widest):
+        raise MacroError(
+            f"{where}: `at` coordinates must allow left < right and top < bottom "
+            "within [0, 1]"
+        )
 
 
 def _example(tool: str) -> str:
@@ -802,7 +810,9 @@ def _parse_check(raw: object, where: str, input_names: set[str]) -> Clause:
         )
     clause = _clause_expr(raw, where)
     _check_single_chars(clause, where)
-    _check_clause_placeholders(clause, input_names, where)
+    for leaf in clause.walk():
+        if isinstance(leaf, TextClause):
+            _check_placeholders(leaf.text, input_names, where)
     return clause
 
 
@@ -962,28 +972,6 @@ def _check_single_chars(clause: Clause, where: str) -> None:
         )
 
 
-def _check_clause_placeholders(
-    clause: Clause, input_names: set[str], where: str
-) -> None:
-    """Every `{name}` in a check must name a declared input, exactly as in
-    a step's arguments. Undeclared names used to be accepted and then matched
-    literally at replay — silently inverting `forbid`/`skip_when`, which a
-    never-present string satisfies. `placeholders` also raises on a stray
-    brace, so a typo'd template fails at load rather than on the rig."""
-    for leaf in clause.walk():
-        if not isinstance(leaf, TextClause):
-            continue
-        undeclared = sorted(_names_in(leaf.text, where) - input_names)
-        if undeclared:
-            raise MacroError(
-                f"{where}: placeholder(s) {', '.join(undeclared)} "
-                "not declared under `inputs`"
-            )
-
-
-# ---------- placeholder validation for step arguments ----------
-
-
 def _check_placeholders(value: object, input_names: set[str], where: str) -> None:
     """Validate placeholders in strings, list items, and mapping values.
 
@@ -1005,8 +993,8 @@ def _check_placeholders(value: object, input_names: set[str], where: str) -> Non
         # placeholder — the classic mistake. Detect the exact shape and
         # point at the fix instead of failing later at the server.
         if len(value) == 1:
-            (k, v), *_ = value.items()
-            if v is None and isinstance(k, str) and INPUT_NAME_RE.match(k):
+            ((k, v),) = value.items()
+            if v is None and isinstance(k, str) and INPUT_NAME_RE.fullmatch(k):
                 raise MacroError(
                     f"{where}: {{{k}}} was parsed as a YAML mapping — "
                     f'quote placeholder strings: "{{{k}}}"'
@@ -1064,7 +1052,7 @@ def _prose(value: object, where: str) -> str:
     Rejected, never silently collapsed: these strings are instructions the
     agent reads, and quietly rewriting them is its own trap."""
     text = _require_str(value, where)
-    if "\n" in text or "\r" in text:
+    if len(text.splitlines()) > 1:
         raise MacroError(
             f"{where} must be a single line — it is rendered into the agent's "
             "prompt, where extra lines can forge headings. Keep it to one line."

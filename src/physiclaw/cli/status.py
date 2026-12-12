@@ -25,7 +25,7 @@ def pending_verification(calibration: "Calibration") -> str | None:
     return None
 
 
-def _file_info(path: Path) -> tuple[stat_result | None, str | None]:
+def file_info(path: Path) -> tuple[stat_result | None, str | None]:
     """Read regular-file metadata once; missing files have neither info nor error."""
     try:
         info = path.stat()
@@ -75,7 +75,7 @@ def status() -> None:
     """Show calibration + model state at a glance. Doesn't probe hardware."""
     typer.echo(section("PhysiClaw status"))
 
-    model_info, model_error = _file_info(paths.omniparser_onnx())
+    model_info, model_error = file_info(paths.omniparser_onnx())
     if model_info is not None:
         size_mb = model_info.st_size / 1024 / 1024
         _row("vision model", f"ok  ({size_mb:.0f} MB)", ready=True)
@@ -86,7 +86,7 @@ def status() -> None:
     _row("calibration", calibration, ready=calibration == "complete")
 
     jobs = paths.jobs_file()
-    jobs_info, jobs_error = _file_info(jobs)
+    jobs_info, jobs_error = file_info(jobs)
     if jobs_info is not None:
         _row("jobs file", str(jobs), ready=True)
     else:

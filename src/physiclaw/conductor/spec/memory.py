@@ -36,6 +36,6 @@ def memory_gap(spec: object) -> str | None:
                 f"`{part}: {value!r}` must be `true` — a part is named to "
                 "include it, and left out to leave it behind"
             )
-        elif part not in PARTS and not INPUT_NAME_RE.match(part):
+        elif part not in PARTS and not INPUT_NAME_RE.fullmatch(part):
             return f"part {part!r} must be a `## <slug>` heading of memory.md"
     return None

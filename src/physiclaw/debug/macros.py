@@ -7,6 +7,7 @@ A macro rehearsal applies the macro's guards without a playbook's page checks.
 from dataclasses import asdict
 from typing import NotRequired, TypedDict
 
+from physiclaw.common.pack_format import entry_of
 from physiclaw.conductor.drive import exchange
 from physiclaw.conductor.drive.hooks import Emit, McpCaller, Observe
 from physiclaw.conductor.load.pack import qualified_all
@@ -14,6 +15,7 @@ from physiclaw.conductor.spec.pack import macro_app, qualified_macro
 from physiclaw.conductor.spec.specfile import SpecError
 from physiclaw.contract.dto import ToolCall
 from physiclaw.macros.model import Macro, MacroError
+from physiclaw.macros.steps import GestureStep
 from physiclaw.macros.steps import Step as MacroStep
 
 
@@ -54,13 +56,22 @@ def _macro_item(
 
 def _step_detail(st: MacroStep) -> str:
     """Return the target label, text, or step object shown beside a gesture."""
-    args = getattr(st, "args", None) or {}
+    if not isinstance(st, GestureStep):
+        return st.object
+    args = st.args
     label = args.get("label") or args.get("text")
     if isinstance(label, list):
         label = " / ".join(map(str, label))
     if label:
         return str(label)
-    return st.object  # a wait's seconds, a jump line's mark
+    return st.object
+
+
+def macro_file_ref(app: str, name: str, playbook: str | None = None) -> str:
+    """Return a macro file's rehearsal name. Child playbooks share the entry's files."""
+    if playbook:
+        name = f"{entry_of(playbook)}.{name}"
+    return qualified_macro(app, name)
 
 
 def _pack_macros(app: str) -> tuple[dict[str, Macro], dict[str, str]]:
@@ -74,8 +85,14 @@ def _pack_macros(app: str) -> tuple[dict[str, Macro], dict[str, str]]:
         pack = load_pack(app)
     except (SpecError, OSError) as e:
         raise MacroError(f"pack {app!r}: {e}") from e
-    errors = {qualified_macro(app, n): e for n, e in pack.macro_errors.items()}
-    return qualified_all(app, pack), errors
+    macros = qualified_all(app, pack)
+    errors = {macro_file_ref(app, n): e for n, e in pack.macro_errors.items()}
+    for entry, files in pack.local.items():
+        for name, error in files.macros.errors.items():
+            errors[macro_file_ref(app, name, entry)] = error
+    # An inline macro can share a rejected file's name. Show the macro
+    # that rehearsal would run.
+    return macros, {name: error for name, error in errors.items() if name not in macros}
 
 
 def macro_catalog() -> list[MacroItem]:

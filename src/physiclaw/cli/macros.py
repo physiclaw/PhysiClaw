@@ -1,15 +1,10 @@
-"""``physiclaw macros`` — author, rehearse, and track gesture macros.
+"""Create, rehearse and track gesture macros.
 
-The user's side of `physiclaw.macros`: `init` scaffolds one, `list` shows
-what's on disk, `check` lints every macro file (printing exactly why a
-file is excluded), `runs` replays a past run's per-step log,
-`run` rehearses one macro against the live server — the mandatory test
-step before setting ``enabled: true``, and it takes ``--start-at`` so the
-resumed path the agent can take is rehearsable too — and `stats` shows the run
-counters the runner records. Rehearsals count in stats on purpose
-(`runner.run_and_record` owns that fold, shared with the engine): a
-successful rehearsal is evidence the path works and resets
-``consecutive_aborts``.
+`init` and `run` support both user and pack macros. `list` and `check` scan
+user macros. Use `playbooks check` to validate files in a pack.
+
+`runs` shows per-step logs and `stats` shows the counters shared with the
+engine. A successful rehearsal resets `consecutive_aborts`.
 """
 
 import asyncio
@@ -37,10 +32,11 @@ from physiclaw.macros import runner as macro_runner
 from physiclaw.macros import stats as macro_stats
 from physiclaw.macros import store as macro_store
 from physiclaw.macros.model import Macro, MacroError
+from physiclaw.macros.scaffold import init_commands
 
 macros_app = typer.Typer(
     no_args_is_help=True,
-    help="User-authored gesture macros (~/.physiclaw/macros/<name>.yml).",
+    help="Create and rehearse gesture macros for the user or a playbook pack.",
 )
 
 # Indent of a step's detail lines, under the step line's own two spaces.
@@ -58,51 +54,47 @@ def init(
         str | None,
         typer.Option(
             "--app",
-            help="Scaffold into a pack instead: <app> for the pack's macros/, "
-            "<app>/<playbook> for one route's own.",
+            help="Use <app> for a shared pack macro or <app>/<playbook> "
+            "for a macro local to the playbook's entry.",
         ),
     ] = None,
 ) -> None:
-    """Scaffold a new macro from a commented template — a user macro, or
-    with --app a pack's or a playbook's recorded hand."""
+    """Scaffold a new macro in ~/.physiclaw/macros/ or in a pack with --app."""
     try:
-        path = macro_store.init_macro(name, root=_pack_macros_root(app))
+        root, ref = _macro_destination(name, app)
+        path = macro_store.init_macro(name, root=root, run_name=ref)
     except (MacroError, OSError) as e:
         exit_error(str(e))
     typer.echo(ok(str(path)))
     typer.echo("Next:")
-    if app is not None:
-        typer.echo("  1. edit it, then: physiclaw playbooks check")
-        typer.echo(
-            f"  2. rehearse the route that names it: physiclaw playbooks run {app}"
-        )
-    else:
-        typer.echo("  1. edit it, then: physiclaw macros check")
-        typer.echo(f"  2. rehearse:      physiclaw macros run {name} -i message=hi")
+    check, rehearse = init_commands(ref)
+    typer.echo(f"  1. Edit the file and run {check}")
+    typer.echo(f"  2. Rehearse with {rehearse}")
     typer.echo(
-        "  3. once it succeeds, flip `enabled: false` to true (or delete the line)"
+        "  3. Once it succeeds, flip `enabled: false` to true (or delete the line)"
     )
 
 
-def _pack_macros_root(app: str | None) -> Path | None:
-    """Where `--app` puts a macro — `pack.macros_root`, the layout rule's
-    one home; None for the user macros dir."""
+def _macro_destination(name: str, app: str | None) -> tuple[Path | None, str]:
+    """Return the scaffold directory and the name used by `macros run`."""
     if app is None:
-        return None
+        return None, name
     from physiclaw.conductor.load import pack as pb
+    from physiclaw.debug.macros import macro_file_ref
 
-    name, _, playbook = app.partition("/")
-    if not name or "/" in playbook:
+    pack, _, playbook = app.partition("/")
+    if not pack or "/" in playbook:
         exit_error(f"--app takes <app> or <app>/<playbook>, not {app!r}")
     try:
-        return pb.macros_root(name, playbook or None)
+        root = pb.macros_root(pack, playbook or None)
     except pb.PlaybookError as e:
         exit_error(str(e))
+    return root, macro_file_ref(pack, name, playbook)
 
 
 @macros_app.command("list")
 def list_cmd() -> None:
-    """List every macro file: enabled, disabled, or invalid."""
+    """List user macros, including disabled and invalid files."""
     macro_store.ensure_format_readme()
     entries = macro_store.scan()
     if not entries:
@@ -123,7 +115,7 @@ def list_cmd() -> None:
 
 @macros_app.command()
 def check() -> None:
-    """Validate every macro file; exit 1 if any is invalid."""
+    """Validate user macros and exit 1 if any are invalid. For packs, use playbooks check."""
     macro_store.ensure_format_readme()
     entries = macro_store.scan()
     bad = [e for e in entries if e.spec is None]
@@ -182,8 +174,8 @@ def run(
     name: Annotated[
         str,
         typer.Argument(
-            help="A user macro's directory name, or a pack macro as "
-            "<app>/<name> (an inline body is <app>/<playbook>.<move>)."
+            help="A user macro name, a pack macro as <app>/<name>, a local file "
+            "as <app>/<entry>.<name>, or an inline body as <app>/<playbook>.<move>."
         ),
     ],
     inputs: Annotated[

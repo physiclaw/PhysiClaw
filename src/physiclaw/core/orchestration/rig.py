@@ -7,7 +7,6 @@ between actions.
 
 from __future__ import annotations
 
-import json
 import logging
 import threading
 from collections.abc import Callable, Iterator, Sequence
@@ -16,7 +15,7 @@ from typing import TYPE_CHECKING
 
 from physiclaw.common import paths
 from physiclaw.common.logger.evidence import OperationRecorder
-from physiclaw.common.text import read_text
+from physiclaw.common.text import read_json_object
 from physiclaw.core.bridge import BridgeState
 from physiclaw.core.calibration import PARK_PCT, Calibration, ScreenTransforms
 from physiclaw.core.hardware.arm import StylusArm
@@ -37,16 +36,8 @@ TOOL_LOCK_WAIT_SECONDS = 10.0
 
 def _layout_learned() -> bool:
     """Read the layout progress marker without importing the agent package."""
-    p = paths.screen_layout_json()
-    if not p.exists():
-        return False
-    try:
-        data = json.loads(read_text(p))
-    except (OSError, ValueError):  # ValueError covers JSON + UTF-8 decode errors
-        return False
-    # "layout_learned" is written by agent-side layout.record() once
-    # every box is captured; core only reads it (keep in sync with that writer).
-    return bool(isinstance(data, dict) and data.get("layout_learned"))
+    data = read_json_object(paths.screen_layout_json())
+    return data is not None and data.get("layout_learned") is True
 
 
 class HardwareRig:

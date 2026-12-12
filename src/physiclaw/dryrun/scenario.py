@@ -152,11 +152,15 @@ class Phone:
         dy = (end.imag - start.imag) * SCREEN_SIZE[1] / SCREEN_MM[1]
         # The iOS Shortcut fetches queued text only on a stationary AT long-press.
         if self.screen == "keyboard" and abs(x - 39) < 12 and abs(y - 260) < 12:
-            if duration >= 0.5 and abs(end - start) < 0.1 and self.fetch_clipboard:
+            if (
+                duration >= 0.5
+                and abs(end - start) < 0.1
+                and self.fetch_clipboard is not None
+            ):
                 self.clipboard = self.fetch_clipboard()
-            if not self.clipboard:
-                return "The clipboard shortcut did not fetch the queued reply"
-            return None
+                if self.clipboard:
+                    return None
+            return "The clipboard shortcut did not fetch the queued reply"
         if self.screen == "done" and 770 <= y <= 820:
             left, top, right, bottom = (140, 770, 280, 820)
             next_screen = "home"

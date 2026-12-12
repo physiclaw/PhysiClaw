@@ -17,6 +17,8 @@ from physiclaw.common.filenames import is_portable_name
 from physiclaw.common.text import read_text
 
 log = logging.getLogger(__name__)
+
+_FRONTMATTER_END = re.compile(r"^---[ \t]*(?:\n+|\Z)", re.MULTILINE)
 # Same single-component names accepted by `physiclaw skills install`.
 _NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.\-]*")
 
@@ -215,16 +217,17 @@ def _load_reference(skill: Skill, ref_path: str) -> str:
 
 
 def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
-    """Parse `---\\nkey: value\\n...\\n---\\n<body>`. Simple scalar-only
-    format with optional balanced quotes; missing or malformed frontmatter
-    returns ({}, text)."""
+    """Read scalar fields between opening and closing `---` lines.
+
+    Leave the text intact if either delimiter is missing.
+    """
     if not text.startswith("---\n"):
         return {}, text
-    end = text.find("\n---", 4)
-    if end < 0:
+    closing = _FRONTMATTER_END.search(text, 4)
+    if closing is None:
         return {}, text
-    fm_text = text[4:end]
-    body = text[end + 4 :].lstrip("\n")
+    fm_text = text[4 : closing.start()]
+    body = text[closing.end() :]
     fm: dict[str, str] = {}
     for line in fm_text.splitlines():
         if ":" in line:

@@ -145,6 +145,29 @@ async def test_run_calls_each_step_with_substituted_args() -> None:
     ]
 
 
+TEMPLATED_TAP = TWO_STEPS.replace(
+    '  - send_to_clipboard: "{msg}"', '  - tap: t\n    at: ["{msg}", 0.2, 0.3, 0.4]'
+)
+
+
+async def test_templated_box_is_numeric_on_the_wire() -> None:
+    mcp = FakeCaller([_gesture("went home"), _gesture("tapped")])
+
+    await run(_spec(TEMPLATED_TAP), {"msg": "0.1"}, mcp)
+
+    assert mcp.calls[1] == ("tap", {"bbox": [0.1, 0.2, 0.3, 0.4]})
+
+
+@pytest.mark.parametrize("left", ["bad", "nan", "0.3", "-0.01", "1e500"])
+async def test_invalid_bound_box_prevents_even_the_first_gesture(left: str) -> None:
+    mcp = FakeCaller([])
+
+    with pytest.raises(MacroError, match="invalid target box"):
+        await run(_spec(TEMPLATED_TAP), {"msg": left}, mcp)
+
+    assert mcp.calls == []
+
+
 async def test_run_success_result_reports_all_steps() -> None:
     mcp = FakeCaller([_gesture("went home"), _gesture("copied")])
 

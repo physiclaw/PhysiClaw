@@ -17,6 +17,8 @@ from urllib.parse import parse_qs, urlsplit
 
 from physiclaw import port as platform
 from physiclaw.common.assets import QR_CODE_JS, STATIC_DIR
+from physiclaw.common.image import image_media_type
+from physiclaw.common.text import load_json
 
 PAGE_PATH = "/test-assistive-touch"
 API_PATH = "/api/test-assistive-touch"
@@ -219,8 +221,8 @@ class TestHandler(BaseHTTPRequestHandler):
                 return
             if self.command == "POST" and path == API_PATH + "/clipboard":
                 try:
-                    body = json.loads(self._body(MAX_JSON_BYTES))
-                except (ValueError, RecursionError):
+                    body = load_json(self._body(MAX_JSON_BYTES))
+                except ValueError:
                     raise RequestError(400, "Invalid JSON") from None
                 if body != {}:
                     raise RequestError(400, "Expected an empty code-generation request")
@@ -244,18 +246,15 @@ class TestHandler(BaseHTTPRequestHandler):
                         == [state.instance_id]
                         else b""
                     )
-                if not data:
+                media_type = image_media_type(data)
+                if media_type is None:
                     raise RequestError(404, "Image replaced")
-                self._reply(
-                    200,
-                    data,
-                    "image/png" if data.startswith(b"\x89PNG") else "image/jpeg",
-                )
+                self._reply(200, data, media_type)
                 return
         else:
             if self.command == "POST" and path == "/api/bridge/screenshot":
                 data = self._body(MAX_UPLOAD_BYTES)
-                if not data.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")):
+                if image_media_type(data) is None:
                     raise RequestError(400, "Upload a PNG or JPEG image")
                 with state.lock:
                     state.image = data

@@ -386,9 +386,9 @@ def _parse_page(name: str, spec: object, file: str = "") -> PageDecl:
     where = f"{file}: page `{name}`" if file else f"page `{name}`"
     if not isinstance(spec, dict):
         raise PagesError(f"{where}: spec must be a mapping")
-    unknown = sorted(set(spec.keys()) - set(PAGE_DECL_FIELDS))
+    unknown = sorted(map(str, spec.keys() - PAGE_DECL_FIELDS))
     if unknown:
-        raise PagesError(f"{where}: unknown key(s): {', '.join(map(str, unknown))}")
+        raise PagesError(f"{where}: unknown key(s): {', '.join(unknown)}")
 
     anchors = _parse_anchors(spec.get("anchors"), where)
 
@@ -452,9 +452,9 @@ def parse_target(
     if isinstance(raw, (str, list)):
         spec: Mapping[str, object] = {key: raw}
     elif isinstance(raw, dict):
-        unknown = sorted(set(raw.keys()) - {key, "within"})
+        unknown = sorted(map(str, raw.keys() - {key, "within"}))
         if unknown:
-            raise err(f"{where}: unknown key(s): {', '.join(map(str, unknown))}")
+            raise err(f"{where}: unknown key(s): {', '.join(unknown)}")
         if key not in raw:
             raise err(f"{where}: a target mapping needs `{key}`")
         spec = raw

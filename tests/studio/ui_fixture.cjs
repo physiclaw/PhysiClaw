@@ -44,6 +44,7 @@ class Element {
   replaceChildren(...children) { this.children = []; this._text = ''; this.append(...children); }
   setAttribute(name, value) { this[name === 'class' ? 'className' : name] = String(value); }
   getAttribute(name) { return this[name === 'class' ? 'className' : name]; }
+  removeAttribute(name) { delete this[name === 'class' ? 'className' : name]; }
   closest(selector) {
     for (let node = this; node; node = node.parentElement) if (matches(node, selector)) return node;
     return null;
@@ -150,6 +151,7 @@ async function createUI({confirm = () => true} = {}) {
     choose: (id, value) => { const el = document.getElementById(id); el.value = value; el.onchange(); },
     header: document.querySelector('header button[data-tool]'),
     routes, requests, responses,
+    resize: () => context.window.listeners.get('resize')(),
     pointer: (pane, event, x, y, id = 1) => document.getElementById(pane + '-wrap').listeners.get(event)?.({
       clientX: x, clientY: y, pointerId: id, button: 0, isPrimary: true, preventDefault() {},
     }),

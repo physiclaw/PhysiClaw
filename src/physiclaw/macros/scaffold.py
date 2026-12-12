@@ -17,115 +17,94 @@ from physiclaw.macros.model import (
 )
 
 
-def render_init(name: str) -> str:
-    """The scaffold body for ``macros/<name>.yml`` — parses clean
-    (disabled) so `check` passes before any editing."""
+def init_commands(ref: str) -> tuple[str, str]:
+    """Return the check and rehearsal commands shown by the CLI and in the file."""
+    group = "playbooks" if "/" in ref else "macros"
+    return f"physiclaw {group} check", f"physiclaw macros run {ref} -i message=hi"
+
+
+def render_init(name: str, *, run_name: str | None = None) -> str:
+    """Render a disabled macro. Only the instructions use its qualified run name."""
+    check, rehearse = init_commands(run_name or name)
     return INIT_TEMPLATE.format(
         name=name,
+        check=check,
+        rehearse=rehearse,
         schema=PACK_SCHEMA,
         tools="verbs: " + "  ".join(sorted(ALLOWED_STEP_TOOLS)),
     )
 
 
-# Scaffold written by `physiclaw macros init <name>` — a real, rehearsable
-# WeChat-message flow (coordinates from a reference rig), not lorem ipsum:
-# the template IS the format documentation AND the best-practice example.
-# It must parse clean so a fresh scaffold passes `macros check` before any
-# editing (`tests/macros/test_scaffold.py` pins that, including that
-# it deliberately stops before Send).
 INIT_TEMPLATE = """\
-kind: macro                    # what this file is; a hand lives in macros/
-schema: {schema}                      # the pack grammar this file is written in
-name: {name}                   # must equal the file name
+kind: macro
+schema: {schema}
+name: {name}  # Must match the filename without .yml.
 description: Open WeChat, paste a message into your user's chat, stop before Send
 
-# A valid macro is enabled by default; this scaffold starts off. Set it to
-# true (or delete the line) after `physiclaw macros run {name}` succeeds.
+# Keep this macro disabled until rehearsal succeeds. Then set enabled to true.
 enabled: false
 
-# Inputs the agent fills at call time; "{{message}}" in the steps below.
-# An input with `default` is optional; without one it is required.
+# The caller supplies "{{message}}" when the macro runs.
+# An input is required unless it has a default.
 inputs:
   message:
     description: The message text to paste into the chat
     example: "Task done, total 30"
 
-# A real flow from a reference rig — REHEARSE BEFORE ENABLING:
-#     physiclaw macros run {name} -i message=test
-# and fix each `at` box until every step lands on YOUR rig, phone, and
-# layout. A step is one verb and its object, plus what it needs beside it:
-#     {tools}
-#   tap / double_tap / long_press: what is tapped     at: [l, t, r, b]
-#   swipe: up | down | left | right                   at: [l, t, r, b]  [size:] [speed:]
-#   send_to_clipboard: the text        wait: seconds  (expect / hint go here)
-#   home_screen  go_back  force_quit  peek            bare words, no object
-#   when: / skip_when:  run the step only while / skip it while a check holds
-#   require: / forbid:  checked BEFORE the step fires   hint: steers recovery
-# Each step's handle is derived for you (idx8-tap-paste): the step log,
-# the agent's list, and --start-at / --stop-after all use it.
-# QUOTE text values: YAML turns unquoted true/false into booleans and bare
-# numbers into numbers — `macros check` rejects those with a pointer, but
-# quoting avoids the round-trip.
+# Replace every occurrence of "your-user-name" with the chat title.
+# Adjust the `at` and `within` boxes to your screen. Then check and rehearse.
+#     {check}
+#     {rehearse}
+#
+# {tools}
+# For presses and swipes, `at` gives [left, top, right, bottom].
+# Coordinates run from 0 to 1, starting at the top left of the screen.
+# Use the visible text as a press label, or describe the icon if it has no text.
+# Quote text that YAML could interpret as a number or a boolean.
+# `when` and `skip_when` decide whether to skip a step. For each remaining step,
+# the macro stops before the action if `require` fails or `forbid` matches.
 steps:
   - home_screen
 
-  # The object says what the box IS: the element's own on-screen text when
-  # it has any, or a plain description for icons and blank areas. The tap
-  # fires at the box as written.
   - tap: "WeChat dock icon"
-    at: [0.317, 0.893, 0.488, 0.98]   # ← the dock icon; move to YOURS
-    # No check here. A check runs BEFORE its own step, so "WeChat is
-    # open" is a claim about the NEXT step, never about this one.
+    at: [0.317, 0.893, 0.488, 0.98]
 
-  # Settle, then confirm — one step, one camera read. `wait` is exactly
-  # that many seconds; start small, since the arm's own gesture latency
-  # already covers most cold starts. WeChat reopens WHERE IT WAS LEFT, so
-  # the title bar reads either the app name (chat list) or your user's
-  # name (straight back inside the chat) — accept both.
+  # After the delay, accept either the chat list or the intended chat.
   - wait: 2
-    expect: {{text: ["WeChat", "Weixin", "your-user-name"], within: top}}   # ← EDIT the name
+    expect: {{text: ["WeChat", "Weixin", "your-user-name"], within: top}}
     hint: "WeChat did not open — check the dock position, or log in first"
 
-  # `skip_when`: WeChat often reopens INSIDE the last chat — when the title
-  # bar already shows your user, tapping the list position would hit
-  # messages. `require`: about to tap a FIXED row position, so check the
-  # name is really sitting there — a message in another chat reorders the
-  # list and this box would then open the wrong person.
-  - tap: "your-user-name"                    # ← EDIT — the row's own text
-    at: [0.066, 0.086, 0.249, 0.186]         #   fixed box; require checks the row
-    skip_when: {{text: "your-user-name", within: [0.15, 0.02, 0.85, 0.1]}}    # ← EDIT
-    require: {{text: "your-user-name", within: [0.05, 0.08, 0.95, 0.19]}}  # ← EDIT
-    # forbid: "Account protection"   # tripwire: abort if that text is up
+  # Skip the tap if the chat is already open. A new message can reorder
+  # the list, so check the top row before tapping its fixed position.
+  - tap: "your-user-name"
+    at: [0.066, 0.086, 0.249, 0.186]
+    skip_when: {{text: "your-user-name", within: [0.15, 0.02, 0.85, 0.1]}}
+    require: {{text: "your-user-name", within: [0.05, 0.08, 0.95, 0.19]}}
+    # forbid: "Account protection"
     hint: "that chat is not the top row — open it by hand"
 
   - send_to_clipboard: "{{message}}"
 
-  # The keyboard slides up after this tap. `skip_when` is idempotence: this
-  # step's POSTCONDITION is "keyboard up" — if it already is, the box has
-  # moved up and this tap hits the keys. Anchor on the space bar, which
-  # exists only while the keyboard is up; the list means either spelling.
+  # When the space bar is visible, this box would hit the keyboard.
   - tap: "message input box"
     at: [0.1, 0.915, 0.69, 0.955]
     skip_when: {{text: ["space", "空格"], within: [0.25, 0.85, 0.80, 0.95]}}
 
-  # The box sits higher with the keyboard up. Last check before the paste
-  # chain: still in the right chat, whichever way we got here.
+  # The keyboard shifts the input box up. Verify the chat title before pasting.
   - long_press: "message input box (keyboard up)"
     at: [0.118, 0.578, 0.893, 0.637]
-    require: {{text: "your-user-name", within: [0.15, 0.02, 0.85, 0.1]}}   # ← EDIT
+    require: {{text: "your-user-name", within: [0.15, 0.02, 0.85, 0.1]}}
     hint: "not in the right chat — paste by hand"
 
-  # "Paste" is the menu bubble's own text. The check is region-scoped:
-  # THE paste bubble, not the word anywhere on screen.
-  - tap: "Paste"               # rehearse just this one: --start-at idx8-tap-paste
+  # Limit the search for "Paste" to the menu area to avoid matching chat text.
+  # With the menu open, rehearse this step using `--start-at idx8-tap-paste`.
+  - tap: "Paste"
     at: [0.099, 0.544, 0.197, 0.564]
     require: {{text: "Paste", within: [0.03, 0.5, 0.35, 0.62]}}
     hint: "Paste menu did not appear — long-press the input box again"
 
-# Deliberately NO send step. Tapping Send commits the message, and commit
-# actions stay with the agent: it reads the pasted text on the returned
-# screen, verifies it, and taps Send itself. End your macros just before
-# the irreversible tap.
+# This macro has NO send step. Verify the recipient and the pasted text
+# before sending the message.
 """
 
 # Format reference kept at ~/.physiclaw/macros/README.md via ensure_readme —

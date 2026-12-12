@@ -30,7 +30,7 @@ from physiclaw.cli._format import info, ok, warn
 from physiclaw.cli._http import http_get, stream
 from physiclaw.common import paths
 from physiclaw.common.config import load as _load_config
-from physiclaw.common.text import read_text, write_text
+from physiclaw.common.text import load_json, read_text, write_text
 from physiclaw.port.filesystem import replace_file
 from physiclaw.port.locks import FileLockBusy, exclusive_file_lock
 
@@ -85,7 +85,7 @@ def _fetch_bytes(url: str) -> bytes:
 
 def _fetch_json(url: str) -> dict[str, object]:
     try:
-        data = json.loads(_fetch_bytes(url).decode("utf-8"))
+        data = load_json(_fetch_bytes(url).decode("utf-8"))
     except ValueError as e:
         raise SyncError(f"{url} did not return valid JSON: {e}") from e
     if not isinstance(data, dict):
@@ -96,7 +96,7 @@ def _fetch_json(url: str) -> dict[str, object]:
 def _read_json_object(path: Path) -> dict[str, object]:
     """Read optional local metadata; missing or corrupt data is an empty object."""
     try:
-        data = json.loads(read_text(path))
+        data = load_json(read_text(path))
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}

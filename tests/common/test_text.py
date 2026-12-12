@@ -10,14 +10,39 @@ import pytest
 from physiclaw.common.text import (
     append_line,
     append_text,
+    clip,
     event_count,
     iter_jsonl,
     json_span,
     load_json,
     read_text,
+    validate_json_value,
     write_text,
     write_text_atomic,
 )
+
+
+@pytest.mark.parametrize(
+    "limit,expected", [(-1, ""), (0, ""), (1, "…"), (2, "a…"), (3, "abc")]
+)
+def test_clip_includes_ellipsis_in_budget(limit, expected):
+    assert clip("abc", limit) == expected
+
+
+def test_predecoded_json_accepts_the_same_values_and_depth_as_text():
+    value: object = [{"values": [True, 2, 1.25, None, "text", []]}]
+
+    validate_json_value(value, max_depth=4)
+
+    with pytest.raises(ValueError, match="nesting exceeds 3"):
+        validate_json_value(value, max_depth=3)
+
+
+def test_load_json_normalizes_decoder_recursion_errors():
+    data = "[" * 10_000 + "0" + "]" * 10_000
+
+    with pytest.raises(ValueError, match="nesting"):
+        load_json(data)
 
 
 def test_event_count_preserves_integer_coercion() -> None:

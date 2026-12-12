@@ -5,14 +5,13 @@ step's model request.
 """
 
 from collections.abc import Mapping
-from typing import Any
 
 from physiclaw.common import daylog, paths
 from physiclaw.common.text import read_text
 from physiclaw.conductor.spec.memory import ALL, LOG, PARTS
 
 
-def load(spec: Mapping[str, Any]) -> dict[str, str]:
+def load(spec: Mapping[str, object]) -> dict[str, str]:
     """Return the requested memory sections and log entries keyed by their declared
     names.
 
@@ -26,7 +25,10 @@ def load(spec: Mapping[str, Any]) -> dict[str, str]:
     if ALL in spec:
         out[ALL] = text
     if LOG in spec:
-        out[LOG] = daylog.load_recent_entries(spec[LOG])
+        count = spec[LOG]
+        if type(count) is not int:
+            raise ValueError("log entry count must be an integer")
+        out[LOG] = daylog.load_recent_entries(count)
     return out
 
 

@@ -1,10 +1,9 @@
 """Read the scripted conversation shared by the debugger and the runtime wake hook."""
 
-import json
 from pathlib import Path
 from typing import NotRequired, TypedDict, cast
 
-from physiclaw.common.text import read_text
+from physiclaw.common.text import load_json, read_text
 
 THREAD_SCHEMA = 1
 USER = "user"
@@ -23,7 +22,7 @@ class DebugScript(TypedDict):
 
 def read_script(path: Path) -> DebugScript:
     """Return a readable script or raise. Older scripts can omit the task ID."""
-    data = json.loads(read_text(path))
+    data = load_json(read_text(path))
     if (
         not isinstance(data, dict)
         or type(data.get("schema")) is not int

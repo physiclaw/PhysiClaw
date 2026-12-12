@@ -6,14 +6,13 @@ A provider's cached list does not restrict which model IDs users can select.
 from __future__ import annotations
 
 import datetime as _dt
-import json
 import logging
 from pathlib import Path
 
 from physiclaw.common import paths
 from physiclaw.common.log_style import console_text
 from physiclaw.common.logger.session_artifacts import write_json_atomic
-from physiclaw.common.text import read_text
+from physiclaw.common.text import load_json, read_text
 from physiclaw.provider.catalog import model_id
 
 log = logging.getLogger(__name__)
@@ -52,7 +51,7 @@ def load(provider_id: str) -> list[dict[str, object]]:
     is missing, unreadable, or malformed.
     """
     try:
-        payload = json.loads(read_text(cache_path(provider_id)))
+        payload = load_json(read_text(cache_path(provider_id)))
     except FileNotFoundError:
         return []
     except (OSError, ValueError) as e:  # ValueError covers JSON + UTF-8 decode

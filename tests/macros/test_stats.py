@@ -125,9 +125,10 @@ def test_load_missing_file_returns_empty() -> None:
     assert stats.load() == {}
 
 
-def test_load_corrupt_file_returns_empty() -> None:
+@pytest.mark.parametrize("data", ["{not json", "[" * 10_000 + "0" + "]" * 10_000])
+def test_load_corrupt_file_returns_empty(data: str) -> None:
     paths.macros_dir().mkdir(parents=True)
-    stats.stats_file().write_text("{not json", encoding="utf-8")
+    stats.stats_file().write_text(data, encoding="utf-8")
 
     assert stats.load() == {}
 

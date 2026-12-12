@@ -105,7 +105,7 @@ def provider_base_url_override(provider_id: str) -> str | None:
         return None
     try:
         doc = tomllib.loads(raw)
-    except tomllib.TOMLDecodeError:
+    except (ValueError, RecursionError):
         return None
     # Shape-guard every level: `config.load()` rejects a malformed
     # `[providers]` loudly (`_validate_providers`), but this reader

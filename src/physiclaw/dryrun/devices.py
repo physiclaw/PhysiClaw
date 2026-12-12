@@ -11,6 +11,7 @@ from serial import SerialException
 from serial.tools.list_ports_common import ListPortInfo
 
 from physiclaw.core.hardware.camera import Capture
+from physiclaw.port.capture import valid_focus_position
 
 _PORT = "dryrun-serial"
 _NUMBER = r"-?\d+(?:\.\d+)?"
@@ -220,4 +221,6 @@ class CaptureControls:
         return cap.get(cv2.CAP_PROP_FOCUS)
 
     def camera_apply_focus(self, cap: Capture, value: float, /) -> bool:
+        if not valid_focus_position(value):
+            return False
         return self.camera_lock_focus(cap) and cap.set(cv2.CAP_PROP_FOCUS, value)

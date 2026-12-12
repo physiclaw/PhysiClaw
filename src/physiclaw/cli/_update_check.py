@@ -23,7 +23,7 @@ from pathlib import Path
 
 from physiclaw import __version__ as _pkg_version
 from physiclaw.common import paths
-from physiclaw.common.text import read_text, write_text
+from physiclaw.common.text import load_json, read_json_object, write_text
 
 _PYPI_URL = "https://pypi.org/pypi/physiclaw/json"
 _HTTP_TIMEOUT_SECONDS = 2.0
@@ -36,12 +36,7 @@ def _cache_file() -> Path:
 
 
 def _read_cache() -> dict[str, object] | None:
-    p = _cache_file()
-    try:
-        data = json.loads(read_text(p))
-        return data if isinstance(data, dict) else None
-    except (OSError, ValueError):  # ValueError covers JSON + UTF-8 decode errors
-        return None
+    return read_json_object(_cache_file())
 
 
 def _write_cache(latest_version: str) -> None:
@@ -77,8 +72,9 @@ def _cache_is_fresh(checked_at: object) -> bool:
 def _fetch_pypi_version() -> str | None:
     try:
         with urllib.request.urlopen(_PYPI_URL, timeout=_HTTP_TIMEOUT_SECONDS) as r:
-            data = json.loads(r.read())
-        v = data.get("info", {}).get("version")
+            data = load_json(r.read())
+        info = data.get("info") if isinstance(data, dict) else None
+        v = info.get("version") if isinstance(info, dict) else None
         return v if isinstance(v, str) and v else None
     except urllib.error.HTTPError as error:
         error.close()

@@ -2,7 +2,6 @@
 
 import asyncio
 import datetime as dt
-import json
 import logging
 import socket
 from collections import Counter
@@ -10,6 +9,7 @@ from collections.abc import Iterator
 from contextlib import AsyncExitStack, contextmanager
 from functools import partial
 from pathlib import Path
+from typing import cast
 
 import httpx
 import uvicorn
@@ -27,6 +27,7 @@ from physiclaw.common.logger import (
 )
 from physiclaw.common.logger.session_artifacts import SessionSummary
 from physiclaw.common.ready import STATUS_PATH
+from physiclaw.common.text import json_object, read_json_object
 from physiclaw.core.hardware.camera import CameraBackend
 from physiclaw.core.orchestration.rig import HardwareRig
 from physiclaw.core.server.app import build_server, shutdown
@@ -76,7 +77,9 @@ class _ControlApp:
 
     async def _watch(self, send: Send, message: Message) -> None:
         if message["type"] == "http.response.body":
-            result = json.loads(message["body"])
+            result = json_object(message["body"])
+            if result is None:
+                raise DryRunError("Invalid phone watch response")
             if result.get("reason") == "ema initialized":
                 self.phone.notify()
             if result.get("wake") is True:
@@ -250,8 +253,13 @@ async def _check_session(
                 if summary_path := next(
                     (p for p in sessions.glob("*/summary.json") if p != previous), None
                 ):
-                    summary = json.loads(summary_path.read_text(encoding="utf-8"))
-                    _verify_session(summary, source, model, app.phone)
+                    summary = read_json_object(summary_path)
+                    if summary is None:
+                        raise DryRunError(f"Invalid {source} session summary")
+                    # The isolated runtime writes this build's SessionSummary.
+                    _verify_session(
+                        cast(SessionSummary, summary), source, model, app.phone
+                    )
                     return summary_path
                 await asyncio.sleep(0.05)
     except TimeoutError as exc:

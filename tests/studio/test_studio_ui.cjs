@@ -89,6 +89,70 @@ test('test_regression_macro_completion_keeps_inputs_and_advances_cursor', async 
   assert.equal(ui.el('mc-step').disabled, false);
 });
 
+async function runMacroWithFrame(ui, running = false) {
+  ui.routes.set('/api/step', {
+    status: 'ok', running, seq: 1, kind: 'macro', ref: 'first',
+    view: {
+      image: {mime_type: 'image/jpeg', data: 'AQID'},
+      rows: [{kind: 'text', label: 'Continue', bbox: [0.1, 0.1, 0.5, 0.5]}],
+    },
+    result: running ? null : {ok: true, message: 'done'},
+  });
+  await ui.click('mc-step');
+  await ui.flush();
+  const frame = ui.el('frame');
+  Object.assign(frame, {naturalWidth: 360, naturalHeight: 780});
+  frame.onload();
+}
+
+test('test_new_job_without_view_clears_previous_frame_and_targets', async () => {
+  const ui = await createUI();
+  await runMacroWithFrame(ui);
+  ui.pointer('cam', 'pointerdown', 100, 200);
+  ui.pointer('cam', 'pointerup', 100, 200);
+  assert.equal(ui.el('cap-label').textContent, 'Continue');
+  assert.equal(ui.el('virt').children.length, 1);
+
+  ui.routes.set('/api/step', {status: 'ok', running: false, seq: 1, error: 'Offline'});
+  await ui.click('mc-step');
+  await ui.flush();
+  ui.resize();
+
+  assert.equal(ui.el('banner').textContent, 'Offline');
+  assert.ok(!ui.el('frame').getAttribute('src'));
+  assert.equal(ui.el('count').textContent, '');
+  assert.equal(ui.el('virt').children.length, 0);
+  assert.equal(ui.el('cap-label').textContent, 'no selection');
+  assert.equal(ui.el('swipe-btn').disabled, true);
+  for (const pane of ['cam', 'virt']) {
+    assert.equal(ui.el(pane + '-wrap').parentElement.style.display, 'none');
+    assert.notEqual(ui.el(pane + '-empty').style.display, 'none');
+  }
+
+  ui.routes.set('/api/act', {status: 'ok', tool: 'peek', image: {data: 'BAUG'}, rows: []});
+  await ui.header.onclick();
+  ui.el('frame').onload();
+  assert.equal(ui.el('frame').src, 'data:image/jpeg;base64,BAUG');
+  assert.equal(ui.el('cam-empty').style.display, 'none');
+  assert.equal(ui.el('virt-wrap').parentElement.style.display, 'block');
+  assert.equal(ui.el('cap-label').textContent, 'no selection');
+});
+
+test('test_same_job_poll_without_new_image_and_refused_launch_keep_current_view', async () => {
+  const ui = await createUI();
+  await runMacroWithFrame(ui, true);
+  ui.routes.set('/api/step', {status: 'ok', running: false, seq: 1, result: {ok: true, message: 'done'}});
+  await ui.poll();
+
+  assert.match(ui.requests.at(-1).url, /since=1/);
+  assert.equal(ui.el('frame').src, 'data:image/jpeg;base64,AQID');
+  assert.equal(ui.el('virt').textContent, 'Continue');
+  ui.routes.set('/api/macro', {status: 'error', message: 'refused'});
+  await ui.click('mc-step');
+  assert.equal(ui.el('frame').src, 'data:image/jpeg;base64,AQID');
+  assert.equal(ui.el('virt').textContent, 'Continue');
+});
+
 for (const [name, response] of [
   ['network', () => { throw new Error('fixture disconnected'); }],
   ['server', () => ({status: 'error', message: 'fixture server error'})],

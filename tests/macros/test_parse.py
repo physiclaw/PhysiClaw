@@ -109,9 +109,10 @@ def test_parse_macro_enabled_defaults_to_true() -> None:
 # ---------- top-level validation ----------
 
 
-def test_parse_macro_invalid_yaml_raises() -> None:
+@pytest.mark.parametrize("text", ["steps: [unclosed", "description: 2025-13-41"])
+def test_parse_macro_invalid_yaml_raises(text: str) -> None:
     with pytest.raises(MacroError, match="invalid YAML"):
-        parse_macro("steps: [unclosed", "m")
+        parse_macro(text, "m")
 
 
 def test_parse_macro_non_mapping_raises() -> None:
@@ -870,6 +871,28 @@ def test_bare_steps_are_not_mistaken_for_aliases() -> None:
     assert len(spec.steps) == 10
 
 
+@pytest.mark.parametrize(
+    "box",
+    [
+        '["{x}"]',
+        '["{x}", 0, true, 1]',
+        '["oops", 0, 0.5, 1]',
+        '["{x}", -1, 0.5, 1]',
+        '["{x}", 0.9, 0.5, 0.2]',
+        '[1, 0, "{x}", 1]',
+        '[0, "{x}", 1, 0]',
+        '["{x}", 0, "{x}", 1]',
+    ],
+)
+def test_templated_box_rejects_impossible_coordinates(box: str) -> None:
+    text = (
+        HEAD + "inputs:\n  x:\n    description: x\nsteps:\n  - tap: t\n    at: " + box
+    )
+
+    with pytest.raises(MacroError, match="at.*coordinates"):
+        parse_macro(text, "m")
+
+
 def test_repeated_look_alike_values_are_not_mistaken_for_aliases() -> None:
     # Identity, not equality: two nodes that merely LOOK alike parse to two
     # distinct objects, so both must still be accepted.
@@ -890,6 +913,15 @@ def test_repeated_look_alike_values_are_not_mistaken_for_aliases() -> None:
 # descriptions and examples and keep them on one line.
 
 _STEPS = "steps:\n  - peek\n"
+
+
+def test_unicode_line_break_in_description_is_rejected() -> None:
+    text = (
+        'kind: macro\nschema: 1\nname: m\ndescription: "first\\u2028second"\n' + _STEPS
+    )
+
+    with pytest.raises(MacroError, match="single line"):
+        parse_macro(text, "m")
 
 
 def test_multiline_description_is_rejected() -> None:

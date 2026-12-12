@@ -194,6 +194,9 @@ def test_init_macro_scaffold_parses_and_is_disabled() -> None:
     entries = scan()
 
     assert path.exists()
+    template = path.read_text(encoding="utf-8")
+    assert "physiclaw macros check" in template
+    assert "physiclaw macros run my-macro -i message=hi" in template
     assert entries[0].spec is not None  # the template passes check unedited
     assert entries[0].spec.enabled is False
     assert entries[0].spec.name == "my-macro"

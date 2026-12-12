@@ -242,6 +242,19 @@ def test_load_raises_ConfigError_on_malformed_toml(tmp_path: Path) -> None:
         config.load(p)
 
 
+@pytest.mark.parametrize("error", [ValueError, RecursionError])
+def test_toml_parser_limits_stay_recoverable_for_config_commands(
+    physiclaw_home, mocker, error
+):
+    path = config.config_path()
+    path.write_text("[providers.openai]", encoding="utf-8")
+    mocker.patch.object(tomllib, "loads", side_effect=error("parser limit"))
+
+    with pytest.raises(config.ConfigError, match="failed to read"):
+        config.load(path)
+    assert model_ref.provider_base_url_override("openai") is None
+
+
 def test_load_accepts_wellformed_providers_section(tmp_path: Path) -> None:
     # `[providers.<id>]` keys are free-form (unknown ids, extra keys OK);
     # Only effective endpoint overrides appear in the displayed settings.
@@ -425,18 +438,24 @@ def test_load_accepts_image_retention_and_confidence_boundaries(
     assert getattr(getattr(loaded, section), key) == value
 
 
+@pytest.mark.parametrize(
+    "section, key",
+    [("engine", "provider_timeout_seconds"), ("decision", "timeout_seconds")],
+)
 @pytest.mark.parametrize("value", ["0", "-0.1", "nan", "inf", "-inf", "1e999"])
-def test_decision_timeout_rejects_invalid_load_and_set(tmp_path, value) -> None:
+def test_provider_timeout_rejects_invalid_load_and_set(
+    tmp_path, section, key, value
+) -> None:
     path = tmp_path / "config.toml"
-    path.write_text(f"[decision]\ntimeout_seconds = {value}\n", encoding="utf-8")
+    path.write_text(f"[{section}]\n{key} = {value}\n", encoding="utf-8")
 
-    with pytest.raises(config.ConfigError, match="timeout_seconds.*float"):
+    with pytest.raises(config.ConfigError, match=f"{key}.*float"):
         config.load(path)
 
-    original = '[decision]\nmodel = "vendor/model"\ntimeout_seconds = 3\n'
+    original = f"[{section}]\n{key} = 3\n"
     path.write_text(original, encoding="utf-8")
-    with pytest.raises(config.ConfigError, match="timeout_seconds.*float"):
-        config.set_dotted("decision.timeout_seconds", value, path)
+    with pytest.raises(config.ConfigError, match=f"{key}.*float"):
+        config.set_dotted(f"{section}.{key}", value, path)
 
     assert path.read_text(encoding="utf-8") == original
 

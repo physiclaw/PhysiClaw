@@ -298,8 +298,9 @@ if __name__ == "__main__":
         min_text_conf=args.min_text_conf,
     )
 
+    payload = compact_json(elements_to_json(elements))
     if args.json:
-        print(compact_json(elements_to_json(elements)))
+        print(payload, end="")
     else:
         print(f"{len(elements)} elements detected:")
         for e in elements:
@@ -316,7 +317,8 @@ if __name__ == "__main__":
     write_image(out_path, annotated)
 
     json_path = out_path.with_suffix(".json")
-    write_text(json_path, compact_json(elements_to_json(elements)))
+    write_text(json_path, payload)
 
-    print(f"image: {out_path}")
-    print(f"json:  {json_path}")
+    if not args.json:
+        print(f"image: {out_path}")
+        print(f"json:  {json_path}")

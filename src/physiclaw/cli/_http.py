@@ -17,6 +17,7 @@ import typer
 
 from physiclaw import port as platform
 from physiclaw.common.terminal import color_enabled, stdout_text
+from physiclaw.common.text import load_json
 
 # Cloudflare's WAF 403s the default Python-urllib User-Agent, so every request
 # to the physiclaw.ai mirror must set one. Applied to all CLI downloads for
@@ -55,7 +56,7 @@ def api(
             response = error
         # HTTPError is also a response: parse and close it through the same path.
         with response:
-            return json.loads(response.read())
+            return load_json(response.read())
     except Exception:
         return None
 
@@ -65,7 +66,7 @@ def fetch_json(url: str, timeout: float = 60) -> object:
     errors.
     """
     with _OPENER.open(urllib.request.Request(url), timeout=timeout) as r:
-        return json.loads(r.read())
+        return load_json(r.read())
 
 
 def head(url: str, timeout: float) -> None:

@@ -8,12 +8,12 @@ supported for providers with a different transport/lifecycle.
 """
 
 import asyncio
-import math
 from dataclasses import replace
 from typing import ClassVar, Literal
 
 import httpx
 
+from physiclaw.common.numbers import is_finite_number
 from physiclaw.common.provider_errors import (
     ProviderConfigurationError,
     ProviderPermanentError,
@@ -37,15 +37,6 @@ class BaseDecisionProvider(BaseAPIProvider):
     ) -> None:
         if not isinstance(model, str) or not model.strip():
             raise ProviderConfigurationError("a decision model ID is required")
-        if (
-            isinstance(timeout, bool)
-            or not isinstance(timeout, (int, float))
-            or not math.isfinite(timeout)
-            or timeout <= 0
-        ):
-            raise ProviderConfigurationError(
-                "decision provider timeout must be finite and positive"
-            )
         self.capabilities = self.capabilities_for(model)
         super().__init__(model, timeout=timeout, base_url=base_url)
 
@@ -56,11 +47,7 @@ class BaseDecisionProvider(BaseAPIProvider):
 
     @staticmethod
     def _remaining(deadline: float) -> float:
-        if (
-            isinstance(deadline, bool)
-            or not isinstance(deadline, (int, float))
-            or not math.isfinite(deadline)
-        ):
+        if not is_finite_number(deadline):
             raise ProviderRequestError(
                 "decision deadline must be finite monotonic time"
             )

@@ -21,7 +21,7 @@ from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from physiclaw.common import paths
 from physiclaw.common.config import CONFIG
@@ -327,12 +327,13 @@ class SetupAttempt:
     def recording_failure(self, exc: Exception) -> None:
         self.run.recording_failure(exc)
 
-    def frame(self, frame: "np.ndarray | None", **fields: Any) -> None:
+    def frame(self, frame: "np.ndarray | None", **fields: object) -> None:
         self.latest_frame = secrets.token_hex(8)
         self.latest_input = self.latest_frame
         self.latest_input_path = None
         if frame is None:
-            self.event("camera.frame_missing", **fields)
+            summarize = bool(fields.pop("summarize", False))
+            self.event("camera.frame_missing", summarize=summarize, **fields)
             return
         self._submit(self.latest_frame, frame, "camera", ".png", **fields)
 
@@ -354,9 +355,10 @@ class SetupAttempt:
         value: "np.ndarray | bytes",
         kind: str,
         suffix: str,
-        **fields: Any,
+        **fields: object,
     ) -> None:
         run = self.run
+        summarize = bool(fields.pop("summarize", False))
         if not run.slots.acquire(blocking=False):
             run.recording_failure(OSError("setup image writer queue full"))
             self.event(
@@ -448,13 +450,14 @@ class SetupAttempt:
                 )
             elif not isinstance(value, bytes):
                 raise TypeError("Phone screenshots must contain encoded bytes")
-            self.event("artifact.queued", **captured)
+            self.event("artifact.queued", summarize=summarize, **captured)
             self.futures.append(run.writer.submit(save))
         except Exception as exc:
             run.slots.release()
             run.recording_failure(exc)
             self.event(
                 "artifact.failed",
+                summarize=summarize,
                 **captured,
                 exception_type=type(exc).__name__,
                 message=str(exc),

@@ -4,7 +4,6 @@ Claiming renames the checkpoint before reading it. This prevents cleanup for an
 earlier wake from deleting a newer save.
 """
 
-import json
 from collections.abc import Mapping
 from pathlib import Path
 from typing import TypedDict, TypeGuard
@@ -12,7 +11,7 @@ from uuid import uuid4
 
 from physiclaw.common import paths
 from physiclaw.common.logger import write_json_atomic
-from physiclaw.common.text import read_text
+from physiclaw.common.text import load_json, read_text
 from physiclaw.conductor.spec.model import PlaybookError
 from physiclaw.contract.dto import Thinking
 
@@ -87,8 +86,8 @@ def claim_suspended() -> Path | None:
 def read_checkpoint(path: Path) -> dict[str, object] | None:
     """Read metadata for ownership checks, including files that cannot resume."""
     try:
-        data = json.loads(read_text(path))
-    except (OSError, ValueError, RecursionError):
+        data = load_json(read_text(path))
+    except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) else None
 

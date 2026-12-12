@@ -1,5 +1,6 @@
 """Offline usage must preserve unknowns and never bill an aggregate twice."""
 
+import sys
 from copy import deepcopy
 
 import pytest
@@ -149,6 +150,20 @@ def test_bad_latency_does_not_partially_account_for_a_damaged_row(bad):
     summary = summarize_usage(usage_rows([decision(elapsed_ms=bad)]))
 
     assert summary == {"calls": 1, "excluded_rows": 1, "groups": []}
+
+
+@pytest.mark.parametrize("elapsed", [sys.float_info.max, int(sys.float_info.max)])
+def test_elapsed_subtotal_must_stay_finite(elapsed) -> None:
+    rows = usage_rows([decision(elapsed_ms=elapsed), decision(elapsed_ms=elapsed)])
+    with pytest.raises(ValueError, match="elapsed_ms total exceeds numeric range"):
+        summarize_usage(rows)
+
+
+def test_elapsed_subtotals_are_independent_by_api() -> None:
+    elapsed = sys.float_info.max
+    rows = usage_rows([chat(elapsed_ms=elapsed), decision(elapsed_ms=elapsed)])
+    groups = summarize_usage(rows)["groups"]
+    assert [group["elapsed_ms"]["known"] for group in groups] == [elapsed, elapsed]
 
 
 @pytest.mark.parametrize("model", [[], {}, True, 123])

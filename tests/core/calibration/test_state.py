@@ -32,6 +32,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from physiclaw.common import paths
 from physiclaw.core.calibration.state import (
     BUNDLE_VERSION,
     DEFAULT_ROTATION,
@@ -534,6 +535,16 @@ def test_load_returns_none_when_file_missing(tmp_path: Path) -> None:
     assert Calibration.load(tmp_path / "missing.json") is None
 
 
+@pytest.mark.parametrize("token", ["NaN", "Infinity", "1e999"])
+def test_status_and_runtime_agree_on_nonfinite_bundle_metadata(token: str) -> None:
+    path = paths.calibration_bundle()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f'{{"version":{BUNDLE_VERSION},"extra":{token}}}', encoding="utf-8")
+
+    assert paths.load_calibration_bundle() is None
+    assert Calibration.load(path) is None
+
+
 def test_load_returns_none_on_malformed_json(tmp_path: Path) -> None:
     p = tmp_path / "bad.json"
     p.write_text("{not valid json", encoding="utf-8")
@@ -750,12 +761,41 @@ def test_from_dict_rejects_invalid_camera_indices(value) -> None:
         Calibration.from_dict(payload)
 
 
-@pytest.mark.parametrize("value", [True, "1", -1, float("nan"), float("inf"), 10**400])
+@pytest.mark.parametrize(
+    "value", [True, "1", -1, 137.5, float("nan"), float("inf"), 2**31, 10**400]
+)
 def test_from_dict_rejects_invalid_focus_values(value) -> None:
-    payload = {"version": BUNDLE_VERSION, "cam_focus": value}
+    payload = Calibration().to_dict()
+    payload["cam_focus"] = value
 
-    with pytest.raises(ValueError, match="cam_focus"):
+    with pytest.raises(ValueError, match="cam_focus must"):
         Calibration.from_dict(payload)
+
+
+@pytest.mark.parametrize("value", [0, 137.0, 2**31 - 1])
+def test_focus_position_round_trips_in_driver_units(value: float) -> None:
+    restored = Calibration.from_dict(Calibration(cam_focus=value).to_dict())
+    assert restored.cam_focus == value
+
+
+@pytest.mark.parametrize(
+    "invalid, message",
+    [
+        (Calibration(screen_dimension={"width": float("nan")}), "non-finite"),
+        (Calibration(cam_focus=137.5), "cam_focus must"),
+    ],
+    ids=["nonfinite-dimension", "fractional-focus"],
+)
+def test_invalid_measurement_preserves_saved_bundle(
+    tmp_path: Path, invalid: Calibration, message: str
+) -> None:
+    path = tmp_path / "calibration.json"
+    Calibration(cam_focus=42).save(path)
+
+    with pytest.raises(ValueError, match=message):
+        invalid.save(path)
+
+    assert present(Calibration.load(path)).cam_focus == 42
 
 
 @pytest.mark.parametrize("value", [[], {"offset_x": 0}])

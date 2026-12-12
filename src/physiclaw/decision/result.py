@@ -15,7 +15,7 @@ from physiclaw.contract.decision import (
     candidate_to_json,
 )
 from physiclaw.decision.guard import blocked_controls, consequential_step
-from physiclaw.decision.policy import REVIEW_TOOLS
+from physiclaw.decision.policy import REVIEW_TOOLS, parse_listing_index
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,9 +176,7 @@ def interpret(
         index = target_id.removeprefix("b")
         if (
             not target_id.startswith("b")
-            or not index.isascii()
-            or not index.isdecimal()
-            or str(int(index)) != index
+            or parse_listing_index(index) is None
             or choice.target_ref != f"{request.context.observation_id}:{index}"
         ):
             return DecisionInterpretation("invalid_profile")

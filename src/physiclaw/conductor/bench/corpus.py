@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from physiclaw.common.listing import Screen, is_screen
-from physiclaw.common.text import iter_jsonl, read_text, write_text
+from physiclaw.common.text import iter_jsonl, load_json, read_text, write_text
 
 UNLABELED = "?"
 
@@ -91,7 +91,7 @@ def read_corpus(path: Path) -> list[CorpusItem]:
         if not line.strip():
             continue
         try:
-            rec = json.loads(line)
+            rec = load_json(line)
             if (
                 not isinstance(rec, dict)
                 or not isinstance(rec.get("label"), str)

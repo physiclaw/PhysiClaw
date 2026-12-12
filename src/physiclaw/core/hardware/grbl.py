@@ -103,7 +103,7 @@ def _probe_port(
     Returns the version string if GRBL is detected, None otherwise.
     """
     try:
-        with closing(backend.open(port, baudrate, timeout=2)) as ser:
+        with closing(backend.open(port, baudrate, timeout=2, write_timeout=2)) as ser:
             time.sleep(2)
             ser.reset_input_buffer()
             ser.write(b"$I\r\n")
@@ -200,7 +200,6 @@ def detect_grbl(*, backend: SerialBackend = NATIVE_SERIAL) -> str | None:
         if version:
             log.debug("GRBL found on %s [%s]", port_info.device, version)
             return port_info.device
-        else:
-            log.debug(f"[GRBL] {port_info.device} didn't answer")
+        log.debug("[GRBL] %s didn't answer", port_info.device)
 
     return None

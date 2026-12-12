@@ -859,6 +859,23 @@ def test_parse_frontmatter_returns_empty_when_end_marker_missing() -> None:
     assert fm == {}
 
 
+def test_empty_frontmatter_preserves_the_body() -> None:
+    assert parse_frontmatter("---\n---\nbody") == ({}, "body")
+
+
+def test_frontmatter_requires_a_complete_closing_line() -> None:
+    text = "---\nname: note\n---continued\nbody"
+
+    assert parse_frontmatter(text) == ({}, text)
+
+
+def test_closing_delimiter_with_trailing_spaces_keeps_body_out_of_metadata() -> None:
+    body = "name: in the body\n---\nmore text"
+    text = f"---\nname: note\n--- \t \n{body}"
+
+    assert parse_frontmatter(text) == ({"name": "note"}, body)
+
+
 def test_parse_frontmatter_parses_scalar_keys() -> None:
     fm, body = parse_frontmatter(
         "---\nname: foo\ndescription: do thing\n---\nbody text\n"

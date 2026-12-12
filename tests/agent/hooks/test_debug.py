@@ -86,8 +86,16 @@ def test_fires_with_the_description_and_consumes_the_file(_enabled) -> None:
     assert not wake_path().exists()  # one-shot
 
 
-def test_unreadable_file_still_fires_and_is_consumed(_enabled) -> None:
-    _arm("not json")
+@pytest.mark.parametrize(
+    "contents",
+    [
+        "not json",
+        "[]",
+        '{"description":"ignored","extra":' + "[" * 256 + "0" + "]" * 256 + "}",
+    ],
+)
+def test_unreadable_file_still_fires_and_is_consumed(_enabled, contents) -> None:
+    _arm(contents)
 
     trigger = debug_wake()
 

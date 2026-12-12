@@ -345,7 +345,7 @@ def _classify_line(i: int, entry: object) -> tuple[str, str, dict[str, object]]:
     if len(kinds) != 1:
         raise PlaybookError(
             f"{where} must carry exactly one of {', '.join(LINE_KINDS)} "
-            f"(got: {', '.join(map(str, sorted(entry))) or '(empty)'})"
+            f"(got: {', '.join(sorted(map(str, entry))) or '(empty)'})"
         )
     kind = kinds[0]
     keys = _PAGE_KEYS if kind == "page" else MOVES[kind].keys

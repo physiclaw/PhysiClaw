@@ -23,7 +23,7 @@ BARE_REF_RE = re.compile(_REF)
 def field_name(name: object, what: str) -> str:
     """The one naming rule for the values `{x.y}` refs read — an agent's
     return fields, spelled like the inputs they sit beside."""
-    if not isinstance(name, str) or not specfile.INPUT_NAME_RE.match(name):
+    if not isinstance(name, str) or not specfile.INPUT_NAME_RE.fullmatch(name):
         raise PlaybookError(
             f"{what} {name!r} must be lowercase, start with a "
             "letter, and contain only letters/digits/underscores"

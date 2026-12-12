@@ -245,6 +245,13 @@ def test_unreadable_saved_layout_fails_open(learned_layout, mocker):
     assert not complete and card == ""
 
 
+def test_boolean_coordinates_are_not_stored_as_screen_edges():
+    result = layout.record("spotlight", "spotlight_input", [False, 0.55, True, 0.65])
+
+    assert "Layout not saved" in result
+    assert not paths.screen_layout_json().exists()
+
+
 def test_oversized_coordinate_is_a_validation_error():
     response = layout.record("spotlight", "spotlight_input", [0, 0.5, 10**400, 0.6])
 

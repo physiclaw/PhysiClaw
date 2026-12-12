@@ -60,6 +60,20 @@ class QuestionProfile:
         }
 
 
+def parse_listing_index(value: str) -> int | None:
+    """Parse an ASCII decimal index without leading zeros, or return None."""
+    if (
+        not value.isascii()
+        or not value.isdecimal()
+        or (len(value) > 1 and value.startswith("0"))
+    ):
+        return None
+    try:
+        return int(value)
+    except ValueError:  # Exceeds the interpreter's integer conversion limit.
+        return None
+
+
 def question_profile(
     context: DecisionContext, *, tools: Collection[str]
 ) -> QuestionProfile:
@@ -77,11 +91,12 @@ def question_profile(
 
     def listing_index(element: DecisionElement) -> int:
         value = element.ref.removeprefix(f"{context.observation_id}:")
-        if not value.isascii() or not value.isdecimal() or str(int(value)) != value:
+        index = parse_listing_index(value)
+        if index is None:
             raise ValueError(
                 "decision target reference requires an original listing index"
             )
-        return int(value)
+        return index
 
     targets: list[ActionCandidate] = []
     blocked = {}

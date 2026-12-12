@@ -549,12 +549,14 @@ def _announce_ready_when_up(
 def _require_vision_model() -> None:
     """Check the built-in agent's annotated-view dependency before launching it."""
     from physiclaw.cli._format import exit_error
+    from physiclaw.cli.status import file_info
     from physiclaw.common import paths
 
     model = paths.omniparser_onnx()
-    if not model.exists():
+    info, error = file_info(model)
+    if info is None:
         exit_error(
-            f"vision model not installed — {model} is missing.\n"
+            f"vision model not installed — {model} is {error or 'missing'}.\n"
             "Run: physiclaw setup local-vision-model"
         )
 

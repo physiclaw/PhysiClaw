@@ -198,18 +198,16 @@ def prompt_text(scope: Scope, raw: str, where: str) -> str:
 def argless_macro(
     raw: object, key: str, where: str, nid: str, resolve: SlotResolve
 ) -> Macro:
-    """Resolve one argument-less pack macro for a helper-hand slot
-    (`resume:`, `recover:`, an agent's `tools:`). The slot may wrap its
-    body one level (`{macro: ...}`) — unwrapped HERE, the rule's one
-    home, so the resolver sees the same shapes a `do` does. All roles
-    dispatch with no arguments, so a required input could only abort at
-    run time — right after a confirmed ask, at the worst moment — hence
-    the lint. Returns the resolved Macro: its `.name` is the dispatch
-    name every slot stores (a playbook-local one reads
-    `<playbook>.<name>`), and a grant's guard reads its taps."""
+    """Resolve a resume, recovery or tool macro that can run without arguments."""
     if isinstance(raw, dict) and set(raw) == {"macro"}:
         raw = raw["macro"]
     spec = resolve(raw, where, nid, key)
+    require_argless(spec, key, where)
+    return spec
+
+
+def require_argless(spec: Macro, key: str, where: str) -> None:
+    """Reject macros with required inputs when the caller supplies none."""
     required = sorted(i.name for i in spec.inputs if i.required)
     if required:
         raise PlaybookError(
@@ -217,7 +215,6 @@ def argless_macro(
             f"{', '.join(required)} — the walk dispatches {key} with no "
             "arguments"
         )
-    return spec
 
 
 def macro_resolver(ok: Mapping[str, Macro], errors: Mapping[str, str]) -> MacroResolver:

@@ -8,7 +8,7 @@ import math
 from numbers import Real
 
 
-def require_finite(**values: float) -> None:
+def require_finite(**values: object) -> None:
     for name, value in values.items():
         try:
             valid = (

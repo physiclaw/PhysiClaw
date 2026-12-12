@@ -40,6 +40,11 @@ def test_top_level_non_dict_raises(bad: object) -> None:
         validate_arguments(bad, {"type": "object", "properties": {}})
 
 
+def test_non_string_nested_object_key_is_a_validation_error() -> None:
+    with pytest.raises(ValidationError, match="keys must be strings"):
+        validate_arguments({"nested": {1: None}}, {})
+
+
 def test_top_level_empty_dict_against_no_required_passes() -> None:
     validate_arguments({}, {"type": "object", "properties": {}})
 

@@ -17,11 +17,36 @@ from starlette.applications import Starlette
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+from physiclaw.cli.runtime_process import ManagedRuntime
 from physiclaw.common import paths
 from physiclaw.dryrun import HOST, PHONE_ACTIONS, DryRunError, runner
 from physiclaw.dryrun import __main__ as worker
 from physiclaw.dryrun.scenario import ModelStub, Phone
 from tests.support.sessions import session_summary
+
+
+async def test_watch_rejects_non_object_response():
+    control = runner._ControlApp(Starlette(), Starlette(), Phone())
+
+    with pytest.raises(DryRunError, match="Invalid phone watch response"):
+        await control._watch(Mock(), {"type": "http.response.body", "body": b"null"})
+
+    assert not control.wake_seen
+
+
+async def test_check_session_reports_invalid_summary():
+    session = paths.sessions_dir() / "test"
+    session.mkdir(parents=True)
+    (session / "summary.json").write_bytes(b"[]")
+    control = runner._ControlApp(Starlette(), Starlette(), Phone())
+    process = Mock()
+    process.poll.return_value = None
+    runtime = ManagedRuntime(process)
+
+    with pytest.raises(DryRunError, match="Invalid phone session summary"):
+        await runner._check_session(
+            runtime, control, Mock(failure=None), ModelStub(), "phone"
+        )
 
 
 async def test_notification_follows_the_watch_baseline():

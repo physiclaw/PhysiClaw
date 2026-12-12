@@ -22,6 +22,15 @@ def test_strict_json_invalid_input_rejected(text):
         strict_json(text)
 
 
+@pytest.mark.parametrize(
+    "text,match",
+    [('{"n":1e999}', "non-finite"), ("[" * 257 + "0" + "]" * 257, "nesting")],
+)
+def test_strict_json_rejects_numeric_overflow_and_excessive_depth(text, match):
+    with pytest.raises(ValueError, match=match):
+        strict_json(text)
+
+
 @given(
     st.dictionaries(
         st.text(), st.one_of(st.none(), st.text(), st.booleans(), st.integers())
@@ -104,6 +113,28 @@ def test_decode_completion_preserves_typed_rejection(
     assert result.failure.kind == kind
     assert result.failure.message == message
     assert result.value is None
+    assert result.reply is reply
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"x": [float("nan")]},
+        {"x": {"nested": float("inf")}},
+        {"x": json.loads("[" * 256 + "0" + "]" * 256)},
+        {"x": {1: "invalid key"}},
+        {"x": object()},
+    ],
+)
+def test_decoded_tool_arguments_must_be_valid_json(arguments):
+    reply = AssistantMessage(
+        "", [ToolCall("call", "submit_turn", arguments)], FinishReason.TOOL_CALLS
+    )
+
+    result = decode_completion(reply, OutputSpec("sample", {}, decode_object))
+
+    assert result.failure is not None
+    assert result.failure.kind == "format"
     assert result.reply is reply
 
 

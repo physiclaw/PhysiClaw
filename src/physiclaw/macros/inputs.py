@@ -29,7 +29,7 @@ def resolve_inputs(spec: _HasInputs, provided: Mapping[str, object]) -> dict[str
     MacroError before any steps run.
     """
     declared = {i.name: i for i in spec.inputs}
-    unknown = sorted(provided.keys() - declared.keys())
+    unknown = sorted(map(str, provided.keys() - declared.keys()))
     if unknown:
         raise MacroError(
             f"unknown input(s): {', '.join(unknown)}. "

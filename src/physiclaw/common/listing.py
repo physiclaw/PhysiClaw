@@ -124,7 +124,7 @@ class Element:
                 f"(got {list(self.bbox)!r})"
             )
         bbox = tuple(round(float(v), 3) for v in self.bbox)
-        conf = round(float(self.conf), 2)
+        conf = float(self.conf)
         if not all(math.isfinite(v) for v in bbox):
             raise ValueError(
                 f"Element: bbox coords must be finite (got {list(self.bbox)!r})"
@@ -134,7 +134,8 @@ class Element:
                 f"Element: conf must be finite and ≥ 0 (got {self.conf!r})"
             )
         object.__setattr__(self, "bbox", bbox)
-        object.__setattr__(self, "conf", conf)
+        # The row parser rejects a minus sign even on zero confidence.
+        object.__setattr__(self, "conf", round(abs(conf), 2))
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> Self:

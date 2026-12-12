@@ -34,7 +34,7 @@ import typer
 from physiclaw.cli._format import exit_error, ok, warn
 from physiclaw.common import paths
 from physiclaw.common.config import load as _load_config
-from physiclaw.common.text import read_text, write_text
+from physiclaw.common.text import read_json_object, read_text, write_text
 from physiclaw.port.filesystem import remove_tree
 from physiclaw.port.locks import FileLockBusy, exclusive_file_lock
 
@@ -70,20 +70,20 @@ def read_provenance(skill_dir: Path) -> dict[str, str] | None:
     try:
         if skill_dir.is_symlink() or p.is_symlink():
             return None
-        data = json.loads(read_text(p))
-    except (OSError, ValueError):
+    except OSError:
         return None
-    if not isinstance(data, dict):
+    data = read_json_object(p)
+    if data is None:
         return None
     # Older markers use null for optional fields such as ref and sha.
-    data = {key: value for key, value in data.items() if value is not None}
-    if (
-        not isinstance(data.get("source"), str)
-        or not data["source"].strip()
-        or any(not isinstance(value, str) for value in data.values())
-    ):
-        return None
-    return data
+    marker: dict[str, str] = {}
+    for key, value in data.items():
+        if value is None:
+            continue
+        if not isinstance(value, str):
+            return None
+        marker[key] = value
+    return marker if marker.get("source", "").strip() else None
 
 
 def _normalize_source(source: str) -> str:
@@ -206,8 +206,7 @@ def _clone(source: str, ref: str | None, dest: Path) -> str:
         clone_args += ["--branch", ref]
     clone_args += ["--", source, str(dest)]
     _git(*clone_args)
-    sha = _git("rev-parse", "HEAD", cwd=dest).stdout.strip()
-    return sha
+    return _git("rev-parse", "HEAD", cwd=dest).stdout.strip()
 
 
 def _read_skill_name(skill_md: Path, fallback: str) -> str:

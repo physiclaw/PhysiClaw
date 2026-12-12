@@ -392,6 +392,29 @@ def test_missing_frame_is_recorded_without_fake_image(recorder):
     assert not list(recorder.directory.rglob("*.png"))
 
 
+def test_summary_request_preserves_missing_frame_evidence(recorder):
+    with recorder.operation("camera.frame"):
+        record_frame(None, summarize=True)
+
+    result = summary(recorder)
+    assert result["recording_complete"] is True
+    assert (
+        result["steps"]["camera.frame"]["diagnostics"][0]["event"]
+        == "camera.frame_missing"
+    )
+
+
+def test_summary_request_preserves_upload_and_queued_diagnostic(recorder):
+    with recorder.operation("viewport"):
+        record_upload(b"original bytes", summarize=True)
+
+    result = summary(recorder)
+    assert result["recording_complete"] is True
+    queued = result["steps"]["viewport"]["diagnostics"][0]
+    assert queued["event"] == "artifact.queued"
+    assert (recorder.directory / queued["path"]).read_bytes() == b"original bytes"
+
+
 def test_image_budget_marks_recording_incomplete_without_failing_step(
     recorder, monkeypatch
 ):

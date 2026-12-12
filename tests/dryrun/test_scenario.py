@@ -277,6 +277,28 @@ def test_invalid_gesture_stops_the_virtual_phone(screen, start, end, duration, e
     assert phone.failure == failure
 
 
+def test_invalid_shortcut_gesture_cannot_reuse_a_previous_clipboard_fetch():
+    phone = Phone(lambda: REPLY)
+    phone.screen = "keyboard"
+    _touch(phone, (39, 260), duration=1.2)
+    assert phone.clipboard == REPLY
+
+    _touch(phone, (39, 260), duration=0.1)
+
+    assert phone.failure is not None and "clipboard" in phone.failure
+
+
+def test_empty_clipboard_fetch_clears_stale_text_and_fails_the_shortcut():
+    phone = Phone(lambda: "")
+    phone.screen = "keyboard"
+    phone.clipboard = REPLY
+
+    _touch(phone, (39, 260), duration=1.2)
+
+    assert phone.clipboard == ""
+    assert phone.failure is not None and "clipboard" in phone.failure
+
+
 def test_chat_reply_comes_from_the_fetched_and_pasted_text():
     phone = Phone(lambda: "Wrong reply")
     phone.screen = "chat"

@@ -5,15 +5,14 @@ expand merge keys. Checking the constructed Python tree is too late:
 repeated merges can do exponential work and leave no shared identities.
 """
 
-from typing import Any
-
 from ruamel.yaml import YAML
 from ruamel.yaml.composer import Composer, ComposerError
 from ruamel.yaml.events import AliasEvent
+from ruamel.yaml.nodes import Node
 
 
 class _NoAliasComposer(Composer):
-    def compose_node(self, parent: Any, index: Any) -> Any:
+    def compose_node(self, parent: object, index: object) -> Node:
         if self.parser.check_event(AliasEvent):
             event = self.parser.get_event()
             raise ComposerError(
@@ -23,7 +22,13 @@ class _NoAliasComposer(Composer):
                 "write the value out in full",
                 event.start_mark,
             )
-        return super().compose_node(parent, index)
+        node: Node = super().compose_node(parent, index)
+        return node
+
+
+def yaml_error(exc: Exception) -> str:
+    """Use the exception type when the YAML parser supplies no message."""
+    return f"invalid YAML: {str(exc) or type(exc).__name__}"
 
 
 def safe_yaml() -> YAML:

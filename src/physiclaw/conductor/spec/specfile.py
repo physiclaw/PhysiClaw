@@ -6,7 +6,7 @@ from collections.abc import Callable
 from typing import Protocol
 
 from physiclaw.common.placeholders import resolve_data_placeholders
-from physiclaw.common.yaml import safe_yaml
+from physiclaw.common.yaml import safe_yaml, yaml_error
 from physiclaw.macros.model import (
     INPUT_NAME_RE as INPUT_NAME_RE,
 )
@@ -47,7 +47,7 @@ def load_yaml(
     try:
         data = yaml_loader.load(text)
     except Exception as e:  # loader errors are not confined to YAMLError
-        raise error_cls(f"{prefix}invalid YAML: {e or type(e).__name__}") from e
+        raise error_cls(f"{prefix}{yaml_error(e)}") from e
     return resolve_data_placeholders(data, error_cls, values)
 
 

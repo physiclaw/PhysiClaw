@@ -99,11 +99,16 @@ def _accounted(box: Bbox, rows: tuple[Element, ...], band: Bbox) -> bool:
 def macro_refusal(
     targets: tuple[AnchorDecl, ...], rows: tuple[Element, ...], macro: Macro
 ) -> str | None:
-    """Return the first restriction violated by a recorded tap, or None.
+    """Return the first reason to refuse a macro, or None.
 
-    All taps are checked against the screen on which the macro would start.
+    With restrictions in effect, each tap must have a fixed box and pass
+    the same checks as a direct tap on the starting screen.
     """
+    if not targets:
+        return None
     for tap in macro.taps():
+        if tap.bbox is None:
+            return f"macro {macro.name!r} has an unresolved target box"
         said = refusal(targets, rows, tap.bbox)
         if said is not None:
             return f"macro {macro.name!r} taps {' / '.join(tap.label)!r} — {said}"

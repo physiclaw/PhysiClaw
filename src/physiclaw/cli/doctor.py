@@ -26,7 +26,7 @@ from physiclaw.cli._doctor_report import info as _fmt_info
 from physiclaw.cli._doctor_report import ok as _fmt_ok
 from physiclaw.cli._doctor_report import warn as _fmt_warn
 from physiclaw.cli._update_check import maybe_print_update_banner
-from physiclaw.cli.status import pending_verification
+from physiclaw.cli.status import file_info, pending_verification
 from physiclaw.common import paths, runtime_state
 from physiclaw.common.ready import STATUS_PATH, ready_from_status
 from physiclaw.port.locks import FileLockBusy, exclusive_file_lock
@@ -581,31 +581,8 @@ def _probe_provider_deep(provider_id: str, model_id: str) -> Check:
     )
 
 
-def doctor(
-    deep: Annotated[
-        bool,
-        typer.Option(
-            "--deep",
-            help="Also load the vision model, check camera frames, and test the model API. "
-            "Sends one API request that may incur a small charge. May take several seconds.",
-        ),
-    ] = False,
-) -> None:
-    """Check your setup and show what needs attention."""
-    paths.ensure_dirs()
-    report = DoctorReport()
-    report.header(__version__, deep=deep)
-
-    report.section("Environment")
-    system, release = platform.system(), platform.release()
-    if system == "Darwin" and (mac_version := platform.mac_ver()[0]):
-        system, release = "macOS", mac_version
-    report.check(_fmt_info("System", f"{system} {release} · {platform.machine()}"))
-    report.check(_fmt_info("Python", sys.version.split()[0], sys.executable))
-    uv = shutil.which("uv")
-    report.check(_fmt_info("uv", uv or "Not installed (optional)"))
-    report.check(_fmt_info("Data directory", str(paths.HOME)))
-
+def _check_local_setup(report: DoctorReport, *, deep: bool) -> bool:
+    """Report local file problems and return whether calibration needs attention."""
     report.section("Local setup")
     # Re-read the file: it may have changed since the process started.
     from physiclaw.common import config as _cfg
@@ -630,8 +607,11 @@ def doctor(
         )
 
     model = paths.omniparser_onnx()
-    if model.exists():
-        size_mb = model.stat().st_size / 1024 / 1024
+    model_info, model_error = file_info(model)
+    if model_error:
+        report.check(_fmt_warn("Vision model", model_error, str(model)))
+    elif model_info is not None:
+        size_mb = model_info.st_size / 1024 / 1024
         report.check(
             _fmt_ok("Vision model", f"Installed · {size_mb:.1f} MB", str(model))
         )
@@ -652,19 +632,30 @@ def doctor(
         )
 
     bundle = paths.calibration_bundle()
-    calibration_problem = not bundle.exists()
-    if not calibration_problem:
-        report.check(_fmt_ok("Calibration file", "Saved", str(bundle)))
-        if deep:
-            calibration_check = _probe_calibration_deep()
-            calibration_problem = calibration_check.status in {"WARN", "ERROR"}
-            report.check(calibration_check)
-    else:
-        report.check(_fmt_warn("Calibration file", "Not found", str(bundle)))
+    bundle_info, bundle_error = file_info(bundle)
+    if bundle_info is None:
+        report.check(
+            _fmt_warn("Calibration file", bundle_error or "Not found", str(bundle))
+        )
+        return True
 
+    report.check(_fmt_ok("Calibration file", "Saved", str(bundle)))
+    if not deep:
+        return False
+    check = _probe_calibration_deep()
+    report.check(check)
+    return check.status in {"WARN", "ERROR"}
+
+
+def _check_hardware(
+    report: DoctorReport,
+    live: runtime_state.LiveState | None,
+    *,
+    deep: bool,
+    calibration_problem: bool,
+) -> None:
+    """Use the live server if available. Only probe devices while holding the lock."""
     report.section("Hardware")
-    # Read once; the server's device state and model selection take precedence.
-    live = runtime_state.read_live()
     host, port, bind_all, status = _probe_server(live)
     status_problem = None
     if status is None and live:
@@ -683,7 +674,9 @@ def doctor(
                 ),
             )
         )
-    elif isinstance(status, dict):
+        return
+
+    if isinstance(status, dict):
         from physiclaw.common.config import url_host
 
         report.check(_fmt_ok("Server", "Running", f"http://{url_host(host)}:{port}"))
@@ -712,35 +705,63 @@ def doctor(
             report.check(result(label, yes if passed else no))
         if deep:
             report.check(_probe_bridge_deep(port, status))
-    else:
-        # Testdrive and servers starting up or shutting down can own the
-        # devices without a live state file. Exclude them through the last probe.
-        with ExitStack() as resources:
-            try:
-                resources.enter_context(exclusive_file_lock(paths.runtime_lock_file()))
-            except FileLockBusy:
-                status_problem = "Another PhysiClaw session is using the hardware"
-            except OSError as e:
-                status_problem = f"Cannot acquire the PhysiClaw runtime lock: {e}"
-            if status_problem:
-                report.check(
-                    _fmt_error(
-                        "Devices", status_problem, "Local hardware checks skipped."
-                    )
-                )
-            else:
-                for check in _offline_hardware_lines(deep):
-                    report.check(check)
-
-    if not status_problem:
-        if status is None:
-            report.add_action(
-                "physiclaw", "Start the server and open the hardware setup wizard."
-            )
-        elif not ready_from_status(status) or calibration_problem:
+        if not ready_from_status(status) or calibration_problem:
             report.add_action(
                 "physiclaw setup hardware", "Complete the hardware setup wizard."
             )
+        return
+
+    # A starting or stopping server may own the devices without a live state file.
+    # Keep the lock through the last probe, and handle only acquisition errors.
+    with ExitStack() as resources:
+        try:
+            resources.enter_context(exclusive_file_lock(paths.runtime_lock_file()))
+        except FileLockBusy:
+            status_problem = "Another PhysiClaw session is using the hardware"
+        except OSError as e:
+            status_problem = f"Cannot acquire the PhysiClaw runtime lock: {e}"
+        if status_problem:
+            report.check(
+                _fmt_error("Devices", status_problem, "Local hardware checks skipped.")
+            )
+            return
+        for check in _offline_hardware_lines(deep):
+            report.check(check)
+
+    report.add_action(
+        "physiclaw", "Start the server and open the hardware setup wizard."
+    )
+
+
+def doctor(
+    deep: Annotated[
+        bool,
+        typer.Option(
+            "--deep",
+            help="Also load the vision model, check camera frames, and test the model API. "
+            "Sends one API request that may incur a small charge. May take several seconds.",
+        ),
+    ] = False,
+) -> None:
+    """Check your setup and show what needs attention."""
+    paths.ensure_dirs()
+    report = DoctorReport()
+    report.header(__version__, deep=deep)
+
+    report.section("Environment")
+    system, release = platform.system(), platform.release()
+    if system == "Darwin" and (mac_version := platform.mac_ver()[0]):
+        system, release = "macOS", mac_version
+    report.check(_fmt_info("System", f"{system} {release} · {platform.machine()}"))
+    report.check(_fmt_info("Python", sys.version.split()[0], sys.executable))
+    uv = shutil.which("uv")
+    report.check(_fmt_info("uv", uv or "Not installed (optional)"))
+    report.check(_fmt_info("Data directory", str(paths.HOME)))
+
+    calibration_problem = _check_local_setup(report, deep=deep)
+    # Use the same server identity for hardware checks and model selection.
+    live = runtime_state.read_live()
+    _check_hardware(report, live, deep=deep, calibration_problem=calibration_problem)
 
     report.section("AI model")
     if deep:

@@ -538,7 +538,21 @@ def test_banner_unusable_cache_path_still_displays_available_update(
 
 
 @pytest.mark.parametrize(
-    "payload", [b"broken", b"[]", b'{"info":null}', b'{"info":{"version":123}}']
+    "payload",
+    [
+        b"broken",
+        b"[]",
+        b'{"info":null}',
+        b'{"info":{"version":123}}',
+        pytest.param(
+            b'{"info":{"version":"999.0.0"},"extra":'
+            + b"[" * 256
+            + b"0"
+            + b"]" * 256
+            + b"}",
+            id="excessive-depth",
+        ),
+    ],
 )
 def test_banner_bad_response_is_silent_and_closed(
     physiclaw_home, public_banner, payload

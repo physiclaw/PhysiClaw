@@ -6,6 +6,7 @@ from physiclaw.conductor.route.fields import (
     on_fail_mode,
     with_args,
 )
+from physiclaw.conductor.route.resolve import require_argless
 from physiclaw.conductor.route.scope import Line, Scope
 from physiclaw.conductor.spec.model import (
     DoNode,
@@ -19,6 +20,9 @@ def parse_do(scope: Scope, line: Line) -> DoNode:
     """
     where, nid, entry = line.where, line.name, line.entry
     args = with_args(scope, line)
+    for name, value in args.items():
+        if not isinstance(value, str):
+            raise PlaybookError(f"{where}: macro input {name!r} must be a string")
     if line.after is None:
         raise PlaybookError(
             f"{where}: a `do` must be followed by the page it lands "
@@ -61,6 +65,7 @@ def parse_start(scope: Scope, line: Line) -> DoNode:
             f"{where}: a `start` names its `macro:` — the cold launch it runs"
         )
     spec = scope.resolve(line.entry["macro"], where, line.name)
+    require_argless(spec, "start", where)
     return DoNode(
         id=line.name,
         macro=spec.name,

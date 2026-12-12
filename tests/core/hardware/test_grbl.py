@@ -118,12 +118,13 @@ def test_detect_grbl_returns_port_on_successful_probe(mocker) -> None:
     fake_serial.read.return_value = b"Grbl 1.1h ['$' for help]\r\n"
     fake_serial.__enter__ = MagicMock(return_value=fake_serial)
     fake_serial.__exit__ = MagicMock(return_value=None)
-    mocker.patch.object(serial, "Serial", return_value=fake_serial)
+    open_port = mocker.patch.object(serial, "Serial", return_value=fake_serial)
     mocker.patch.object(time, "sleep")
 
     out = detect_grbl()
 
     assert out == "/dev/cu.usbserial-X"
+    assert open_port.call_args.kwargs["write_timeout"] == 2
 
 
 def test_detect_grbl_returns_port_when_response_contains_ver_marker(mocker) -> None:

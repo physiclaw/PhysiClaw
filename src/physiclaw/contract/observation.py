@@ -6,15 +6,14 @@ require a transform this format does not support.
 """
 
 import base64
-import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from hashlib import sha256
-from typing import TypedDict, cast
+from typing import TypedDict
 from uuid import uuid4
 
 from physiclaw.common.bbox import parse_box
-from physiclaw.common.image import image_dimensions
+from physiclaw.common.image import image_dimensions, image_media_type
 from physiclaw.common.listing import (
     KINDS,
     LISTING_HEADER,
@@ -25,7 +24,8 @@ from physiclaw.common.listing import (
     detection_kinds,
 )
 from physiclaw.common.mcp_blocks import McpBlock
-from physiclaw.contract.decision import DecisionFrame, ImageMediaType
+from physiclaw.common.numbers import is_finite_number
+from physiclaw.contract.decision import DecisionFrame
 
 OBSERVATION_META = "physiclaw/observation"
 COORDINATE_SPACE = "phone_screen_normalized"
@@ -127,9 +127,7 @@ class Observation:
             raise ValueError("invalid observation quality warning")
         for timestamp in (self.captured_at, self.observed_after):
             if timestamp is not None and (
-                type(timestamp) not in (int, float)
-                or not math.isfinite(timestamp)
-                or timestamp < 0
+                not is_finite_number(timestamp) or timestamp < 0
             ):
                 raise ValueError("invalid observation time")
         if len({e.id for e in self.elements}) != len(self.elements):
@@ -163,8 +161,8 @@ def read_observation(blocks: Sequence[McpBlock]) -> Observation | None:
     """Return the observation bound to the image, or None when no image or binding is
     present.
 
-    Multiple images, mismatched hashes or dimensions, and missing listing text are
-    errors. A bound observation with no detections can still be valid.
+    Reject multiple images, missing listing text and mismatches in hashes,
+    dimensions or media type. A listing with no detections is valid.
     """
     images = [
         (i, b) for i, b in enumerate(blocks) if "type" in b and b["type"] == "image"
@@ -190,12 +188,14 @@ def read_observation(blocks: Sequence[McpBlock]) -> Observation | None:
         raise ValueError("image/listing capture mismatch")
     if image_dimensions(raw) != (metadata["width"], metadata["height"]):
         raise ValueError("observation dimensions do not match the image")
+    media_type = image_media_type(raw)
+    if media_type is None or block["mime_type"] != media_type:
+        raise ValueError("observation media type does not match the image")
     return Observation(
         frame=DecisionFrame(
             id=metadata["id"],
             data=raw,
-            # DecisionFrame validates the image format during construction.
-            media_type=cast(ImageMediaType, block["mime_type"]),
+            media_type=media_type,
             width=metadata["width"],
             height=metadata["height"],
         ),

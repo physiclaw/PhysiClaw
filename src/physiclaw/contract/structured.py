@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from physiclaw.contract.decision import DecisionValue, decision_json, freeze_mapping
-from physiclaw.contract.dto import AssistantMessage
+from physiclaw.contract.dto import AssistantMessage, ToolSchema
 
 type StructuredFailureKind = Literal["format", "refusal", "truncation"]
 
@@ -24,7 +24,7 @@ class OutputSpec[T]:
             raise ValueError("output schema and function names must be nonempty")
         object.__setattr__(self, "schema", freeze_mapping(self.schema))
 
-    def tool(self) -> dict[str, object]:
+    def tool(self) -> ToolSchema:
         """Fresh generic tool schema; never exposes mutable specification state."""
         return {
             "name": self.function_name,

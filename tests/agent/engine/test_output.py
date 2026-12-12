@@ -306,6 +306,30 @@ def test_catalog_rejects_unsupported_nested_constraints(schema):
         ActionCatalog.compile(tools, [], max_scratchpad=32)
 
 
+@pytest.mark.parametrize(
+    "constraint",
+    [
+        {"type": []},
+        {"maxLength": -1},
+        {"minProperties": "1"},
+        {"maxItems": True},
+        {"minimum": "0"},
+        {"maximum": None},
+        {"required": "name"},
+        {"required": [1]},
+        {"enum": "name"},
+    ],
+)
+def test_catalog_rejects_malformed_constraints_before_any_turn(constraint):
+    tool: ToolSchema = {
+        "name": "custom",
+        "input_schema": {"properties": {"x": constraint}},
+    }
+
+    with pytest.raises(ValueError, match="schema"):
+        ActionCatalog.compile([tool], [], max_scratchpad=32)
+
+
 def test_catalog_is_frozen_after_setup(actions):
 
     assert_frozen(actions, "max_scratchpad", 0)
@@ -409,6 +433,24 @@ def test_regression_sequence_rejects_malformed_gesture_schemas(
     tool["input_schema"]["properties"] = properties
 
     with pytest.raises(ValueError, match="schema"):
+        ActionCatalog.compile(tools, [], max_scratchpad=32)
+
+
+@pytest.mark.parametrize(
+    ("required", "actions"),
+    [
+        ([], {"type": "array"}),
+        (["actions"], {}),
+        (["actions"], {"type": ["array", "null"]}),
+    ],
+)
+def test_sequence_schema_requires_an_actions_array(mcp_schemas, required, actions):
+    tools = deepcopy(mcp_schemas)
+    schema = next(t["input_schema"] for t in tools if t["name"] == "sequence")
+    schema["required"] = required
+    schema["properties"]["actions"] = actions
+
+    with pytest.raises(ValueError, match="sequence actions schema"):
         ActionCatalog.compile(tools, [], max_scratchpad=32)
 
 

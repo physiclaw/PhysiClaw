@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, get_type_hints
 
 from physiclaw.common import paths
+from physiclaw.common.numbers import is_finite_number
 from physiclaw.common.text import write_text_atomic
 from physiclaw.port.locks import FileLockBusy, exclusive_file_lock
 
@@ -523,6 +524,10 @@ _SECTION_COMMENTS: dict[str, str] = {
 }
 
 _FIELD_COMMENTS: dict[tuple[str, str], str] = {
+    (
+        "engine",
+        "provider_timeout_seconds",
+    ): "positive HTTP timeout for chat and decision calls",
     ("decision", "timeout_seconds"): "positive deadline for one decision call",
     ("retention", "log_days"): "maximum service-log archive age in days",
     (
@@ -614,13 +619,13 @@ def _check_scalar_type(
             return value
     elif declared is float:
         if isinstance(value, (int, float)) and not isinstance(value, bool):
-            try:
-                number = float(value)
-            except OverflowError:
-                number = math.inf
-            if not math.isfinite(number):
+            if not is_finite_number(value):
                 raise ConfigError(f"[{section}] {key}: expected a finite float")
-            if section == "decision" and key == "timeout_seconds" and number <= 0:
+            number = float(value)
+            if (section, key) in {
+                ("engine", "provider_timeout_seconds"),
+                ("decision", "timeout_seconds"),
+            } and number <= 0:
                 raise ConfigError(f"[{section}] {key}: expected a positive float")
             if (
                 section == "conductor"
@@ -680,7 +685,9 @@ def _parse_config(data: bytes, path: Path) -> dict[str, object]:
             f"position {e.start}). TOML requires UTF-8.\n"
             "  Keep a backup, then open the file in your editor and save as UTF-8."
         ) from e
-    except tomllib.TOMLDecodeError as e:
+    except (ValueError, RecursionError) as e:
+        # The parser can raise a plain ValueError for large integers or
+        # RecursionError for deeply nested arrays.
         raise ConfigError(f"failed to read {path}: {e}") from e
 
 

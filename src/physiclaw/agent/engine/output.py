@@ -15,6 +15,8 @@ from typing import cast
 from uuid import uuid4
 
 from physiclaw.agent.engine.validator import (
+    BRANCH_KEYWORDS,
+    SCHEMA_TYPES,
     ValidationError,
     validate_arguments,
     validate_value,
@@ -25,6 +27,14 @@ from physiclaw.contract.dto import AssistantMessage, FinishReason, ToolCall, Too
 from physiclaw.contract.structured import OutputSpec
 from physiclaw.contract.turn import TurnOutput
 
+_COUNT_LIMITS = (
+    "minLength",
+    "maxLength",
+    "minItems",
+    "maxItems",
+    "minProperties",
+    "maxProperties",
+)
 _KEYWORDS = frozenset(
     [
         "type",
@@ -32,19 +42,12 @@ _KEYWORDS = frozenset(
         "const",
         "minimum",
         "maximum",
-        "minLength",
-        "maxLength",
+        *_COUNT_LIMITS,
         "items",
-        "minItems",
-        "maxItems",
         "properties",
         "required",
         "additionalProperties",
-        "minProperties",
-        "maxProperties",
-        "anyOf",
-        "oneOf",
-        "allOf",
+        *BRANCH_KEYWORDS,
         "title",
         "description",
         "default",
@@ -52,22 +55,38 @@ _KEYWORDS = frozenset(
         "deprecated",
     ]
 )
-_TYPES = frozenset(
-    ["object", "array", "string", "number", "integer", "boolean", "null"]
-)
+
+
+def _check_constraints(schema: Mapping[str, object]) -> None:
+    """Check the types of schema constraints before validating model output."""
+    for key in _COUNT_LIMITS:
+        count = schema.get(key, 0)
+        if type(count) is not int or count < 0:
+            raise ValueError(f"schema {key} must be a nonnegative integer")
+    for key in ("minimum", "maximum"):
+        if key in schema and type(schema[key]) not in (int, float):
+            raise ValueError(f"schema {key} must be a number")
+    required = schema.get("required", [])
+    if not isinstance(required, list) or not all(isinstance(k, str) for k in required):
+        raise ValueError("schema required must be an array of property names")
+    if "enum" in schema and not isinstance(schema["enum"], list):
+        raise ValueError("schema enum must be an array")
 
 
 def _check_schema(schema: object) -> None:
     """Fail closed on constraints our validator cannot enforce."""
     if isinstance(schema, bool):
         return
-    if not isinstance(schema, dict) or set(schema) - _KEYWORDS:
+    if not isinstance(schema, dict) or not _KEYWORDS.issuperset(schema):
         raise ValueError(f"unsupported action schema: {schema!r}")
+    _check_constraints(schema)
     types = schema.get("type", [])
     if isinstance(types, str):
         types = [types]
-    if not isinstance(types, list) or any(
-        not isinstance(t, str) or t not in _TYPES for t in types
+    if (
+        not isinstance(types, list)
+        or ("type" in schema and not types)
+        or any(not isinstance(t, str) or t not in SCHEMA_TYPES for t in types)
     ):
         raise ValueError("unsupported schema type")
     properties = schema.get("properties", {})
@@ -78,12 +97,62 @@ def _check_schema(schema: object) -> None:
     for key in ("items", "additionalProperties"):
         if key in schema:
             _check_schema(schema[key])
-    for key in ("anyOf", "oneOf", "allOf"):
-        if key in schema:
-            if not isinstance(schema[key], list) or not schema[key]:
-                raise ValueError(f"{key} must contain schema branches")
-            for child in schema[key]:
-                _check_schema(child)
+    for key in BRANCH_KEYWORDS:
+        if key not in schema:
+            continue
+        branches = schema[key]
+        if not isinstance(branches, list) or not branches:
+            raise ValueError(f"{key} must contain schema branches")
+        for child in branches:
+            _check_schema(child)
+
+
+def _configure_sequence(tools: Mapping[str, ToolSchema]) -> None:
+    """Derive each sequence action from the corresponding standalone tool schema.
+
+    Presses take a box directly, clipboard actions take text, and swipes take
+    the entire argument object. Only the copied sequence schema is modified.
+    """
+    branches = []
+    for name in sorted(gv.PRESS_TOOLS | {gv.SWIPE, gv.SEND_TO_CLIPBOARD}):
+        if name not in tools:
+            continue
+        schema = tools[name]["input_schema"]
+        try:
+            if name in gv.PRESS_TOOLS:
+                argument_schema = schema["properties"]["bbox"]
+            elif name == gv.SEND_TO_CLIPBOARD:
+                argument_schema = schema["properties"]["text"]
+            else:
+                argument_schema = schema
+        except (KeyError, TypeError) as error:
+            raise ValueError(f"invalid {name} schema for sequence") from error
+        branches.append(
+            {
+                "type": "object",
+                "properties": {
+                    gv.STEP_TOOL: {"const": name},
+                    gv.STEP_ARG: argument_schema,
+                },
+                "required": [gv.STEP_TOOL, gv.STEP_ARG],
+                "additionalProperties": False,
+            }
+        )
+    if not branches:
+        raise ValueError("sequence requires eligible gesture schemas")
+    # The decoder expects every sequence to contain an array of actions.
+    sequence = tools[gv.SEQUENCE]["input_schema"]
+    required = sequence.get("required")
+    properties = sequence.get("properties")
+    actions = properties.get(gv.STEP_ACTIONS) if isinstance(properties, dict) else None
+    if (
+        not isinstance(required, list)
+        or gv.STEP_ACTIONS not in required
+        or not isinstance(actions, dict)
+        or actions.get("type") not in ("array", ["array"])
+    ):
+        raise ValueError("invalid sequence actions schema: expected a required array")
+    actions["items"] = {"oneOf": branches}
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,41 +186,8 @@ class ActionCatalog:
             tools[name] = deepcopy(tool) if name == gv.SEQUENCE else tool
         if not tools:
             raise ValueError("action catalog must not be empty")
-        # Sequence uses scalar press/clipboard arguments, not ordinary tool args.
         if gv.SEQUENCE in tools:
-            branches = []
-            for name in sorted(gv.PRESS_TOOLS | {gv.SWIPE, gv.SEND_TO_CLIPBOARD}):
-                if name not in tools:
-                    continue
-                schema = tools[name]["input_schema"]
-                try:
-                    if name in gv.PRESS_TOOLS:
-                        argument_schema = schema["properties"]["bbox"]
-                    elif name == gv.SEND_TO_CLIPBOARD:
-                        argument_schema = schema["properties"]["text"]
-                    else:
-                        argument_schema = schema
-                except (KeyError, TypeError) as error:
-                    raise ValueError(f"invalid {name} schema for sequence") from error
-                branches.append(
-                    {
-                        "type": "object",
-                        "properties": {
-                            "tool_name": {"const": name},
-                            "arg": argument_schema,
-                        },
-                        "required": ["tool_name", "arg"],
-                        "additionalProperties": False,
-                    }
-                )
-            if not branches:
-                raise ValueError("sequence requires eligible gesture schemas")
-            try:
-                tools[gv.SEQUENCE]["input_schema"]["properties"]["actions"]["items"] = {
-                    "oneOf": branches
-                }
-            except (KeyError, TypeError) as error:
-                raise ValueError("invalid sequence actions schema") from error
+            _configure_sequence(tools)
         for tool in tools.values():
             _check_schema(tool["input_schema"])
         return cls(tuple(freeze_mapping(t) for t in tools.values()), max_scratchpad)
@@ -235,11 +271,12 @@ class ActionCatalog:
         # The envelope already validates the action schema; retain bbox geometry.
         validate_arguments(args, {})
         if name == gv.SEQUENCE:
-            for step in args["actions"]:
-                tool, arg = step["tool_name"], step["arg"]
-                arguments = {"bbox": arg} if tool in gv.PRESS_TOOLS else arg
-                if tool in gv.PRESS_TOOLS or tool == gv.SWIPE:
-                    validate_arguments(arguments, {})
+            for step in args[gv.STEP_ACTIONS]:
+                tool, arg = step[gv.STEP_TOOL], step[gv.STEP_ARG]
+                if tool in gv.PRESS_TOOLS:
+                    validate_arguments({"bbox": arg}, {})
+                elif tool == gv.SWIPE:
+                    validate_arguments(arg, {})
         try:
             return TurnOutput(value["summary"], value["scratchpad"], value["action"])
         except ValueError as exc:

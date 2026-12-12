@@ -237,6 +237,23 @@ async def test_thinking_floor_accepts_read_only_catalog_metadata(provider):
     assert provider.thinking_params("off") == {"reasoning": {"effort": "medium"}}
 
 
+@pytest.mark.parametrize(
+    "metadata,expected",
+    [
+        (True, {"enabled": False}),
+        ({"mandatory": "false"}, {"enabled": False}),
+        ({"mandatory": True, "supported_efforts": 42}, {"effort": "low"}),
+        ({"mandatory": True, "supported_efforts": "minimal"}, {"effort": "low"}),
+    ],
+)
+async def test_thinking_off_ignores_malformed_catalog_fields(
+    provider, metadata, expected
+):
+    provider._catalog[MODEL]["reasoning"] = metadata
+
+    assert provider.thinking_params("off") == {"reasoning": expected}
+
+
 async def test_default_thinking_skips_catalog_preparation(provider, respx_mock):
     provider._catalog = None
     chat = respx_mock.post(URL).respond(json=reply())

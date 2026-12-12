@@ -18,6 +18,7 @@ from physiclaw.agent.runtime.hook import Trigger, check_hooks, load_hooks
 from physiclaw.agent.runtime.stopping import checkpoint, stop_event
 from physiclaw.common.config import CONFIG, server_url
 from physiclaw.common.log_style import FailureState
+from physiclaw.common.numbers import is_finite_number
 from physiclaw.common.provider_errors import ProviderConfigurationError
 from physiclaw.common.ready import check_ready
 
@@ -69,7 +70,7 @@ class Runtime:
     """
 
     def __init__(self, react: React, *, interval: float = 1.0, label: str = "") -> None:
-        if not math.isfinite(interval) or interval < 0:
+        if not is_finite_number(interval) or interval < 0:
             raise ValueError("interval must be finite and non-negative")
         self.react = react
         self.interval = interval

@@ -40,18 +40,21 @@ def macro_path(root: Path, name: str) -> Path:
     return root / f"{name}{MACRO_SUFFIX}"
 
 
-def init_macro(name: str, root: Path | None = None) -> Path:
-    """Scaffold ``macros/<name>.yml`` from the commented template and
-    return its path — under the home macros dir, or under ``root`` (a
-    pack's or a playbook's ``macros/``). The scaffold parses clean
-    (disabled) so `check` passes before any editing. Raises MacroError
-    on a bad name or an existing file."""
+def init_macro(
+    name: str, root: Path | None = None, *, run_name: str | None = None
+) -> Path:
+    """Create a disabled macro and return its path.
+
+    The destination defaults to the user macro directory. For pack macros,
+    set `root` to the macros directory and `run_name` to the qualified name.
+    An invalid name or an existing file raises MacroError.
+    """
     check_name(name)
     md = macro_path(paths.macros_dir() if root is None else root, name)
     if md.exists():
         raise MacroError(f"macro file already exists: {md}")
     md.parent.mkdir(parents=True, exist_ok=True)
-    write_text(md, scaffold.render_init(name))
+    write_text(md, scaffold.render_init(name, run_name=run_name))
     if root is None:
         ensure_format_readme()
     return md

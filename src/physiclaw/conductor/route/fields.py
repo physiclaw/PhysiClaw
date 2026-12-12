@@ -151,7 +151,7 @@ def with_args(scope: Scope, line: Line) -> dict[str, object]:
     runs, every ref held to the defined-before-use rule (`check_arg_refs`).
     {} when the line carries none."""
     args = line.entry.get("with", {})
-    if not isinstance(args, dict):
+    if not isinstance(args, dict) or not all(isinstance(k, str) for k in args):
         raise PlaybookError(f"{line.where}: `with` must be a mapping of arguments")
     check_arg_refs(args, scope.input_names, scope.payloads, line.where)
     return args

@@ -5,7 +5,6 @@ prevents the same trigger from being replayed and leaves a newly arriving wake
 pending. A task-specific wake is discarded if its task can no longer be verified.
 """
 
-import json
 import logging
 import os
 from pathlib import Path
@@ -15,7 +14,7 @@ from physiclaw.agent.runtime.hook import Trigger, register
 from physiclaw.common import paths
 from physiclaw.common.config import DEBUG_ENV_VAR
 from physiclaw.common.debug_script import read_script
-from physiclaw.common.text import read_text
+from physiclaw.common.text import load_json, read_text
 from physiclaw.port.locks import FileLockBusy, exclusive_file_lock
 
 log = logging.getLogger(__name__)
@@ -57,12 +56,14 @@ def debug_wake() -> Trigger | None:
     description = "debug wake"
     task_id = None
     try:
-        payload = json.loads(read_text(claimed))
+        payload = load_json(read_text(claimed))
+        if not isinstance(payload, dict):
+            raise ValueError("expected a debug wake object")
         task_id = payload.get("task_id")
         value = payload.get("description")
         if isinstance(value, str) and value.strip():
             description = value
-    except Exception:
+    except (OSError, ValueError):
         log.warning("debug wake file unreadable")
     finally:
         try:

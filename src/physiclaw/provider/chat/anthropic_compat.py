@@ -131,11 +131,7 @@ class AnthropicCompatibleProvider(BaseChatProvider):
         await self._client.close()
 
     async def list_models(self) -> list[dict[str, object]]:
-        """Anthropic exposes models via `client.models.list()`. Each
-        entry surfaces `id`, `display_name`, `created_at`. Iterated (not
-        awaited once) so the SDK auto-paginates: a single await yields
-        only page 1 (default 20), and this cache is `models use`'s
-        validation source of truth — truncation rejects real models."""
+        """Collect model metadata across all pages returned by Anthropic."""
         return [
             {
                 "id": m.id,

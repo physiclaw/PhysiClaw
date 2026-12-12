@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from physiclaw.conductor.load import pack, scaffold
+from physiclaw.conductor.load import files, pack, scaffold
 from physiclaw.conductor.spec.model import PlaybookError
 from tests.symlink_helpers import symlink_to
 
@@ -15,6 +15,35 @@ def pack_root(tmp_path: Path) -> Path:
     root.mkdir()
     (root / "APP.yml").write_text("", encoding="utf-8")
     return root
+
+
+def test_dotted_directory_cannot_replace_an_entry_sibling(pack_root) -> None:
+    entry = pack_root / "flow"
+    entry.mkdir()
+    (entry / "PLAYBOOK.yml").write_text("description: entry\n", encoding="utf-8")
+    (entry / "leg.yml").write_text("description: sibling\n", encoding="utf-8")
+    collision = pack_root / "flow.leg"
+    collision.mkdir()
+    (collision / "PLAYBOOK.yml").write_text("description: other\n", encoding="utf-8")
+
+    loaded = pack.load_pack("demo", root=pack_root, values={}, learned=False)
+
+    assert loaded.playbook_docs["flow.leg"] == {"description": "sibling"}
+    assert "flow.leg/" in loaded.playbook_errors
+
+
+def test_stray_file_error_does_not_hide_a_valid_playbook_id(pack_root) -> None:
+    entry = pack_root / "flow"
+    entry.mkdir()
+    (entry / "PLAYBOOK.yml").write_text("description: entry\n", encoding="utf-8")
+    (entry / "yml.yml").write_text("description: sibling\n", encoding="utf-8")
+    (pack_root / "flow.yml").write_text("description: stray\n", encoding="utf-8")
+
+    loaded = pack.load_pack("demo", root=pack_root, values={}, learned=False)
+
+    assert loaded.playbook_docs["flow.yml"] == {"description": "sibling"}
+    assert "flow.yml" not in loaded.playbook_errors
+    assert "./flow.yml" in loaded.playbook_errors
 
 
 def test_external_prompt_is_reported_without_reading_it(pack_root, tmp_path) -> None:
@@ -37,6 +66,15 @@ def test_external_manifest_is_rejected(pack_root, tmp_path) -> None:
 
     with pytest.raises(PlaybookError, match="outside"):
         pack.load_pack("demo", root=pack_root, values={}, learned=False)
+
+
+def test_template_manifest_names_yaml_error_when_message_is_empty(pack_root, mocker):
+    mocker.patch(
+        "physiclaw.conductor.load.files.yaml_loader.load", side_effect=ValueError()
+    )
+
+    with pytest.raises(PlaybookError, match=r"APP\.yml: invalid YAML: ValueError"):
+        files.read_template_manifest(pack_root)
 
 
 @pytest.mark.parametrize("directory", [False, True])

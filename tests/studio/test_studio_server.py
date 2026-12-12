@@ -447,13 +447,18 @@ async def test_step_starts_the_driver_on_the_lent_client_and_reports(
     assert [r["label"] for r in snap["view"]["rows"]] == ["hi"]
 
 
+async def _run_step(job: server.Job, ref: str) -> None:
+    response = await server.handle_step(_request({"ref": ref}), FakeSession(), job)
+    assert response.status_code == 200
+    assert job.task is not None
+    await job.task
+
+
 @pytest.mark.asyncio
 async def test_step_snapshot_sends_the_view_only_past_since(monkeypatch) -> None:
     monkeypatch.setattr(stepping, "step", _fake_step({}, blocks=VIEW))
     job = server.Job()
-    await server.handle_step(_request({"ref": "demo/flow"}), FakeSession(), job)
-    assert job.task is not None
-    await job.task
+    await _run_step(job, "demo/flow")
 
     fresh = _payload(
         await server.handle_step_state(
@@ -469,6 +474,24 @@ async def test_step_snapshot_sends_the_view_only_past_since(monkeypatch) -> None
 
 
 @pytest.mark.asyncio
+async def test_new_job_clears_the_previous_image_without_reusing_its_sequence(
+    monkeypatch,
+):
+    job = server.Job()
+    monkeypatch.setattr(stepping, "step", _fake_step({}, blocks=VIEW))
+    await _run_step(job, "demo/flow")
+    assert "view" in job.snapshot(0)
+
+    monkeypatch.setattr(
+        stepping, "step", _fake_step({}, error=ConnectionError("offline"))
+    )
+    await _run_step(job, "demo/other")
+
+    snapshot = job.snapshot(0)
+    assert snapshot["seq"] == 1 and "view" not in snapshot
+
+
+@pytest.mark.asyncio
 async def test_step_errors_land_in_the_snapshot_not_the_response(monkeypatch) -> None:
     from physiclaw.conductor.spec.model import PlaybookError
 
@@ -476,9 +499,7 @@ async def test_step_errors_land_in_the_snapshot_not_the_response(monkeypatch) ->
         stepping, "step", _fake_step({}, error=PlaybookError("no node 'nope'"))
     )
     job = server.Job()
-    await server.handle_step(_request({"ref": "demo/flow"}), FakeSession(), job)
-    assert job.task is not None
-    await job.task
+    await _run_step(job, "demo/flow")
 
     snap = job.snapshot(0)
     assert isinstance(snap["error"], str)

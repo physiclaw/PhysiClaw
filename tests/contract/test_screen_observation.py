@@ -55,6 +55,7 @@ def test_image_and_canonical_elements_share_one_observation(observation_blocks):
         ("captured_at", -1, "observation time"),
         ("observed_after", float("nan"), "observation time"),
         ("observed_after", float("inf"), "observation time"),
+        ("observed_after", 10**400, "observation time"),
         ("observed_after", -1, "observation time"),
         ("observed_after", True, "observation time"),
         ("observed_after", "100", "observation time"),
@@ -81,6 +82,14 @@ def test_observed_after_preserves_lower_bound_without_claiming_capture_time(
     assert observation is not None
     assert observation.observed_after == 123.5
     assert observation.captured_at is None
+
+
+def test_observation_rejects_jpeg_declared_as_png(observation_blocks):
+    image, listing = observation_blocks()
+    image["mime_type"] = "image/png"
+
+    with pytest.raises(ValueError, match="media type"):
+        read_observation([image, listing])
 
 
 def test_observation_rejects_non_mapping_metadata(observation_blocks):
@@ -235,7 +244,7 @@ def test_control_outcomes_cannot_be_executable_proposals():
         ProposedTurn.from_action(ActionCandidate("yield", "YIELD"), "frame")
 
 
-@pytest.mark.parametrize("expiry", [True, "soon", float("nan"), float("inf")])
+@pytest.mark.parametrize("expiry", [True, "soon", 10**400, float("nan"), float("inf")])
 def test_proposal_expiry_must_be_finite_monotonic_time(expiry):
     with pytest.raises(ValueError, match="expiry"):
         ProposedTurn.from_action(

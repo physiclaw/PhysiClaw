@@ -226,7 +226,7 @@ def test_regression_notify_unreadable_marker_cannot_abort_startup(boundary, mock
     marker = _marker()
     mocker.patch("pathlib.Path.stat", _deny_marker_stat(marker))
     mocker.patch(
-        "physiclaw.cli.update.read_text",
+        "pathlib.Path.read_text",
         side_effect=PermissionError("marker inaccessible"),
     )
 

@@ -1107,6 +1107,17 @@ def test_require_vision_model_exits_when_model_missing() -> None:
         server_mod._require_vision_model()
 
 
+def test_require_vision_model_rejects_a_directory(capsys) -> None:
+    from physiclaw.common import paths
+
+    paths.omniparser_onnx().mkdir(parents=True)
+
+    with pytest.raises(typer.Exit):
+        server_mod._require_vision_model()
+
+    assert "not a file" in capsys.readouterr().err
+
+
 def test_require_vision_model_passes_when_model_installed() -> None:
     from physiclaw.common import paths
 

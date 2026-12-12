@@ -46,83 +46,7 @@ async def dispatch(
     errors with a ToolResultMessage. Cancellation propagates so the loop
     can enforce its time budget and the runtime can stop."""
     checkpoint()
-    if session.sentinel_status is not None:
-        # A producer may batch calls. Closing is final even within that batch;
-        # pair the remaining calls with refusals without invoking any handler.
-        run.tr.write(
-            {
-                "event": "tool_blocked_closed",
-                "turn": turn,
-                "name": call.name,
-                "id": call.id,
-                "arguments": call.arguments,
-            }
-        )
-        return _refused_result(
-            session, call, turn, "session is closed; tool was not executed"
-        )
-    log.debug(
-        "turn %d: calling %s(%s)",
-        turn,
-        call.name,
-        format_call_args(call.name, call.arguments),
-    )
-
-    blocked = _run_guards(run, session, call, turn, run.policies.pre_validation_guards)
-    if blocked is not None:
-        return blocked
-
-    schema = run.schema_by_name.get(call.name)
-    if schema is None:
-        run.tr.write(
-            {"event": "tool_unknown", "turn": turn, "name": call.name, "id": call.id}
-        )
-        log.warning(
-            "turn %d: %s — unknown tool",
-            turn,
-            call.name,
-            extra={
-                "event": "tool.unknown",
-                "console_message": f"Unknown tool: {call.name} — action skipped",
-                "turn": turn,
-                "tool": call.name,
-                "tool_call_id": call.id,
-            },
-        )
-        return _refused_result(session, call, turn, f"unknown tool: {call.name!r}")
-
-    # Principle 4: validate arguments before executing.
-    try:
-        validate_arguments(call.arguments, schema.get("input_schema") or {})
-    except ValidationError as e:
-        run.tr.write(
-            {
-                "event": "tool_invalid_args",
-                "turn": turn,
-                "name": call.name,
-                "id": call.id,
-                "arguments": call.arguments,
-                "error": str(e),
-            }
-        )
-        log.warning(
-            "turn %d: %s — invalid arguments: %s",
-            turn,
-            call.name,
-            e,
-            extra={
-                "event": "tool.invalid_arguments",
-                "console_message": f"Invalid {call.name} arguments: {console_text(e, 160)}",
-                "turn": turn,
-                "tool": call.name,
-                "tool_call_id": call.id,
-            },
-        )
-        return _refused_result(
-            session, call, turn, f"invalid arguments for {call.name}: {e}"
-        )
-
-    blocked = _run_guards(run, session, call, turn, run.policies.post_validation_guards)
+    blocked = _preflight(run, session, call, turn)
     if blocked is not None:
         return blocked
 
@@ -143,9 +67,7 @@ async def dispatch(
                 format_call_args(call.name, call.arguments),
                 extra={
                     "event": "tool.started",
-                    "turn": turn,
-                    "tool": call.name,
-                    "tool_call_id": call.id,
+                    **_log_fields(call, turn),
                     "console": True,
                     "console_message": "Tool: "
                     + format_tool_call(call.name, call.arguments),
@@ -176,16 +98,8 @@ async def dispatch(
                     "not declare returns_blocks"
                 )
             elapsed_ms = _ms_since(t0)
-            run.tr.write(
-                {
-                    "event": "tool_result",
-                    "turn": turn,
-                    "name": call.name,
-                    "id": call.id,
-                    "arguments": call.arguments,
-                    "elapsed_ms": elapsed_ms,
-                    "text": result,
-                }
+            _trace_call(
+                run, call, turn, "tool_result", elapsed_ms=elapsed_ms, text=result
             )
             _log_result(call, turn, format_call_result(call.name, result), elapsed_ms)
             session.facts.record(
@@ -202,16 +116,7 @@ async def dispatch(
 
     except ToolCallExpired:
         log.warning("turn %d: %s refused — proposal expired", turn, call.name)
-        run.tr.write(
-            {
-                "event": "tool_blocked_expired",
-                "turn": turn,
-                "name": call.name,
-                "id": call.id,
-                "arguments": call.arguments,
-                "expires_at": expires_at,
-            }
-        )
+        _trace_call(run, call, turn, "tool_blocked_expired", expires_at=expires_at)
         return _refused_result(
             session, call, turn, "proposal expired; tool was not executed"
         )
@@ -229,23 +134,11 @@ async def dispatch(
                 "console_traceback": False,
                 "event": "tool.failed",
                 "console_message": f"Tool {call.name} failed ({elapsed_ms / 1000:.1f}s)",
-                "turn": turn,
-                "tool": call.name,
-                "tool_call_id": call.id,
+                **_log_fields(call, turn),
                 "duration_ms": elapsed_ms,
             },
         )
-        run.tr.write(
-            {
-                "event": "tool_error",
-                "turn": turn,
-                "name": call.name,
-                "id": call.id,
-                "arguments": call.arguments,
-                "elapsed_ms": elapsed_ms,
-                "error": str(e),
-            }
-        )
+        _trace_call(run, call, turn, "tool_error", elapsed_ms=elapsed_ms, error=str(e))
         content = _observe_result(
             run,
             session,
@@ -260,6 +153,87 @@ async def dispatch(
             content=content,
             is_error=True,
         )
+
+
+def _preflight(
+    run: EngineRun, session: Session, call: ToolCall, turn: int
+) -> ToolResultMessage | None:
+    """Return the first refusal, or None if the call can proceed."""
+    if session.sentinel_status is not None:
+        # An earlier call in this batch may have closed the session.
+        # Each remaining call still needs a result.
+        _trace_call(run, call, turn, "tool_blocked_closed")
+        return _refused_result(
+            session, call, turn, "session is closed; tool was not executed"
+        )
+    if log.isEnabledFor(logging.DEBUG):
+        log.debug(
+            "turn %d: calling %s(%s)",
+            turn,
+            call.name,
+            format_call_args(call.name, call.arguments),
+        )
+
+    blocked = _run_guards(run, session, call, turn, run.policies.pre_validation_guards)
+    if blocked is not None:
+        return blocked
+
+    schema = run.schema_by_name.get(call.name)
+    if schema is None:
+        run.tr.write(
+            {"event": "tool_unknown", "turn": turn, "name": call.name, "id": call.id}
+        )
+        log.warning(
+            "turn %d: %s — unknown tool",
+            turn,
+            call.name,
+            extra={
+                "event": "tool.unknown",
+                "console_message": f"Unknown tool: {call.name} — action skipped",
+                **_log_fields(call, turn),
+            },
+        )
+        return _refused_result(session, call, turn, f"unknown tool: {call.name!r}")
+
+    try:
+        validate_arguments(call.arguments, schema.get("input_schema") or {})
+    except ValidationError as e:
+        _trace_call(run, call, turn, "tool_invalid_args", error=str(e))
+        log.warning(
+            "turn %d: %s — invalid arguments: %s",
+            turn,
+            call.name,
+            e,
+            extra={
+                "event": "tool.invalid_arguments",
+                "console_message": f"Invalid {call.name} arguments: {console_text(e, 160)}",
+                **_log_fields(call, turn),
+            },
+        )
+        return _refused_result(
+            session, call, turn, f"invalid arguments for {call.name}: {e}"
+        )
+
+    return _run_guards(run, session, call, turn, run.policies.post_validation_guards)
+
+
+def _trace_call(
+    run: EngineRun, call: ToolCall, turn: int, event: str, **details: object
+) -> None:
+    run.tr.write(
+        {
+            "event": event,
+            "turn": turn,
+            "name": call.name,
+            "id": call.id,
+            "arguments": call.arguments,
+            **details,
+        }
+    )
+
+
+def _log_fields(call: ToolCall, turn: int) -> dict[str, object]:
+    return {"turn": turn, "tool": call.name, "tool_call_id": call.id}
 
 
 def _ms_since(t0: float) -> int:
@@ -295,9 +269,7 @@ def _log_result(
             elapsed_ms / 1000,
             extra={
                 "event": "tool.failed" if failed else "tool.completed",
-                "turn": turn,
-                "tool": call.name,
-                "tool_call_id": call.id,
+                **_log_fields(call, turn),
                 "duration_ms": elapsed_ms,
                 "console": notice is not None or bool(note.strip()),
                 "console_message": notice
@@ -344,15 +316,7 @@ def _blocks_result(
             log.exception("debug observation transform failed — retaining real result")
             faked = None
         if faked is not None:
-            run.tr.write(
-                {
-                    "event": "debug_faked",
-                    "turn": turn,
-                    "name": call.name,
-                    "id": call.id,
-                    "arguments": call.arguments,
-                }
-            )
+            _trace_call(run, call, turn, "debug_faked")
             blocks = faked
     session.facts.observe(blocks, tool=call.name)
     content = mcp_blocks_to_content_blocks(blocks)
@@ -370,19 +334,16 @@ def _blocks_result(
         action_text=action,
         result_blocks=blocks,
     )
-    run.tr.write(
-        {
-            "event": "tool_result",
-            "turn": turn,
-            "name": call.name,
-            "id": call.id,
-            "arguments": call.arguments,
-            "elapsed_ms": elapsed_ms,
-            "changed": changed,
-            "is_error": False,
-            # Store the frames the model saw so later wire logs can reuse them.
-            "blocks": content,
-        }
+    _trace_call(
+        run,
+        call,
+        turn,
+        "tool_result",
+        elapsed_ms=elapsed_ms,
+        changed=changed,
+        is_error=False,
+        # Save result images once so wire logs can reuse them.
+        blocks=content,
     )
     _log_result(
         call, turn, brief_content(content), elapsed_ms, notice=notice, failed=failed
@@ -404,15 +365,7 @@ def _run_guards(
         block = guard.check(session, call, turn=turn)
         if block is None:
             continue
-        run.tr.write(
-            {
-                "event": block.event,
-                "turn": turn,
-                "name": call.name,
-                "id": call.id,
-                "arguments": call.arguments,
-            }
-        )
+        _trace_call(run, call, turn, block.event)
         log.warning(
             "turn %d: %s blocked — %s",
             turn,
@@ -421,9 +374,7 @@ def _run_guards(
             extra={
                 "event": "tool.blocked",
                 "console_message": f"Blocked {call.name}: {console_text(block.log_msg)}",
-                "turn": turn,
-                "tool": call.name,
-                "tool_call_id": call.id,
+                **_log_fields(call, turn),
             },
         )
         return _refused_result(session, call, turn, block.content)
@@ -468,12 +419,7 @@ def _observe_result(
         if advisory is None:
             continue
         run.tr.write(
-            {
-                "event": advisory.event,
-                "turn": turn,
-                "name": call.name,
-                "id": call.id,
-            }
+            {"event": advisory.event, "turn": turn, "name": call.name, "id": call.id}
         )
         notices.append(advisory.text)
         content = _append_text(content, advisory.text)

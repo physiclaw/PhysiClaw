@@ -76,6 +76,16 @@ def test_interrupt_allows_worker_to_close_its_trace(tmp_path, mocker):
     worker.terminate.assert_not_called()
 
 
+def test_overly_nested_failure_uses_worker_status(tmp_path):
+    from physiclaw.cli.dryrun import _failure_message
+
+    (tmp_path / "failure.json").write_text(
+        "[" * 257 + "0" + "]" * 257, encoding="utf-8"
+    )
+
+    assert _failure_message(tmp_path, 2) == "Dryrun worker exited with status 2"
+
+
 def test_failure_message_preserves_structured_diagnostics(tmp_path):
     from physiclaw.cli.dryrun import _failure_message
 

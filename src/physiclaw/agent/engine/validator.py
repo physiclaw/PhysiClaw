@@ -12,6 +12,8 @@ from typing import Any, TypeGuard
 
 from physiclaw.common.bbox import validate_bbox
 
+type _Schema = Mapping[str, Any] | bool
+
 
 class ValidationError(ValueError):
     """Raised when arguments don't match the schema. Caller converts this
@@ -27,10 +29,12 @@ _TYPE_MAP: dict[str, type | tuple[type, ...]] = {
     "object": dict,
     "null": type(None),
 }
+SCHEMA_TYPES = frozenset(_TYPE_MAP)
+BRANCH_KEYWORDS = ("anyOf", "oneOf", "allOf")
 
 
 def _is_number(v: object) -> TypeGuard[int | float]:
-    """True iff v is int or float — NOT bool (Python bool is subclass of int)."""
+    """Exclude booleans even though Python treats them as integers."""
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
@@ -86,8 +90,14 @@ def validate_arguments(args: object, schema: Mapping[str, Any]) -> None:
 
 
 def _check_object(
-    value: Mapping[str, object], schema: Mapping[str, Any], prefix: str = ""
+    key: str, value: Mapping[str, object], schema: Mapping[str, Any]
 ) -> None:
+    size = len(value)
+    if size < schema.get("minProperties", 0) or size > schema.get(
+        "maxProperties", size
+    ):
+        raise ValidationError(f"{key or 'arguments'}: invalid number of properties")
+    prefix = f"{key}." if key else ""
     properties = schema.get("properties") or {}
     required = schema.get("required") or []
     missing = sorted(prefix + name for name in required if name not in value)
@@ -95,29 +105,38 @@ def _check_object(
         raise ValidationError(f"missing required argument(s): {', '.join(missing)}")
     additional = schema.get("additionalProperties", True)
     for name, item in value.items():
+        if not isinstance(name, str):
+            raise ValidationError("JSON object keys must be strings")
         _check_value(prefix + name, item, properties.get(name, additional))
 
 
-def _check_value(key: str, value: object, prop: Mapping[str, Any] | bool) -> None:
-    label = key or "arguments"
-    if prop is False:
-        raise ValidationError(f"{label}: value is not allowed by the schema")
-    if prop is True:
-        prop = {}
-    for keyword in ("anyOf", "oneOf", "allOf"):
-        if keyword in prop:
-            matches = 0
-            for branch in prop[keyword]:
-                try:
-                    _check_value(key, value, branch)
-                except ValidationError:
-                    continue
-                matches += 1
-            required = 1 if keyword == "oneOf" else len(prop[keyword])
-            if (keyword == "anyOf" and matches == 0) or (
-                keyword != "anyOf" and matches != required
-            ):
-                raise ValidationError(f"{label}: does not match {keyword}")
+def _matches_branch(key: str, value: object, branch: _Schema) -> bool:
+    try:
+        _check_value(key, value, branch)
+    except ValidationError:
+        return False
+    return True
+
+
+def _check_branches(key: str, value: object, prop: Mapping[str, Any]) -> None:
+    """Apply allOf, anyOf and oneOf alongside the other constraints on this value."""
+    for keyword in BRANCH_KEYWORDS:
+        if keyword not in prop:
+            continue
+        matches = (_matches_branch(key, value, branch) for branch in prop[keyword])
+        if keyword == "anyOf":
+            valid = any(matches)
+        elif keyword == "allOf":
+            valid = all(matches)
+        else:
+            valid = sum(matches) == 1
+        if not valid:
+            raise ValidationError(f"{key or 'arguments'}: does not match {keyword}")
+
+
+def _check_value_constraints(
+    label: str, value: object, prop: Mapping[str, Any]
+) -> None:
     if "const" in prop and not _json_equal(value, prop["const"]):
         raise ValidationError(f"{label}: does not match const")
     if isinstance(value, float) and not math.isfinite(value):
@@ -147,6 +166,29 @@ def _check_value(key: str, value: object, prop: Mapping[str, Any] | bool) -> Non
                 f"{label}: string length {len(value)} > maxLength {max_len}"
             )
 
+
+def _check_array(key: str, value: list[object], prop: Mapping[str, Any]) -> None:
+    label = key or "arguments"
+    min_items = prop.get("minItems")
+    if isinstance(min_items, int) and len(value) < min_items:
+        raise ValidationError(f"{label}: array has {len(value)} items, min {min_items}")
+    max_items = prop.get("maxItems")
+    if isinstance(max_items, int) and len(value) > max_items:
+        raise ValidationError(f"{label}: array has {len(value)} items, max {max_items}")
+    items_schema = prop.get("items", True)
+    for i, elem in enumerate(value):
+        _check_value(f"{key}[{i}]", elem, items_schema)
+
+
+def _check_value(key: str, value: object, prop: _Schema) -> None:
+    label = key or "arguments"
+    if prop is False:
+        raise ValidationError(f"{label}: value is not allowed by the schema")
+    if prop is True:
+        prop = {}
+
+    _check_branches(key, value, prop)
+    _check_value_constraints(label, value, prop)
     expected_type = prop.get("type")
     if expected_type is not None:
         # `type` may be a list in JSONSchema (e.g. ["string", "null"]).
@@ -160,30 +202,13 @@ def _check_value(key: str, value: object, prop: Mapping[str, Any] | bool) -> Non
 
     # Constraints apply to the instance's shape, independently of `type`.
     if isinstance(value, list):
-        min_items = prop.get("minItems")
-        if isinstance(min_items, int) and len(value) < min_items:
-            raise ValidationError(
-                f"{label}: array has {len(value)} items, min {min_items}"
-            )
-        max_items = prop.get("maxItems")
-        if isinstance(max_items, int) and len(value) > max_items:
-            raise ValidationError(
-                f"{label}: array has {len(value)} items, max {max_items}"
-            )
-        items_schema = prop.get("items", True)
-        for i, elem in enumerate(value):
-            _check_value(f"{key}[{i}]", elem, items_schema)
-
-    if isinstance(value, dict):
-        if len(value) < prop.get("minProperties", 0) or len(value) > prop.get(
-            "maxProperties", len(value)
-        ):
-            raise ValidationError(f"{label}: invalid number of properties")
-        _check_object(value, prop, prefix=key + "." if key else "")
+        _check_array(key, value, prop)
+    elif isinstance(value, dict):
+        _check_object(key, value, prop)
 
 
-def validate_value(value: object, schema: Mapping[str, Any] | bool) -> None:
-    """Validate a complete JSON value, including root and union constraints."""
+def validate_value(value: object, schema: _Schema) -> None:
+    """Validate a JSON value against the full schema, including its branches."""
     try:
         _check_value("output", value, schema)
     except RecursionError as exc:

@@ -45,6 +45,18 @@ def test_ref_reads_the_pair_without_validating_the_rest() -> None:
     assert suspension.suspended_ref() == ("demo", "buy")
 
 
+def test_ref_rejects_excessive_checkpoint_nesting() -> None:
+    _write(
+        f'{{"schema":{suspension.SUSPENDED_SCHEMA},"app":"demo","playbook":"buy","extra":'
+        + "[" * 256
+        + "0"
+        + "]" * 256
+        + "}"
+    )
+
+    assert suspension.suspended_ref() is None
+
+
 def test_incompatible_saved_walk_does_not_start_a_fresh_boot(mocker):
     discover = mocker.patch.object(setup, "discover")
     _write(json.dumps({"schema": 1, "app": "demo", "playbook": "buy", "paid": 45}))

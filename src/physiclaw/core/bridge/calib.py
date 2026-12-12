@@ -4,7 +4,7 @@ import logging
 import math
 import threading
 import time
-from typing import TypedDict, Unpack
+from typing import ClassVar, TypedDict, Unpack
 
 from physiclaw.common.logger.evidence import record_event
 from physiclaw.core import geometry
@@ -64,7 +64,7 @@ class CalibrationState:
     # Valid calibration phases (server → page display commands).
     # Phases are visual primitives — each renders one thing on the
     # page; they're reused across different calibration steps.
-    PHASES = {
+    PHASES: ClassVar[set[str]] = {
         "idle",  # blank — waiting
         "screenshot_cal",  # orange square at viewport (100, 200) for pre-cal
         "center",  # orange circle at screen center

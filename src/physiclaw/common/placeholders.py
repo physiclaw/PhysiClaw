@@ -13,7 +13,7 @@ from pathlib import Path
 
 from physiclaw.common import paths
 from physiclaw.common.text import read_text, write_text
-from physiclaw.common.yaml import safe_yaml
+from physiclaw.common.yaml import safe_yaml, yaml_error
 
 PLACEHOLDER_RE = re.compile(r"<<([A-Z][A-Z0-9_]*)>>")
 
@@ -55,9 +55,7 @@ def placeholder_values() -> dict[str, str]:
     try:
         data = _yaml.load(read_text(path))
     except Exception as e:
-        raise ValueError(
-            f"{PLACEHOLDER_VALUES_FILENAME}: invalid YAML: {e or type(e).__name__}"
-        ) from e
+        raise ValueError(f"{PLACEHOLDER_VALUES_FILENAME}: {yaml_error(e)}") from e
     if data is None:
         return {}
     if not isinstance(data, dict):

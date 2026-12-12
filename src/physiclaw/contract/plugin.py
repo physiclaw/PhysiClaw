@@ -27,13 +27,13 @@ plugin. No plugin receives another producer's conversation or reasoning.
 
 from __future__ import annotations
 
-import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Protocol, runtime_checkable
 from uuid import uuid4
 
+from physiclaw.common.numbers import is_finite_number
 from physiclaw.contract.chat import SessionChatProvider
 from physiclaw.contract.decision import ActionCandidate, DecisionProvider, decision_json
 from physiclaw.contract.dto import (
@@ -133,10 +133,7 @@ class ProposedTurn:
             not isinstance(self.observation_id, str) or not self.observation_id
         ):
             raise ValueError("a bound proposal must reference its observation")
-        if self.expires_at is not None and (
-            type(self.expires_at) not in (int, float)
-            or not math.isfinite(self.expires_at)
-        ):
+        if self.expires_at is not None and not is_finite_number(self.expires_at):
             raise ValueError("proposal expiry must be finite monotonic time")
         object.__setattr__(self, "targets", MappingProxyType(dict(self.targets)))
 

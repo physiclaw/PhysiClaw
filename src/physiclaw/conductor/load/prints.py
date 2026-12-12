@@ -2,14 +2,14 @@
 matcher.
 """
 
-import json
 import logging
 from collections.abc import Mapping
 from pathlib import Path
 
 from physiclaw.common import paths
 from physiclaw.common.logger import write_json_atomic
-from physiclaw.common.text import read_text
+from physiclaw.common.numbers import is_finite_number
+from physiclaw.common.text import load_json, read_text
 from physiclaw.conductor.load.files import load_pack_doc, load_playbook_docs
 from physiclaw.conductor.spec import specfile
 from physiclaw.conductor.spec.conventions import IOS_APP
@@ -66,8 +66,12 @@ def load_learned(app: str) -> dict[str, LearnedPage]:
     if not p.exists():
         return {}
     try:
-        data = json.loads(read_text(p))
-        if data.get("schema") != _LEARNED_SCHEMA:
+        data = load_json(read_text(p))
+        if (
+            not isinstance(data, dict)
+            or type(data.get("schema")) is not int
+            or data["schema"] != _LEARNED_SCHEMA
+        ):
             log.warning("learned pages %s: unknown schema; ignoring", p)
             return {}
         out: dict[str, LearnedPage] = {}
@@ -101,9 +105,7 @@ def _learned_anchor(raw: Mapping[str, object]) -> LearnedAnchor:
     geometry = {}
     for key in ("cx", "cy", "pos_tol", "freq"):
         value = raw[key]
-        # The interval check also rejects NaN and infinities. Booleans
-        # are JSON flags, not geometry, even though bool subclasses int.
-        if type(value) is not int and type(value) is not float or not 0 <= value <= 1:
+        if not is_finite_number(value) or not 0 <= value <= 1:
             raise ValueError(f"anchor {key} must be a number between 0 and 1")
         geometry[key] = float(value)
     return LearnedAnchor(text=text, variants=tuple(variants), **geometry)

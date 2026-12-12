@@ -32,6 +32,7 @@ def test_turn_metadata_is_immutable_and_has_no_producer_context():
         {"turns_remaining": 0},
         {"turns_remaining": True},
         {"deadline": float("nan")},
+        {"deadline": 10**400},
         {"deadline": True},
     ],
 )

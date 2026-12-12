@@ -1,32 +1,15 @@
 """Decode a generic structured reply without knowing any agent tool semantics."""
 
-import json
-from collections.abc import Iterable
-from typing import Literal, Never
+from typing import Literal
 
+from physiclaw.common.text import strict_json as strict_json
+from physiclaw.common.text import validate_json_value
 from physiclaw.contract.dto import AssistantMessage, FinishReason
 from physiclaw.contract.structured import (
     OutputSpec,
     StructuredCompletion,
     StructuredFailure,
 )
-
-
-def strict_json(text: str) -> object:
-    """Reject duplicate keys and non-JSON numeric constants before validation."""
-
-    def pairs(items: Iterable[tuple[str, object]]) -> dict[str, object]:
-        value = {}
-        for key, item in items:
-            if key in value:
-                raise ValueError(f"duplicate JSON key: {key}")
-            value[key] = item
-        return value
-
-    def constant(value: str) -> Never:
-        raise ValueError(f"invalid JSON constant: {value}")
-
-    return json.loads(text, object_pairs_hook=pairs, parse_constant=constant)
 
 
 def decode_completion[T](
@@ -59,7 +42,9 @@ def decode_completion[T](
                     raise ValueError(
                         f"Expected {spec.function_name} with a provider call ID"
                     )
+                # SDKs that decode arguments themselves bypass strict_json.
                 data = call.arguments
+                validate_json_value(data)
             value = spec.decoder(data)
             return StructuredCompletion(reply, value=value)
         except (ValueError, TypeError, RecursionError) as exc:

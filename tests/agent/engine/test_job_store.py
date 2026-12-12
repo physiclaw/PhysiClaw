@@ -761,6 +761,19 @@ def test_regression_expire_fired_jobs_with_offset_timestamps(
     assert expired == expected
 
 
+def test_purge_stale_preserves_a_job_with_a_more_recent_fire(tmp_path: Path) -> None:
+    job = _job_section(
+        status=STATUS_DONE,
+        execution_time="2026-01-01T07:00",
+        last_fire_time="2026-04-28T07:00",
+    )
+    path = _write_jobs(tmp_path, job)
+
+    purged = purge_stale(path, now=dt.datetime(2026, 4, 29, 7))
+
+    assert purged == []
+
+
 @pytest.mark.parametrize("field", ["execution_time", "last_fire_time"])
 @pytest.mark.parametrize("age_minutes, expected", [(43199, []), (43200, ["terminal"])])
 def test_regression_purge_respects_age_of_offset_activity_timestamps(
@@ -1145,14 +1158,12 @@ def test_purge_stale_returns_empty_when_file_unparseable(tmp_path: Path) -> None
 def test_purge_stale_falls_through_to_last_fire_time_when_execution_time_unparseable(
     tmp_path: Path,
 ) -> None:
-    # _latest_timestamp tries execution_time first; on ValueError it
-    # continues to last_fire_time. Validates the fall-through branch.
     section = _job_section(
         job_id="bad-exec-ts",
         status="done",
         next_fire_time=NEVER,
-        execution_time="not iso",  # bad — fromisoformat raises
-        last_fire_time="2026-03-01T00:00",  # valid + > 30 days old
+        execution_time="not iso",
+        last_fire_time="2026-03-01T00:00",
     )
     p = _write_jobs(tmp_path, section)
 

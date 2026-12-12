@@ -101,6 +101,31 @@ def test_show_includes_only_effective_endpoint_overrides_and_masks_credentials(
     }
 
 
+@pytest.mark.parametrize("section", ["provider", "providers"])
+def test_get_section_masks_credentials(physiclaw_home, section):
+    (physiclaw_home / "config.toml").write_text(
+        '[provider]\nopenai_api_key = "secret"\n'
+        '[providers.openai]\nbase_url = "https://u:secret@example.com/v1?key=secret"\n',
+        encoding="utf-8",
+    )
+
+    result = runner.invoke(config_app, ["get", section])
+
+    assert result.exit_code == 0
+    assert "secret" not in result.stdout
+
+
+def test_get_explicit_credential_returns_its_value(physiclaw_home):
+    (physiclaw_home / "config.toml").write_text(
+        '[provider]\nopenai_api_key = "test-key"\n', encoding="utf-8"
+    )
+
+    result = runner.invoke(config_app, ["get", "provider.openai_api_key"])
+
+    assert result.exit_code == 0
+    assert result.stdout.strip() == "test-key"
+
+
 def test_show_exits_1_on_config_error(mocker) -> None:
     mocker.patch.object(
         config_mod._config,

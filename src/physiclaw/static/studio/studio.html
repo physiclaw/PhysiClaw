@@ -454,6 +454,24 @@ async function act(tool, args, label) {
 
 // ---------- rendering the panes ----------
 
+function clearView() {
+  const img = $("frame");
+  img.onload = null;
+  img.removeAttribute("src");
+  state.rows = [];
+  state.hover = null;
+  drag = null;
+  hideDragFeedback();
+  clearSelection();
+  $("count").textContent = "";
+  $("virt").replaceChildren();
+  $("cam-empty").innerHTML = "No frame from this run. Press <kbd>Peek</kbd> to refresh.";
+  for (const [key, pane] of Object.entries(PANES)) {
+    pane.wrap.parentElement.style.display = "none";
+    $(key + "-empty").style.display = "";
+  }
+}
+
 function renderView(data) {
   const img = $("frame"), exact = data.tool === "screenshot";
   img.onload = () => {
@@ -482,7 +500,8 @@ function fitted(stage) {
 }
 
 function layout() {
-  if (!state.aspect) return;
+  // A cached aspect ratio can outlast the frame. Keep empty panes hidden on resize.
+  if (!state.aspect || !$("frame").getAttribute("src")) return;
   $("count").textContent = state.rows.length + " element" + (state.rows.length === 1 ? "" : "s")
     + " · screen 9:" + (9 / state.aspect).toFixed(1) + (state.aspectExact ? "" : " (camera crop)");
   for (const [key, pane] of Object.entries(PANES)) {
@@ -931,7 +950,9 @@ function logExchange(x) {
 function watchJob(what, onDone) {
   if (job.polling) return;
   setBusy(what);
-  job.lines = 0; job.exchanges = 0;
+  // Clear once per job. Polls omit the image when the view is unchanged.
+  clearView();
+  job.lines = 0; job.exchanges = 0; job.seq = 0;
   let retrying = false;
   const tick = async () => {
     if (job.ticking) return;  // a slow poll must not overlap the next one

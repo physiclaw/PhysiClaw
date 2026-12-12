@@ -1,18 +1,19 @@
 """Handle HTTP requests for bridge state, clipboard transfers, screenshots and calibration."""
 
-import json
 import logging
 import math
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
-from typing import Any, cast
+from io import BytesIO
 
 from starlette.exceptions import HTTPException
 from starlette.requests import ClientDisconnect, Request
 from starlette.responses import JSONResponse, PlainTextResponse
 
-from physiclaw.core.bridge.calib import CalibrationState, Touch
+from physiclaw.common.image import image_media_type
+from physiclaw.common.text import load_json
+from physiclaw.core.bridge.calib import CalibrationState, PhaseOptions
 from physiclaw.core.bridge.page import PageState
 from physiclaw.core.bridge.state import BridgeState
 
@@ -21,12 +22,11 @@ log = logging.getLogger(__name__)
 # Limit each incoming body before handing it to image or JSON processing.
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 MAX_JSON_BYTES = 64 * 1024
-_IMAGE_MAGICS = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")  # PNG, JPEG
 
 
 async def json_or_none(
     request: Request, *, allow_empty: bool = False
-) -> dict[str, Any] | None:
+) -> dict[str, object] | None:
     """Read a JSON object from the request. Raise HTTP 413 if it exceeds the size limit.
 
     Malformed input, non-object values and disconnects return None. An empty
@@ -43,8 +43,8 @@ async def json_or_none(
     if not data and allow_empty:
         return {}
     try:
-        body = json.loads(data)
-    except (ValueError, RecursionError):
+        body = load_json(data)
+    except ValueError:
         return None
     return body if isinstance(body, dict) else None
 
@@ -78,12 +78,20 @@ async def handle_clipboard_copied(
     This route relies on the trusted LAN described in ``server/planes.py``;
     the text ID identifies the operation, not an authenticated sender."""
     body = await json_or_none(request)
-    if body is None or type(body.get("text_id")) is not int:
+    text_id = body.get("text_id") if body is not None else None
+    if type(text_id) is not int:
         return _request_error("text_id must be an integer from the phone state")
-    if not bridge.mark_clipboard_copied(body["text_id"]):
+    if not bridge.mark_clipboard_copied(text_id):
         return _request_error("clipboard text changed", 409)
     log.debug("Clipboard copied", extra={"event": "bridge.clipboard_copied"})
     return JSONResponse({"ok": True})
+
+
+def _numeric_field(value: object) -> int | float | str:
+    """Reject booleans before int() or float() can convert them to 0 or 1."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        raise ValueError("expected a number")
+    return value
 
 
 async def handle_screen_dimension(
@@ -95,10 +103,7 @@ async def handle_screen_dimension(
         return _request_error("invalid JSON body")
 
     def dimension(key: str) -> int:
-        value = body.get(key, 0)
-        if isinstance(value, bool):
-            raise ValueError("boolean dimension")
-        size = int(value)
+        size = int(_numeric_field(body.get(key, 0)))
         if not math.isfinite(size):
             raise ValueError("nonfinite dimension")
         return size
@@ -160,21 +165,29 @@ async def handle_screenshot_upload(
         return _request_error("unrecognized sender", 403)
 
     declared = request.headers.get("content-length")
-    if declared and declared.isdigit() and int(declared) > MAX_UPLOAD_BYTES:
-        return _request_error("body too large", 413)
-    chunks: list[bytes] = []
-    size = 0
-    async for chunk in request.stream():
-        size += len(chunk)
-        if size > MAX_UPLOAD_BYTES:
-            log.warning(f"Bridge: screenshot upload rejected — >{MAX_UPLOAD_BYTES}B")
+    if declared is not None:
+        if not declared.isascii() or not declared.isdecimal():
+            return _request_error("invalid Content-Length")
+        # Avoid converting an arbitrarily long decimal string to an integer.
+        length = declared.lstrip("0") or "0"
+        if len(length) > len(str(MAX_UPLOAD_BYTES)) or int(length) > MAX_UPLOAD_BYTES:
             return _request_error("body too large", 413)
-        chunks.append(chunk)
-    data = b"".join(chunks)
+    buffer = BytesIO()
+    try:
+        async for chunk in request.stream():
+            if buffer.tell() + len(chunk) > MAX_UPLOAD_BYTES:
+                log.warning(
+                    f"Bridge: screenshot upload rejected — >{MAX_UPLOAD_BYTES}B"
+                )
+                return _request_error("body too large", 413)
+            buffer.write(chunk)
+    except ClientDisconnect:
+        return _request_error("screenshot upload interrupted")
+    data = buffer.getvalue()
 
     if not data:
         return _request_error("empty body")
-    if not data.startswith(_IMAGE_MAGICS):
+    if image_media_type(data) is None:
         log.warning("Bridge: screenshot upload rejected — not PNG/JPEG")
         return _request_error("not a PNG/JPEG image", 415)
     if not bridge.receive_screenshot(data, upload_token=upload_token):
@@ -234,6 +247,26 @@ async def handle_clipboard_fetch(
     return PlainTextResponse(text)
 
 
+def _phase_options(phase: str | None, body: Mapping[str, object]) -> PhaseOptions:
+    """Extract only the fields used by the requested calibration phase."""
+    if phase == "dot":
+        try:
+            options: PhaseOptions = {}
+            if "dot_x" in body:
+                options["dot_x"] = float(_numeric_field(body["dot_x"]))
+            if "dot_y" in body:
+                options["dot_y"] = float(_numeric_field(body["dot_y"]))
+            return options
+        except (ValueError, OverflowError) as exc:
+            raise ValueError("dot_x/dot_y must be numbers") from exc
+    if phase == "assistive_touch":
+        bits = body.get("nonce_bits")
+        if bits is not None and not isinstance(bits, list):
+            raise ValueError("nonce_bits must be an array")
+        return {"nonce_bits": bits}
+    return {}
+
+
 async def handle_mode_switch(
     request: Request,
     phone: PageState,
@@ -244,25 +277,26 @@ async def handle_mode_switch(
     if body is None:
         return _request_error("invalid JSON body")
     mode = body.get("mode")
-    if mode not in ("bridge", "calibrate"):
+    if not isinstance(mode, str) or mode not in ("bridge", "calibrate"):
         return _request_error("mode must be 'bridge' or 'calibrate'")
-    kwargs = (
-        {k: v for k, v in body.items() if k != "mode"} if mode == "calibrate" else {}
-    )
-    if mode == "calibrate" and not kwargs.get("phase"):
+    phase = body.get("phase") if mode == "calibrate" else None
+    if mode == "calibrate" and not phase:
         return _request_error("phase required for calibrate mode")
+    if phase is not None and not isinstance(phase, str):
+        return _request_error("phase must be a string")
     try:
+        options = _phase_options(phase, body)
         # Wizard previews share the phone display with the active setup step.
         # Read the request first, then acquire the rig only for the state change.
         with locked():
-            phone.set_mode(mode, **kwargs)
+            phone.set_mode(mode, phase=phase, **options)
     except ValueError as e:
         return _request_error(str(e))
     except RuntimeError as e:
         return _request_error(str(e), 409)
     result = {"ok": True, "mode": mode}
-    if mode == "calibrate":
-        result["phase"] = kwargs["phase"]
+    if phase is not None:
+        result["phase"] = phase
     return JSONResponse(result)
 
 
@@ -281,27 +315,25 @@ async def handle_calib_touch(request: Request, cal: CalibrationState) -> JSONRes
     if body is None:
         return _request_error("invalid JSON body")
     # A page may still show an older target. Check its phase ID when storing the touch.
-    if type(body.get("phase_id")) is not int:
+    phase_id = body.get("phase_id")
+    if type(phase_id) is not int:
         return _request_error("phase_id must be an integer from the phone state")
     try:
-        if isinstance(body.get("clientX"), bool) or isinstance(
-            body.get("clientY"), bool
-        ):
-            raise ValueError("boolean coordinate")
-        cx, cy = float(body["clientX"]), float(body["clientY"])
+        cx = float(_numeric_field(body["clientX"]))
+        cy = float(_numeric_field(body["clientY"]))
         if not math.isfinite(cx) or not math.isfinite(cy):
             raise ValueError("nonfinite coordinate")
     except (KeyError, TypeError, ValueError, OverflowError):
         return _request_error("clientX/clientY must be numbers")
     try:
-        body["x"], body["y"] = cal.viewport_to_screenshot_pct(cx, cy)
+        x, y = cal.viewport_to_screenshot_pct(cx, cy)
     except RuntimeError as e:
         # The viewport has no calibration yet. The coordinates themselves may be valid.
         return _request_error(str(e), 409)
-    if not (0 <= body["x"] <= 1 and 0 <= body["y"] <= 1):
+    if not (0 <= x <= 1 and 0 <= y <= 1):
         return _request_error("touch coordinates exceed the screenshot range")
     if not cal.report_touch(
-        cast(Touch, body), touch_token=touch_token, phase_id=body["phase_id"]
+        {"x": x, "y": y}, touch_token=touch_token, phase_id=phase_id
     ):
         return _request_error("calibration step changed", 409)
     return JSONResponse({"ok": True})

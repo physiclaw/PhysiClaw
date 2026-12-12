@@ -30,7 +30,7 @@ from physiclaw.cli._update_check import (
     _write_cache,
 )
 from physiclaw.common import config, paths
-from physiclaw.common.text import read_text, write_text
+from physiclaw.common.text import read_json_object, write_text
 
 log = logging.getLogger(__name__)
 
@@ -95,12 +95,8 @@ def _stage_file() -> Path:
 def _read_staged() -> str | None:
     """The newer version a prior background stage flagged as ready, or None
     (missing / unreadable / malformed marker)."""
-    p = _stage_file()
-    try:
-        data = json.loads(read_text(p))
-    except (OSError, ValueError):
-        return None
-    v = data.get("version") if isinstance(data, dict) else None
+    data = read_json_object(_stage_file())
+    v = data.get("version") if data is not None else None
     return v if isinstance(v, str) and v else None
 
 

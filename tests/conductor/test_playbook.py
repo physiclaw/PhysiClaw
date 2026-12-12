@@ -157,6 +157,7 @@ def test_retired_keys_are_unknown() -> None:
             "unknown key",
         ),
         (VALID + "  - sync: fix\n", "exactly one of"),
+        (VALID + "  - {sync: fix, 1: bad}\n", "got: 1, sync"),
         (
             VALID.replace('    with: {message: "pay"}', "")  # no-op guard
             + "  - decide: q\n    uses: decide\n",
@@ -608,6 +609,25 @@ def test_ask_template_lints(old, new, fragment) -> None:
 
     with pytest.raises(PlaybookError, match=fragment):
         playbook.parse_playbook(_mutate(old, new), "buy", pack)
+
+
+def test_start_rejects_a_macro_that_requires_arguments() -> None:
+    pack = _required_message_pack()
+    text = _mutate(
+        "route:\n", "route:\n  - start: launch\n    macro: app.macros.open-app\n"
+    )
+
+    with pytest.raises(PlaybookError, match="start.*requires input"):
+        playbook.parse_playbook(text, "buy", pack)
+
+
+@pytest.mark.parametrize("args", ["{message: false}", "{1: hello}"])
+def test_do_rejects_non_string_arguments_before_dispatch(args: str) -> None:
+    pack = _pack()
+    text = _mutate('with: {message: "{inputs.keyword}"}', f"with: {args}")
+
+    with pytest.raises(PlaybookError, match="must be a"):
+        playbook.parse_playbook(text, "buy", pack)
 
 
 def test_do_missing_required_macro_input_rejected() -> None:

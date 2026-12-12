@@ -16,7 +16,8 @@ import click
 import typer
 
 from physiclaw.cli._format import exit_error
-from physiclaw.contract.dto import ContentBlock
+from physiclaw.common.text import load_json, read_text
+from physiclaw.contract.dto import ContentBlock, TextBlock
 from physiclaw.port import filesystem
 
 if TYPE_CHECKING:
@@ -56,7 +57,7 @@ def _bundle(mcp_schemas: Path | None) -> PromptBundle:
     from physiclaw.agent.engine import assemble
 
     try:
-        data = json.loads(mcp_schemas.read_text(encoding="utf-8"))
+        data = load_json(read_text(mcp_schemas))
         tools = data.get("tools") if isinstance(data, dict) else data
         if not isinstance(tools, list):
             raise ValueError("expected an MCP schema list or an object with tools")
@@ -70,17 +71,18 @@ def _captured_body(path: Path) -> str:
         last_body = None
         with path.open(encoding="utf-8") as capture:
             for line in capture:
-                if not line.strip():
+                if line.isspace():
                     continue
-                record = json.loads(line)
-                if record.get("kind") == "request" and isinstance(
-                    record.get("body"), dict
-                ):
-                    last_body = record["body"]
+                record = load_json(line)
+                if not isinstance(record, dict):
+                    raise ValueError("expected a JSON object per line")
+                body = record.get("body")
+                if record.get("kind") == "request" and isinstance(body, dict):
+                    last_body = body
         if last_body is None:
             raise ValueError("capture has no full native request body")
         return json.dumps(last_body, ensure_ascii=True, indent=2)
-    except (OSError, ValueError, TypeError, AttributeError) as exc:
+    except (OSError, ValueError, TypeError) as exc:
         exit_error(f"invalid request capture: {exc}")
 
 
@@ -104,11 +106,10 @@ def _content_text(content: str | list[ContentBlock]) -> str:
     """Keep text blocks verbatim and label non-text blocks in the dump."""
     if isinstance(content, str):
         return content
-    parts = []
-    for block in content:
-        text = getattr(block, "text", None)
-        parts.append(text if text is not None else f"[{type(block).__name__}]")
-    return "\n".join(parts)
+    return "\n".join(
+        block.text if isinstance(block, TextBlock) else f"[{type(block).__name__}]"
+        for block in content
+    )
 
 
 def _emit(text: str, save_as: Path | None) -> None:

@@ -36,7 +36,7 @@ class IconDetector:
     """Detect interactable UI elements using OmniParser V2 icon detect."""
 
     def __init__(self, model_path: Path = MODEL_PATH) -> None:
-        if not model_path.exists():
+        if not model_path.is_file():
             raise FileNotFoundError(
                 f"Model not found at {model_path}\n"
                 "Run: physiclaw setup local-vision-model"

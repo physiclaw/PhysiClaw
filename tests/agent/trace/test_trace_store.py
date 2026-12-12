@@ -71,6 +71,14 @@ def test_load_summary_missing_file_returns_none(tmp_path):
     assert summary is None
 
 
+@pytest.mark.parametrize("error", [PermissionError, ValueError, RuntimeError])
+def test_load_summary_rejects_unresolvable_path(tmp_path, mocker, error):
+    (tmp_path / "summary.json").write_text('{"turns":7}', encoding="utf-8")
+    mocker.patch.object(Path, "resolve", side_effect=error)
+
+    assert store.load_summary(tmp_path) is None
+
+
 def test_recent_sessions_does_not_read_external_summary_symlink(sessions, tmp_path):
     session = sessions / "session-abc123"
     session.mkdir()

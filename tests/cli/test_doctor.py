@@ -460,25 +460,23 @@ def _patch_doctor_environment(
     live_ref: str | None = None,
     key_unset: bool = True,
 ) -> None:
-    """Stub everything `doctor()` touches so the command runs to completion."""
+    """Create local fixtures in the test home and stub external probes."""
     mocker.patch.object(doctor_mod.paths, "ensure_dirs")
     cp = MagicMock(spec=Path)
     cp.exists.return_value = True
     mocker.patch.object(cp, "__str__", return_value="/fake/config.toml")
     mocker.patch("physiclaw.common.config.config_path", return_value=cp)
-    # doctor re-parses the file for freshness; the fake path has no body.
+    # The mock config path has no file for doctor to read.
     mocker.patch("physiclaw.common.config.load")
 
-    onnx = MagicMock(spec=Path)
-    onnx.exists.return_value = model_exists
-    onnx.stat.return_value = MagicMock(st_size=1024 * 1024)
-    mocker.patch.object(onnx, "__str__", return_value="/fake/model.onnx")
-    mocker.patch.object(doctor_mod.paths, "omniparser_onnx", return_value=onnx)
-
-    bundle = MagicMock(spec=Path)
-    bundle.exists.return_value = bundle_exists
-    mocker.patch.object(bundle, "__str__", return_value="/fake/bundle.json")
-    mocker.patch.object(doctor_mod.paths, "calibration_bundle", return_value=bundle)
+    if model_exists:
+        model = doctor_mod.paths.omniparser_onnx()
+        model.parent.mkdir(parents=True, exist_ok=True)
+        model.write_bytes(b"model")
+    if bundle_exists:
+        bundle = doctor_mod.paths.calibration_bundle()
+        bundle.parent.mkdir(parents=True, exist_ok=True)
+        bundle.write_text("{}", encoding="utf-8")
 
     fake_state = MagicMock()
     if live_ref:
@@ -995,6 +993,21 @@ def doctor_io(mocker, monkeypatch):
         ),
         camera=mocker.patch("cv2.VideoCapture", side_effect=lambda *a: _Capture()),
     )
+
+
+def test_doctor_skips_devices_when_lock_is_inaccessible(doctor_io, mocker):
+    doctor_io.api.return_value = None
+    mocker.patch.object(
+        doctor_mod, "exclusive_file_lock", side_effect=PermissionError("denied")
+    )
+
+    result = runner.invoke(app, [])
+
+    assert result.exit_code == 0
+    assert "Cannot acquire the PhysiClaw runtime lock" in result.output
+    assert "Start the server" not in result.output
+    doctor_io.detect.assert_not_called()
+    doctor_io.camera.assert_not_called()
 
 
 def test_doctor_skips_busy_devices_and_releases_lock_after_probes(doctor_io):
@@ -1583,6 +1596,16 @@ def test_doctor_reports_system_version_on_each_platform(
     assert result.exit_code == 0, result.exception
     assert expected in result.output
     assert mac_probe.call_count == (system == "Darwin")
+
+
+def test_doctor_reports_directories_in_place_of_setup_files(doctor_io):
+    doctor_mod.paths.omniparser_onnx().mkdir(parents=True)
+    doctor_mod.paths.calibration_bundle().mkdir(parents=True)
+
+    result = runner.invoke(app, [])
+
+    assert result.exit_code == 0, result.exception
+    assert result.output.count("not a file") == 2
 
 
 def test_doctor_model_size_uses_megabytes(doctor_io):

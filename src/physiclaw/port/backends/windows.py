@@ -17,7 +17,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import BinaryIO, TextIO, TypedDict
 
-from physiclaw.port.capture import CaptureMutex, CaptureProperties
+from physiclaw.port.capture import CaptureMutex, CaptureProperties, valid_focus_position
 
 log = logging.getLogger(__name__)
 
@@ -256,7 +256,7 @@ def camera_apply_focus(cap: CaptureProperties, value: float) -> bool:
     """
     import cv2
 
-    if not math.isfinite(value) or not 0 <= value <= 2**31 - 1 or int(value) != value:
+    if not valid_focus_position(value):
         return False
     if not cap.set(cv2.CAP_PROP_AUTOFOCUS, 0):
         return False

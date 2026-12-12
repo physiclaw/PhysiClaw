@@ -205,6 +205,13 @@ def test_layout_learned_false_when_marker_unset(physiclaw_home) -> None:
     assert rig_mod._layout_learned() is False
 
 
+@pytest.mark.parametrize("value", ['"false"', "1", "[" * 257 + "0" + "]" * 257])
+def test_status_rejects_malformed_layout_markers(physiclaw_home, rig, value):
+    _write_layout(physiclaw_home, '{"layout_learned": ' + value + "}")
+
+    assert rig.status()["layout_learned"] is False
+
+
 def test_layout_learned_false_when_marker_absent(physiclaw_home) -> None:
     _write_layout(physiclaw_home, '{"send": [0, 0, 1, 1]}')
 

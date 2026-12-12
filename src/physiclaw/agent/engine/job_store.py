@@ -344,11 +344,8 @@ def update_fields(path: Path, updates: Mapping[str, Mapping[str, str]]) -> None:
 
 def _latest_timestamp(job: Job) -> dt.datetime | None:
     """Most recent activity timestamp for a job, or None."""
-    for ts_str in (job.execution_time, job.last_fire_time):
-        ts = _parse_minute(ts_str)
-        if ts is not None:
-            return ts
-    return None
+    stamps = (_parse_minute(job.execution_time), _parse_minute(job.last_fire_time))
+    return max((stamp for stamp in stamps if stamp is not None), default=None)
 
 
 def _remove_sections(path: Path, job_ids: set[str]) -> None:

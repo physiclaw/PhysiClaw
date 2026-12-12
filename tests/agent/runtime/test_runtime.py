@@ -399,7 +399,9 @@ async def test_regression_invalid_hook_result_cannot_starve_a_valid_trigger(mock
     assert received == [Trigger(description="valid", source="test")]
 
 
-@pytest.mark.parametrize("interval", [-1.0, float("nan"), float("inf"), -float("inf")])
+@pytest.mark.parametrize(
+    "interval", [-1.0, float("nan"), float("inf"), -float("inf"), True, 10**400]
+)
 def test_runtime_rejects_invalid_poll_interval(interval):
     with pytest.raises(ValueError, match="interval must be finite and non-negative"):
         Runtime(_done, interval=interval)

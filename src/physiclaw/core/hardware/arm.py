@@ -9,6 +9,7 @@ import logging
 import math
 import re
 import time
+from typing import ClassVar
 
 import serial
 
@@ -87,16 +88,15 @@ class StylusArm:
     TAP_DURATION = 0.08  # phone threshold ~50ms, 80ms has margin
     LONG_PRESS_DURATION = 1.2  # iOS/Android threshold ~500ms, 800~1000ms is safe
     SWIPE_DISTANCE = 15  # mm, default swipe length
-    MOVE_DIRECTIONS = (
-        None  # set by set_direction_mapping() — maps phone directions to arm (x, y)
-    )
-    MOVE_DISTANCES = {
+    # Per-arm mapping from phone directions to calibrated gantry vectors.
+    MOVE_DIRECTIONS: dict[str, tuple[float, float]] | None = None
+    MOVE_DISTANCES: ClassVar[dict[str, int]] = {
         "large": 20,  # half the screen away
         "medium": 8,  # a few icons away
         "small": 3,  # one icon away
         "nudge": 1,  # fine-tune
     }
-    SWIPE_SPEEDS = {
+    SWIPE_SPEEDS: ClassVar[dict[str, int]] = {
         "slow": 3000,  # scroll, careful drag
         "medium": 6000,  # normal swipe (~100 mm/s)
         "fast": 10000,  # fling, page switch

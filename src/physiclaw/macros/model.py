@@ -4,10 +4,10 @@ import re
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, ClassVar, TypeGuard
 
 from physiclaw.common import gesture_vocab
-from physiclaw.common.bbox import Bbox, center_of, inside
+from physiclaw.common.bbox import Bbox, center_of, inside, parse_box
 from physiclaw.common.filenames import is_portable_name
 
 # Re-export the shared screen types for existing macro imports.
@@ -54,6 +54,11 @@ REASON_TIMEOUT = "timeout"
 TARGET_LABEL = "label"
 TARGET_BBOX = "bbox"
 MAX_LABEL_READINGS = 4
+
+
+def has_string_coordinates(box: object) -> TypeGuard[list[object]]:
+    """Return whether the box contains a string coordinate."""
+    return isinstance(box, list) and any(isinstance(v, str) for v in box)
 
 
 def label_readings[T](
@@ -407,11 +412,10 @@ class MacroGuard:
 
 @dataclass(frozen=True)
 class MacroTap:
-    """One tap a macro records — the author's readings for the target
-    and its box — for a guard that judges the macro by its targets."""
+    """A press target whose box is None if any coordinate depends on an input."""
 
     label: tuple[str, ...]
-    bbox: Bbox
+    bbox: Bbox | None
 
 
 @dataclass(frozen=True)
@@ -425,19 +429,18 @@ class Macro:
     steps: tuple["Step", ...]
 
     def taps(self) -> tuple[MacroTap, ...]:
-        """Every tap the macro records, the macros it runs included —
-        the ONE reader of which steps tap something, shared by the
-        guards that judge a macro by its targets: their labels at
-        parse, their boxes on a live screen."""
+        """Collect press targets in step order, including those in nested macros."""
         out: list[MacroTap] = []
         for step in self.steps:
             if step.runs is not None:
                 out.extend(step.runs.taps())
-            elif step.tool in gesture_vocab.PRESS_TOOLS and hasattr(step, "args"):
+            elif step.tool in gesture_vocab.PRESS_TOOLS:
+                args = step.log_args
+                box = args[TARGET_BBOX]
                 out.append(
                     MacroTap(
-                        label=label_readings(step.args),
-                        bbox=tuple(step.args[TARGET_BBOX]),
+                        label=tuple(str(label) for label in label_readings(args)),
+                        bbox=None if has_string_coordinates(box) else parse_box(box),
                     )
                 )
         return tuple(out)

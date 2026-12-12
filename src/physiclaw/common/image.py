@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from io import BytesIO
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from physiclaw.common import config
 
@@ -99,6 +99,15 @@ def checked_image_size(raw: bytes) -> tuple[int, int] | None:
         return None
     _require_image_size(*size)
     return size
+
+
+def image_media_type(raw: bytes) -> Literal["image/jpeg", "image/png"] | None:
+    """Identify JPEG or PNG by signature without decoding the image."""
+    if raw.startswith(_JPEG_MAGIC):
+        return "image/jpeg"
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    return None
 
 
 def image_dimensions(raw: bytes) -> tuple[int, int]:

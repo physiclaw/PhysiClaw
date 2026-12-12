@@ -1,6 +1,5 @@
 """Run the built-in offline workflow scenario."""
 
-import json
 import os
 import shutil
 import subprocess
@@ -14,6 +13,7 @@ import typer
 
 from physiclaw.cli.runtime_process import terminate_child
 from physiclaw.common import paths
+from physiclaw.common.text import load_json, read_text
 from physiclaw.dryrun import DAILY_ACTIONS, KEY, PHONE_ACTIONS
 
 
@@ -103,7 +103,7 @@ def _run_worker(home: Path, *, verbose: bool) -> int:
 
 def _failure_message(home: Path, returncode: int) -> object:
     try:
-        return json.loads((home / "failure.json").read_text(encoding="utf-8"))
+        return load_json(read_text(home / "failure.json"))
     except (OSError, ValueError):
         return f"Dryrun worker exited with status {returncode}"
 

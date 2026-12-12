@@ -5,12 +5,11 @@ this module to select a different root and disable source-tree pack discovery.
 """
 
 import functools
-import json
 import os
 from pathlib import Path
 
 from physiclaw.common.pack_format import PACK_FILENAME
-from physiclaw.common.text import read_text
+from physiclaw.common.text import read_json_object, read_text
 
 HOME: Path = Path(os.environ.get("PHYSICLAW_HOME", "~/.physiclaw")).expanduser()
 LOG_DIR: Path = HOME / "log"
@@ -212,11 +211,7 @@ def load_calibration_bundle() -> dict[str, object] | None:
         p.stat()  # exists() suppresses permission errors starting with Python 3.14.
     except FileNotFoundError:
         return None
-    try:
-        data = json.loads(read_text(p))
-    except (OSError, ValueError):  # ValueError covers JSON + UTF-8 decode errors
-        return None
-    return data if isinstance(data, dict) else None
+    return read_json_object(p)
 
 
 def calibration_cache_dir() -> Path:

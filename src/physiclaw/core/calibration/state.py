@@ -8,9 +8,7 @@ separately so startup can require both before reusing the measurements.
 from __future__ import annotations
 
 import dataclasses
-import json
 import logging
-import math
 from collections.abc import Mapping
 from pathlib import Path
 from typing import cast
@@ -21,7 +19,8 @@ from numpy.typing import NDArray
 
 from physiclaw.common import paths
 from physiclaw.common.logger import write_json_atomic
-from physiclaw.common.text import read_text
+from physiclaw.common.numbers import is_finite_number
+from physiclaw.common.text import finite_json, read_text, validate_json_value
 from physiclaw.core.calibration.transforms import (
     ScreenTransforms,
     ViewportShift,
@@ -34,6 +33,7 @@ from physiclaw.core.geometry.screen import (
     same_camera_aspect,
     validate_screen_mapping,
 )
+from physiclaw.port.capture import MAX_FOCUS_POSITION, valid_focus_position
 
 log = logging.getLogger(__name__)
 
@@ -58,15 +58,9 @@ FOCUS_CALIBRATION_VERSION = 1
 
 
 def _finite_number(value: object, field: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if not is_finite_number(value):
         raise ValueError(f"{field} must be a finite number")
-    try:
-        number = float(value)
-    except OverflowError as exc:
-        raise ValueError(f"{field} must be a finite number") from exc
-    if not math.isfinite(number):
-        raise ValueError(f"{field} must be a finite number")
-    return number
+    return float(value)
 
 
 def _positive_size(value: object, field: str) -> tuple[int, int]:
@@ -79,6 +73,12 @@ def _positive_size(value: object, field: str) -> tuple[int, int]:
     for dimension in value:
         _finite_number(dimension, field)
     return (value[0], value[1])
+
+
+def _focus_position(value: object) -> float | None:
+    if value is None or valid_focus_position(value):
+        return value
+    raise ValueError(f"cam_focus must be an integer between 0 and {MAX_FOCUS_POSITION}")
 
 
 def _same_camera_mapping(current: np.ndarray, saved: np.ndarray) -> bool:
@@ -269,7 +269,7 @@ class Calibration:
             "cam_size": list(self.cam_size) if self.cam_size is not None else None,
             "cam_index": self.cam_index,
             "screen_dimension": self.screen_dimension,
-            "cam_focus": self.cam_focus,
+            "cam_focus": _focus_position(self.cam_focus),
             "cam_focus_version": FOCUS_CALIBRATION_VERSION,
             "validated": self.validated,
             "assistive_touch_verified": self.assistive_touch_verified,
@@ -300,9 +300,7 @@ class Calibration:
         index = payload.get("cam_index")
         if index is not None and (type(index) is not int or index < 0):
             raise ValueError("cam_index must be a non-negative integer")
-        focus = payload.get("cam_focus")
-        if focus is not None and _finite_number(focus, "cam_focus") < 0:
-            raise ValueError("cam_focus must be non-negative")
+        focus = _focus_position(payload.get("cam_focus"))
         focus_version = payload.get("cam_focus_version")
         if focus is not None and (
             type(focus_version) is not int or focus_version != FOCUS_CALIBRATION_VERSION
@@ -356,7 +354,9 @@ class Calibration:
         so a kill or full disk mid-write can't truncate the previous good
         bundle and cost the operator a full re-calibration."""
         path.parent.mkdir(parents=True, exist_ok=True)
-        write_json_atomic(path, self.to_dict())
+        payload = self.to_dict()
+        validate_json_value(payload)
+        write_json_atomic(path, payload)
         _load_failures.pop(path, None)
         log.info(f"Saved calibration bundle → {path}")
 
@@ -430,7 +430,7 @@ class Calibration:
         content = None
         try:
             content = read_text(path)
-            loaded = cls.from_dict(json.loads(content))
+            loaded = cls.from_dict(finite_json(content))
         except FileNotFoundError:
             loaded = None
         except (OSError, ValueError, TypeError, KeyError) as e:

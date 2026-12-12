@@ -1,5 +1,6 @@
 """Shared API infrastructure must not merge inference capabilities/contexts."""
 
+from contextlib import aclosing
 from dataclasses import replace
 
 import pytest
@@ -49,6 +50,35 @@ class StubDecisionProvider(BaseDecisionProvider):
 class StubChatProvider(BaseChatProvider):
     PROVIDER_ID = "stubdecision"
     BASE_URL = "https://stub.example/v1"
+
+
+@pytest.mark.parametrize("adapter", [StubChatProvider, StubDecisionProvider])
+@pytest.mark.parametrize(
+    "invalid", [0, -1, True, "2", float("nan"), float("inf"), 10**400]
+)
+def test_invalid_transport_timeout_fails_before_credentials(
+    adapter, invalid, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        BaseAPIProvider,
+        "credentials",
+        lambda self: pytest.fail("unexpected credential lookup"),
+    )
+    with pytest.raises(
+        ProviderConfigurationError, match="timeout must be finite and positive"
+    ):
+        adapter("model", timeout=invalid)
+
+
+@pytest.mark.parametrize("adapter", [StubChatProvider, StubDecisionProvider])
+@pytest.mark.parametrize("seconds", [1, 0.25])
+async def test_positive_transport_timeout_reaches_client(
+    adapter, seconds, monkeypatch
+) -> None:
+    monkeypatch.setenv("STUBDECISION_API_KEY", "fixture-only")
+
+    async with aclosing(adapter("model", timeout=seconds)) as instance:
+        assert instance._client.timeout.read == seconds
 
 
 @pytest.fixture

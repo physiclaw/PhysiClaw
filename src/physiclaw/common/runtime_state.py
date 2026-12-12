@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import NotRequired, TypedDict, cast
 
 from physiclaw.common import paths
-from physiclaw.common.text import read_text, write_text_atomic
+from physiclaw.common.text import read_json_object, write_text_atomic
 from physiclaw.port import processes
 from physiclaw.port.locks import FileLockBusy, exclusive_file_lock
 
@@ -93,14 +93,6 @@ def write(
     _instance_id = instance_id
 
 
-def _read_state(path: Path) -> dict[str, object] | None:
-    try:
-        state = json.loads(read_text(path))
-    except (OSError, ValueError):
-        return None
-    return state if isinstance(state, dict) else None
-
-
 def clear() -> None:
     """Remove only the state and stop request belonging to this launch."""
     global _instance_id
@@ -110,7 +102,7 @@ def clear() -> None:
     p = paths.runtime_state_file()
     try:
         _stop_path(instance_id).unlink(missing_ok=True)
-        state = _read_state(p)
+        state = read_json_object(p)
         if (
             state
             and state.get("pid") == os.getpid()
@@ -127,7 +119,7 @@ def read_live() -> LiveState | None:
     Returns ``None`` for missing/malformed state or a stale pid.
     Doesn't delete stale files — the next ``server`` start overwrites them.
     """
-    state = _read_state(paths.runtime_state_file())
+    state = read_json_object(paths.runtime_state_file())
     if state is None:
         return None
     pid, host, port = state.get("pid"), state.get("host"), state.get("port")

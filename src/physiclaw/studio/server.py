@@ -162,6 +162,8 @@ class Job:
         self.ref = ref
         self.lines = []
         self.exchanges = []
+        # Keep sequence numbers increasing across jobs and discard the previous frame.
+        self.view = None
         self.result = None
         self.error = None
         self.task = asyncio.create_task(self._run(session, driver))

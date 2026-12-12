@@ -82,6 +82,8 @@ def test_parse_empty_file_is_no_pages() -> None:
         ("results: []", "must be a mapping"),
         ("results:\n  anchors: []", "non-empty"),
         ("results:\n  anchors: ['a']\n  bogus: 1", "unknown key"),
+        ("results:\n  anchors: ['a']\n  1: x\n  extra: 2", "unknown key"),
+        ("results:\n  anchors: [{text: 'a', 1: x, extra: 2}]", "unknown key"),
         ("Results:\n  anchors: ['a']", "lowercase"),
         ("results:\n  anchors: [{text: 'a', within: middle}]", "one of"),
         ("results:\n  anchors: ['x']", "needs a `within`"),
@@ -246,6 +248,18 @@ def test_load_learned_missing_or_garbage_is_empty() -> None:
     (paths.learned_pages_dir() / "bad.json").write_text("{nope", encoding="utf-8")
 
     assert prints.load_learned("bad") == {}
+
+
+@pytest.mark.parametrize("schema", [True, 1.0, "1", None])
+def test_learned_schema_requires_an_integer_version(schema):
+    path = prints.learned_file("demo")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    page = {"observations": 1, "anchors": []}
+    path.write_text(
+        json.dumps({"schema": schema, "pages": {"home": page}}), encoding="utf-8"
+    )
+
+    assert prints.load_learned("demo") == {}
 
 
 @pytest.mark.parametrize(

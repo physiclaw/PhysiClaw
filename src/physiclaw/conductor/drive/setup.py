@@ -143,12 +143,11 @@ def session_setup(
 
 def arm(
     app: str, name: str, values: dict[str, str], emit_warn: Emit, *, dry: bool = False
-) -> "tuple[Program, dict[str, Macro]]":
+) -> tuple[Program, dict[str, Macro]]:
     """Load, validate, and build the walk — no connection, no gesture.
     Raises PlaybookError/MacroError on a bad spec or bad inputs.
     Returns (program, registry) ready for `walk`; `dry` builds the
     walk the offline replay drives (it writes nothing)."""
-    from physiclaw.conductor.drive import setup as conductor_setup
     from physiclaw.conductor.load import channel as channel_mod
 
     spec, pack = load_spec(app, name)
@@ -166,8 +165,5 @@ def arm(
         dry=dry,
         activation=activation_for(channel) if spec.activates else None,
     )
-    # The dispatch registry a real wake would arm — one spelling, shared
-    # with `session_setup` (a gate's ask dispatches `channel/send`,
-    # which is not this pack's macro).
-    registry = conductor_setup.walk_registry(program, channel)
+    registry = walk_registry(program, channel)
     return program, registry
