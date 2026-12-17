@@ -522,7 +522,7 @@ def test_wrong_or_unknown_profile_fails_before_download(
     download = mocker.patch.object(flash_mod, "http_get")
     result = runner.invoke(app, [*args, "--erase"])
     assert result.exit_code != 0
-    assert message in result.output
+    assert message in typer.unstyle(result.output)
     download.assert_not_called()
     esptool.assert_not_called()
 
@@ -535,7 +535,7 @@ def test_explicit_blank_port_cannot_trigger_auto_detection(
     usb_ports.return_value = [_usb_port("COM7")]
     result = runner.invoke(app, ["--port", port, "--erase"])
     assert result.exit_code == 2
-    assert "--port" in result.output
+    assert "--port" in typer.unstyle(result.output)
     usb_ports.assert_not_called()
     download.assert_not_called()
     esptool.assert_not_called()
