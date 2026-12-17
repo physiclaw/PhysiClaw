@@ -1,5 +1,5 @@
 .PHONY: test-bootstrap test test-cov test-all-cov test-fast test-encoding test-encoding-0 test-encoding-1 test-slow test-integration test-all testall test-ui mutate lint fmt typecheck loc help firmware pcb-build pcb-check bump build publish release release-check release-start release-status release-approve release-watch docs-deploy check-site-assets \
-        manual hw-help hw-parts hw-build hw-check hw-step hw-print hw-manual hw-manual-pdf hw-sourcing hw-url hw-drawing hw-rebuild hw-preflight hw-prepare hw-verify hw-publish hw-release
+        manual hw-help hw-parts hw-build hw-blender hw-video hw-check hw-step hw-print hw-manual hw-manual-pdf hw-sourcing hw-url hw-drawing hw-rebuild hw-preflight hw-prepare hw-verify hw-publish hw-release
 
 PY ?= uv run
 PYTHON ?= $(PY) python
@@ -164,6 +164,8 @@ hw-help:
 	@echo ""
 	@echo '  Build or edit one output (flags through ARGS="..."):'
 	@echo "    make hw-step ARGS=belt_20_clamp      Build one assembly step and its cumulative parts list"
+	@echo "    make hw-blender [ARGS=23]            Generate assembly scenes or use ARGS=--pictures for stills"
+	@echo "    make hw-video [ARGS=01]              Render a chapter or the full assembly film"
 	@echo "    make hw-parts                       Export part STEPs"
 	@echo "    make hw-print                       Package custom parts for 3D printing"
 	@echo "    make hw-manual                      Build bilingual manual HTML"
@@ -188,6 +190,12 @@ hw-parts:
 
 hw-build:
 	@$(HW) build $(ARGS)
+
+hw-blender:
+	@$(HW) blender $(ARGS)
+
+hw-video:
+	@$(HW) blender --video $(ARGS)
 
 hw-check:
 	@$(HW_DOC) check $(ARGS)

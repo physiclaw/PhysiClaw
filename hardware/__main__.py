@@ -4,6 +4,7 @@ CAD commands (prefix these with uv run --locked --group cad)
 
     python -m hardware parts [--custom] [--standard]   Export part STEP files
     python -m hardware build [--bom] [--bom-delta]     Build assembly STEP models and SVG illustrations
+    python -m hardware blender [--video] [NN ...]      Generate assembly scenes, stills and videos
     python -m hardware step <stem>                     Build one assembly step and its cumulative parts list
     python -m hardware print                           Package custom parts for printing
 
@@ -45,6 +46,7 @@ if TYPE_CHECKING:
 # Arguments passed to the Python interpreter for each delegated command.
 _DELEGATED: dict[str, list[str]] = {
     "build": ["-m", "hardware.cached_build"],
+    "blender": ["-m", "hardware.blender"],
     "check": ["-m", "hardware.check"],
     "print": ["-m", "hardware.parts.build_custom_parts"],
     "manual": ["-m", "hardware.documents.manual.build"],

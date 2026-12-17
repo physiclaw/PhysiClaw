@@ -19,6 +19,7 @@ _HW = REPO_ROOT / "hardware"
 # Interactive builds retain the usual location.
 OUTPUT_DIR = Path(os.environ.get("PHYSICLAW_HW_OUTPUT", _HW / "output")).resolve()
 STEP_DIR = OUTPUT_DIR / "step"
+BLENDER_DIR = OUTPUT_DIR / "blender"
 SVG_DIR = OUTPUT_DIR / "svg"
 ANNOTATION_DIR = OUTPUT_DIR / "annotations"
 BOM_DIR = OUTPUT_DIR / "bom"
