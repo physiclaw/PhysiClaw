@@ -192,15 +192,25 @@ def test_coverage_keeps_suite_and_platform_data_separate_until_combining():
     )
     for command in ("make test-slow", "make test-integration"):
         assert "--cov" in shlex.split(suites[command]["PYTEST_ADDOPTS"])
+
+    upload = next(
+        step["with"]
+        for step in jobs["test"]["steps"]
+        if step.get("uses", "").startswith("actions/upload-artifact@")
+        and step["with"]["path"] == ".coverage"
+    )
+    assert upload["name"] == "coverage-${{ matrix.os }}-py${{ matrix.python }}"
+    assert upload["overwrite"] is True
+
     combined = jobs["coverage"]
     assert combined["needs"] == "test"
     download = next(
-        step
+        step["with"]
         for step in combined["steps"]
         if step.get("uses", "").startswith("actions/download-artifact@")
     )
-    assert not download["with"].get("merge-multiple", False)
-    assert download["with"]["pattern"] == "coverage-*-${{ github.run_attempt }}"
+    assert not download.get("merge-multiple", False)
+    assert download["pattern"] == "coverage-*-py*"
 
 
 @pytest.mark.slow
