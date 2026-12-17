@@ -90,10 +90,19 @@ jobs:
         id: bootstrap
         run: make test-bootstrap
 
-      # Exercise the real image tools once per OS. The preview checks both boards offline.
+      - name: Cache FluidNC release inputs
+        if: &python312_ready ${{ !cancelled() && steps.bootstrap.outcome == 'success' && matrix.python == '3.12' }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: fluidnc-inputs-${{ hashFiles('firmware/firmware.py') }}
+          enableCrossOsArchive: true
+          path: |
+            firmware/output/.cache/*/fluidnc-*-posix.zip
+            firmware/output/.cache/*/esp32-noradio-firmware.elf
+
       - name: Build the FluidNC bundle
         id: firmware
-        if: &python312_ready ${{ !cancelled() && steps.bootstrap.outcome == 'success' && matrix.python == '3.12' }}
+        if: *python312_ready
         timeout-minutes: 5
         run: make firmware
 

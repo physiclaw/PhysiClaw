@@ -37,6 +37,17 @@ from urllib.error import HTTPError
 from urllib.parse import quote
 
 DEFAULT_TAG = "v4.1.1"
+# GitHub release sizes and SHA-256 hashes. Update together with DEFAULT_TAG.
+PINNED_ASSETS = {
+    "fluidnc-v4.1.1-posix.zip": (
+        15_956_543,
+        "9012318d5c9f46319a92648b68ad7c2da4d11645280e9d5c4b290740111a31b0",
+    ),
+    "esp32-noradio-firmware.elf": (
+        49_984_324,
+        "435ec85111001ae5a245cf672f119ba01c24cf1da096803cd076b81685d058e6",
+    ),
+}
 BUNDLE_NAME = "fluidnc.zip"  # version-free; fluidnc_version.txt inside records it
 FIRMWARE_DIR = Path(__file__).resolve().parent
 OUTPUT_DIR = FIRMWARE_DIR / "output"
@@ -370,7 +381,6 @@ def write_bundle(files: Mapping[str, bytes], out: Path) -> None:
 
 
 class _ReleaseAsset(TypedDict):
-    name: str
     browser_download_url: str
     size: int
     digest: NotRequired[str | None]
@@ -383,24 +393,37 @@ def _validate_tag(tag: str) -> None:
         )
 
 
+def _release_assets(tag: str) -> dict[str, _ReleaseAsset]:
+    """The pinned release can be verified offline, including after a CI cache restore."""
+    directory = CACHE_DIR / tag
+    if directory.is_symlink():
+        fail(f"Cache release directory must not be a symlink: {directory}")
+    if tag == DEFAULT_TAG:
+        return {
+            name: {
+                "browser_download_url": f"https://github.com/bdring/FluidNC/releases/download/{tag}/{name}",
+                "size": size,
+                "digest": f"sha256:{digest}",
+            }
+            for name, (size, digest) in PINNED_ASSETS.items()
+        }
+
+    metadata = directory / "release.json"
+    fetch(
+        f"https://api.github.com/repos/bdring/FluidNC/releases/tags/{quote(tag, safe='')}",
+        metadata,
+    )
+    return {
+        asset["name"]: asset for asset in json.loads(metadata.read_bytes())["assets"]
+    }
+
+
 def resolve_release_assets(
     tag: str, *, posix_zip: Path | None = None, elf: Path | None = None
 ) -> tuple[Path, Path]:
     """Use supplied local assets, downloading only the inputs that were omitted."""
     _validate_tag(tag)
-    assets: dict[str, _ReleaseAsset] = {}
-    if posix_zip is None or elf is None:
-        metadata = CACHE_DIR / tag / "release.json"
-        if metadata.parent.is_symlink():
-            fail(f"Cache release directory must not be a symlink: {metadata.parent}")
-        fetch(
-            f"https://api.github.com/repos/bdring/FluidNC/releases/tags/{quote(tag, safe='')}",
-            metadata,
-        )
-        assets = {
-            asset["name"]: asset
-            for asset in json.loads(metadata.read_bytes())["assets"]
-        }
+    assets = _release_assets(tag) if posix_zip is None or elf is None else {}
 
     def resolve(name: str, local: Path | None) -> Path:
         label = "POSIX" if name.endswith(".zip") else "ELF"

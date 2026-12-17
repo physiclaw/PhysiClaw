@@ -790,36 +790,44 @@ def test_main_downloads_release_and_uses_default_output(
     assert not generated_image.parent.exists()
 
 
-def test_main_default_release_preserves_and_verifies_cache(
+def test_default_release_downloads_once_then_rebuilds_offline(
     bundle, compilers, mocker, capsys
 ):
     tag = bundle.DEFAULT_TAG
     cache = bundle.CACHE_DIR / tag
-    cache.mkdir(parents=True)
-    release = _release_zip(tag=tag)
+    inputs = {
+        f"fluidnc-{tag}-posix.zip": _release_zip(tag=tag),
+        "esp32-noradio-firmware.elf": b"ELF",
+    }
+    assert bundle.PINNED_ASSETS.keys() == inputs.keys()
+    mocker.patch.object(
+        bundle,
+        "PINNED_ASSETS",
+        {name: (len(data), bundle.sha256(data)) for name, data in inputs.items()},
+    )
+    download = mocker.patch.object(
+        bundle.urllib.request, "urlopen", side_effect=map(Response, inputs.values())
+    )
+    bundle.main([])
+    assert [call.args[0].full_url for call in download.call_args_list] == [
+        f"https://github.com/bdring/FluidNC/releases/download/{tag}/{name}"
+        for name in inputs
+    ]
+    download.reset_mock()
+    capsys.readouterr()
     posix = cache / f"fluidnc-{tag}-posix.zip"
-    posix.write_bytes(release)
     timestamp = posix.stat().st_mtime_ns
-    (cache / "esp32-noradio-firmware.elf").write_bytes(b"ELF")
     (cache / "keep.txt").write_text("preserve cache contents", encoding="utf-8")
     (bundle.OUTPUT_DIR / "stale.zip").touch()
-    download = mocker.patch.object(
-        bundle.urllib.request,
-        "urlopen",
-        return_value=_metadata(bundle, release, tag=tag),
-    )
 
     bundle.main([])
 
+    download.assert_not_called()
+    assert compilers.elf.call_count == 2
+    assert compilers.littlefs.call_count == 4
     output = capsys.readouterr().out
-    assert len(output.splitlines()) == 5
     assert output.count("cached · GitHub SHA-256 verified") == 2
     assert bundle.file_sha256(bundle.DEFAULT_OUTPUT) in output
-    download.assert_called_once()
-    assert (
-        download.call_args.args[0].full_url
-        == f"https://api.github.com/repos/bdring/FluidNC/releases/tags/{tag}"
-    )
     assert posix.stat().st_mtime_ns == timestamp
     assert (cache / "keep.txt").read_text(encoding="utf-8") == "preserve cache contents"
     assert not (bundle.OUTPUT_DIR / "stale.zip").exists()
@@ -1165,18 +1173,19 @@ def test_windows_line_endings_produce_the_same_bundle(
     assert results[0] == results[1]
 
 
+@pytest.mark.parametrize("tag", [firmware.DEFAULT_TAG, "v-test"])
 def test_cache_symlink_cannot_redirect_downloads_outside_output(
-    bundle, tmp_path, mocker
+    bundle, tmp_path, mocker, tag
 ):
     bundle.CACHE_DIR.mkdir(parents=True)
     external = tmp_path / "external"
     external.mkdir()
     (external / "keep.txt").write_text("keep", encoding="utf-8")
-    symlink_to(bundle.CACHE_DIR / "v-test", external, target_is_directory=True)
+    symlink_to(bundle.CACHE_DIR / tag, external, target_is_directory=True)
     download = mocker.patch.object(bundle.urllib.request, "urlopen")
 
     with pytest.raises(SystemExit, match="must not be a symlink"):
-        bundle.main(["--tag", "v-test"])
+        bundle.main(["--tag", tag])
 
     download.assert_not_called()
     assert list(external.iterdir()) == [external / "keep.txt"]

@@ -111,6 +111,21 @@ def test_required_checks_run_after_test_failures_but_require_setup(native_job):
         assert not step.get("continue-on-error", False)
 
 
+def test_firmware_cache_reuses_only_the_inputs_and_always_rebuilds():
+    steps = YAML(typ="safe").load(WORKFLOWS / "ci.yml")["jobs"]["test"]["steps"]
+    cache = next(s for s in steps if s.get("uses", "").startswith("actions/cache@"))
+    build = next(s for s in steps if s.get("run") == "make firmware")
+    assert steps.index(cache) < steps.index(build)
+    assert cache["if"] == build["if"]
+    assert "matrix.python == '3.12'" in build["if"]
+    assert "cache-hit" not in build["if"]
+    assert cache["with"]["enableCrossOsArchive"] is True
+    assert cache["with"]["path"].splitlines() == [
+        "firmware/output/.cache/*/fluidnc-*-posix.zip",
+        "firmware/output/.cache/*/esp32-noradio-firmware.elf",
+    ]
+
+
 def test_each_pytest_suite_keeps_its_own_report_and_temporary_logs():
     job = YAML(typ="safe").load(WORKFLOWS / "ci.yml")["jobs"]["test"]
     reports, temporary = set(), set()
