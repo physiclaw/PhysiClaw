@@ -5,16 +5,14 @@
 # ///
 """Build the ``physiclaw flash`` firmware bundle from a FluidNC release.
 
-Combines upstream release assets with the adjacent ``config.yaml`` into
-``firmware/output/fluidnc.zip`` for the MKS DLC32 V2.1 board.
+Combines one ESP32 application and the MKS DLC32 V2.1 and PCW-MC-01
+filesystems in ``firmware/output/fluidnc.zip``.
 
     make firmware
-    make firmware ARGS="--tag v4.1.0"
     uv run firmware/firmware.py --help
 
-See ``firmware/README.md`` for inputs, bundle contents, validation, and
-the publishing workflow. This PEP 723 script runs independently of the
-PhysiClaw Python package; uv installs its declared build dependencies.
+This standalone script needs only the two board profiles and its declared
+image-building dependencies. uv installs those dependencies automatically.
 """
 
 import argparse
@@ -38,13 +36,13 @@ from typing import Never, NotRequired, TypedDict
 from urllib.error import HTTPError
 from urllib.parse import quote
 
-DEFAULT_TAG = "v4.1.0"
+DEFAULT_TAG = "v4.1.1"
 BUNDLE_NAME = "fluidnc.zip"  # version-free; fluidnc_version.txt inside records it
 FIRMWARE_DIR = Path(__file__).resolve().parent
 OUTPUT_DIR = FIRMWARE_DIR / "output"
 CACHE_DIR = OUTPUT_DIR / ".cache"
-CONFIG_YAML = FIRMWARE_DIR / "config.yaml"
 DEFAULT_OUTPUT = OUTPUT_DIR / BUNDLE_NAME
+_ASCII_SYMBOLS = str.maketrans({"✓": "OK", "↓": "Downloading", "•": "-", "·": "|"})
 
 # Paths inside the upstream POSIX release zip, relative to fluidnc-<tag>-posix/.
 BOOT_IMAGES = {
@@ -53,7 +51,8 @@ BOOT_IMAGES = {
     "boot_app0.bin": "common/boot_app0.bin",
 }
 
-# Keep every address aligned with physiclaw.cli.flash.FLASH_LAYOUT.
+# Checked against the installed CLI by tests/firmware/test_consistency.py.
+BOARD_NAMES = {"mks-dlc32": "MKS-DLC32 V2.1", "pcw-mc-01": "PCW-MC-01 v1.0"}
 FLASH_OFFSETS = {
     "bootloader.bin": 0x1000,
     "partitions.bin": 0x8000,
@@ -62,18 +61,25 @@ FLASH_OFFSETS = {
     "littlefs.bin": 0x3D0000,
 }
 FLASH_SIZE = 4 * 1024 * 1024
-LITTLEFS_OFFSET = FLASH_OFFSETS["littlefs.bin"]
 LFS_BLOCK_SIZE = 4096
+# ESP-IDF partition type and subtype for each image after the table.
+_PARTITIONS = {
+    (1, 0): "boot_app0.bin",
+    (0, 0x10): "firmware.bin",
+    (1, 0x82): "littlefs.bin",
+}
 
 ORDER = [
     *BOOT_IMAGES,
     "firmware.bin",
-    "littlefs.bin",
-    "config.yaml",
     "fluidnc_version.txt",
+    *(
+        f"{board}/{name}"
+        for board in BOARD_NAMES
+        for name in ("littlefs.bin", "config.yaml")
+    ),
+    "checksums.json",
 ]
-# Informational entries — everything else in ORDER is flashed by the CLI.
-REFERENCE_FILES = {"config.yaml", "fluidnc_version.txt"}
 
 
 def sha256(data: bytes) -> str:
@@ -88,6 +94,13 @@ def file_sha256(path: Path) -> str:
 def styled(message: str, color: str, *, error: bool = False) -> str:
     """Use color in terminals, while keeping redirected logs and NO_COLOR plain."""
     stream = sys.stderr if error else sys.stdout
+    # Redirected Windows output can use a legacy code page, even with Unicode paths.
+    encoding = getattr(stream, "encoding", None) or "utf-8"
+    try:
+        message.encode(encoding)
+    except UnicodeEncodeError:
+        message = message.translate(_ASCII_SYMBOLS)
+        message = message.encode(encoding, "backslashreplace").decode(encoding)
     if stream.isatty() and "NO_COLOR" not in os.environ and os.getenv("TERM") != "dumb":
         codes = {
             "cyan": "1;36",
@@ -233,61 +246,61 @@ def elf2image(elf: Path, out: Path) -> None:
 def _partition_entries(partitions: bytes) -> Iterator[tuple[int, int, int, int]]:
     """Read complete partition records, stopping at the MD5 or end marker."""
     entry_size = 32
-    for i in range(0, len(partitions) - entry_size + 1, entry_size):
+    for i in range(0, len(partitions), entry_size):
         entry = partitions[i : i + entry_size]
-        if entry[:2] != b"\xaaP":  # end of table
+        if entry[:2] == b"\xeb\xeb":  # ESP-IDF partition table checksum
+            digest = hashlib.md5(partitions[:i], usedforsecurity=False).digest()
+            if entry[16:] != digest:
+                raise ValueError("Invalid partition table checksum in partitions.bin")
             break
+        if entry == b"\xff" * entry_size:
+            break
+        if entry[:2] != b"\xaaP":
+            raise ValueError(f"Invalid partition record at {i:#x} in partitions.bin")
         yield struct.unpack_from("<BBII", entry, 2)
-
-
-def data_partition(partitions: bytes) -> tuple[int, int]:
-    """(offset, size) of the spiffs/littlefs data partition in the table."""
-    for ptype, subtype, offset, size in _partition_entries(partitions):
-        if ptype == 1 and subtype == 0x82:  # data / spiffs
-            return offset, size
-    fail("no spiffs/littlefs data partition found in partitions.bin")
 
 
 def image_capacities(partitions: bytes) -> dict[str, int]:
     """Reject layouts incompatible with the fixed flash addresses and 4 MB image."""
-    offset, size = data_partition(partitions)
-    if offset != LITTLEFS_OFFSET:
-        fail(
-            f"data partition moved to {offset:#x} — "
-            f"physiclaw.cli.flash writes littlefs.bin at {LITTLEFS_OFFSET:#x}; "
-            "update FLASH_LAYOUT first"
-        )
-    if size <= 0 or size % LFS_BLOCK_SIZE:
-        fail(f"Invalid LittleFS partition size: {size} bytes")
-
-    entries = sorted(_partition_entries(partitions), key=lambda entry: entry[2])
-    end = FLASH_OFFSETS["partitions.bin"] + LFS_BLOCK_SIZE
-    for ptype, _, offset, size in entries:
-        alignment = 0x10000 if ptype == 0 else LFS_BLOCK_SIZE
-        if size <= 0 or size % LFS_BLOCK_SIZE or offset % alignment:
-            fail(f"Invalid partition alignment or size at {offset:#x}")
-        if offset < end:
-            fail(
-                f"Partition at {offset:#x} overlaps another partition or reserved flash"
-            )
-        if offset + size > FLASH_SIZE:
-            fail(f"Partition at {offset:#x} extends beyond the 4 MB flash layout")
-        end = offset + size
-
+    if len(partitions) > LFS_BLOCK_SIZE:
+        raise ValueError("partitions.bin exceeds its flash region.")
+    if len(partitions) % 32:
+        raise ValueError("Truncated partition record in partitions.bin")
     capacities = {
         "bootloader.bin": FLASH_OFFSETS["partitions.bin"]
         - FLASH_OFFSETS["bootloader.bin"],
         "partitions.bin": LFS_BLOCK_SIZE,
     }
-    for name, kind in (
-        ("boot_app0.bin", (1, 0)),  # OTA selection data
-        ("firmware.bin", (0, 0x10)),  # first OTA application slot
-        ("littlefs.bin", (1, 0x82)),
-    ):
-        matches = [entry for entry in entries if entry[:2] == kind]
-        if len(matches) != 1 or matches[0][2] != FLASH_OFFSETS[name]:
-            fail(f"Expected one partition for {name} at {FLASH_OFFSETS[name]:#x}")
-        capacities[name] = matches[0][3]
+    end = FLASH_OFFSETS["partitions.bin"] + LFS_BLOCK_SIZE
+    entries = sorted(_partition_entries(partitions), key=lambda entry: entry[2])
+    for ptype, subtype, offset, size in entries:
+        if name := _PARTITIONS.get((ptype, subtype)):
+            if name in capacities:
+                raise ValueError(f"Expected one partition for {name} in partitions.bin")
+            if offset != FLASH_OFFSETS[name]:
+                raise ValueError(
+                    f"{name} partition moved to {offset:#x}, expected {FLASH_OFFSETS[name]:#x}."
+                )
+            if name == "littlefs.bin" and size != FLASH_SIZE - offset:
+                raise ValueError(f"Invalid LittleFS partition size: {size} bytes")
+            capacities[name] = size
+
+        alignment = 0x10000 if ptype == 0 else LFS_BLOCK_SIZE
+        if size <= 0 or size % LFS_BLOCK_SIZE or offset % alignment:
+            raise ValueError(f"Invalid partition alignment or size at {offset:#x}")
+        if offset < end:
+            raise ValueError(
+                f"Partition at {offset:#x} overlaps another partition or reserved flash"
+            )
+        if offset + size > FLASH_SIZE:
+            raise ValueError(
+                f"Partition at {offset:#x} extends beyond the 4 MB flash layout"
+            )
+        end = offset + size
+
+    for name in _PARTITIONS.values():
+        if name not in capacities:
+            raise ValueError(f"Expected one partition for {name} in partitions.bin")
     return capacities
 
 
@@ -296,24 +309,49 @@ def validate_image_sizes(
 ) -> None:
     """Check each image before it can overwrite an adjacent flash region."""
     for name, data in files.items():
-        size, capacity = len(data), capacities[name]
+        image = name.rsplit("/", 1)[-1]
+        size, capacity = len(data), capacities[image]
         if not 0 < size <= capacity:
-            fail(f"{name} is {size} bytes; its flash region allows 1–{capacity} bytes")
-        if name == "littlefs.bin" and size != capacity:
-            fail(
-                f"littlefs.bin must fill its {capacity}-byte partition, got {size} bytes"
+            raise ValueError(
+                f"{name} is {size} bytes; its flash region allows 1–{capacity} bytes"
+            )
+        if image == "littlefs.bin" and size != capacity:
+            raise ValueError(
+                f"{name} must fill its {capacity}-byte partition, got {size} bytes"
             )
 
 
-def build_littlefs(config: bytes, block_count: int, out: Path) -> None:
+def config_path(board: str) -> Path:
+    return FIRMWARE_DIR / board / "config.yaml"
+
+
+def read_config(path: Path, board: str) -> bytes:
+    """Guard against swapped profiles using our plain top-level board field."""
+    # Universal newlines keep the ZIP and LittleFS identical after a CRLF checkout.
+    text = path.read_text(encoding="utf-8")
+    labels = [
+        line
+        for line in text.splitlines()
+        if line.partition(":")[0].rstrip().lower() == "board"
+    ]
+    if labels != [f"board: {board}"]:
+        fail(f"{path} must contain exactly one top-level 'board: {board}'")
+    return text.encode("utf-8")
+
+
+def build_littlefs(config: bytes, block_count: int) -> bytes:
     """Build the board's filesystem with /config.yaml as its only file."""
     from littlefs import LittleFS  # type: ignore[import-not-found]  # PEP 723 dep
 
     fs = LittleFS(block_size=LFS_BLOCK_SIZE, block_count=block_count)
     with fs.open("/config.yaml", "wb") as f:
         f.write(config)
+    with fs.open("/config.yaml", "rb") as f:
+        stored = f.read()
     fs.unmount()
-    out.write_bytes(bytes(fs.context.buffer))
+    if stored != config:
+        raise ValueError("The LittleFS /config.yaml does not match the board profile.")
+    return bytes(fs.context.buffer)
 
 
 def write_bundle(files: Mapping[str, bytes], out: Path) -> None:
@@ -338,10 +376,18 @@ class _ReleaseAsset(TypedDict):
     digest: NotRequired[str | None]
 
 
+def _validate_tag(tag: str) -> None:
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", tag):
+        raise ValueError(
+            f"--tag must be a release name such as {DEFAULT_TAG} (no path separators)"
+        )
+
+
 def resolve_release_assets(
     tag: str, *, posix_zip: Path | None = None, elf: Path | None = None
 ) -> tuple[Path, Path]:
     """Use supplied local assets, downloading only the inputs that were omitted."""
+    _validate_tag(tag)
     assets: dict[str, _ReleaseAsset] = {}
     if posix_zip is None or elf is None:
         metadata = CACHE_DIR / tag / "release.json"
@@ -389,7 +435,9 @@ def resolve_release_assets(
 
 
 def build_bundle(*, tag: str, posix_zip: Path, elf: Path, out: Path) -> None:
-    """Build and report a complete flash bundle from local assets; never download."""
+    """Build a complete flash bundle from local assets without downloading."""
+    _validate_tag(tag)
+    _check_paths(out, posix_zip, elf)
     prefix = f"fluidnc-{tag}-posix"
     with zipfile.ZipFile(posix_zip) as archive:
         files = {
@@ -400,20 +448,31 @@ def build_bundle(*, tag: str, posix_zip: Path, elf: Path, out: Path) -> None:
     capacities = image_capacities(files["partitions.bin"])
     validate_image_sizes(files, capacities)
     block_count = capacities["littlefs.bin"] // LFS_BLOCK_SIZE
-    config = CONFIG_YAML.read_bytes()
+    configs = {
+        board: read_config(config_path(board), label)
+        for board, label in BOARD_NAMES.items()
+    }
 
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".build-", dir=OUTPUT_DIR) as td:
-        work = Path(td)
-        elf2image(elf, work / "firmware.bin")
-        files["firmware.bin"] = (work / "firmware.bin").read_bytes()
-        validate_image_sizes(files, capacities)
-        build_littlefs(config, block_count, work / "littlefs.bin")
-        files["littlefs.bin"] = (work / "littlefs.bin").read_bytes()
-        validate_image_sizes(files, capacities)
+        app = Path(td) / "firmware.bin"
+        elf2image(elf, app)
+        image = app.read_bytes()
+        validate_image_sizes({app.name: image}, capacities)
+        files[app.name] = image
 
-    files["config.yaml"] = config
+    for board, config in configs.items():
+        name = f"{board}/littlefs.bin"
+        image = build_littlefs(config, block_count)
+        validate_image_sizes({name: image}, capacities)
+        files[name] = image
+        files[f"{board}/config.yaml"] = config
+
     files["fluidnc_version.txt"] = f"{tag}\n".encode()
+    checksums = {name: sha256(data) for name, data in files.items()}
+    files["checksums.json"] = (
+        json.dumps(checksums, indent=2, sort_keys=True).encode() + b"\n"
+    )
     write_bundle(files, out)
     cwd = Path.cwd()
     display = out.relative_to(cwd) if out.is_relative_to(cwd) else out
@@ -436,18 +495,32 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--posix-zip", type=Path, help="local fluidnc posix zip")
     parser.add_argument("--elf", type=Path, help="local esp32-noradio-firmware.elf")
     args = parser.parse_args(argv)
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", args.tag):
-        parser.error(
-            f"--tag must be a release name such as {DEFAULT_TAG} (no path separators)"
-        )
+    try:
+        _validate_tag(args.tag)
+    except ValueError as error:
+        parser.error(str(error))
     return args
+
+
+def _same_path(left: Path, right: Path) -> bool:
+    """Catch case aliases on macOS without following a symlink during cleanup."""
+    if left == right:
+        return True
+    try:
+        return os.path.samestat(left.lstat(), right.lstat())
+    except FileNotFoundError:
+        return False
+
+
+def _inside(path: Path, directory: Path) -> bool:
+    return any(_same_path(parent, directory) for parent in (path, *path.parents))
 
 
 def _clean_output_dir() -> None:
     """Remove generated outputs, keeping the download cache and its active lock."""
     try:
         for path in OUTPUT_DIR.iterdir():
-            if path == CACHE_DIR:
+            if _same_path(path, CACHE_DIR):
                 continue
             if path.is_dir() and not path.is_symlink():
                 shutil.rmtree(path)
@@ -490,30 +563,36 @@ def build_workspace() -> Iterator[None]:
         yield
 
 
-def main(argv: Sequence[str] | None = None) -> None:
-    """Clear managed outputs, resolve release inputs, and build the bundle."""
-    args = parse_args(argv)
-    resolved_out = args.out.resolve()
+def _check_paths(out: Path, posix_zip: Path | None, elf: Path | None) -> None:
+    """Protect inputs before CLI cleanup and direct Python builds."""
+    resolved_out = out.resolve()
     if (
-        Path(os.path.abspath(args.out)).is_relative_to(CACHE_DIR)
-        or resolved_out.is_relative_to(CACHE_DIR.resolve())
-        or resolved_out == OUTPUT_DIR.resolve()
+        _inside(Path(os.path.abspath(out)), CACHE_DIR)
+        or _inside(resolved_out, CACHE_DIR.resolve())
+        or _same_path(resolved_out, OUTPUT_DIR.resolve())
     ):
         fail("--out must be a bundle file outside output/.cache")
-    for source in (args.posix_zip, args.elf, CONFIG_YAML, Path(__file__)):
+    configs = [config_path(board) for board in BOARD_NAMES]
+    for source in (posix_zip, elf, *configs, Path(__file__)):
         if source is None:
             continue
         resolved_source = source.resolve()
-        if resolved_source == resolved_out:
+        if _same_path(resolved_source, resolved_out):
             fail(f"Output would overwrite an input: {source}")
         if any(
-            path.is_relative_to(OUTPUT_DIR) and not path.is_relative_to(CACHE_DIR)
-            for path in (Path(os.path.abspath(source)), resolved_source)
+            _inside(path, OUTPUT_DIR) and not _inside(path, CACHE_DIR)
+            for path in {Path(os.path.abspath(source)), resolved_source}
         ):
             fail(
                 f"Local input would be deleted during cleanup: {source}. Move it outside output/ or into output/.cache/."
             )
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    """Clear managed outputs, resolve release inputs, and build the bundle."""
+    args = parse_args(argv)
     try:
+        _check_paths(args.out, args.posix_zip, args.elf)
         with build_workspace():
             log(f"FluidNC {args.tag} · ESP32 noradio · clean output · cache kept")
             posix_zip, elf = resolve_release_assets(

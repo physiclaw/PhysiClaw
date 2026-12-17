@@ -90,6 +90,17 @@ jobs:
         id: bootstrap
         run: make test-bootstrap
 
+      # Exercise the real image tools once per OS. The preview checks both boards offline.
+      - name: Build the FluidNC bundle
+        id: firmware
+        if: &python312_ready ${{ !cancelled() && steps.bootstrap.outcome == 'success' && matrix.python == '3.12' }}
+        timeout-minutes: 5
+        run: make firmware
+
+      - name: Check MKS and PCW flash images without USB
+        if: ${{ !cancelled() && steps.firmware.outcome == 'success' }}
+        run: uv run --locked --offline physiclaw flash --bundle firmware/output/fluidnc.zip --dry-run
+
       # Explicit readiness guards let independent checks finish after a failure.
       # A failing check still fails the job; setup failures stop dependent checks.
       - name: Fresh CLI startup without CAD
@@ -131,7 +142,7 @@ jobs:
       # packages or Node runtime are needed by the Python application.
       - id: node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: ${{ !cancelled() && steps.bootstrap.outcome == 'success' && matrix.python == '3.12' }}
+        if: *python312_ready
         with:
           node-version: "22"
           package-manager-cache: false
@@ -141,7 +152,7 @@ jobs:
         run: make test-ui
 
       - name: Lint
-        if: ${{ !cancelled() && steps.bootstrap.outcome == 'success' && matrix.python == '3.12' }}
+        if: *python312_ready
         run: make lint
 
       - name: Type check Python sources and tests

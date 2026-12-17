@@ -34,14 +34,11 @@ _LIKELY_KEYWORDS = {
     "prolific",
 }
 
-# USB vendor ids of the USB-serial bridge chips these boards use. The VID is
-# identical on macOS, Windows and Linux no matter how the port is named, so
-# it's the most reliable cross-platform signal. The MKS DLC32 V2.1 is a CH340
-# (0x1A86); the rest cover other common GRBL/ESP32 boards.
+# USB vendor IDs help rank likely GRBL ports across operating systems.
 _LIKELY_VIDS = frozenset(
     {
         0x1A86,  # QinHeng CH340/CH341 — MKS DLC32 V2.1
-        0x10C4,  # Silicon Labs CP210x
+        0x10C4,  # Silicon Labs CP210x — PCW-MC-01
         0x0403,  # FTDI
         0x067B,  # Prolific PL2303
         0x303A,  # Espressif — native-USB ESP32-S2/S3/C3
@@ -149,12 +146,10 @@ def _port_priority(port_info: ListPortInfo) -> int:
     return 50  # some other USB device — probe after likely ones
 
 
-def _candidate_port_infos(backend: SerialBackend) -> list[ListPortInfo]:
-    """port_info objects that look worth probing (skipping bluetooth/debug etc.).
-
-    Sorted by likelihood — likely USB-serial chips first. Shared by
-    detect_grbl() (which probes them) and candidate_ports() (diagnostics).
-    """
+def candidate_port_infos(
+    *, backend: SerialBackend = NATIVE_SERIAL
+) -> list[ListPortInfo]:
+    """List candidate serial ports in probe order without opening them."""
     return sorted(
         [p for p in backend.list_ports() if _port_priority(p) < 99],
         key=lambda p: (_port_priority(p), p.device),
@@ -163,7 +158,7 @@ def _candidate_port_infos(backend: SerialBackend) -> list[ListPortInfo]:
 
 def candidate_ports(*, backend: SerialBackend = NATIVE_SERIAL) -> list[str]:
     """Device names that detect_grbl() would probe. For diagnostics."""
-    return [p.device for p in _candidate_port_infos(backend)]
+    return [p.device for p in candidate_port_infos(backend=backend)]
 
 
 def detect_grbl(*, backend: SerialBackend = NATIVE_SERIAL) -> str | None:
@@ -171,7 +166,7 @@ def detect_grbl(*, backend: SerialBackend = NATIVE_SERIAL) -> str | None:
 
     Skips Bluetooth/debug ports and probes likely USB-serial ports first.
     """
-    ports = _candidate_port_infos(backend)
+    ports = candidate_port_infos(backend=backend)
     record_event(
         "arm.serial_candidates",
         ports=[

@@ -5,15 +5,16 @@ import sys
 
 import typer
 
+from physiclaw.cli._flash_layout import FLASH_OFFSETS
 from physiclaw.cli._format import info, section, step_ok, warn
 from physiclaw.common.terminal import color_enabled, stdout_text, terminal_width
 
 _IMAGES = {
-    0x1000: "Bootloader",
-    0x8000: "Partition table",
-    0xE000: "Boot settings",
-    0x10000: "Firmware",
-    0x3D0000: "Machine configuration",
+    FLASH_OFFSETS["bootloader.bin"]: "Bootloader",
+    FLASH_OFFSETS["partitions.bin"]: "Partition table",
+    FLASH_OFFSETS["boot_app0.bin"]: "Boot settings",
+    FLASH_OFFSETS["firmware.bin"]: "Firmware",
+    FLASH_OFFSETS["littlefs.bin"]: "Machine configuration",
 }
 _PROGRESS = re.compile(r"Writing at (0x[\da-fA-F]+).*\((\d+)\s*%\)")
 _WRITTEN = re.compile(r"Wrote .* at (0x[\da-fA-F]+) in ([\d.]+) seconds")

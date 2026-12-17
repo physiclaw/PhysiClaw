@@ -126,7 +126,6 @@ loc:
 	@$(PY) scripts/loc.py
 
 # Standalone PEP 723 script; uv supplies the image build dependencies.
-# Example: make firmware ARGS="--tag v4.1.0 --out /tmp/fluidnc.zip"
 firmware:
 	@$(PY) firmware/firmware.py $(ARGS)
 

@@ -1,17 +1,15 @@
-# FluidNC config — MKS DLC32 v2.1 — CoreXY + Solenoid
-# Comments ONLY on their own lines (FluidNC YAML subset rule)
-# Tune: steps_per_mm, max_travel_mm, acceleration, direction pins
-
-board: MKS-DLC32 V2.1
 name: PhysiClaw
+board: MKS-DLC32 V2.1
 
-# I2S bus — hardwired on DLC32 v2.1, do not change
+kinematics:
+  CoreXY:
+
 i2so:
   bck_pin: gpio.16
   data_pin: gpio.21
   ws_pin: gpio.17
 
-# I2S_STATIC only — I2S_STREAM causes drift on this board
+# I2S_STREAM causes drift on this board.
 stepping:
   engine: I2S_STATIC
   idle_ms: 250
@@ -19,17 +17,17 @@ stepping:
   dir_delay_us: 1
   disable_delay_us: 0
 
-kinematics:
-  corexy:
+start:
+  must_home: false
 
 axes:
   shared_stepper_disable_pin: I2SO.0
 
   x:
-    steps_per_mm: 80.000
-    max_rate_mm_per_min: 10000.000
-    acceleration_mm_per_sec2: 1000.000
-    max_travel_mm: 200.000
+    steps_per_mm: 80.0
+    max_rate_mm_per_min: 10000.0
+    acceleration_mm_per_sec2: 1000.0
+    max_travel_mm: 110.0
     soft_limits: false
 
     motor0:
@@ -39,10 +37,10 @@ axes:
         direction_pin: I2SO.2:low
 
   y:
-    steps_per_mm: 80.000
-    max_rate_mm_per_min: 10000.000
-    acceleration_mm_per_sec2: 1000.000
-    max_travel_mm: 200.000
+    steps_per_mm: 80.0
+    max_rate_mm_per_min: 10000.0
+    acceleration_mm_per_sec2: 1000.0
+    max_travel_mm: 200.0
     soft_limits: false
 
     motor0:
@@ -63,6 +61,3 @@ PWM:
   tool_num: 0
   speed_map: 0=0% 1000=100%
   off_on_alarm: true
-
-start:
-  must_home: false

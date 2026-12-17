@@ -6,28 +6,35 @@ intercepted at the streaming runner, so no network or serial hardware is touched
 
 from __future__ import annotations
 
+import hashlib
 import importlib
 import io
+import json
 import logging
 import stat
 import subprocess
 import sys
 import zipfile
+from collections.abc import Iterable
 from contextlib import redirect_stderr, redirect_stdout
 from email.message import Message
 from http.client import IncompleteRead
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 
 import pytest
 import serial as grbl_serial
 import typer
-from hypothesis import HealthCheck, given, settings
+from hypothesis import given, settings
 from hypothesis import strategies as st
+from serial.tools import list_ports
 from typer.testing import CliRunner
 
 from physiclaw import port as platform
+from tests.flash_helpers import flash_table
+from tests.symlink_helpers import symlink_to
 from tests.terminal_fakes import Console
 
 flash_mod = importlib.import_module("physiclaw.cli.flash")
@@ -35,13 +42,37 @@ flash_mod = importlib.import_module("physiclaw.cli.flash")
 app = typer.Typer()
 app.command()(flash_mod.flash)
 runner = CliRunner()
-_IMAGE_NAMES = [
-    "bootloader.bin",
-    "partitions.bin",
-    "boot_app0.bin",
-    "firmware.bin",
-    "littlefs.bin",
-]
+_IMAGE_NAMES = [name for _, name in flash_mod.FLASH_LAYOUT]
+
+
+def _image_paths(cmd):
+    """Check the esptool address/file pairs and return the staging paths."""
+    pairs = cmd[-2 * len(_IMAGE_NAMES) :]
+    paths = [Path(p) for p in pairs[1::2]]
+    assert pairs[::2] == [offset for offset, _ in flash_mod.FLASH_LAYOUT]
+    assert [p.name for p in paths] == _IMAGE_NAMES
+    return paths
+
+
+@pytest.fixture
+def esptool(mocker):
+    return mocker.patch.object(flash_mod, "_run_esptool")
+
+
+def _usb_port(port, vid=0x1A86, pid=0x7523):
+    return SimpleNamespace(device=port, description="USB serial", vid=vid, pid=pid)
+
+
+@pytest.fixture(autouse=True)
+def usb_ports(mocker):
+    """Exercise USB metadata matching without listing the host's devices."""
+    return mocker.patch.object(
+        list_ports,
+        "comports",
+        return_value=[
+            _usb_port(p) for p in ("fake-port", "COM12", "/dev/cu.usbserial-X")
+        ],
+    )
 
 
 def _esptool_transcript():
@@ -71,21 +102,30 @@ def _replay_esptool(cmd, on_line):
         on_line(line)
 
 
-def _bundle_bytes(*, skip: str | None = None, prefix: str = "") -> bytes:
-    """A flat (or wrapper-folder) firmware bundle zip, built in memory."""
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as zf:
-        names = [*_IMAGE_NAMES, "fluidnc_version.txt"]
-        for name in names:
-            if name == skip:
-                continue
-            # Arbitrary version — the CLI just echoes whatever the bundle says.
-            data = b"v9.9.9\n" if name == "fluidnc_version.txt" else b"\x01"
-            zf.writestr(prefix + name, data)
-    return buf.getvalue()
+_BUNDLE_CONTENTS = {
+    "bootloader.bin": b"bootloader.bin",
+    "partitions.bin": flash_table(),
+    "boot_app0.bin": b"boot_app0.bin",
+    "firmware.bin": b"firmware.bin",
+    "fluidnc_version.txt": b"v9.9.9\n",
+    "mks-dlc32/config.yaml": b"board: MKS-DLC32 V2.1\n",
+    "mks-dlc32/littlefs.bin": b"MKS image".ljust(0x30000, b"\xff"),
+    "pcw-mc-01/config.yaml": b"board: PCW-MC-01 v1.0\n",
+    "pcw-mc-01/littlefs.bin": b"PCW image".ljust(0x30000, b"\xff"),
+}
 
 
-def _zip_bytes(entries: list[tuple[str | zipfile.ZipInfo, bytes]]) -> bytes:
+def _bundle_files(overrides=None):
+    """Apply content overrides before hashing. Mutate the result to test corruption."""
+    files = _BUNDLE_CONTENTS.copy()
+    files.update(overrides or {})
+    files["checksums.json"] = json.dumps(
+        {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}
+    ).encode()
+    return files
+
+
+def _zip_bytes(entries: Iterable[tuple[str | zipfile.ZipInfo, bytes]]) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
         for name, data in entries:
@@ -93,15 +133,16 @@ def _zip_bytes(entries: list[tuple[str | zipfile.ZipInfo, bytes]]) -> bytes:
     return buf.getvalue()
 
 
+_VALID_BUNDLE = _zip_bytes(_bundle_files().items())
+
+
 class _Response(io.BytesIO):
     def getheader(self, name: str) -> str:
         return str(len(self.getvalue()))
 
 
-def _mock_download(mocker, data: bytes | None = None) -> _Response:
+def _mock_download(mocker, data: bytes = _VALID_BUNDLE) -> _Response:
     """Fake HTTP opening while exercising the real download stream."""
-    if data is None:
-        data = _bundle_bytes()
     response = _Response(data)
     mocker.patch.object(flash_mod, "http_get", return_value=response)
     return response
@@ -111,118 +152,164 @@ def _invalid_bundle(case: str) -> bytes:
     """Malformed archives that must never reach erase/write."""
     if case == "invalid zip":
         return b"not a zip"
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as zf:
-        for index, (_, name) in enumerate(flash_mod.FLASH_LAYOUT):
-            prefix = f"{index % 2}/" if case == "split folders" else ""
-            entry = zipfile.ZipInfo(prefix + name)
-            data = b"image"
-            if name == "firmware.bin":
-                if case == "empty image":
-                    data = b""
-                elif case == "directory image":
-                    entry.filename += "/"
-                elif case == "symlink image":
-                    entry.create_system = 3
-                    entry.external_attr = (stat.S_IFLNK | 0o777) << 16
-            zf.writestr(entry, data)
-        if case == "duplicate image":
-            with pytest.warns(UserWarning, match="Duplicate name"):
-                zf.writestr("firmware.bin", b"other image")
-        elif case == "multiple bundles":
-            for _, name in flash_mod.FLASH_LAYOUT:
-                zf.writestr("other/" + name, b"other image")
-        elif case == "invalid version":
-            zf.writestr("fluidnc_version.txt", b"\xff")
-    return buf.getvalue()
+    files = _bundle_files()
+    if case == "duplicate image":
+        with pytest.warns(UserWarning, match="Duplicate name"):
+            return _zip_bytes([*files.items(), ("firmware.bin", b"duplicate")])
+    if case == "multiple bundles":
+        return _zip_bytes(
+            [*files.items(), *(("other/" + n, b) for n, b in files.items())]
+        )
+    if case == "invalid version":
+        files = _bundle_files({"fluidnc_version.txt": b"\xff"})
+    elif case == "blank version":
+        files = _bundle_files({"fluidnc_version.txt": b" \n"})
+    elif case == "missing manifest":
+        del files["checksums.json"]
+    elif case == "invalid manifest":
+        files["checksums.json"] = b"[]"
+    elif case == "modified application":
+        files["firmware.bin"] = b"modified"
+    elif case == "split folders":
+        files["other/firmware.bin"] = files.pop("firmware.bin")
+    elif case == "directory image":
+        files["firmware.bin/"] = files.pop("firmware.bin")
+    elif case == "symlink image":
+        entry = zipfile.ZipInfo("firmware.bin")
+        entry.create_system = 3
+        entry.external_attr = (stat.S_IFLNK | 0o777) << 16
+        data = files.pop("firmware.bin")
+        return _zip_bytes([*files.items(), (entry, data)])
+    return _zip_bytes(files.items())
 
 
 @pytest.mark.parametrize(
-    "case",
+    "case,message",
     [
-        "empty image",
-        "directory image",
-        "symlink image",
-        "split folders",
-        "duplicate image",
-        "multiple bundles",
-        "invalid zip",
-        "invalid version",
+        ("directory image", "firmware.bin missing"),
+        ("symlink image", "regular file"),
+        ("split folders", "firmware.bin missing"),
+        ("duplicate image", "Duplicate file"),
+        ("multiple bundles", "Multiple firmware bundles"),
+        ("invalid zip", "zip file"),
+        ("invalid version", "utf-8"),
+        ("blank version", "Missing FluidNC version"),
+        ("missing manifest", "checksums.json"),
+        ("invalid manifest", "Invalid checksums"),
+        ("modified application", "SHA-256"),
     ],
 )
-def test_regression_flash_invalid_bundle_never_erases_or_writes(mocker, case):
+def test_regression_flash_invalid_bundle_never_erases_or_writes(
+    mocker, esptool, case, message
+):
     response = _mock_download(mocker, _invalid_bundle(case))
-    run_spy = mocker.patch.object(flash_mod, "_run_esptool")
 
     result = runner.invoke(app, ["--port", "fake-port", "--erase"])
 
     assert result.exit_code == 1
     assert isinstance(result.exception, SystemExit)
     assert "Could not prepare firmware bundle" in result.output
+    assert message in result.output
     assert "Done" not in result.output
     assert response.closed
-    run_spy.assert_not_called()
+    esptool.assert_not_called()
 
 
-def test_regression_flash_http_error_closes_response_before_exiting(mocker):
+def test_regression_flash_http_error_closes_response_before_exiting(mocker, esptool):
     body = io.BytesIO(b"unavailable")
     error = HTTPError(flash_mod.FIRMWARE_URL, 503, "unavailable", Message(), body)
     mocker.patch.object(flash_mod, "http_get", side_effect=error)
-    run_spy = mocker.patch.object(flash_mod, "_run_esptool")
 
     result = runner.invoke(app, ["--port", "fake-port", "--erase"])
 
     assert result.exit_code == 1
     assert "Download failed" in result.output
     assert body.closed
-    run_spy.assert_not_called()
+    esptool.assert_not_called()
 
 
-@pytest.mark.parametrize("name", [name for _, name in flash_mod.FLASH_LAYOUT])
-def test_flash_rejects_each_empty_image_before_erasing(mocker, name):
-    entries = [(n, b"image" * (n != name)) for _, n in flash_mod.FLASH_LAYOUT]
-    _mock_download(mocker, _zip_bytes(entries))
-    run_spy = mocker.patch.object(flash_mod, "_run_esptool")
+@pytest.mark.parametrize(
+    "name,limit",
+    [
+        ("bootloader.bin", 0x7000),
+        ("partitions.bin", 0x1000),
+        ("boot_app0.bin", 0x2000),
+        ("firmware.bin", 0x1E0000),
+        ("pcw-mc-01/littlefs.bin", 0x30000),
+    ],
+)
+@pytest.mark.parametrize("empty", [True, False], ids=["empty", "oversize"])
+def test_invalid_image_size_with_matching_hash_never_erases(
+    mocker, esptool, usb_ports, name, limit, empty
+):
+    usb_ports.return_value = [_usb_port("COM7", 0x10C4, 0xEA60)]
+    files = _bundle_files({name: b"" if empty else bytes(limit + 1)})
+    _mock_download(mocker, _zip_bytes(files.items()))
+    result = runner.invoke(app, ["--erase"])
+    assert result.exit_code == 1
+    assert (f"{name} is empty" if empty else name) in result.output
+    esptool.assert_not_called()
 
-    result = runner.invoke(app, ["--port", "fake-port", "--erase"])
+
+@pytest.mark.parametrize(
+    "table,message",
+    [
+        (b"!", "partitions.bin"),
+        (flash_table() + b"!" * 32, "partitions.bin"),
+        (flash_table(app_size=0x1000), "firmware.bin"),
+    ],
+)
+def test_local_bundle_respects_partition_table_before_erase(
+    mocker, esptool, tmp_path, table, message
+):
+    files = _bundle_files({"partitions.bin": table, "firmware.bin": b"x" * 0x1001})
+    bundle = tmp_path / "fluidnc.zip"
+    bundle.write_bytes(_zip_bytes(files.items()))
+    download = mocker.patch.object(flash_mod, "http_get")
+
+    result = runner.invoke(app, ["--port", "COM12", "--bundle", str(bundle), "--erase"])
 
     assert result.exit_code == 1
-    assert f"{name} is empty" in result.output
-    run_spy.assert_not_called()
+    assert message in result.output
+    download.assert_not_called()
+    esptool.assert_not_called()
 
 
-@settings(max_examples=30, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@settings(max_examples=30)
 @given(
     folders=st.lists(
         st.text(alphabet="abcXYZ09固件", min_size=1, max_size=8), max_size=3
     ),
-    images=st.lists(st.binary(min_size=1, max_size=64), min_size=5, max_size=5),
+    images=st.lists(st.binary(min_size=1, max_size=64), min_size=4, max_size=4),
 )
-def test_flash_preserves_image_bytes_offsets_and_uv_options(mocker, folders, images):
+def test_flash_preserves_image_bytes_offsets_and_uv_options(folders, images):
     prefix = "/".join([*folders, ""])
-    entries = [
-        (prefix + n, b)
-        for (_, n), b in zip(flash_mod.FLASH_LAYOUT, images, strict=True)
+    bootloader, app0, firmware, filesystem = images
+    images = [
+        bootloader,
+        flash_table(),
+        app0,
+        firmware,
+        filesystem.ljust(0x30000, b"\xff"),
     ]
-    _mock_download(mocker, _zip_bytes(entries))
-    captured = []
+    members = [*_IMAGE_NAMES[:-1], "mks-dlc32/littlefs.bin"]
+    files = _bundle_files(dict(zip(members, images, strict=True)))
+    response = _Response(_zip_bytes((prefix + n, b) for n, b in files.items()))
 
-    def record(cmd, on_line):
-        paths = [Path(p) for p in cmd[-9::2]]
-        captured.append((cmd, on_line, paths, [p.read_bytes() for p in paths]))
+    def check(cmd, on_line):
+        assert callable(on_line)
+        assert [p.read_bytes() for p in _image_paths(cmd)] == images
 
-    mocker.patch.object(flash_mod, "_run_esptool", side_effect=record)
+    with (
+        patch.object(flash_mod, "http_get", return_value=response),
+        patch.object(flash_mod, "_run_esptool", side_effect=check) as process,
+    ):
+        result = runner.invoke(app, ["--port", "fake-port"])
 
-    result = runner.invoke(app, ["--port", "fake-port"])
-
-    assert result.exit_code == 0
-    assert len(captured) == 1
-    cmd, on_line, paths, contents = captured[0]
-    assert callable(on_line)
-    assert contents == images
-    assert cmd[-10::2] == ["0x1000", "0x8000", "0xe000", "0x10000", "0x3d0000"]
-    assert [p.name for p in paths] == [n for _, n in flash_mod.FLASH_LAYOUT]
-    assert not any(p.exists() for p in paths)
+    assert result.exit_code == 0, result.output
+    process.assert_called_once()
+    cmd = process.call_args.args[0]
+    assert not any(p.exists() for p in _image_paths(cmd))
     assert cmd[:7] == [
         "uv",
         "run",
@@ -232,68 +319,35 @@ def test_flash_preserves_image_bytes_offsets_and_uv_options(mocker, folders, ima
         "python",
         "-c",
     ]
-    assert cmd[8:-10] == [
-        "--chip",
-        "esp32",
-        "--port",
-        "fake-port",
-        "--baud",
-        "115200",
-        "--before",
-        "default_reset",
-        "--after",
-        "hard_reset",
-        "write_flash",
-        "-z",
-        "--flash_mode",
-        "dio",
-        "--flash_freq",
-        "80m",
-        "--flash_size",
-        "detect",
-    ]
+    assert cmd[8 : -2 * len(_IMAGE_NAMES)] == [
+        "--chip", "esp32", "--port", "fake-port", "--baud", "115200",
+        "--before", "default_reset", "--after", "hard_reset",
+        "write_flash", "-z",
+        "--flash_mode", "dio", "--flash_freq", "80m", "--flash_size", "detect",
+    ]  # fmt: skip
 
 
-def test_flash_uses_only_selected_folder_and_its_version(mocker):
-    entries = [("bundle/" + name, b"image") for _, name in flash_mod.FLASH_LAYOUT]
-    entries += [
-        ("fluidnc_version.txt", b"wrong"),
-        ("other/firmware.bin", b"unrelated"),
-        ("bundle/fluidnc_version.txt", b"  v1.2.3\n"),
-        ("../../ignore.txt", b"not an image"),
-    ]
-    _mock_download(mocker, _zip_bytes(entries))
-    writes = mocker.spy(Path, "write_bytes")
-
-    result = runner.invoke(app, ["--port", "fake-port", "--dry-run"])
-
-    assert result.exit_code == 0
-    assert "Firmware: FluidNC v1.2.3\n" in result.output
-    assert "wrong" not in result.output
-    assert [call.args[0].name for call in writes.call_args_list] == [
-        name for _, name in flash_mod.FLASH_LAYOUT
-    ]
-
-
-def test_flash_does_not_use_version_from_another_folder(mocker):
-    entries = [("bundle/" + name, b"image") for _, name in flash_mod.FLASH_LAYOUT]
+def test_flash_rejects_version_outside_the_bundle_folder(mocker):
+    files = _bundle_files()
+    del files["fluidnc_version.txt"]
+    entries = [("bundle/" + name, data) for name, data in files.items()]
     entries.append(("fluidnc_version.txt", b"wrong"))
     _mock_download(mocker, _zip_bytes(entries))
 
-    result = runner.invoke(app, ["--port", "fake-port", "--dry-run"])
+    result = runner.invoke(app, ["--dry-run"])
 
-    assert result.exit_code == 0
-    assert "Firmware: FluidNC" not in result.output
+    assert result.exit_code == 1
+    assert "fluidnc_version.txt missing" in result.output
 
 
 @pytest.mark.parametrize("mode", [0, stat.S_IFREG | 0o644])
 def test_flash_accepts_builder_and_unix_regular_file_attributes(mocker, mode):
-    entries = [(n, b"image") for _, n in flash_mod.FLASH_LAYOUT if n != "firmware.bin"]
+    files = _bundle_files()
     info = zipfile.ZipInfo("firmware.bin")
     info.create_system = 3
     info.external_attr = (mode | 0o644) << 16
-    entries.append((info, b"firmware"))
-    _mock_download(mocker, _zip_bytes(entries))
+    image = files.pop("firmware.bin")
+    _mock_download(mocker, _zip_bytes([*files.items(), (info, image)]))
 
     result = runner.invoke(app, ["--port", "fake-port", "--dry-run"])
 
@@ -303,10 +357,9 @@ def test_flash_accepts_builder_and_unix_regular_file_attributes(mocker, mode):
 @pytest.mark.parametrize(
     "error", [TimeoutError("timeout"), IncompleteRead(b"partial", 10)]
 )
-def test_flash_read_failure_closes_response_and_never_erases(mocker, error):
+def test_flash_read_failure_closes_response_and_never_erases(mocker, esptool, error):
     response = _mock_download(mocker)
     mocker.patch.object(response, "read", side_effect=error)
-    run_spy = mocker.patch.object(flash_mod, "_run_esptool")
 
     result = runner.invoke(app, ["--port", "fake-port", "--erase"])
 
@@ -314,44 +367,45 @@ def test_flash_read_failure_closes_response_and_never_erases(mocker, error):
     assert isinstance(result.exception, SystemExit)
     assert "Download failed" in result.output
     assert response.closed
-    run_spy.assert_not_called()
+    esptool.assert_not_called()
 
 
-def test_flash_local_write_failure_never_erases(mocker):
+def test_flash_local_write_failure_never_erases(mocker, esptool):
     _mock_download(mocker)
     mocker.patch.object(Path, "write_bytes", side_effect=OSError("disk full"))
-    run_spy = mocker.patch.object(flash_mod, "_run_esptool")
 
     result = runner.invoke(app, ["--port", "fake-port", "--erase"])
 
     assert result.exit_code == 1
     assert "Could not prepare firmware bundle: disk full" in result.output
-    run_spy.assert_not_called()
+    esptool.assert_not_called()
 
 
-def test_flash_corrupt_image_crc_never_erases(mocker):
-    archive = _zip_bytes([(n, b"unique-image") for _, n in flash_mod.FLASH_LAYOUT])
+def test_flash_corrupt_image_crc_never_erases(mocker, esptool):
+    archive = _zip_bytes(_bundle_files({"firmware.bin": b"unique-image"}).items())
     _mock_download(mocker, archive.replace(b"unique-image", b"broken-image", 1))
-    run_spy = mocker.patch.object(flash_mod, "_run_esptool")
 
     result = runner.invoke(app, ["--port", "fake-port", "--erase"])
 
     assert result.exit_code == 1
     assert "Could not prepare firmware bundle" in result.output
-    run_spy.assert_not_called()
+    esptool.assert_not_called()
 
 
-def test_flash_failed_erase_does_not_write(mocker):
+@pytest.mark.parametrize("erase", [False, True])
+def test_flash_failure_shows_power_hint_without_retry(mocker, esptool, erase):
     _mock_download(mocker)
-    run_spy = mocker.patch.object(
-        flash_mod, "_run_esptool", side_effect=subprocess.CalledProcessError(2, "uv")
+    esptool.side_effect = subprocess.CalledProcessError(2, "uv")
+
+    result = runner.invoke(
+        app, ["--port", "fake-port", *(["--erase"] if erase else [])]
     )
 
-    result = runner.invoke(app, ["--port", "fake-port", "--erase"])
-
     assert result.exit_code == 2
-    assert run_spy.call_count == 1
-    assert "erase_flash" in run_spy.call_args.args[0]
+    esptool.assert_called_once()
+    assert ("--erase-all" in esptool.call_args.args[0]) == erase
+    assert "Flashing failed" in result.output
+    assert "12 V power adaptor" in result.output
     assert "Done" not in result.output
 
 
@@ -360,10 +414,11 @@ def test_flash_failed_erase_does_not_write(mocker):
 
 @pytest.mark.parametrize("port_args", [[], ["--port", "COM12"]])
 @pytest.mark.parametrize("erase", [False, True])
-def test_flash_dry_run_previews_images_without_using_board(mocker, port_args, erase):
+def test_flash_dry_run_previews_images_without_using_board(
+    mocker, esptool, usb_ports, port_args, erase
+):
     _mock_download(mocker)
-    detect = mocker.patch.object(flash_mod, "_detect_port")
-    run_spy = mocker.patch.object(flash_mod, "_run_esptool")
+    write = mocker.patch.object(Path, "write_bytes")
 
     result = runner.invoke(
         app, ["--dry-run", *port_args, *(["--erase"] if erase else [])]
@@ -375,12 +430,220 @@ def test_flash_dry_run_previews_images_without_using_board(mocker, port_args, er
     assert "[1/2] Downloading firmware" in result.output
     assert "[2/2] Preview" in result.output
     assert "Preview complete. The board was not changed." in result.output
-    assert "firmware.bin" in result.output
-    assert "littlefs.bin" in result.output
+    assert "Flashing replaces" not in result.output
+    assert result.output.count("firmware.bin") == 1
+    assert "one filesystem" in result.output
+    for board in flash_mod.BOARD_NAMES:
+        assert f"{board}/littlefs.bin" in result.output
     assert ("would erase the chip" in result.output) is erase
     flash_mod.http_get.assert_called_once_with(flash_mod.FIRMWARE_URL)
-    detect.assert_not_called()
-    run_spy.assert_not_called()
+    usb_ports.assert_not_called()
+    write.assert_not_called()
+    esptool.assert_not_called()
+
+
+# ---------- board profiles ----------
+
+
+@pytest.mark.parametrize("local", [False, True])
+@pytest.mark.parametrize("explicit", [False, True])
+@pytest.mark.parametrize(
+    "board,alias,port",
+    [
+        ("mks-dlc32", "mks", _usb_port("COM12")),
+        ("mks-dlc32", "mks", _usb_port("/dev/cu.usbserial-A")),
+        ("pcw-mc-01", "pcw", _usb_port("COM7", 0x10C4, 0xEA60)),
+        ("pcw-mc-01", "pcw", _usb_port("/dev/ttyUSB0", 0x10C4, 0xEA60)),
+    ],
+    ids=["mks-windows", "mks-macos", "pcw-windows", "pcw-linux"],
+)
+def test_flash_stages_only_images_for_the_selected_board(
+    mocker, usb_ports, esptool, tmp_path, board, alias, port, explicit, local
+):
+    usb_ports.return_value = [port]
+    serial = mocker.patch.object(grbl_serial, "Serial")
+    _mock_download(mocker)
+    root = tmp_path / "固件 files"
+    root.mkdir()
+    mocker.patch.object(flash_mod.tempfile, "tempdir", str(root))
+    args = ["--port", port.device, "--board", alias] if explicit else []
+    if local:
+        bundle = tmp_path / "固件 bundle.zip"
+        bundle.write_bytes(_VALID_BUNDLE)
+        args.extend(["--bundle", str(bundle)])
+
+    def check(cmd, on_line):
+        assert cmd[cmd.index("--port") + 1] == port.device
+        for path in _image_paths(cmd):
+            assert path.is_relative_to(root)
+            name = f"{board}/littlefs.bin" if path.name == "littlefs.bin" else path.name
+            assert path.read_bytes() == _BUNDLE_CONTENTS[name]
+
+    esptool.side_effect = check
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.output
+    assert flash_mod.BOARD_NAMES[board] in result.output
+    assert "physiclaw testdrive" in result.output
+    assert (f"physiclaw testdrive --port {port.device}" in result.output) == explicit
+    assert (f"USB serial port found: {port.device}" in result.output) != explicit
+    assert "Flashing replaces" not in result.output
+    esptool.assert_called_once()
+    serial.assert_not_called()
+    assert flash_mod.http_get.call_count == (0 if local else 1)
+    assert not list(root.iterdir())
+
+
+@pytest.mark.parametrize("board", ["pcw-mc-01", "mks-dlc32"])
+def test_board_dry_run_skips_usb(mocker, esptool, usb_ports, board):
+    _mock_download(mocker)
+    result = runner.invoke(app, ["--board", board, "--dry-run", "--erase"])
+    assert result.exit_code == 0, result.output
+    assert flash_mod.BOARD_NAMES[board] in result.output
+    assert f"{board}/littlefs.bin" in result.output
+    assert result.output.count("littlefs.bin") == 1
+    usb_ports.assert_not_called()
+    esptool.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("port", "args", "message"),
+    [
+        (_usb_port("COM5", 0x10C4, 0xEA60), ["--board", "mks"], "conflicts"),
+        (_usb_port("COM6"), ["--board", "pcw-mc-01", "--port", "COM6"], "conflicts"),
+        (_usb_port("COM7", 0x0403, 0x6001), [], "Unrecognized USB"),
+        (_usb_port("COM7"), ["--port", "unlisted"], "Unrecognized USB"),
+        (_usb_port("COM7"), ["--board", "typo"], "--board"),
+    ],
+)
+def test_wrong_or_unknown_profile_fails_before_download(
+    mocker, esptool, usb_ports, port, args, message
+):
+    usb_ports.return_value = [port]
+    download = mocker.patch.object(flash_mod, "http_get")
+    result = runner.invoke(app, [*args, "--erase"])
+    assert result.exit_code != 0
+    assert message in result.output
+    download.assert_not_called()
+    esptool.assert_not_called()
+
+
+@pytest.mark.parametrize("port", ["", "   "])
+def test_explicit_blank_port_cannot_trigger_auto_detection(
+    mocker, esptool, usb_ports, port
+):
+    download = mocker.patch.object(flash_mod, "http_get")
+    usb_ports.return_value = [_usb_port("COM7")]
+    result = runner.invoke(app, ["--port", port, "--erase"])
+    assert result.exit_code == 2
+    assert "--port" in result.output
+    usb_ports.assert_not_called()
+    download.assert_not_called()
+    esptool.assert_not_called()
+
+
+def test_explicit_profile_allows_unknown_adapter(mocker, esptool, usb_ports):
+    usb_ports.return_value = [_usb_port("COM8", 0x0403, 0x6001)]
+    _mock_download(mocker)
+    result = runner.invoke(app, ["--board", "pcw"])
+    assert result.exit_code == 0, result.output
+    assert "PCW-MC-01" in result.output
+    esptool.assert_called_once()
+
+
+@pytest.mark.parametrize("args", [[], ["--port", "COM12"]])
+def test_usb_enumeration_error_stops_before_download(mocker, usb_ports, esptool, args):
+    usb_ports.side_effect = PermissionError("USB access denied")
+    download = mocker.patch.object(flash_mod, "http_get")
+    result = runner.invoke(app, [*args, "--board", "pcw", "--erase"])
+    assert result.exit_code == 1
+    assert "Could not list serial ports: USB access denied" in result.output
+    download.assert_not_called()
+    esptool.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "device,alias",
+    [
+        ("COM12", "com12"),
+        ("COM12", r"\\.\COM12"),
+        ("COM12", r"\\?\COM12"),
+        pytest.param(
+            "/dev/cu.usbserial-110",
+            "/dev/tty.usbserial-110",
+            marks=pytest.mark.skipif(
+                sys.platform == "win32", reason="POSIX device path"
+            ),
+        ),
+    ],
+)
+def test_serial_aliases_preserve_board_detection_and_conflict_checks(
+    mocker, usb_ports, esptool, device, alias
+):
+    usb_ports.return_value = [_usb_port(device, 0x10C4, 0xEA60)]
+    _mock_download(mocker)
+    result = runner.invoke(app, ["--port", alias, "--board", "mks", "--erase"])
+    assert result.exit_code == 1
+    assert "conflicts" in result.output
+    flash_mod.http_get.assert_not_called()
+    esptool.assert_not_called()
+
+    result = runner.invoke(app, ["--port", alias])
+    assert result.exit_code == 0, result.output
+    assert "PCW-MC-01" in result.output
+    if device == "COM12":
+        assert "physiclaw testdrive --port COM12" in result.output
+
+
+def test_linux_serial_by_id_links_keep_the_selected_port(usb_ports, tmp_path):
+    device = tmp_path / "ttyUSB0"
+    device.touch()
+    alias = tmp_path / "serial/by-id/USB bridge"
+    alias.parent.mkdir(parents=True)
+    symlink_to(alias, device)
+    usb_ports.return_value = [_usb_port(str(device))]
+    assert flash_mod._select_target(str(alias), None) == (str(alias), "mks-dlc32")
+
+
+@pytest.mark.parametrize("board", ["mks-dlc32", "pcw-mc-01"])
+@pytest.mark.parametrize(
+    "case, message",
+    [
+        ("missing image", "littlefs.bin missing"),
+        ("missing config", "config.yaml missing"),
+        ("wrong board", "does not match"),
+        ("duplicate label", "does not match"),
+        ("swapped image", "SHA-256"),
+        ("short image", "does not fit"),
+    ],
+)
+def test_invalid_profile_never_reaches_erase(
+    mocker, esptool, usb_ports, board, case, message
+):
+    usb_ports.return_value = [
+        _usb_port("COM7", 0x10C4, 0xEA60) if board == "pcw-mc-01" else _usb_port("COM7")
+    ]
+    config = f"{board}/config.yaml"
+    image = f"{board}/littlefs.bin"
+    files = _bundle_files()
+    if case == "missing image":
+        files["littlefs.bin"] = files.pop(image)  # Never fall back to a flat image.
+    elif case == "missing config":
+        del files[config]
+    elif case == "wrong board":
+        files = _bundle_files({config: b"board: wrong board\n"})
+    elif case == "duplicate label":
+        files = _bundle_files({config: files[config] + b"board : Other\n"})
+    elif case == "swapped image":
+        other = "mks-dlc32" if board == "pcw-mc-01" else "pcw-mc-01"
+        files[image] = files[f"{other}/littlefs.bin"]
+    elif case == "short image":
+        files = _bundle_files({image: bytes(0x2FFFF)})
+
+    _mock_download(mocker, _zip_bytes(files.items()))
+    result = runner.invoke(app, ["--erase"])
+    assert result.exit_code == 1
+    assert message in result.output
+    esptool.assert_not_called()
 
 
 # ---------- port detection ----------
@@ -393,17 +656,16 @@ def test_flash_dry_run_previews_images_without_using_board(mocker, port_args, er
             [],
             [
                 "No USB serial port detected.",
-                "Check the 12 V power supply, USB data cable, and CH340 driver.",
-                "Retry: physiclaw flash",
+                "Check the 12 V power supply, USB data cable, and CH340 or CP210x driver.",
             ],
         ),
         (
             ["COM12", "COM13"],
             [
                 "Multiple USB serial ports detected.",
-                "Select the MKS DLC32 port:",
-                "physiclaw flash --port COM12",
-                "physiclaw flash --port COM13",
+                "Add the control board's port to your command.",
+                "--port COM12",
+                "--port COM13",
             ],
         ),
     ],
@@ -411,63 +673,60 @@ def test_flash_dry_run_previews_images_without_using_board(mocker, port_args, er
 )
 @pytest.mark.parametrize("erase", [False, True])
 def test_flash_port_selection_failure_stops_before_download(
-    mocker, ports, messages, erase
+    mocker, esptool, usb_ports, ports, messages, erase
 ):
     download = mocker.patch.object(flash_mod, "http_get")
-    run_spy = mocker.patch.object(flash_mod, "_run_esptool")
-    mocker.patch("physiclaw.core.hardware.grbl.candidate_ports", return_value=ports)
+    usb_ports.return_value = [_usb_port(p) for p in ports]
 
     result = runner.invoke(app, ["--erase"] if erase else [])
 
     assert result.exit_code == 1
     for message in messages:
         assert message in result.output
+    assert "physiclaw flash" not in result.output
     assert "Downloading firmware" not in result.output
     assert "Flashing firmware" not in result.output
     download.assert_not_called()
-    run_spy.assert_not_called()
+    esptool.assert_not_called()
 
 
 @pytest.mark.parametrize("erase", [False, True])
-def test_flash_detects_board_before_downloading_and_flashing(mocker, erase):
+def test_flash_detects_board_before_downloading_and_flashing(
+    mocker, esptool, usb_ports, erase
+):
     _mock_download(mocker)
     calls = mocker.Mock()
-    detect = mocker.patch(
-        "physiclaw.core.hardware.grbl.candidate_ports",
-        return_value=["/dev/cu.usbserial-A"],
-    )
-    run_spy = mocker.patch.object(flash_mod, "_run_esptool")
-    calls.attach_mock(detect, "detect")
+    usb_ports.return_value = [_usb_port("/dev/cu.usbserial-A")]
+    calls.attach_mock(usb_ports, "detect")
     calls.attach_mock(flash_mod.http_get, "download")
-    calls.attach_mock(run_spy, "flash")
+    calls.attach_mock(esptool, "flash")
 
     result = runner.invoke(app, ["--erase"] if erase else [])
 
     assert result.exit_code == 0
-    assert [call[0] for call in calls.mock_calls] == [
-        "detect",
-        "download",
-        *(["flash"] if erase else []),
-        "flash",
-    ]
-    steps = 4 if erase else 3
+    assert [call[0] for call in calls.mock_calls] == ["detect", "download", "flash"]
+    cmd = esptool.call_args.args[0]
+    assert "write_flash" in cmd
+    assert "erase_flash" not in cmd
+    assert ("--erase-all" in cmd) == erase
+    _image_paths(cmd)
     stages = [
-        f"[1/{steps}] Finding control board",
+        "[1/3] Finding control board",
         "USB serial port found: /dev/cu.usbserial-A",
-        f"[2/{steps}] Downloading firmware",
+        "[2/3] Downloading firmware",
         "Firmware: FluidNC v9.9.9",
-        *(["[3/4] Erasing flash"] if erase else []),
-        f"[{steps}/{steps}] Flashing firmware",
+        "[3/3] Erasing chip and flashing firmware"
+        if erase
+        else "[3/3] Flashing firmware",
         "Done",
     ]
     positions = [result.output.index(stage) for stage in stages]
     assert positions == sorted(positions)
 
 
-def test_flash_explicit_port_bypasses_auto_detection(mocker):
+def test_flash_explicit_port_bypasses_auto_detection(mocker, esptool):
     _mock_download(mocker)
     detect = mocker.patch.object(flash_mod, "_detect_port")
-    run_spy = mocker.patch.object(flash_mod, "_run_esptool")
 
     result = runner.invoke(app, ["--port", "COM12"])
 
@@ -475,7 +734,7 @@ def test_flash_explicit_port_bypasses_auto_detection(mocker):
     assert "Using port: COM12 (--port)" in result.output
     assert "USB serial port found" not in result.output
     detect.assert_not_called()
-    cmd = run_spy.call_args.args[0]
+    cmd = esptool.call_args.args[0]
     assert cmd[cmd.index("--port") + 1] == "COM12"
 
 
@@ -492,99 +751,51 @@ def test_flash_download_failure_exits_nonzero(mocker) -> None:
     assert flash_mod.FIRMWARE_URL in result.output
 
 
-def test_flash_incomplete_bundle_exits_nonzero(mocker) -> None:
-    _mock_download(mocker, _bundle_bytes(skip="littlefs.bin"))
+def test_flat_download_explains_how_to_use_a_local_build(mocker):
+    _mock_download(mocker, _zip_bytes((name, b"image") for name in _IMAGE_NAMES))
+    result = runner.invoke(app, ["--dry-run"])
+    assert result.exit_code == 1
+    assert "make firmware" in result.output
+    assert "--bundle firmware/output/fluidnc.zip" in result.output
 
-    result = runner.invoke(app, ["--port", "/dev/cu.usbserial-X", "--dry-run"])
+
+@pytest.mark.parametrize("board", ["mks-dlc32", "pcw-mc-01"])
+def test_local_preview_validates_both_boards_without_usb_or_download(
+    mocker, esptool, tmp_path, usb_ports, board
+) -> None:
+    files = _bundle_files()
+    missing = f"{board}/littlefs.bin"
+    del files[missing]
+    bundle = tmp_path / "fluidnc.zip"
+    bundle.write_bytes(_zip_bytes(files.items()))
+    download = mocker.patch.object(flash_mod, "http_get")
+
+    args = ["--bundle", str(bundle), "--dry-run"]
+    result = runner.invoke(app, args)
 
     assert result.exit_code == 1
-    assert "littlefs.bin missing from the firmware bundle" in result.output
+    assert f"{missing} missing from the firmware bundle" in result.output
+    other = "mks" if board == "pcw-mc-01" else "pcw"
+    assert runner.invoke(app, [*args, "--board", other]).exit_code == 0
+    usb_ports.assert_not_called()
+    download.assert_not_called()
+    esptool.assert_not_called()
 
 
-def test_flash_bundle_with_wrapper_folder_is_tolerated(mocker) -> None:
-    _mock_download(mocker, _bundle_bytes(prefix="wrapper-folder/"))
+@pytest.mark.parametrize("prefix", ["", "wrapper-folder/"])
+def test_flash_reports_version_with_or_without_wrapper(mocker, prefix):
+    _mock_download(
+        mocker, _zip_bytes((prefix + n, b) for n, b in _bundle_files().items())
+    )
 
-    result = runner.invoke(app, ["--port", "/dev/cu.usbserial-X", "--dry-run"])
+    result = runner.invoke(app, ["--dry-run"])
 
     assert result.exit_code == 0
     assert "firmware.bin" in result.output
     assert "Firmware: FluidNC v9.9.9" in result.output
 
 
-def test_flash_reports_bundle_firmware_version(mocker) -> None:
-    _mock_download(mocker)
-
-    result = runner.invoke(app, ["--port", "/dev/cu.usbserial-X", "--dry-run"])
-
-    assert result.exit_code == 0
-    assert "Firmware: FluidNC v9.9.9" in result.output
-
-
-def test_flash_bundle_without_version_file_stays_quiet(mocker) -> None:
-    _mock_download(mocker, _bundle_bytes(skip="fluidnc_version.txt"))
-
-    result = runner.invoke(app, ["--port", "/dev/cu.usbserial-X", "--dry-run"])
-
-    assert result.exit_code == 0
-    assert "Firmware: FluidNC" not in result.output
-
-
 # ---------- flashing ----------
-
-
-def test_flash_writes_all_images_in_layout_order(mocker) -> None:
-    _mock_download(mocker)
-    run_spy = mocker.patch.object(flash_mod, "_run_esptool")
-
-    result = runner.invoke(app, ["--port", "/dev/cu.usbserial-X"])
-
-    assert result.exit_code == 0
-    assert "Done" in result.output
-    assert run_spy.call_count == 1
-    cmd = run_spy.call_args.args[0]
-    assert "write_flash" in cmd
-    assert "erase_flash" not in cmd
-    positions = [cmd.index(offset) for offset, _name in flash_mod.FLASH_LAYOUT]
-    assert positions == sorted(positions)
-
-
-def test_flash_erase_runs_before_write(mocker) -> None:
-    _mock_download(mocker)
-    run_spy = mocker.patch.object(flash_mod, "_run_esptool")
-
-    result = runner.invoke(app, ["--port", "/dev/cu.usbserial-X", "--erase"])
-
-    assert result.exit_code == 0
-    assert run_spy.call_count == 2
-    first, second = (c.args[0] for c in run_spy.call_args_list)
-    assert "erase_flash" in first
-    assert "write_flash" not in first
-    assert "write_flash" in second
-
-
-def test_flash_success_points_to_testdrive(mocker) -> None:
-    _mock_download(mocker)
-    mocker.patch.object(flash_mod, "_run_esptool")
-
-    result = runner.invoke(app, ["--port", "/dev/cu.usbserial-X"])
-
-    assert result.exit_code == 0
-    assert "physiclaw testdrive" in result.output
-
-
-def test_flash_esptool_failure_exits_with_power_hint(mocker) -> None:
-    _mock_download(mocker)
-    mocker.patch.object(
-        flash_mod,
-        "_run_esptool",
-        side_effect=subprocess.CalledProcessError(2, "uv"),
-    )
-
-    result = runner.invoke(app, ["--port", "/dev/cu.usbserial-X"])
-
-    assert result.exit_code == 2
-    assert "Flashing failed" in result.output
-    assert "12 V power adaptor" in result.output
 
 
 def test_flash_missing_uv_exits_nonzero(mocker) -> None:
@@ -700,45 +911,6 @@ def test_flash_runs_with_portable_terminal_output(
     assert "PhysiClaw" in stdout.getvalue()
 
 
-@pytest.mark.parametrize("port", ["COM12", "/dev/cu.usbserial-A", "/dev/ttyUSB0"])
-def test_flash_detects_platform_ports_and_preserves_unicode_paths(
-    mocker, tmp_path, port
-):
-
-    _mock_download(mocker)
-    root = tmp_path / "固件 files"
-    root.mkdir()
-    mocker.patch.object(flash_mod.tempfile, "tempdir", str(root))
-    mocker.patch.object(
-        grbl_serial.tools.list_ports,
-        "comports",
-        return_value=[
-            SimpleNamespace(device=port, description="USB-SERIAL CH340", vid=0x1A86)
-        ],
-    )
-    serial = mocker.patch.object(grbl_serial, "Serial")
-
-    def run(cmd, on_line):
-        assert callable(on_line)
-        assert cmd[cmd.index("--port") + 1] == port
-        for (_, name), filename in zip(flash_mod.FLASH_LAYOUT, cmd[-9::2], strict=True):
-            path = Path(filename)
-            assert path.is_relative_to(root)
-            assert path.name == name
-            assert path.read_bytes() == b"\x01"
-        assert cmd[-10::2] == [offset for offset, _ in flash_mod.FLASH_LAYOUT]
-
-    process = mocker.patch.object(flash_mod, "_run_esptool", side_effect=run)
-
-    result = runner.invoke(app, [])
-
-    assert result.exit_code == 0, result.output
-    assert f"USB serial port found: {port}" in result.output
-    process.assert_called_once()
-    serial.assert_not_called()
-    assert not list(root.iterdir())  # Temporary images are released after flashing.
-
-
 @pytest.mark.parametrize("verbose", [False, True])
 def test_flash_summarizes_esptool_unless_verbose_is_requested(mocker, verbose):
     _mock_download(mocker)
@@ -781,7 +953,7 @@ def test_flash_keeps_warnings_and_failure_reason_without_claiming_success(mocker
     assert result.exit_code == 2
     assert "Lost connection, retrying" in result.output
     assert "MD5 of file does not match" in result.output
-    assert "--verbose" in result.output
+    assert "Add --verbose to your command" in result.output
     assert "verified" not in result.output and "Done" not in result.output
 
 
