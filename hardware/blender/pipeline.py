@@ -2,6 +2,7 @@
 
 import hashlib
 import os
+import shutil
 import subprocess
 from collections.abc import Iterable
 from pathlib import Path
@@ -9,6 +10,7 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
+from hardware.blender import artwork
 from hardware.blender.animation import camera, handset, opener, timeline
 from hardware.blender.chapters import END_CARD, OPENER, RAILS, Chapter, assembly_clock
 from hardware.port.desktop import find_blender
@@ -20,18 +22,24 @@ SCENES = BLENDER_DIR / "scenes"
 CACHE = BLENDER_DIR / ".cache"
 
 
+def _blender_executable() -> str:
+    override = os.environ.get("BLENDER")
+    executable = shutil.which(override.strip('"')) if override else find_blender()
+    if not executable:
+        source = f" at BLENDER={override}" if override else ""
+        raise FileNotFoundError(
+            f"Blender not found{source}. Install Blender 5.x or set BLENDER to its executable path."
+        )
+    return executable
+
+
 def blender(
     stage: str, folder: Path, *, scene: Path | None = None, final: bool = False
 ) -> None:
     """Run one build or render stage in Blender's embedded Python."""
-    executable = os.environ.get("BLENDER") or find_blender()
-    if not executable:
-        raise FileNotFoundError(
-            "Blender not found. Install Blender 5.x or set BLENDER to its executable path."
-        )
     subprocess.run(
         [
-            executable,
+            _blender_executable(),
             "-b",
             "--factory-startup",
             "--disable-autoexec",
@@ -60,15 +68,16 @@ def digest(paths: Iterable[Path], settings: str = "") -> str:
 
 
 def scene_inputs() -> str:
-    """Hash scene sources independently of the CLI, soundtrack and video encoder."""
+    """Hash the sources shared by all scenes."""
     hardware = SOURCE.parent
-    files = [REPO_ROOT / "uv.lock", handset.CRAB]
+    files = [REPO_ROOT / "uv.lock"]
     for directory in (hardware / "parts", hardware / "assembly"):
         files.extend(sorted(directory.rglob("*.py")))
     files.extend(
         path
         for path in sorted(SOURCE.rglob("*.py"))
-        if path.relative_to(SOURCE).parts[0] not in {"__main__.py", "music", "video.py"}
+        if path.relative_to(SOURCE).parts[0]
+        not in {"__main__.py", "artwork.py", "music", "video.py"}
     )
     return digest(files)
 
@@ -104,24 +113,35 @@ def build(chapters: Iterable[Chapter], force: bool = False) -> None:
     selected = list(chapters)
     if OPENER in selected:
         selected.insert(0, RAILS)
-    inputs = scene_inputs()
-    needed = [
-        chapter
-        for chapter in dict.fromkeys(selected)
-        if force or not current(scene_path(chapter), inputs)
-    ]
+    sources = scene_inputs()
+    converter = None
+    artwork_inputs = sources
+    if OPENER in selected or END_CARD in selected:
+        converter = shutil.which("rsvg-convert")
+        artwork_inputs = digest(
+            [SOURCE / "artwork.py", handset.CRAB],
+            f"{sources}:{converter or 'resvg-py'}",
+        )
+    needed = {}
+    for chapter in dict.fromkeys(selected):
+        inputs = artwork_inputs if chapter in (OPENER, END_CARD) else sources
+        if force or not current(scene_path(chapter), inputs):
+            needed[chapter] = inputs
     if not needed:
         return
+    # Fail before exporting the full CAD assembly on a misconfigured machine.
+    _blender_executable()
     CACHE.mkdir(exist_ok=True, parents=True)
     with TemporaryDirectory(dir=CACHE) as work:
         root = Path(work)
         # The end card needs only the artwork, even on a fresh checkout.
         if END_CARD in needed:
+            inputs = needed.pop(END_CARD)
             folder = root / END_CARD.id
             folder.mkdir()
+            artwork.render("end", folder, converter)
             blender("bake", folder)
             publish(folder / "animation.blend", scene_path(END_CARD), inputs)
-            needed.remove(END_CARD)
             if not needed:
                 return
 
@@ -136,11 +156,13 @@ def build(chapters: Iterable[Chapter], force: bool = False) -> None:
         # One continuous camera track keeps transitions smooth across cuts.
         clock = assembly_clock()
         cameras = camera.cameras(clock, bounds)
-        for chapter in needed:
+        for chapter, inputs in needed.items():
             print(f"Building {chapter.id} · {chapter.title}", flush=True)
             folder = root / chapter.id
             folder.mkdir()
             if chapter == OPENER:
+                artwork.render("home", folder, converter)
+                artwork.render("icon", folder, converter)
                 blender("display", folder, scene=scene_path(RAILS))
                 views, states = opener.tracks(
                     chapter.times(), bounds, clock[-1], cameras[-1]

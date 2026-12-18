@@ -1,7 +1,8 @@
 # Assembly video sources
 
-Edit the Python sources to change the assembly video. Rebuilding a scene
-overwrites any edits made directly to the generated `.blend` file.
+See the [hardware guide](../README.md#assembly-video-and-stills) for setup
+and rendering commands. Edit the Python sources to make lasting changes.
+Rebuilding a scene overwrites edits to the generated `.blend` file.
 
 ## Find a chapter
 
@@ -9,9 +10,9 @@ In chapter 01, [opener.py](animation/opener.py) controls the stylus tap
 and the camera zoom. The build prepares chapter 02 first because its
 opening frame appears on the [phone display](bake/display.py).
 
-Chapter 24 holds the crab and PhysiClaw.ai wordmark for three seconds.
-It shares the [opening artwork](bake/display.py) and builds without the
-assembly model. Run `make hw-video ARGS=24` to preview it at 540p.
+Chapter 24 is a three-second end card. It reuses the [crab and wordmark](artwork.py)
+from the phone display. Run `make hw-video ARGS=24` to preview the card
+at 540p without building the assembly model.
 
 | Chapters | Assembly steps | Part motion | Camera shots |
 | --- | --- | --- | --- |
@@ -37,8 +38,7 @@ make hw-blender ARGS=10
 
 Open `hardware/output/blender/scenes/chapter-10.blend` in Blender and play
 the timeline. The build reuses the scene if its inputs and the saved file
-are unchanged. See the [hardware guide](../README.md#assembly-video-and-stills)
-for prerequisites and rendering commands.
+are unchanged.
 
 ## Shared settings
 
@@ -81,9 +81,16 @@ existing clips. This leaves the individual chapter files unchanged.
 
 ## How the build works
 
-[pipeline.py](pipeline.py) runs in the project's Python environment.
-It starts [worker.py](worker.py) inside Blender to build, animate or render
-a scene.
+[pipeline.py](pipeline.py) runs in the project's Python environment and
+starts [worker.py](worker.py) inside Blender to build and render scenes.
+
+For chapters 01 and 24, [artwork.py](artwork.py) converts SVG artwork to
+PNG textures before Blender packs them into the scene. It uses
+`rsvg-convert` when available on `PATH`. Otherwise, it uses `resvg-py`,
+included in the `cad` dependency group. Changing the artwork or switching
+SVG renderers affects only the cached scenes for chapters 01 and 24.
+
+Chapters 01–23 share the same CAD model.
 
 1. [cad.py](cad.py) exports the parts and their installed positions to
    `cad.npz`. [scene/build.py](scene/build.py) creates a shared `parts.blend`
@@ -93,6 +100,7 @@ a scene.
    line up at each cut. The pipeline writes each chapter's data to `poses.npz`.
 3. [bake/chapter.py](bake/chapter.py) applies the motion and camera tracks
    to the parts and saves an editable Blender scene.
-4. [scene/render.py](scene/render.py) renders stills or video frames on
-   request. [video.py](video.py) encodes the frames, adds music and joins
-   the chapters.
+
+[scene/render.py](scene/render.py) renders stills or video frames on
+request. [video.py](video.py) encodes the frames, adds music and joins
+the chapters.

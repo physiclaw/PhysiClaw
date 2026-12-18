@@ -1,7 +1,9 @@
 """Build the assembly scenes, render pictures or produce the chaptered film."""
 
 import argparse
+import os
 import subprocess
+import sys
 
 from hardware.blender import pipeline, video
 from hardware.blender.chapters import ASSEMBLY, CHAPTERS, FPS, TOTAL_FRAMES, Chapter
@@ -53,7 +55,7 @@ def main() -> None:
     parser.add_argument(
         "--force",
         action="store_true",
-        help="regenerate selected scenes and their requested renders",
+        help="rebuild selected scenes and discard cached frames for requested renders",
     )
     args = parser.parse_args()
     if args.list:
@@ -72,6 +74,8 @@ def main() -> None:
     folder = BLENDER_DIR / ("final" if args.final else "draft")
     selected = [ASSEMBLY] if args.pictures else args.chapters or CHAPTERS
     try:
+        if args.video or args.join:
+            video.require_tools(encode=not args.join)
         if args.join:
             video.join(folder, final=args.final)
             return
@@ -92,4 +96,8 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    # Match Blender's UTF-8 output unless the caller chose a different encoding.
+    if hasattr(sys.stdout, "reconfigure") and not sys.stdout.isatty():
+        encoding = None if os.environ.get("PYTHONIOENCODING") else "utf-8"
+        sys.stdout.reconfigure(encoding=encoding, errors="backslashreplace")
     main()

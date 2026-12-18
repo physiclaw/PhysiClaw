@@ -23,6 +23,25 @@ TITLE = "PhysiClaw.ai"
 MUSIC = BLENDER_DIR / "music.flac"
 
 
+def _executable(name: str) -> str:
+    executable = shutil.which(name)
+    if not executable:
+        raise FileNotFoundError(
+            f"{name} not found. Add the FFmpeg bin directory to PATH."
+        )
+    return executable
+
+
+def require_tools(*, encode: bool) -> None:
+    """Check the video toolchain before building CAD or synthesizing the score."""
+    encoder = _executable("ffmpeg")
+    _executable("ffprobe")
+    if encode:
+        encoders = subprocess.check_output([encoder, "-v", "error", "-encoders"])
+        if b"libx264" not in encoders.split():
+            raise ValueError("Install an FFmpeg build with the libx264 encoder.")
+
+
 # One score per command, shared by all chapter encodes and the final join.
 @cache
 def soundtrack() -> None:
@@ -40,14 +59,14 @@ def soundtrack() -> None:
 
     with TemporaryDirectory(dir=BLENDER_DIR) as temp:
         output = Path(temp) / MUSIC.name
-        music.generate(output, TOTAL_FRAMES)
+        music.generate(output, TOTAL_FRAMES, ffmpeg=_executable("ffmpeg"))
         pipeline.publish(output, MUSIC, key)
 
 
 def check_video(path: Path, frames: int, height: int) -> None:
     raw = subprocess.check_output(
         [
-            "ffprobe",
+            _executable("ffprobe"),
             "-v",
             "error",
             "-show_entries",
@@ -83,7 +102,9 @@ def check_video(path: Path, frames: int, height: int) -> None:
 
 
 def ffmpeg(*args: str | Path) -> None:
-    subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", *args], check=True)
+    subprocess.run(
+        [_executable("ffmpeg"), "-v", "error", "-nostdin", "-y", *args], check=True
+    )
 
 
 def music_filter(frames: int, *, ending: bool = False) -> str:
@@ -184,7 +205,7 @@ def chapter_video(chapter: Chapter, folder: Path, *, final: bool, force: bool) -
         source: tuple[str | Path, ...] = ("-i", movie)
     else:
         for frame in work.glob("shot-*.bmp"):
-            if not complete(frame, height):
+            if force or not complete(frame, height):
                 frame.unlink()
         pipeline.render(chapter, "movie", work, final)
         source = ("-framerate", str(FPS))

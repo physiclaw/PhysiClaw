@@ -48,41 +48,48 @@ Run `make hw-help` for all hardware targets or
 
 ### Assembly video and stills
 
-Install Blender 5.x, FFmpeg (with `libx264`) and librsvg. Make sure
-`ffmpeg`, `ffprobe` and `rsvg-convert` are on `PATH`. The build looks for
-Blender on `PATH`, then in standard installation directories on macOS,
-Windows and Linux. Set `BLENDER` to the full path of the Blender executable
-to override this search.
+Install Blender 5.x. The build checks `PATH` first, then the standard
+installation directories on macOS, Windows and Linux. To use a specific
+installation, set `BLENDER` to the full path of the executable
+(`blender.exe` on Windows).
 
-`make hw-video` renders all 24 chapters and joins them into
-`PhysiClaw-assembly.mp4`. Pass a chapter number to render just that clip.
-Run `make hw-blender ARGS=--list` to see chapter numbers, titles and durations.
+For video, install FFmpeg with the `libx264` encoder and make sure
+`ffmpeg` and `ffprobe` are on `PATH`.
+
+Test the setup with `make hw-video ARGS=24` or the equivalent command
+below. Chapter 24 renders the three-second end card without building the
+CAD model. The first video build also generates the full soundtrack.
+
+```sh
+uv run --locked --group cad python -m hardware blender --video 24
+```
+
+Replace `24` with `--final` to render all 24 chapters at 1080p and join
+them into `PhysiClaw-assembly.mp4`. Run `make hw-blender ARGS=--list` to
+see chapter numbers, titles and durations.
 
 | Task | Draft (540p) | Final (1080p) |
 | --- | --- | --- |
 | Render the full video | `make hw-video` | `make hw-video ARGS=--final` |
 | Render chapter 10 (Y rails and carriages) | `make hw-video ARGS=10` | `make hw-video ARGS="10 --final"` |
-| Render the end card (chapter 24) | `make hw-video ARGS=24` | `make hw-video ARGS="24 --final"` |
 | Join existing chapter videos | `make hw-video ARGS=--join` | `make hw-video ARGS="--join --final"` |
 | Render stills from chapter 23 | `make hw-blender ARGS=--pictures` | `make hw-blender ARGS="--pictures --final"` |
 
-Without Make, render the full video at 1080p with
-`uv run --locked --group cad python -m hardware blender --video --final`.
+To resume an interrupted video render, rerun the same command. To start
+over, add `--force`. For example, `make hw-video ARGS="10 --force"` rebuilds
+chapter 10 and renders every frame again.
 
-To resume an interrupted video render, rerun the same command. The
-`--join` option combines all 24 existing clips at the selected resolution
-without rendering new frames. Render any changed chapters first.
+`--join` combines all 24 clips at the selected resolution without rendering
+new frames. Render any chapters with visual changes before joining.
 
-By default, the build writes files under `hardware/output/blender/`.
-Videos go in `draft/` or `final/`, with stills in the corresponding
-`pictures/` subdirectory. Both video presets use 24 fps. Drafts use
-6 samples and final renders use up to 64. The end card uses 64 samples
-at either resolution.
+The default output directory is `hardware/output/blender/`. Videos go in
+`draft/` or `final/`, with stills in the corresponding `pictures/` subdirectory.
+Run `make hw-blender` to build all editable scenes in `scenes/`, or
+`make hw-blender ARGS=23` for the assembled machine. See the
+[Blender source guide](blender/README.md) to edit a chapter.
 
-Run `make hw-blender` to generate all editable scenes in `scenes/`, or
-`make hw-blender ARGS=23` for the assembled machine. The
-[Blender source guide](blender/README.md) lists the motion and camera
-files for each chapter.
+Both video presets use 24 fps. By default, drafts use 6 samples per pixel
+and final renders use up to 64. The end card uses 64 at either resolution.
 
 The command-line renderer uses Apple Metal or NVIDIA OptiX when available
 and falls back to the CPU. It reports the selected device without changing

@@ -1,6 +1,7 @@
 """Exercise the film build graph without requiring Blender or a GPU."""
 
 import argparse
+import shutil
 import subprocess
 import sys
 from itertools import pairwise
@@ -10,8 +11,9 @@ from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pytest
+from PIL import Image
 
-from hardware.blender import parts, pipeline, video
+from hardware.blender import artwork, parts, pipeline, video
 from hardware.blender.__main__ import chapter_id, main
 from hardware.blender.animation import camera, handset, opener, timeline, timing
 from hardware.blender.chapters import (
@@ -27,6 +29,7 @@ from hardware.blender.chapters import (
     assembly_clock,
 )
 from hardware.blender.scene import render
+from tests.timing_helpers import PROCESS_TIMEOUT
 
 
 def test_chapter_order_and_motion_keys():
@@ -206,12 +209,12 @@ def test_pictures_use_assembled_machine(monkeypatch, tmp_path):
     ]
 
 
-@pytest.mark.parametrize("override", ["", "/custom tools/Blender"])
+@pytest.mark.parametrize("override", ["", sys.executable])
 def test_worker_command(monkeypatch, mocker, tmp_path, override):
     monkeypatch.setattr(pipeline, "find_blender", lambda: "/bin/blender")
-    monkeypatch.setenv("BLENDER", override)
+    monkeypatch.setenv("BLENDER", f'"{override}"' if override else "")
     run = mocker.patch.object(subprocess, "run")
-    output = tmp_path / "render frames"
+    output = tmp_path / "render 测试"
     pipeline.render(RAILS, "movie", output, final=True)
     run.assert_called_once()
     (command,) = run.call_args.args
@@ -221,11 +224,60 @@ def test_worker_command(monkeypatch, mocker, tmp_path, override):
     assert command[command.index("--") + 1 :] == ["movie", output, "--final"]
 
 
-def test_missing_blender_explains_how_to_set_path(monkeypatch, tmp_path):
-    monkeypatch.delenv("BLENDER", raising=False)
+@pytest.mark.parametrize("override", ["", "missing.exe"])
+def test_missing_blender_stops_before_cad(scene_output, monkeypatch, override):
+    monkeypatch.setenv("BLENDER", override)
     monkeypatch.setattr(pipeline, "find_blender", lambda: None)
-    with pytest.raises(FileNotFoundError, match="set BLENDER"):
-        pipeline.blender("build", tmp_path)
+    with pytest.raises(FileNotFoundError, match=override or "set BLENDER"):
+        pipeline.build([RAILS])
+    assert not pipeline.CACHE.exists()
+
+
+@pytest.mark.parametrize("missing", ["ffmpeg", "ffprobe", "libx264"])
+def test_video_preflight_runs_before_scene_build(monkeypatch, mocker, capsys, missing):
+    monkeypatch.setattr(sys, "argv", ["blender", "--video", "24"])
+    monkeypatch.setattr(shutil, "which", lambda name: None if name == missing else name)
+    mocker.patch.object(subprocess, "check_output", return_value=b" V....D libx264rgb")
+    build = mocker.patch.object(pipeline, "build")
+    with pytest.raises(SystemExit) as error:
+        main()
+    assert error.value.code == 1
+    assert missing in capsys.readouterr().err
+    build.assert_not_called()
+
+
+def test_video_commands_use_the_discovered_executables(tmp_path, monkeypatch, mocker):
+    tools = {
+        name: str(tmp_path / "Video 工具" / name) for name in ("ffmpeg", "ffprobe")
+    }
+    monkeypatch.setattr(shutil, "which", tools.get)
+    probe = mocker.patch.object(
+        subprocess, "check_output", return_value=b" V....D libx264"
+    )
+    run = mocker.patch.object(subprocess, "run")
+    video.require_tools(encode=False)
+    probe.assert_not_called()
+    video.require_tools(encode=True)
+    assert probe.call_args.args[0][0] == tools["ffmpeg"]
+    video.ffmpeg("-version")
+    assert run.call_args.args[0][0] == tools["ffmpeg"]
+    probe.return_value = b'{"streams":[]}'
+    with pytest.raises(ValueError, match="one video track"):
+        video.check_video(tmp_path / "chapter.mp4", 72, 540)
+    assert probe.call_args.args[0][0] == tools["ffprobe"]
+
+
+def test_cached_scene_path_on_legacy_output_stream(scene_output, tmp_path, monkeypatch):
+    source = tmp_path / "test.blend"
+    source.touch()
+    pipeline.publish(source, pipeline.scene_path(RAILS), pipeline.scene_inputs())
+    monkeypatch.setenv("PYTHONIOENCODING", "cp1252:strict")
+    monkeypatch.setenv("BLENDER", str(tmp_path / "missing.exe"))
+    output = subprocess.check_output(
+        [sys.executable, "-m", "hardware", "blender", RAILS.id],
+        timeout=PROCESS_TIMEOUT,
+    )
+    assert b"chapter-02.blend" in output
 
 
 def _cycles_device(backend, *, final=False, driver=True, oidn=True):
@@ -274,9 +326,7 @@ def test_cycles_without_a_usable_gpu():
     assert _cycles_device("METAL", driver=False) == expected
 
 
-def test_scene_cache_tracks_nested_modules_independently_of_music(
-    monkeypatch, tmp_path
-):
+def test_shared_scene_cache_excludes_artwork_music_and_video(monkeypatch, tmp_path):
     source = tmp_path / "blender"
     monkeypatch.setattr(pipeline, "SOURCE", source)
     before = pipeline.scene_inputs()
@@ -289,6 +339,7 @@ def test_scene_cache_tracks_nested_modules_independently_of_music(
         before = after
     (source / "music").mkdir()
     (source / "music/score.py").touch()
+    (source / "artwork.py").touch()
     (source / "video.py").touch()
     assert pipeline.scene_inputs() == before
 
@@ -338,9 +389,17 @@ def test_music_cache_follows_retimed_cuts_and_rail_motion(monkeypatch, tmp_path)
 
 @pytest.fixture
 def scene_output(tmp_path, monkeypatch):
-    monkeypatch.setattr(pipeline, "BLENDER_DIR", tmp_path)
-    monkeypatch.setattr(pipeline, "CACHE", tmp_path / ".cache")
-    monkeypatch.setattr(pipeline, "SCENES", tmp_path / "scenes")
+    root = tmp_path / "Windows 测试" / "blender"
+    monkeypatch.setenv("PHYSICLAW_HW_OUTPUT", str(root.parent))
+    monkeypatch.setenv("BLENDER", sys.executable)
+    monkeypatch.setattr(pipeline, "BLENDER_DIR", root)
+    monkeypatch.setattr(pipeline, "CACHE", root / ".cache")
+    monkeypatch.setattr(pipeline, "SCENES", root / "scenes")
+    monkeypatch.setattr(
+        artwork,
+        "render",
+        lambda name, folder, converter: (folder / f"{name}.png").touch(),
+    )
 
 
 def test_opener_builds_its_display_from_the_rail_scene(
@@ -369,6 +428,8 @@ def test_opener_builds_its_display_from_the_rail_scene(
             with np.load(folder / "poses.npz") as data:
                 assert data["views"].shape == (chapter_id(folder.name).frames, 13)
                 if folder.name == OPENER.id:
+                    assert (folder / "home.png").is_file()
+                    assert (folder / "icon.png").is_file()
                     assert (folder / "rails.exr").is_file()
             (folder / "animation.blend").write_bytes(b"generated")
 
@@ -384,10 +445,33 @@ def test_opener_builds_its_display_from_the_rail_scene(
     assert pipeline.scene_path(OPENER).read_bytes() == b"generated"
 
 
+def test_librsvg_keeps_original_artwork(tmp_path, mocker):
+    converter = "/opt/homebrew/bin/rsvg-convert"
+    run = mocker.patch.object(subprocess, "run")
+    artwork.render("home", tmp_path, converter)
+    run.assert_called_once()
+    assert run.call_args.args[0] == [converter, "-o", tmp_path / "home.png"]
+    svg = run.call_args.kwargs["input"].decode()
+    assert 'font-family="Adwaita Sans,sans-serif"' in svg
+    assert "@CRAB@" not in svg
+    assert "#6e240c" in svg
+
+
+@pytest.mark.parametrize(
+    "name, size", [("home", (1320, 2868)), ("icon", (660, 660)), ("end", (3840, 2160))]
+)
+def test_artwork_without_librsvg(tmp_path, name, size):
+    artwork.render(name, tmp_path, None)
+    with Image.open(tmp_path / f"{name}.png") as image:
+        assert image.size == size
+        image.verify()
+
+
 def test_end_card_builds_without_the_parts_scene(scene_output, monkeypatch):
     calls = []
 
     def blender(stage, folder, *, scene=None):
+        assert (folder / "end.png").is_file()
         calls.append((stage, folder.name, scene))
         (folder / "animation.blend").touch()
 
@@ -396,6 +480,55 @@ def test_end_card_builds_without_the_parts_scene(scene_output, monkeypatch):
     pipeline.build([END_CARD])
     assert calls == [("bake", END_CARD.id, None)]
     assert pipeline.scene_path(END_CARD).is_file()
+
+
+def test_artwork_changes_only_rebuild_scenes_that_use_it(
+    scene_output, monkeypatch, tmp_path
+):
+    crab = tmp_path / "crab.svg"
+    crab.write_text("first", encoding="utf-8")
+    monkeypatch.setattr(handset, "CRAB", crab)
+    rails = tmp_path / "rails.blend"
+    rails.touch()
+    pipeline.publish(rails, pipeline.scene_path(RAILS), pipeline.scene_inputs())
+    converters = []
+    monkeypatch.setattr(
+        artwork, "render", lambda name, folder, converter: converters.append(converter)
+    )
+    monkeypatch.setattr(
+        pipeline, "blender", lambda stage, folder: (folder / "animation.blend").touch()
+    )
+    tools: dict[str, str | None] = {sys.executable: sys.executable}
+    monkeypatch.setattr(shutil, "which", tools.get)
+    for converter in (None, "/bin/rsvg-convert", None):
+        tools["rsvg-convert"] = converter
+        pipeline.build([END_CARD, RAILS])
+        pipeline.build([END_CARD, RAILS])
+    crab.write_text("second", encoding="utf-8")
+    pipeline.build([END_CARD, RAILS])
+    assert converters == [None, "/bin/rsvg-convert", None, None]
+
+
+def test_resume_keeps_complete_frames_unless_forced(scene_output, monkeypatch):
+    pipeline.CACHE.mkdir(parents=True)
+    pipeline.SCENES.mkdir()
+    pipeline.scene_path(RAILS).touch()
+    monkeypatch.setattr(video, "soundtrack", lambda: None)
+    seen = []
+
+    def interrupt(chapter, mode, folder, final):
+        seen.append(sorted(frame.name for frame in folder.glob("shot-*.bmp")))
+        Image.new("RGB", (960, 540), "white").save(folder / "shot-0001.bmp")
+        (folder / "shot-0002.bmp").write_bytes(b"BM")
+        raise InterruptedError
+
+    monkeypatch.setattr(pipeline, "render", interrupt)
+    for force in (False, False, True):
+        with pytest.raises(InterruptedError):
+            video.chapter_video(
+                RAILS, pipeline.CACHE.parent / "draft", final=False, force=force
+            )
+    assert seen == [[], ["shot-0001.bmp"], []]
 
 
 def test_join_uses_one_continuous_score_and_ordered_chapters(tmp_path, monkeypatch):

@@ -96,7 +96,7 @@ def _master(mix: Audio) -> None:
     mix[-fade_out:] *= (np.cos(np.linspace(0, math.pi / 2, fade_out)) ** 2)[:, None]
 
 
-def generate(output: Path, frames: int) -> None:
+def generate(output: Path, frames: int, *, ffmpeg: str = "ffmpeg") -> None:
     """Synthesize and encode a stereo FLAC matching the film to the sample."""
     if frames <= 0:
         raise ValueError("The score needs at least one frame")
@@ -110,7 +110,7 @@ def generate(output: Path, frames: int) -> None:
     # Pass the stereo float buffer directly to the encoder.
     subprocess.run(
         [
-            "ffmpeg",
+            ffmpeg,
             "-v",
             "error",
             "-y",
