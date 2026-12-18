@@ -1,1 +1,1 @@
-"""Construct the machine from the hardware procedures in a clean Blender process."""
+"""Build the Blender part library and shared studio, and render saved scenes."""

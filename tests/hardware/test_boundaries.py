@@ -124,6 +124,7 @@ assert not (loaded := renderers.intersection(sys.modules)), loaded
     [
         "hardware.assembly.cache",
         "hardware.assembly.discovery",
+        "hardware.blender.__main__",
         "hardware.check",
         "hardware.documents.manual.build",
         "hardware.documents.sourcing.build",

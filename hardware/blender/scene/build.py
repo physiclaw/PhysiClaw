@@ -1,14 +1,14 @@
 """Create the temporary part library and measure the geometry for the animation."""
 
-import sys
-from importlib import import_module
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
 
-ROOT = Path(__file__).resolve().parent
+from hardware.blender import parts
+from hardware.blender.scene import accessories, materials, solids, threads
+from hardware.blender.scene.api import bpy
 
 
 def bounds(obj: Any) -> tuple[NDArray[np.float32], NDArray[np.float32]]:
@@ -25,20 +25,16 @@ def bounds(obj: Any) -> tuple[NDArray[np.float32], NDArray[np.float32]]:
         obj.to_mesh_clear()
 
 
-def main() -> None:
-    folder = Path(sys.argv[-1])
-    sys.dont_write_bytecode = True
-    sys.path[:0] = [str(ROOT), str(ROOT.parent / "animation"), str(ROOT.parent)]
-    bpy = import_module("bpy")
+def build(folder: Path) -> None:
+    """Create the shared parts.blend and measure its workbench bounds in mm."""
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
     scene.unit_settings.system = "METRIC"
     scene.unit_settings.length_unit = "MILLIMETERS"
     scene.world = bpy.data.worlds.new("Studio")
-    parts = import_module("parts")
-    import_module("materials").build()
-    import_module("solids").build(folder, parts.NAMES, parts.CAD_CHANNELS)
-    import_module("trim").build(parts.NAMES)
+    materials.build()
+    solids.build(folder, parts.NAMES, parts.CAD_CHANNELS)
+    accessories.build(parts.NAMES)
     graph = bpy.context.evaluated_depsgraph_get()
     boxes = np.zeros((len(parts.NAMES), 2, 3))
     for i, name in enumerate(parts.NAMES):
@@ -46,10 +42,6 @@ def main() -> None:
             boxes[i] = bounds(scene.objects[name].evaluated_get(graph))
     np.save(folder / "bounds.npy", boxes)
     # Motion uses the original shank dimensions before cutting the threads.
-    import_module("threads").build(parts.NAMES, graph)
+    threads.build(parts.NAMES, graph)
     # This file lives only for this build. All steps share the same measured parts.
     bpy.ops.wm.save_as_mainfile(filepath=str(folder / "parts.blend"), compress=False)
-
-
-if __name__ == "__main__":
-    main()

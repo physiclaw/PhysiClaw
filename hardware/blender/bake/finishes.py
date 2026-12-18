@@ -22,6 +22,19 @@ def _motor(mesh: Any) -> None:
 
 def apply(objects: Iterable[Any], materials: Any) -> None:
     """Keep the source machining grain and the animation's opacity links."""
+    # Use the same metal response even when a chapter omits some parts.
+    for name, gain in (
+        ("Steel  |  Ground guide rail", 0.4446),
+        ("Aluminium  |  Turned faces", 0.42),
+        ("1020  |  Satin aluminium", 0.39),
+        ("Solenoid  |  Zinc plated steel", 0.39),
+    ):
+        material = materials.get(name)
+        if material:
+            base = material.node_tree.nodes["Principled BSDF"].inputs["Base Color"]
+            base.default_value = (*[x * gain for x in base.default_value[:3]], 1)
+            material.diffuse_color = base.default_value
+
     # Several stock materials double as finishes for solder, switches or
     # camera trim. Share each copy only among matching assembly parts.
     copies: dict[str, Any] = {}

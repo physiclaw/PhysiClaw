@@ -1,16 +1,14 @@
 """Build the editable Blender assembly from the CAD mesh archive."""
 
 import math
-from importlib import import_module
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
 
-bpy = import_module("bpy")
-bmesh = import_module("bmesh")
-Matrix = import_module("mathutils").Matrix
+from hardware.blender.scene.api import Matrix, bmesh, bpy
+from hardware.blender.scene.shapes import Components
 
 _GROUPS = {
     "frame": "01   Frame & feet",
@@ -112,7 +110,7 @@ def _slot(label: str, face: Any, half_length: float) -> int:
 
 def _header(mesh: Any) -> None:
     """Add the two keyways and four exposed pins to the board socket."""
-    socket = import_module("trim_shapes").Components()
+    socket = Components()
     socket.box(0, 0, -2.25, 12.52, 5.75, 1.5)
     socket.box(0, -2.5, 0.75, 10.2, 0.75, 4.5)
     socket.box(0, 2.5, -1, 10.2, 0.75, 1)

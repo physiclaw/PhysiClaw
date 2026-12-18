@@ -15,7 +15,7 @@ from hardware.assembly.procedures.frame_10_extrusion_tnut import (
 )
 from hardware.assembly.procedures.wire_10_tmc2209 import WI10Tmc2209
 from hardware.assembly.projection import CADShape
-from hardware.blender.animation.parts import CAD_CHANNELS
+from hardware.blender.parts import CAD_CHANNELS
 from hardware.parts.standard.bumper import body_height
 
 _CHILD_NAMES = {

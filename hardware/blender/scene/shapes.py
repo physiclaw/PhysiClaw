@@ -1,14 +1,14 @@
 """Small machined, moulded and printed scene parts. Dimensions are millimetres."""
 
 from collections.abc import Sequence
-from importlib import import_module
 from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
 
-bpy = import_module("bpy")
-tools = import_module("scene_tools")
+from hardware.blender.scene import tools
+from hardware.blender.scene.api import Vector, bpy
+
 Array = NDArray[Any]
 Point = tuple[float, float, float]
 
@@ -149,9 +149,7 @@ class Components:
         mesh.from_pydata(((points - center) * 0.001).tolist(), [], self.faces)
         mesh.polygons.foreach_set("material_index", np.asarray(self.slots, dtype="i"))
         obj.rotation_euler = np.radians(rotation)
-        obj.location = (
-            obj.rotation_euler.to_matrix() @ import_module("mathutils").Vector(center)
-        ) * 0.001
+        obj.location = (obj.rotation_euler.to_matrix() @ Vector(center)) * 0.001
         if bevel:
             mod = obj.modifiers.new("Edge rounding", "BEVEL")
             mod.width = bevel * 0.001

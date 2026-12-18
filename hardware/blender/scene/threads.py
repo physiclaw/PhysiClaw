@@ -1,8 +1,9 @@
 """Cut visual threads into evaluated Blender parts before animation."""
 
 import math
-from importlib import import_module
 from typing import Any
+
+from hardware.blender.scene.api import Matrix, bmesh, bpy
 
 SLIDE_NUTS = (1, 2, 4, 5, 7, 8, 9, 10)
 CAP_SCREWS = tuple(range(12, 20))
@@ -24,8 +25,6 @@ def extended_z(z: float) -> float:
 
 def build(names: tuple[str, ...], graph: Any) -> None:
     """Bake the threaded fasteners once in the shared part library."""
-    bpy = import_module("bpy")
-    Matrix = import_module("mathutils").Matrix
     for i in (*FRAME_HARDWARE, *BRACKET_SCREWS, *FOOT_SCREWS):
         obj = bpy.data.objects[names[i]]
         mesh = bpy.data.meshes.new_from_object(
@@ -61,7 +60,6 @@ def apply_threads(obj: Any, part_id: int) -> None:
         pitch, major_radius, min_span = 0.0005, 0.0015, 0.007
     if tripod:
         pitch, major_radius = 0.0254 / 20, 0.0254 / 8
-    bmesh = import_module("bmesh")
     mesh = bmesh.new()
     try:
         mesh.from_mesh(obj.data)

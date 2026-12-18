@@ -1,1 +1,1 @@
-"""Camera, material and motion tracks for each assembly step."""
+"""Plan camera and part motion as NumPy arrays outside Blender."""

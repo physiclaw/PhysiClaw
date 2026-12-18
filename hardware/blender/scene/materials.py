@@ -1,10 +1,10 @@
 """Procedural finishes for the machine, wiring, electronics and studio."""
 
 from functools import partial
-from importlib import import_module
 from typing import Any
 
-tools = import_module("scene_tools")
+from hardware.blender.scene import tools
+
 RGB = tuple[float, float, float]
 
 

@@ -1,20 +1,17 @@
 """Cable looms in installed world millimetres. Animation deforms the same paths."""
 
 from collections.abc import Callable
-from importlib import import_module
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
 
-if TYPE_CHECKING or __package__:
-    from hardware.blender.scene.trim_shapes import Components, part
-else:
-    from trim_shapes import Components, part
+from hardware.blender import paths
+from hardware.blender.animation.timing import ease
+from hardware.blender.scene import tools
+from hardware.blender.scene.shapes import Components, part
 
 Array = NDArray[Any]
-routing = import_module("routing")
-tools = import_module("scene_tools")
 
 
 def _unit(v: Array) -> Array:
@@ -80,7 +77,7 @@ def _copper(name: str, guide: Array, steps: Array, radius: float) -> None:
     normal = _unit(np.cross(tangent, [0, 1, 0]))
     side = np.cross(tangent, normal)
     for j in range(6):
-        angle = 2 * np.pi * (routing._lengths(path) / 4 + j / 6)
+        angle = 2 * np.pi * (paths.lengths(path) / 4 + j / 6)
         offset = (
             2
             * radius
@@ -129,10 +126,10 @@ def _wrap(
 
 
 def _bundle(station: Array) -> tuple[Array, Array, Array]:
-    direction = routing.HOLDER - routing.CARRIAGE
+    direction = paths.HOLDER - paths.CARRIAGE
     direction /= np.linalg.norm(direction)
-    point, tangent = routing._sections(routing.stock_path(), station)
-    xy = routing.CARRIAGE + point[:, :1] * direction
+    point, tangent = paths.sections(paths.stock_path(), station)
+    xy = paths.CARRIAGE + point[:, :1] * direction
     normal = np.column_stack((-tangent[:, 1:] * direction, tangent[:, 0]))
     side = np.array([-direction[1], direction[0], 0])
     return np.column_stack((xy, point[:, 1])), normal, side
@@ -225,11 +222,9 @@ def _stylus(names: tuple[str, ...]) -> None:
             (-92.26, 213.4, 79.05),
         ],
     ]
-    # routing._lead animates the tube span at knots 14 through 104, and
+    # The lead animation deforms the tube span at knots 14 through 104, and
     # starts the strain relief at the first two free knots below the holder.
-    center, normal, side = _bundle(
-        np.linspace(1 / 32, 31 / 32, 91) * routing.TUBE_LENGTH
-    )
+    center, normal, side = _bundle(np.linspace(1 / 32, 31 / 32, 91) * paths.TUBE_LENGTH)
     for i, (r, s) in enumerate(((2.64, 0), (2.35, 1.3), (2.35, -1.3))):
         path = np.vstack([entry[i], center + normal * r + side * s, tails[i]])
         _wire(
@@ -388,15 +383,15 @@ def _motor(names: tuple[str, ...], side: int) -> None:
         axis[j] = axis[j - 1] - turn * (axis[j - 1] @ forward[j]) / (turn @ forward[j])
     normal = np.cross(forward, axis)
     roll = np.arctan2(-normal[-1, 2], -axis[-1, 2])
-    distance = routing._lengths(center)
-    twist = roll * routing._smooth(distance, 13, distance[-1] - 20)[:, None]
+    distance = paths.lengths(center)
+    twist = roll * ease(distance, 13, distance[-1] - 20)[:, None]
     axis = axis * np.cos(twist) + normal * np.sin(twist)
 
     # Fan the wires out to the pin pitch. Green and blue cross at the
     # motor, with one above the other for insulation clearance.
-    spread = routing._smooth(distance, distance[-1] - 15, distance[-1] - 4)
+    spread = ease(distance, distance[-1] - 15, distance[-1] - 4)
     offsets = (1.935 + (3.81 - 1.935) * spread)[:, None] * axis
-    gather = routing._smooth(distance, 4.2, 17.6)[:, None]
+    gather = ease(distance, 4.2, 17.6)[:, None]
     outer = (1 - gather) * 5 * axis + gather * offsets
     lift = 1.06 * np.sin(np.pi * gather) ** 0.6
     inner = -(1 - gather) * axis + gather * offsets / 3 + lift * np.cross(forward, axis)

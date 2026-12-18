@@ -26,9 +26,13 @@ MUSIC = BLENDER_DIR / "music.flac"
 # One score per command, shared by all chapter encodes and the final join.
 @cache
 def soundtrack() -> None:
-    """Regenerate the score when its source or the film length changes."""
+    """Rebuild when the score, chapter cuts or motion cues change."""
     key = pipeline.digest(
-        [pipeline.SOURCE / "music.py"], f"{TOTAL_FRAMES}/{FPS}/{SAMPLE_RATE}"
+        [
+            *sorted((pipeline.SOURCE / "music").glob("*.py")),
+            pipeline.SOURCE / "chapters.py",
+            pipeline.SOURCE / "animation/timing.py",
+        ],
     )
     if pipeline.current(MUSIC, key):
         return

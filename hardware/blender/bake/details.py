@@ -1,12 +1,12 @@
 """Native Blender details for the stylus and controller connections."""
 
-from importlib import import_module
 from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
 
-tools = import_module("scene_tools")
+from hardware.blender.scene import tools
+from hardware.blender.scene.api import bmesh, bpy
 
 
 def driver_headers(objects: list[Any]) -> None:
@@ -25,7 +25,7 @@ def driver_headers(objects: list[Any]) -> None:
         ("Harness • Natural nylon", (0.33, 0.32, 0.286, 1)),
         ("Harness • Stranded bare copper", (0.48, 0.146, 0.041, 1)),
     ):
-        mat = import_module("bpy").data.materials.get(finish)
+        mat = bpy.data.materials.get(finish)
         if mat:
             shader = mat.node_tree.nodes["Principled BSDF"]
             shader.inputs["Base Color"].default_value = color
@@ -51,7 +51,6 @@ def driver_headers(objects: list[Any]) -> None:
 
 def _mount_components(board: Any, cooler: Any) -> None:
     """The model groups surface-mount parts with the heatsink. Seat them with the PCB."""
-    bmesh = import_module("bmesh")
     mesh = bmesh.new()
     try:
         mesh.from_mesh(cooler.data)

@@ -1,13 +1,8 @@
 """Controller silkscreen, plated lands, connectors, driver sinks and SMD parts."""
 
-from typing import TYPE_CHECKING
-
 import numpy as np
 
-if TYPE_CHECKING or __package__:
-    from hardware.blender.scene.trim_shapes import Components, label
-else:
-    from trim_shapes import Components, label
+from hardware.blender.scene.shapes import Components, label
 
 DRIVERS = (91, 73, 57)
 MOTORS = (93, 79.5, 66, 52.5)

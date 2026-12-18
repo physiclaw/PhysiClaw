@@ -1,22 +1,15 @@
 """Finish the CAD assembly with belts, idler shields, motors and camera hardware."""
 
-from importlib import import_module
-from typing import TYPE_CHECKING
-
 import numpy as np
 
-if TYPE_CHECKING or __package__:
-    from hardware.blender.scene.trim_shapes import Components, label, part, turned
-else:
-    from trim_shapes import Components, label, part, turned
-
-bpy = import_module("bpy")
-tools = import_module("scene_tools")
+from hardware.blender import paths
+from hardware.blender.scene import gooseneck, harness, pcb, tools, webcam
+from hardware.blender.scene.api import Matrix, Vector, bpy
+from hardware.blender.scene.shapes import Components, label, part, turned
 
 
 def _belts(names: tuple[str, ...]) -> None:
     """Sweep the 2 mm tooth over the same pulley tangents used during threading."""
-    route = import_module("routing")
     pitch = [0, 0.18, 0.26, 0.36, 0.47, 0.58, 0.78, 1.22, 1.42, 1.53, 1.64, 1.74, 1.82]
     thickness = [
         0.645,
@@ -34,8 +27,8 @@ def _belts(names: tuple[str, ...]) -> None:
         0.645,
     ]
     for upper in (False, True):
-        path = route._route(upper, 0, 0, 0)
-        length = route._lengths(path)
+        path = paths.route(upper, 0, 0, 0)
+        length = paths.lengths(path)
         teeth = round(length[-1] / 2)
         distance = np.r_[(np.arange(teeth)[:, None] * 2 + pitch).ravel(), length[-1]]
         center = np.column_stack([np.interp(distance, length, p) for p in path.T])
@@ -260,18 +253,15 @@ def _camera(names: tuple[str, ...]) -> None:
     _usb(names)
     objects = [bpy.data.objects.get(n) for n in names]
     bpy.context.view_layer.update()
-    import_module("gooseneck").build(objects)
-    import_module("webcam").build(objects)
+    gooseneck.build(objects)
+    webcam.build(objects)
     # Use each part's centre as the local pivot when screwing on the camera.
-    Matrix = import_module("mathutils").Matrix
     bpy.context.view_layer.update()
     for i in (280, 281, *range(345, 371)):
         obj = objects[i]
         obj.name = names[i]
         center = np.mean(obj.bound_box, axis=0)
-        obj.location += obj.matrix_world.to_3x3() @ import_module("mathutils").Vector(
-            center
-        )
+        obj.location += obj.matrix_world.to_3x3() @ Vector(center)
         obj.data.transform(Matrix.Translation(-center))
 
 
@@ -303,8 +293,8 @@ def build(names: tuple[str, ...]) -> None:
     _belts(names)
     _motors(names)
     _camera(names)
-    import_module("trim_pcb").build(names)
-    import_module("trim_harness").build(names)
+    pcb.build(names)
+    harness.build(names)
     _idlers(names)
     bpy.context.view_layer.update()
     _group_details(names)

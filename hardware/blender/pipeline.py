@@ -9,13 +9,8 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
-from hardware.blender.animation import camera, opener, timeline
-from hardware.blender.chapters import (
-    CHAPTERS,
-    OPENER,
-    RAILS,
-    Chapter,
-)
+from hardware.blender.animation import camera, handset, opener, timeline
+from hardware.blender.chapters import OPENER, RAILS, Chapter, assembly_clock
 from hardware.port.filesystem import sha256_file
 from hardware.scheme import BLENDER_DIR, REPO_ROOT
 
@@ -24,7 +19,10 @@ SCENES = BLENDER_DIR / "scenes"
 CACHE = BLENDER_DIR / ".cache"
 
 
-def blender(script: str, *args: str | Path, scene: Path | None = None) -> None:
+def blender(
+    stage: str, folder: Path, *, scene: Path | None = None, final: bool = False
+) -> None:
+    """Run one build or render stage in Blender's embedded Python."""
     subprocess.run(
         [
             os.environ.get("BLENDER", "blender"),
@@ -36,9 +34,11 @@ def blender(script: str, *args: str | Path, scene: Path | None = None) -> None:
             "--python-exit-code",
             "1",
             "--python",
-            SOURCE / script,
+            SOURCE / "worker.py",
             "--",
-            *args,
+            stage,
+            folder,
+            *(["--final"] if final else []),
         ],
         check=True,
         env={**os.environ, "ALSOFT_DRIVERS": "null"},
@@ -54,22 +54,16 @@ def digest(paths: Iterable[Path], settings: str = "") -> str:
 
 
 def scene_inputs() -> str:
-    # Include the actual CAD definitions and the manual's shared crab mark.
+    """Hash scene sources independently of the CLI, soundtrack and video encoder."""
     hardware = SOURCE.parent
-    files = [
-        REPO_ROOT / "uv.lock",
-        opener.CRAB,
-        SOURCE / "chapters.py",
-        SOURCE / "render.py",
-        Path(__file__),
-    ]
-    for directory in (
-        hardware / "parts",
-        hardware / "assembly",
-        SOURCE / "scene",
-        SOURCE / "animation",
-    ):
+    files = [REPO_ROOT / "uv.lock", handset.CRAB]
+    for directory in (hardware / "parts", hardware / "assembly"):
         files.extend(sorted(directory.rglob("*.py")))
+    files.extend(
+        path
+        for path in sorted(SOURCE.rglob("*.py"))
+        if path.relative_to(SOURCE).parts[0] not in {"__main__.py", "music", "video.py"}
+    )
     return digest(files)
 
 
@@ -112,31 +106,32 @@ def build(chapters: Iterable[Chapter], force: bool = False) -> None:
     ]
     if not needed:
         return
-    from hardware.blender.scene import cad
+    from hardware.blender import cad
 
     CACHE.mkdir(exist_ok=True, parents=True)
     with TemporaryDirectory(dir=CACHE) as work:
         root = Path(work)
         print("Building assembly parts from CAD", flush=True)
         cad.export(root)
-        blender("scene/build.py", root)
+        blender("build", root)
         bounds = np.load(root / "bounds.npy")
         if bounds.shape != (timeline.PART_COUNT, 2, 3) or not np.isfinite(bounds).all():
             raise ValueError("Invalid part geometry in the assembly")
         # One continuous camera track keeps transitions smooth across cuts.
-        clock = np.concatenate([c.times() for c in CHAPTERS[1:]])
-        cameras = camera.cameras(clock, bounds, timeline.poses)
+        clock = assembly_clock()
+        cameras = camera.cameras(clock, bounds)
         for chapter in needed:
             print(f"Building {chapter.id} · {chapter.title}", flush=True)
             folder = root / chapter.id
             folder.mkdir()
             if chapter == OPENER:
-                blender("render.py", "display", folder, scene=scene_path(RAILS))
-                views, states = opener.tracks(chapter.times(), bounds, clock[-1])
+                blender("display", folder, scene=scene_path(RAILS))
+                views, states = opener.tracks(
+                    chapter.times(), bounds, clock[-1], cameras[-1]
+                )
                 times = np.full(chapter.frames, clock[-1])
             else:
-                start = chapter.offset - OPENER.frames
-                frames = slice(start, start + chapter.frames)
+                frames = chapter.assembly_slice
                 views, times = cameras[frames], clock[frames]
                 states = timeline.poses(times, bounds)
             np.savez(
@@ -146,17 +141,11 @@ def build(chapters: Iterable[Chapter], force: bool = False) -> None:
                 bounds=bounds,
                 times=times,
             )
-            blender("animation/bake.py", folder, scene=root / "parts.blend")
+            blender("bake", folder, scene=root / "parts.blend")
             publish(folder / "animation.blend", scene_path(chapter), inputs)
             (folder / "poses.npz").unlink()
 
 
 def render(chapter: Chapter, mode: str, folder: Path, final: bool) -> None:
     folder.mkdir(parents=True, exist_ok=True)
-    blender(
-        "render.py",
-        mode,
-        folder,
-        *(["--final"] if final else []),
-        scene=scene_path(chapter),
-    )
+    blender(mode, folder, scene=scene_path(chapter), final=final)

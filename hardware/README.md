@@ -49,24 +49,30 @@ Run `make hw-help` for all hardware targets or
 ### Assembly video and stills
 
 Install Blender 5.x, FFmpeg with `ffprobe` and `libx264`, and `rsvg-convert`
-from librsvg. The build generates each scene from the CAD models and Python
-code. Make changes in the sources so they survive the next build.
+from librsvg. The [Blender source guide](blender/README.md) lists the motion
+and camera files for each chapter.
 
 | Task | Command |
 | --- | --- |
 | List chapters and durations | `make hw-blender ARGS=--list` |
 | Generate all editable scenes | `make hw-blender` |
-| Generate the finished assembly scene | `make hw-blender ARGS=23` |
+| Generate the scene for the completed machine | `make hw-blender ARGS=23` |
 | Render stills from the last frame of chapter 23 | `make hw-blender ARGS=--pictures` |
-| Render chapter 01, the opening demonstration | `make hw-video ARGS=01` |
+| Render chapter 10 at 540p | `make hw-video ARGS=10` |
+| Render chapter 10 at 1080p | `make hw-video ARGS="10 --final"` |
 | Render all chapters and the complete video | `make hw-video` |
-| Join existing chapter videos without rendering | `make hw-video ARGS=--join` |
+| Join all 23 existing draft videos | `make hw-video ARGS=--join` |
+| Join all 23 existing final videos | `make hw-video ARGS="--join --final"` |
 
-All output goes to `hardware/output/blender/`. Open `scenes/chapter-23.blend`
-to inspect the finished machine. The `draft/` directory holds the stills,
-chapter videos and `PhysiClaw-assembly.mp4` at 540p with 6 samples. Add
-`--final` to render at 1080p with 64 samples in `final/`. Both video presets
+By default, the build writes editable scenes to `hardware/output/blender/scenes/`.
+The adjacent `draft/` and `final/` directories hold the videos and a
+`pictures/` subdirectory for stills. Draft renders use 540p and 6 samples.
+Pass `--final` in `ARGS` for 1080p and up to 64 samples. Both video presets
 use 24 fps.
+
+Render any changed chapters before running `--join`. It combines the 23
+existing chapter videos in the selected directory into
+`PhysiClaw-assembly.mp4` without rendering new frames.
 
 ## Where to make changes
 
@@ -76,7 +82,7 @@ use 24 fps.
 | A dimension used by both CAD and documents | The specification beside the model. For example, [the MGN9H rail specification](parts/standard/mgn9h_spec.py) supplies mounting-hole positions for CAD and fastener counts for the guides. |
 | An assembly step or one of its illustrations | [Procedures](assembly/procedures/) define the assembly. [Annotations](assembly/annotation/) add figure highlights and callouts. The procedure filename identifies the step in exports, cache entries and figure references. |
 | The purchasing list, manual, sourcing guide or frame drawings | The [document source guide](documents/README.md) lists the files for each. |
-| Assembly video | [Chapters and timing](blender/chapters.py), [scene construction](blender/scene/), [animation](blender/animation/) and [music](blender/music.py) |
+| Assembly video | [Chapter files](blender/README.md#find-a-chapter), [studio lighting](blender/scene/studio.py) and [music](blender/music/) |
 | Batch STEP exports | [Part exporter](parts/export.py) |
 | Release packaging or verification | [Archive contents and validation](release_bundle.py) and [the release workflow](release.py) |
 

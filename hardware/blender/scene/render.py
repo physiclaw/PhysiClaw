@@ -1,14 +1,14 @@
 """Blender-side Cycles renderer for movies, stills and the opening phone display."""
 
 import os
-import sys
-from importlib import import_module
 from pathlib import Path
 from typing import Any
 
+from hardware.blender.scene import studio
+from hardware.blender.scene.api import bpy
+
 
 def enable_gpu() -> bool:
-    bpy = import_module("bpy")
     prefs = bpy.context.preferences.addons["cycles"].preferences
     if "OPTIX" not in {device[0] for device in prefs.get_device_types(bpy.context)}:
         return False
@@ -46,15 +46,10 @@ def configure(scene: Any, *, final: bool = False, gpu: bool = False) -> None:
     cycles.denoising_quality = "HIGH"
 
 
-def main() -> None:
-    sys.dont_write_bytecode = True
-    sys.path.insert(0, str(Path(__file__).resolve().parent / "scene"))
-    bpy = import_module("bpy")
+def run(mode: str, folder: Path, *, final: bool) -> None:
+    """Render the current scene in the format requested by the host pipeline."""
     scene = bpy.context.scene
-    mode, output, *flags = sys.argv[sys.argv.index("--") + 1 :]
-    folder = Path(output)
-    gpu = enable_gpu()
-    configure(scene, final="--final" in flags or mode == "display", gpu=gpu)
+    configure(scene, final=final or mode == "display", gpu=enable_gpu())
     render = scene.render
     if mode == "movie":
         # A cancelled job leaves its completed frames in the build cache.
@@ -72,7 +67,6 @@ def main() -> None:
         render.filepath = str(folder / "rails.exr")
         bpy.ops.render.render(write_still=True)
     elif mode == "pictures":
-        studio = import_module("studio")
         scene.frame_set(scene.frame_end)
         render.use_motion_blur = False
         render.image_settings.file_format = "PNG"
@@ -87,7 +81,3 @@ def main() -> None:
             bpy.ops.render.render(write_still=True)
     else:
         raise ValueError(f"Unknown render mode {mode!r}")
-
-
-if __name__ == "__main__":
-    main()

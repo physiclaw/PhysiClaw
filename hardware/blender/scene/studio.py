@@ -1,10 +1,13 @@
-"""Inspection views of the finished assembly with the animation's softbox rig."""
+"""Shared camera and work surface for the film and inspection views."""
 
-from importlib import import_module
+from math import pi
 from typing import Any
 
-bpy = import_module("bpy")
-Vector = import_module("mathutils").Vector
+from hardware.blender.scene import tools
+from hardware.blender.scene.api import Vector, bpy
+
+DISTANCE = 1.0
+BENCH_HEIGHT = -0.00001
 
 # Eye, focus point and frame height in millimetres. Use the eye only to set
 # direction, so the camera-mounted lights stay one metre from their subject.
@@ -25,19 +28,102 @@ VIEWS: dict[str, tuple[Point, Point, float]] = {
 }
 
 
+def high_key_studio(scene: Any, cam: Any) -> Any:
+    """Attach the softboxes and backdrop to the camera and return the work surface."""
+    background = scene.world.node_tree.nodes["Background"]
+    background.inputs["Color"].default_value = (0.969, 0.985, 1, 1)
+    background.inputs["Strength"].default_value = 0.84
+    scene.view_settings.view_transform = "AgX"
+    scene.view_settings.look = "AgX - Medium High Contrast"
+    scene.view_settings.exposure = 0.42
+    scene.view_settings.gamma = 1.035
+    scene["assembly_lighting"] = "high-key"
+    # A camera-relative softbox rig lets the camera travel below the work
+    # without losing the rim of the slot or the sockets in the black heads.
+    for name, power, size, length, xyz in [
+        ("Key", 14, 0.84, 0.94, (-0.52, 0.49, 0.49)),
+        ("Strip", 6.3, 0.19, 1.10, (0.59, 0.19, 0.15)),
+        # Catch both slot edges without washing out either long rail.
+        ("Rim", 2.4, 0.42, 0.41, (-0.43, 0.55, -0.21)),
+        ("Right rim", 2.4, 0.42, 0.41, (0.43, 0.55, -0.21)),
+        ("Fill", 3.25, 0.76, 0.48, (0.05, -0.56, 0.26)),
+        ("Socket fill", 2.1, 0.42, 0.34, (0, 0.04, 0.46)),
+        # A broad side reflection separates cross holes and recessed heads.
+        ("Cross holes", 1.95, 0.29, 0.60, (-0.49, -0.04, 0.16)),
+    ]:
+        data = bpy.data.lights.new(name, "AREA")
+        data.energy = power
+        if name == "Key":
+            data.color = (1, 0.975, 0.945)
+        elif name == "Strip":
+            data.color = (0.94, 0.972, 1)
+        data.shape = "RECTANGLE"
+        data.size, data.size_y = size, length
+        light = tools.object_for(name, data)
+        light.parent = cam
+        offset = Vector(xyz)
+        light.location = offset + Vector((0, 0, -DISTANCE))
+        light.rotation_euler = (-offset).to_track_quat("-Z", "Y").to_euler()
+
+    mat = bpy.data.materials.new("Studio white • contact shadows")
+    mat.cycles.emission_sampling = "NONE"
+    nodes, link = mat.node_tree.nodes, mat.node_tree.links.new
+    ao = nodes.new("ShaderNodeAmbientOcclusion")
+    ao.samples = 12
+    ao.inputs["Distance"].default_value = 0.055
+    # Preserve the grounding shadow as the seamless white approaches clipping.
+    shadow = nodes.new("ShaderNodeGamma")
+    shadow.inputs["Gamma"].default_value = 2
+    link(ao.outputs["Color"], shadow.inputs["Color"])
+    emission = nodes.new("ShaderNodeEmission")
+    emission.inputs["Strength"].default_value = 3.35
+    link(shadow.outputs["Color"], emission.inputs["Color"])
+    link(emission.outputs[0], nodes["Material Output"].inputs["Surface"])
+
+    def plane(name: str) -> Any:
+        mesh = bpy.data.meshes.new(name)
+        mesh.from_pydata(
+            [(-5, -5, 0), (5, -5, 0), (5, 5, 0), (-5, 5, 0)], [], [(0, 1, 2, 3)]
+        )
+        mesh.materials.append(mat)
+        obj = tools.object_for(name, mesh)
+        for kind in ("diffuse", "glossy", "transmission", "shadow", "volume_scatter"):
+            setattr(obj, "visible_" + kind, False)
+        return obj
+
+    back = plane("Seamless sweep")
+    back.parent = cam
+    back.location.z = -2
+    return plane("Work surface")
+
+
+def frame_camera(camera: Any, target: Any, axis: Any, height: float) -> None:
+    """Zoom without moving the camera-mounted lights relative to the subject."""
+    camera.location = target * 0.001 + axis * DISTANCE
+    render = bpy.context.scene.render
+    camera.data.ortho_scale = height * 0.001 * render.resolution_x / render.resolution_y
+
+
+def work_surface(
+    floor: Any, eye_z: float, height: float = BENCH_HEIGHT, inverted: bool = False
+) -> None:
+    """Ease contact shadows away at grazing angles and hide the back of the bench."""
+    sign = -1 if inverted else 1
+    facing = sign * eye_z
+    grazing = max(0, 1 - max(0, facing - 0.1) / 0.24)
+    floor.rotation_euler.x = pi if inverted else 0
+    floor.location.z = height - sign * 0.04 * grazing**2
+    floor.hide_render = floor.hide_viewport = facing < 0.1
+
+
 def set_view(camera: Any, name: str) -> None:
     """Reframe the orthographic camera on the finished assembly."""
     eye, target, height = VIEWS[name]
     axis = (Vector(eye) - Vector(target)).normalized()
-    camera.location = Vector(target) * 0.001 + axis
+    frame_camera(camera, Vector(target), axis, height)
     camera.rotation_mode = "QUATERNION"
     camera.rotation_quaternion = (
         (1, 0, 0, 0) if name == "overhead" else (-axis).to_track_quat("-Z", "Y")
     )
-    scene = bpy.context.scene
-    render = scene.render
-    camera.data.ortho_scale = height * 0.001 * render.resolution_x / render.resolution_y
     # The webcam close-up looks up through the work surface.
-    floor = scene.objects.get("Work surface")
-    if floor is not None:
-        floor.hide_render = floor.hide_viewport = axis.z < 0.1
+    work_surface(bpy.context.scene.objects["Work surface"], axis.z)

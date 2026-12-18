@@ -1,14 +1,14 @@
 """Flexible camera arm and its end fittings, in installed world millimetres."""
 
 from collections.abc import Sequence
-from importlib import import_module
 from math import sqrt, tau
 from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
 
-tools = import_module("scene_tools")
+from hardware.blender.scene import tools
+
 # Both fittings point into the tube from their seating planes.
 CAMERA_X, BASE_Z = 24.0, 52.56
 SLEEVE = 25.0

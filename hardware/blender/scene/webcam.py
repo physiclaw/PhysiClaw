@@ -5,15 +5,15 @@ edge of the imager along Y. All profiles below are in installed world mm.
 """
 
 from collections.abc import Sequence
-from importlib import import_module
 from math import pi, tau
 from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
 
-bpy = import_module("bpy")
-tools = import_module("scene_tools")
+from hardware.blender.scene import gooseneck, tools
+from hardware.blender.scene.api import bpy
+
 Array = NDArray[np.float64]
 Profile = Sequence[tuple[float, float]]
 # The folded base occupies the space between the shell and the X=24 seat.
@@ -241,9 +241,10 @@ def _base(objects: Sequence[Any], shell: Any, edge: Any, black: Any) -> None:
         ring(24, 3.68),
         ring(23.52, 3.28),
     ]
-    thread = import_module("gooseneck").thread_radius
+    turns = np.asarray(ANGLE / tau, dtype=np.float64)
     for x in np.linspace(23.45, 12.7, 200):
-        insert.append(ring(x, np.maximum(2.73, thread(x, ANGLE / tau) + 0.11)))
+        radius = gooseneck.thread_radius(x, turns) + 0.11
+        insert.append(ring(x, np.maximum(2.73, radius)))
     _part(objects[368], socket, insert)
 
     # Folded jaw and branded front edge.

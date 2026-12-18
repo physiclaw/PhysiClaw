@@ -1,14 +1,13 @@
 """Common Blender operations for the assembly scenes."""
 
 from collections.abc import Sequence
-from importlib import import_module
 from math import radians
 from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
 
-bpy = import_module("bpy")
+from hardware.blender.scene.api import bpy
 
 
 def object_for(name: str, data: Any) -> Any:
@@ -30,9 +29,12 @@ def material(
     return mat
 
 
-def loft(obj: Any, rings: Sequence[NDArray[Any]], *, solid: bool = True) -> None:
+def loft(
+    obj: Any, rings: Sequence[NDArray[Any]] | NDArray[Any], *, solid: bool = True
+) -> None:
     """Join successive rings in world mm, preserving the object's local animation."""
-    indices = np.arange(len(rings) * len(rings[0])).reshape(len(rings), -1)
+    vertices = np.asarray(rings).reshape(-1, 3)
+    indices = np.arange(len(vertices)).reshape(len(rings), -1)
     around = np.roll(indices, -1, axis=1)
     strips = np.stack(
         (indices, around, np.roll(around, -1, axis=0), np.roll(indices, -1, axis=0)),
@@ -46,7 +48,7 @@ def loft(obj: Any, rings: Sequence[NDArray[Any]], *, solid: bool = True) -> None
     obj.modifiers.clear()
     mesh = obj.data
     mesh.clear_geometry()
-    mesh.from_pydata((np.vstack(rings) * 0.001).tolist(), [], faces)
+    mesh.from_pydata((vertices * 0.001).tolist(), [], faces)
     mesh.transform(obj.matrix_world.inverted())
     mesh.update()
     mesh.shade_smooth()
@@ -58,6 +60,22 @@ def keyframes(values: NDArray[Any]) -> list[int]:
     rows = values.reshape(len(values), -1)
     changes = (rows[1:] != rows[:-1]).any(axis=1)
     return np.flatnonzero(np.r_[True, changes] | np.r_[changes, True]).tolist()
+
+
+def animate(data: Any, channel: str, values: NDArray[Any]) -> None:
+    """Set a constant once or key the changes of a scalar or vector property."""
+    values = np.asarray(values)
+    if np.all(values == values[0]):
+        setattr(data, channel, values[0].tolist())
+        return
+    for i in keyframes(values):
+        setattr(data, channel, values[i].tolist())
+        data.keyframe_insert(channel, frame=int(i) + 1)
+
+
+def visibility(obj: Any, hidden: NDArray[Any]) -> None:
+    animate(obj, "hide_render", hidden)
+    animate(obj, "hide_viewport", hidden)
 
 
 def camera_view(scene: Any) -> None:
