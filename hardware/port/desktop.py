@@ -1,4 +1,4 @@
-"""Native fonts and browser discovery for hardware documents and CAD."""
+"""Native fonts and application discovery for hardware builds."""
 
 import shutil
 
@@ -8,6 +8,16 @@ from hardware.port._select import native as _native
 def prepare_fonts() -> None:
     """Use the system font parser when compatible with the CAD library."""
     _native.load_system_fontconfig()
+
+
+def find_blender() -> str | None:
+    """Prefer Blender on PATH, then check native installation locations."""
+    if executable := shutil.which("blender"):
+        return executable
+    for candidate in _native.blender_locations():
+        if executable := shutil.which(str(candidate)):
+            return executable
+    return None
 
 
 def find_browser(browser: str | None = None) -> str | None:

@@ -11,6 +11,7 @@ import numpy as np
 
 from hardware.blender.animation import camera, handset, opener, timeline
 from hardware.blender.chapters import END_CARD, OPENER, RAILS, Chapter, assembly_clock
+from hardware.port.desktop import find_blender
 from hardware.port.filesystem import sha256_file
 from hardware.scheme import BLENDER_DIR, REPO_ROOT
 
@@ -23,9 +24,14 @@ def blender(
     stage: str, folder: Path, *, scene: Path | None = None, final: bool = False
 ) -> None:
     """Run one build or render stage in Blender's embedded Python."""
+    executable = os.environ.get("BLENDER") or find_blender()
+    if not executable:
+        raise FileNotFoundError(
+            "Blender not found. Install Blender 5.x or set BLENDER to its executable path."
+        )
     subprocess.run(
         [
-            os.environ.get("BLENDER", "blender"),
+            executable,
             "-b",
             "--factory-startup",
             "--disable-autoexec",

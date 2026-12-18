@@ -135,6 +135,16 @@ def link_directory(source: Path, target: Path) -> None:
     target.symlink_to(source, target_is_directory=True)
 
 
+def blender_locations() -> list[Path]:
+    if sys.platform == "darwin":
+        bundle = "Blender.app/Contents/MacOS/Blender"
+        return [Path("/Applications") / bundle, Path.home() / "Applications" / bundle]
+    if sys.platform.startswith("linux"):
+        folders = ("/usr/local/bin", "/usr/bin", "/snap/bin", "/opt/blender")
+        return [Path(folder) / "blender" for folder in folders]
+    return []
+
+
 def browser_locations(browser: str | None = None) -> list[Path]:
     if browser == "edge":
         raise ValueError("Edge PDF rendering is supported only on Windows")

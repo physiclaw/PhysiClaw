@@ -4,22 +4,36 @@ import os
 from pathlib import Path
 from typing import Any
 
-from hardware.blender.scene import studio
-from hardware.blender.scene.api import bpy
+
+def select_device(context: Any, cycles: Any, *, final: bool) -> None:
+    """Choose a usable GPU in the render process, leaving baked scenes portable."""
+    prefs = context.preferences.addons["cycles"].preferences
+    available = {entry[0] for entry in prefs.get_device_types(context)}
+    for backend in ("OPTIX", "METAL"):
+        if backend not in available:
+            continue
+        prefs.compute_device_type = backend
+        devices = prefs.get_devices_for_type(backend)
+        # Cycles also lists the CPU alongside each GPU backend.
+        for device in devices:
+            device.use = device.type == backend and getattr(
+                device, "meets_driver_requirement", True
+            )
+        names = [device.name for device in devices if device.use]
+        if not names:
+            continue
+        cycles.device = "GPU"
+        if backend == "OPTIX" and not final:
+            cycles.denoiser = "OPTIX"
+            cycles.denoising_use_gpu = True
+        else:
+            cycles.denoising_use_gpu = prefs.has_oidn_gpu_devices()
+        print(f"Cycles rendering on {backend} · {', '.join(names)}", flush=True)
+        return
+    print("Cycles rendering on CPU", flush=True)
 
 
-def enable_gpu() -> bool:
-    prefs = bpy.context.preferences.addons["cycles"].preferences
-    if "OPTIX" not in {device[0] for device in prefs.get_device_types(bpy.context)}:
-        return False
-    prefs.compute_device_type = "OPTIX"
-    devices = prefs.get_devices_for_type("OPTIX")
-    for device in devices:
-        device.use = device.type == "OPTIX"
-    return any(d.use for d in devices)
-
-
-def configure(scene: Any, *, final: bool = False, gpu: bool = False) -> None:
+def configure(scene: Any, *, final: bool = False) -> None:
     render = scene.render
     render.engine = "CYCLES"
     render.resolution_x, render.resolution_y = (1920, 1080) if final else (960, 540)
@@ -32,7 +46,7 @@ def configure(scene: Any, *, final: bool = False, gpu: bool = False) -> None:
     render.image_settings.color_mode = "RGB"
     render.film_transparent = False
     cycles = scene.cycles
-    cycles.device = "GPU" if gpu else "CPU"
+    cycles.device = "CPU"
     # Flat artwork is cheap to sample. Denoising roughens the letter edges.
     card = scene.get("end_card", False)
     cycles.samples = int(
@@ -43,8 +57,8 @@ def configure(scene: Any, *, final: bool = False, gpu: bool = False) -> None:
     cycles.adaptive_threshold = 0.012
     cycles.use_animated_seed = False
     cycles.use_denoising = not card
-    cycles.denoiser = "OPTIX" if gpu and not final else "OPENIMAGEDENOISE"
-    cycles.denoising_use_gpu = gpu
+    cycles.denoiser = "OPENIMAGEDENOISE"
+    cycles.denoising_use_gpu = False
     cycles.denoising_input_passes = "RGB_ALBEDO_NORMAL"
     cycles.denoising_prefilter = "ACCURATE"
     cycles.denoising_quality = "HIGH"
@@ -52,8 +66,13 @@ def configure(scene: Any, *, final: bool = False, gpu: bool = False) -> None:
 
 def run(mode: str, folder: Path, *, final: bool) -> None:
     """Render the current scene in the format requested by the host pipeline."""
+    from hardware.blender.scene import studio
+    from hardware.blender.scene.api import bpy
+
     scene = bpy.context.scene
-    configure(scene, final=final or mode == "display", gpu=enable_gpu())
+    final = final or mode == "display"
+    configure(scene, final=final)
+    select_device(bpy.context, scene.cycles, final=final)
     render = scene.render
     if mode == "movie":
         # FFmpeg holds this one picture for the duration of the end card.

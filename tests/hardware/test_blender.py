@@ -5,6 +5,8 @@ import subprocess
 import sys
 from itertools import pairwise
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pytest
@@ -24,6 +26,7 @@ from hardware.blender.chapters import (
     TOTAL_FRAMES,
     assembly_clock,
 )
+from hardware.blender.scene import render
 
 
 def test_chapter_order_and_motion_keys():
@@ -203,17 +206,72 @@ def test_pictures_use_assembled_machine(monkeypatch, tmp_path):
     ]
 
 
-def test_worker_receives_the_scene_and_render_settings(monkeypatch, tmp_path):
-    commands = []
-    monkeypatch.setattr(
-        subprocess, "run", lambda command, **kwargs: commands.append(command)
-    )
+@pytest.mark.parametrize("override", ["", "/custom tools/Blender"])
+def test_worker_command(monkeypatch, mocker, tmp_path, override):
+    monkeypatch.setattr(pipeline, "find_blender", lambda: "/bin/blender")
+    monkeypatch.setenv("BLENDER", override)
+    run = mocker.patch.object(subprocess, "run")
     output = tmp_path / "render frames"
     pipeline.render(RAILS, "movie", output, final=True)
-    (command,) = commands
+    run.assert_called_once()
+    (command,) = run.call_args.args
+    assert command[0] == (override or "/bin/blender")
     assert pipeline.scene_path(RAILS) in command
     assert command[command.index("--python") + 1] == pipeline.SOURCE / "worker.py"
     assert command[command.index("--") + 1 :] == ["movie", output, "--final"]
+
+
+def test_missing_blender_explains_how_to_set_path(monkeypatch, tmp_path):
+    monkeypatch.delenv("BLENDER", raising=False)
+    monkeypatch.setattr(pipeline, "find_blender", lambda: None)
+    with pytest.raises(FileNotFoundError, match="set BLENDER"):
+        pipeline.blender("build", tmp_path)
+
+
+def _cycles_device(backend, *, final=False, driver=True, oidn=True):
+    bpy = MagicMock()
+    prefs = bpy.context.preferences.addons["cycles"].preferences
+    gpu = SimpleNamespace(type=backend, name="GPU", meets_driver_requirement=driver)
+    cpu = SimpleNamespace(type="CPU", name="CPU", use=True)
+    prefs.get_device_types.return_value = [(backend,)]
+    prefs.get_devices_for_type.return_value = [gpu, cpu]
+    prefs.has_oidn_gpu_devices.return_value = oidn
+    scene = bpy.context.scene
+    scene.get.return_value = False
+    render.configure(scene)
+    assert scene.cycles.device == "CPU"
+    modules = {
+        "hardware.blender.scene.api": SimpleNamespace(bpy=bpy),
+        "hardware.blender.scene.studio": MagicMock(),
+    }
+    with patch.dict(sys.modules, modules):
+        render.run("movie", Path("frames"), final=final)
+    bpy.ops.render.render.assert_called_once_with(animation=True)
+    assert scene.render.resolution_y == (1080 if final else 540)
+    if scene.cycles.device == "GPU":
+        prefs.get_devices_for_type.assert_called_once_with(backend)
+        assert prefs.compute_device_type == backend
+        assert gpu.use and not cpu.use
+    cycles = scene.cycles
+    return cycles.device, cycles.denoiser, cycles.denoising_use_gpu
+
+
+def test_metal_denoising():
+    expected = ("GPU", "OPENIMAGEDENOISE", True)
+    assert _cycles_device("METAL") == expected
+    assert _cycles_device("METAL", final=True) == expected
+    assert _cycles_device("METAL", oidn=False) == ("GPU", "OPENIMAGEDENOISE", False)
+
+
+def test_optix_denoising():
+    assert _cycles_device("OPTIX", oidn=False) == ("GPU", "OPTIX", True)
+    assert _cycles_device("OPTIX", final=True) == ("GPU", "OPENIMAGEDENOISE", True)
+
+
+def test_cycles_without_a_usable_gpu():
+    expected = ("CPU", "OPENIMAGEDENOISE", False)
+    assert _cycles_device("NONE") == expected
+    assert _cycles_device("METAL", driver=False) == expected
 
 
 def test_scene_cache_tracks_nested_modules_independently_of_music(

@@ -94,6 +94,7 @@ ROUTES = [
     ("hw-blender", ["ARGS=--pictures"], [[*CAD, "blender", "--pictures"]]),
     ("hw-video", ["ARGS=01"], [[*CAD, "blender", "--video", "01"]]),
     ("hw-video", [], [[*CAD, "blender", "--video"]]),
+    ("hw-video", ["ARGS=--final"], [[*CAD, "blender", "--video", "--final"]]),
     ("hw-check", ["ARGS=--help"], [[*DOC, "check", "--help"]]),
     ("hw-step", ["ARGS=procedure_name"], [[*CAD, "step", "procedure_name"]]),
     ("hw-print", [], [[*CAD, "print"]]),

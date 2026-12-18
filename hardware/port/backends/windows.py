@@ -2,6 +2,7 @@
 
 import importlib
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -148,6 +149,23 @@ def child_inheritance() -> Iterator[ChildInheritance]:
 def link_directory(source: Path, target: Path) -> None:
     winapi = importlib.import_module("_winapi")
     winapi.CreateJunction(str(source), str(target))
+
+
+def blender_locations() -> list[Path]:
+    """Check Blender Foundation installs, newest Blender 5.x first."""
+    installs = []
+    for name, subdir in (("PROGRAMFILES", ""), ("LOCALAPPDATA", "Programs")):
+        root = os.environ.get(name)
+        if not root:
+            continue
+        foundation = Path(root) / subdir / "Blender Foundation"
+        for folder in foundation.glob("*"):
+            if match := re.fullmatch(r"Blender (5(?:\.\d+)+)", folder.name, re.I):
+                version = tuple(map(int, match[1].split(".")))
+                installs.append((version, folder))
+        installs.append(((), foundation / "Blender"))
+    installs.sort(key=lambda item: item[0], reverse=True)
+    return [folder / "blender.exe" for _, folder in installs]
 
 
 def browser_locations(browser: str | None = None) -> list[Path]:

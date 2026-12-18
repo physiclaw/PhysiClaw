@@ -48,33 +48,45 @@ Run `make hw-help` for all hardware targets or
 
 ### Assembly video and stills
 
-Install Blender 5.x, FFmpeg with `ffprobe` and `libx264`, and `rsvg-convert`
-from librsvg. The [Blender source guide](blender/README.md) lists the motion
-and camera files for each chapter.
+Install Blender 5.x, FFmpeg (with `libx264`) and librsvg. Make sure
+`ffmpeg`, `ffprobe` and `rsvg-convert` are on `PATH`. The build looks for
+Blender on `PATH`, then in standard installation directories on macOS,
+Windows and Linux. Set `BLENDER` to the full path of the Blender executable
+to override this search.
 
-| Task | Command |
-| --- | --- |
-| List chapters and durations | `make hw-blender ARGS=--list` |
-| Generate all editable scenes | `make hw-blender` |
-| Generate the scene for the completed machine | `make hw-blender ARGS=23` |
-| Render stills from the last frame of chapter 23 | `make hw-blender ARGS=--pictures` |
-| Render chapter 10 at 540p | `make hw-video ARGS=10` |
-| Render chapter 10 at 1080p | `make hw-video ARGS="10 --final"` |
-| Render the PhysiClaw.ai end card at 540p | `make hw-video ARGS=24` |
-| Render all chapters and the complete video | `make hw-video` |
-| Join all 24 existing draft videos | `make hw-video ARGS=--join` |
-| Join all 24 existing final videos | `make hw-video ARGS="--join --final"` |
+`make hw-video` renders all 24 chapters and joins them into
+`PhysiClaw-assembly.mp4`. Pass a chapter number to render just that clip.
+Run `make hw-blender ARGS=--list` to see chapter numbers, titles and durations.
 
-By default, the build writes editable scenes to `hardware/output/blender/scenes/`.
-The adjacent `draft/` and `final/` directories hold the videos and a
-`pictures/` subdirectory for stills. Draft renders use 540p and 6 samples,
-except for the end card, which uses 64 samples to keep the lettering sharp.
-Pass `--final` in `ARGS` for 1080p and up to 64 samples. Both video presets
-use 24 fps.
+| Task | Draft (540p) | Final (1080p) |
+| --- | --- | --- |
+| Render the full video | `make hw-video` | `make hw-video ARGS=--final` |
+| Render chapter 10 (Y rails and carriages) | `make hw-video ARGS=10` | `make hw-video ARGS="10 --final"` |
+| Render the end card (chapter 24) | `make hw-video ARGS=24` | `make hw-video ARGS="24 --final"` |
+| Join existing chapter videos | `make hw-video ARGS=--join` | `make hw-video ARGS="--join --final"` |
+| Render stills from chapter 23 | `make hw-blender ARGS=--pictures` | `make hw-blender ARGS="--pictures --final"` |
 
-Render any changed chapters before running `--join`. It combines the 24
-existing chapter videos in the selected directory into
-`PhysiClaw-assembly.mp4` without rendering new frames.
+Without Make, render the full video at 1080p with
+`uv run --locked --group cad python -m hardware blender --video --final`.
+
+To resume an interrupted video render, rerun the same command. The
+`--join` option combines all 24 existing clips at the selected resolution
+without rendering new frames. Render any changed chapters first.
+
+By default, the build writes files under `hardware/output/blender/`.
+Videos go in `draft/` or `final/`, with stills in the corresponding
+`pictures/` subdirectory. Both video presets use 24 fps. Drafts use
+6 samples and final renders use up to 64. The end card uses 64 samples
+at either resolution.
+
+Run `make hw-blender` to generate all editable scenes in `scenes/`, or
+`make hw-blender ARGS=23` for the assembled machine. The
+[Blender source guide](blender/README.md) lists the motion and camera
+files for each chapter.
+
+The command-line renderer uses Apple Metal or NVIDIA OptiX when available
+and falls back to the CPU. It reports the selected device without changing
+Blender's saved preferences. Generated `.blend` files default to the CPU.
 
 ## Where to make changes
 

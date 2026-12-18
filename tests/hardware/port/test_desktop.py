@@ -11,6 +11,58 @@ from hardware.port.backends import posix, windows
 from tests.support.assertions import present
 
 
+def _executable(path):
+    path.parent.mkdir(parents=True)
+    path.touch(mode=0o755)
+    return path
+
+
+def test_blender_on_native_path_with_spaces(tmp_path, monkeypatch):
+    name = "blender.exe" if sys.platform == "win32" else "blender"
+    executable = _executable(tmp_path / "Blender tools" / name)
+    monkeypatch.setenv("PATH", str(executable.parent))
+    native = Mock()
+    monkeypatch.setattr(desktop, "_native", native)
+    assert executable.samefile(present(desktop.find_blender()))
+    native.blender_locations.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "platform,location",
+    [
+        ("darwin", "/Applications/Blender.app/Contents/MacOS/Blender"),
+        ("darwin", "~/Applications/Blender.app/Contents/MacOS/Blender"),
+        ("linux", "/usr/local/bin/blender"),
+        ("linux", "/usr/bin/blender"),
+        ("linux", "/snap/bin/blender"),
+        ("linux", "/opt/blender/blender"),
+    ],
+)
+def test_posix_blender_fallback(platform, location, monkeypatch):
+    binary = str(Path(location).expanduser())
+    monkeypatch.setattr(desktop, "_native", posix)
+    monkeypatch.setattr(sys, "platform", platform)
+    monkeypatch.setattr(shutil, "which", {binary: binary}.get)
+    assert desktop.find_blender() == binary
+
+
+def test_windows_blender_install_order(tmp_path, monkeypatch):
+    programs = tmp_path / "Program Files"
+    local = tmp_path / "AppData" / "Local"
+    monkeypatch.setattr(desktop, "_native", windows)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setenv("PROGRAMFILES", str(programs))
+    monkeypatch.setenv("LOCALAPPDATA", str(local))
+
+    system = programs / "Blender Foundation"
+    user = local / "Programs/Blender Foundation"
+    _executable(system / "Blender 4.5/blender.exe")
+    assert desktop.find_blender() is None
+    for folder in (system / "Blender", system / "Blender 5.9", user / "blender 5.10"):
+        executable = _executable(folder / "blender.exe")
+        assert executable.samefile(present(desktop.find_blender()))
+
+
 def test_windows_browser_discovery_uses_install_directory(tmp_path, monkeypatch):
     browser = tmp_path / "Microsoft/Edge/Application/msedge.exe"
     browser.parent.mkdir(parents=True)
