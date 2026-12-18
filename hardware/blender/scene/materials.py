@@ -72,6 +72,14 @@ def _relief(
     tree.links.new(bump.outputs["Normal"], inputs["Normal"])
 
 
+def _grain_noise(tree: Any, vector: Any, scale: float) -> Any:
+    noise = _node(tree, "TexNoise", -780, 240)
+    tree.links.new(vector, noise.inputs["Vector"])
+    noise.inputs["Scale"].default_value = scale
+    noise.inputs["Roughness"].default_value = 0.62
+    return noise.outputs["Fac"]
+
+
 def _grain(
     name: str,
     color: str | RGB,
@@ -97,11 +105,7 @@ def _grain(
         tree.links.new(coords, scale.inputs[0])
         scale.inputs[1].default_value = stretch
         vector = scale.outputs[0]
-    noise = _node(tree, "TexNoise", -780, 240)
-    tree.links.new(vector, noise.inputs["Vector"])
-    noise.inputs["Scale"].default_value = 12000 if stretch else 4800
-    noise.inputs["Roughness"].default_value = 0.62
-    texture = height = noise.outputs["Fac"]
+    texture = height = _grain_noise(tree, vector, 12000 if stretch else 4800)
     if wave:
         grooves = _node(tree, "TexWave", -780, -230)
         if rings:
@@ -121,9 +125,42 @@ def _grain(
     _relief(tree, texture, height, limits, strength, depth)
 
 
+def _solenoid_housing() -> None:
+    """Fine zinc grain and a soft studio reflection across the flat stamping."""
+    tree = _material("Solenoid  |  Zinc plated steel", "b6b0a5", 0.97, 0.22)
+    link = tree.links.new
+    coords = _node(tree, "TexCoord", -1340, 180).outputs
+    grain = _grain_noise(tree, coords["Object"], 2900)
+    _relief(tree, grain, grain, (0.1, 0.34), 0.5, 17)
+
+    # Project a broad reflection band along the case. Its position follows
+    # the viewing angle, while the fine grain stays on the moving metal.
+    ray = _node(tree, "VectorMath", -1040, 660)
+    ray.operation = "MULTIPLY_ADD"
+    link(coords["Reflection"], ray.inputs[0])
+    ray.inputs[1].default_value = (0.38, 0.38, 0.38)
+    link(coords["Generated"], ray.inputs[2])
+    band = _node(tree, "VectorMath", -780, 660)
+    band.operation = "DOT_PRODUCT"
+    link(ray.outputs[0], band.inputs[0])
+    band.inputs[1].default_value = (0, -0.16, 1)
+    reflection = _node(tree, "ValToRGB", -460, 660, "Satin zinc")
+    link(band.outputs["Value"], reflection.inputs["Fac"])
+    ramp = reflection.color_ramp
+    ramp.interpolation = "B_SPLINE"
+    ramp.elements[0].color = (0.42, 0.4, 0.35, 1)
+    ramp.elements.new(0.27).color = (0.1, 0.094, 0.08, 1)
+    ramp.elements.new(0.47).color = (0.048, 0.045, 0.04, 1)
+    ramp.elements.new(0.7).color = (0.46, 0.445, 0.415, 1)
+    ramp.elements[-1].color = (0.23, 0.215, 0.195, 1)
+    link(
+        reflection.outputs["Color"], tree.nodes["Principled BSDF"].inputs["Base Color"]
+    )
+
+
 def _fabric() -> None:
     """Weave the silver cap directly on the conductive stylus' UV unwrap."""
-    silver = (0.41, 0.505, 0.636)
+    silver = (0.14, 0.14, 0.14)
     tree = _material("Stylus  |  Conductive fabric", silver, 0.37, 0.41)
     link = tree.links.new
     uv = _node(tree, "UVMap", -3540, 250, "Draped textile")
@@ -183,23 +220,22 @@ def _fabric() -> None:
     ramp = color.color_ramp
     ramp.interpolation = "EASE"
     dark, bright = ramp.elements
-    dark.position, dark.color = 0.085, (0.058, 0.076, 0.1, 1)
-    bright.position, bright.color = 0.955, (0.755, 0.88, 1, 1)
+    dark.position, dark.color = 0.085, (0.018, 0.018, 0.018, 1)
+    bright.position, bright.color = 0.955, (0.38, 0.38, 0.38, 1)
     ramp.elements.new(0.5).color = (*silver, 1)
     inputs = tree.nodes["Principled BSDF"].inputs
     link(color.outputs["Color"], inputs["Base Color"])
     inputs["Sheen Weight"].default_value = 0.24
-    inputs["Sheen Tint"].default_value = (0.84, 0.91, 1, 1)
+    inputs["Sheen Tint"].default_value = (0.9, 0.9, 0.9, 1)
 
-    # The animation applies its rigid-part fade to "Principled BSDF" only.
+    # Keep the node names so the fabric and collar share the same fade.
     for node, label in [
         ("Map Range", "Soft highlights"),
         ("Bump", "Thread relief"),
         ("Principled BSDF", "Conductive textile"),
         ("Material Output", "Fabric surface"),
     ]:
-        shader = tree.nodes[node]
-        shader.label = shader.name = label
+        tree.nodes[node].label = label
 
 
 def build() -> None:
@@ -214,7 +250,7 @@ def build() -> None:
     brushed("2040  |  Black anodized aluminium", "26272b", 0.76, 0.293, coat=0.15)
 
     sawn("Aluminium  |  Sawn edge", "b3afac", 0.9, 0.312)
-    sawn("Solenoid  |  Zinc plated steel", "c4bfb8", 0.87, 0.24)
+    _solenoid_housing()
     sawn(
         "Steel  |  Ground guide rail",
         "bcbfc0",
@@ -244,7 +280,7 @@ def build() -> None:
     )
 
     matte("Black ABS  |  Housing", "14151a", 0.07, 0.326)
-    matte("Camera  |  Gunmetal satin", "41495d", 0.59, 0.31, coat=0.16)
+    _grain("Camera  |  Gunmetal satin", "252529", 0.62, 0.42, depth=5)
     matte("Carriage  |  End caps", "047561", 0.05, 0.36)
     matte("DLC32  |  Solder mask", "1a1c21", 0.21, 0.36, coat=0.14)
     matte("Flex arm  |  Coated steel", "242426", 0.49, 0.307)
@@ -278,12 +314,13 @@ def build() -> None:
 
     layered("GT2  |  Neoprene", "151618", 0.04, 0.52)
     layered("Motor  |  Laminations", "2a292b", 0.6, 0.5, limits=(0.27, 0.53))
-    layered(
+    _grain(
         "Solenoid  |  Black coil insulation",
-        (0.014, 0.011, 0.009),
-        0.21,
-        0.31,
-        coat=0.32,
+        (0.005, 0.004, 0.003),
+        0.04,
+        0.22,
+        depth=3,
+        coat=0.06,
     )
 
     _material("Harness • Charcoal PVC", (0.008, 0.009, 0.012), 0, 0.31)

@@ -11,6 +11,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+from hardware.blender.parts import CAMERA_LEAD
 from hardware.blender.scene import gooseneck, tools
 from hardware.blender.scene.api import bpy
 
@@ -71,7 +72,7 @@ def _lettering(
 
 
 def _face(objects: Sequence[Any], shell: Any, edge: Any, black: Any) -> None:
-    # Half-round back, fine reveal at the shell join and a silver face lip.
+    # Half-round back, fine reveal at the shell join and a narrow satin lip.
     body = [
         _panel(203.3, 0.35),
         _panel(203.7, 0),
@@ -97,8 +98,10 @@ def _face(objects: Sequence[Any], shell: Any, edge: Any, black: Any) -> None:
         black,
         [_panel(202.72, 1.56), _panel(202.8, 1.42), _panel(203, 1.39)],
     )
-    ink = tools.material("CM831 · Printed silver", (0.115, 0.135, 0.16), 0.12, 0.55)
-    _lettering(objects[363], ink, "FHD 4K", (X, Y + 21, 202.69), 8.1)
+    # Keep the bevel from bending reflections across the flat window.
+    objects[350].data.set_sharp_from_angle(angle=pi / 8)
+    ink = tools.material("CM831 · Printed silver", (0.054, 0.055, 0.06), 0.22, 0.48)
+    _lettering(objects[363], ink, "UHD 4K", (X, Y + 21, 202.69), 9.0)
     mesh = tools.material("CM831 · Microphone mesh", (0.003, 0.003, 0.004), 0.04, 0.76)
     for i, y in ((357, Y - 31), (360, Y + 31)):
         _disc(
@@ -118,70 +121,70 @@ def _face(objects: Sequence[Any], shell: Any, edge: Any, black: Any) -> None:
 
 
 def _optics(objects: Sequence[Any], black: Any) -> None:
-    barrel = tools.material("CM831 · Lens surround", (0.016, 0.018, 0.025), 0.56, 0.33)
+    # The optical window spans about a fifth of the 82 mm face. Keep its
+    # concentric ridges just proud of the glossy panel at Z = 202.72 mm.
+    barrel = tools.material("CM831 · Lens surround", (0.025, 0.025, 0.029), 0.62, 0.35)
     _disc(
         objects[351],
         barrel,
         [
-            (199.85, 11.92),
-            (200.12, 12.19),
-            (202.51, 12.19),
-            (202.8, 11.87),
-            (202.8, 10.9),
-            (199.85, 10.9),
+            (202.22, 8.28),
+            (202.38, 8.45),
+            (202.8, 8.45),
+            (202.8, 8.06),
+            (202.22, 8.06),
         ],
         hollow=True,
     )
     _disc(
         objects[352],
         black,
-        [(199.94, 10.99), (200.55, 10.99), (200.55, 10.36), (200.12, 10.36)],
+        [(202.28, 8.06), (202.8, 8.06), (202.8, 7.88), (202.28, 7.88)],
         hollow=True,
     )
-    # Fine concentric grooves on the tapered barrel around the optical glass.
     grooves = [
-        (200.05 + 0.98 * t, 10.55 - 5.48 * t + 0.11 * (j % 2))
-        for j, t in enumerate(np.linspace(0, 1, 23))
+        (202.23 + 0.13 * (j % 2), r) for j, r in enumerate(np.linspace(3.25, 7.88, 13))
     ]
     _disc(
         objects[353],
         barrel,
-        [*grooves[::-1], (202.9, 10.55), (202.9, 5.07)],
+        [*grooves, (202.8, 7.88), (202.8, 3.25)],
         hollow=True,
     )
+    objects[353].data.set_sharp_from_angle(angle=pi / 8)
     glass = tools.material(
-        "CM831 · Blue violet coating", (0.016, 0.021, 0.067), 0.57, 0.14
+        "CM831 · Blue violet coating", (0.008, 0.0085, 0.016), 0.64, 0.16
     )
     _disc(
         objects[354],
         glass,
         [
-            (200.76, 4.44),
-            (201.13, 5.18),
-            (201.98, 5.18),
-            (201.98, 4.05),
-            (200.76, 4.05),
+            (202.15, 2.68),
+            (202.23, 3.25),
+            (202.8, 3.25),
+            (202.8, 2.45),
+            (202.19, 2.45),
         ],
         hollow=True,
     )
     _disc(
         objects[355],
         black,
-        [(200.83, 4.12), (202.81, 4.12), (202.81, 3.31), (201.48, 3.31)],
+        [(202.19, 2.45), (202.8, 2.45), (202.8, 1.75), (202.41, 1.75)],
         hollow=True,
     )
     _disc(
         objects[356],
-        tools.material("CM831 · IR filter", (0.012, 0.062, 0.095), 0.52, 0.16),
-        [(201.45, 3.42), (202.98, 3.42), (202.98, 2.43), (201.79, 2.43)],
+        tools.material("CM831 · IR filter", (0.003, 0.011, 0.014), 0.62, 0.12),
+        [(202.41, 1.75), (202.8, 1.75), (202.8, 1.19), (202.51, 1.19)],
         hollow=True,
     )
-    pupil = tools.material("CM831 · Lens glass", (0.009, 0.006, 0.026), 0.17, 0.075)
+    pupil = tools.material("CM831 · Lens glass", (0.001, 0.002, 0.005), 0.16, 0.06)
     _disc(
         objects[281],
         pupil,
-        [(200.87 + 0.99 * t * t, 2.54 * t) for t in np.linspace(0.02, 1, 18)]
-        + [(202.95, 2.54)],
+        [(202.04 + 0.47 * t * t, 1.19 * t) for t in np.linspace(0.02, 1, 18)]
+        + [(202.8, 1.19)],
     )
 
 
@@ -270,9 +273,11 @@ def _base(objects: Sequence[Any], shell: Any, edge: Any, black: Any) -> None:
 
 def build(objects: Sequence[Any]) -> None:
     """Replace the generic CAD surfaces without altering the arm's seating plane."""
-    shell = tools.material("CM831 · Satin casing", (0.109, 0.136, 0.202), 0.53, 0.39)
-    edge = tools.material("CM831 · Bright trim", (0.24, 0.28, 0.406), 0.64, 0.34)
-    black = tools.material("CM831 · Faceplate", (0.007, 0.008, 0.01), 0.04, 0.38)
+    shell = bpy.data.materials["Camera  |  Gunmetal satin"]
+    edge = tools.material("CM831 · Satin trim", (0.029, 0.029, 0.034), 0.61, 0.36)
+    black = tools.material("CM831 · Faceplate", (0.0015, 0.0015, 0.002), 0, 0.13)
+    shader = black.node_tree.nodes["Principled BSDF"]
+    shader.inputs["Specular IOR Level"].default_value = 0.16
     _face(objects, shell, edge, black)
     _optics(objects, black)
     _base(objects, shell, edge, black)
@@ -281,7 +286,7 @@ def build(objects: Sequence[Any]) -> None:
     for boot in objects[371:376]:
         boot.location.x = X * 0.001
     bpy.context.view_layer.update()
-    if (cable := objects[376]) is not None:
+    if (cable := objects[CAMERA_LEAD]) is not None:
         for point, weight in zip(
             cable.data.splines[0].bezier_points, (1, 1, 0.92, 0.45), strict=False
         ):

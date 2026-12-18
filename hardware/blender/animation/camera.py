@@ -15,12 +15,12 @@ from hardware.blender.animation.shots import (
     frame,
     gantry,
 )
+from hardware.blender.parts import CAMERA_LEAD
 
 Array = NDArray[np.float64]
 
-# Keep the front of the machine facing the same way whenever we pull back.
-# This angle also separates the loose stylus and rails from the front corner.
-OVERVIEW = (39, 34)
+# Look down from the front-left whenever the camera pulls back.
+OVERVIEW = (-24, 32)
 MARGIN = 1.14
 
 
@@ -112,6 +112,8 @@ def _keyframes(time: Array, bounds: Array) -> list[Keyframe]:
     extents = half_sizes @ abs(rotation.T)
     for shot, state in zip(shots.overviews, states, strict=True):
         visible = state[:, 4] > 0.02
+        # The curved webcam lead's bounding box adds empty space above the machine.
+        visible[CAMERA_LEAD] = False
         projected = (centers[visible] + state[visible, 1:4]) @ rotation.T
         extent = extents[visible]
         lower = (projected - extent).min(axis=0)

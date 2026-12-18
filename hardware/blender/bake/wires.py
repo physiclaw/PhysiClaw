@@ -9,6 +9,7 @@ from numpy.typing import NDArray
 from hardware.blender import paths
 from hardware.blender.animation.timing import ease
 from hardware.blender.bake import tube
+from hardware.blender.parts import CAMERA_LEAD
 from hardware.blender.scene import tools
 from hardware.blender.scene.api import Vector, bpy
 
@@ -24,7 +25,6 @@ class Splice(NamedTuple):
     sealed: float
 
 
-CAMERA_LEAD = 376
 GROUND = 428
 CONTACT = 429
 FREE_END = 430
@@ -304,11 +304,11 @@ def _lead(
     if ident in MOTORS:
         return progress
 
-    # Switch from the straight bench leads to the installed path while
-    # hidden. The rear bends keep the screw paths clear from the outset.
+    # Bend the loose ends into the inlet without breaking contact at the coil.
     routed = _installed_path(ident, ctrl, distance)
-    installed = times >= 38.25
-    _shape(obj, "Clear mounting screws", routed, installed.astype(float))
+    feed_start, bend_start = 38.193, 38.227
+    installed = ease(times, bend_start, 38.275)
+    _shape(obj, "Clear mounting screws", routed, installed)
     # Blender trims by the length of the deformed spline. Match stations
     # on the original curve so the tips stop just outside the openings.
     active = _samples(routed, res)
@@ -362,16 +362,18 @@ def _lead(
         result += fit * (trim - result)
     if coil:
         bench = _bench(ctrl, distance)
-        _shape(obj, "Prepare on bench", bench, (~installed).astype(float))
+        _shape(obj, "Prepare on bench", bench, 1 - installed)
         straight = _samples(bench, res)
         straight_arc = paths.lengths(straight)
         splice = COIL[ident]
         at = splice.length
         stock = 58 - (58 - at + STRIP) * ease(times, splice.trim, splice.trim + 0.039)
         stock = np.where(times < splice.sealed, stock, BENCH_LENGTH)
-        result[~installed] = (
-            np.interp(stock[~installed], arc, straight_arc) / straight_arc[-1]
-        )
+        # Draw the long section back first, while the camera moves in.
+        # Keep the wire at its full diameter throughout the bend.
+        loose = np.interp(stock, arc, straight_arc) / straight_arc[-1]
+        feed = ease(times, feed_start, 38.254)
+        result = loose * (1 - feed) + result * feed
 
         def joint_ends(path: Array, lengths: Array) -> Array:
             pos = np.interp(at, arc, lengths)
@@ -380,7 +382,7 @@ def _lead(
             ).T
 
         joints = np.where(
-            installed[:, None, None],
+            installed[:, None, None] > 0.5,
             joint_ends(active, deformed),
             joint_ends(straight, straight_arc),
         )
@@ -390,7 +392,11 @@ def _lead(
         tools.animate(obj, "color", np.column_stack((np.ones_like(locations), alpha)))
         # The heat shrink travels with the prepared lead, then reappears
         # only after the wire reaches the splice on the rear of the holder.
-        sleeve = np.where(installed, ease(progress * total, at + 2.6, at + 6), alpha)
+        sleeve = np.where(
+            times < bend_start,
+            alpha * (1 - ease(times, feed_start, 38.22)),
+            ease(progress * total, at + 2.6, at + 6),
+        )
         _joint(ident, times, locations, joints, sleeve)
     return result
 

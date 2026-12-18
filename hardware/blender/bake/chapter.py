@@ -37,7 +37,6 @@ def visible_parts(scene: Any, visible: NDArray[np.bool_]) -> list[Any]:
         slot.material for obj in objects if obj for slot in obj.material_slots
     }:
         nodes = material.node_tree.nodes
-        # The woven stylus uses a separate fabric shader.
         if not nodes.get("Principled BSDF"):
             continue
         info = nodes.new("ShaderNodeObjectInfo")
@@ -62,7 +61,7 @@ def animate_parts(
         if obj is None or (has_routing and i in routing.DYNAMIC):
             continue
         values = states[:, i]
-        if i in (253, 254) and values[:, 0].max() > 0:
+        if i in (253, 254):
             details.stroke(obj, i, values[:, 0])
         base = obj.matrix_world.copy()
         pivot = Vector(bounds[i].mean(0) * 0.001)
@@ -148,10 +147,8 @@ def animate_studio(
         floor.keyframe_insert("hide_viewport", frame=j + 1)
 
 
-def bake(folder: Path) -> None:
-    """Apply the chapter tracks to the open parts.blend and save animation.blend."""
-    scene = bpy.context.scene
-    configure(scene)
+def _assembly(scene: Any, folder: Path) -> None:
+    """Apply the chapter tracks to the open parts.blend."""
     with np.load(folder / "poses.npz") as data:
         times = data["times"]
         scene.frame_start, scene.frame_end = 1, len(times)
@@ -160,10 +157,23 @@ def bake(folder: Path) -> None:
     scene.frame_set(1)
     if folder.name == chapters.OPENER.id:
         display.build(scene, folder)
-    # Opening the last chapter in Blender should show the complete machine.
+    # Open the camera-mount chapter on the complete machine.
     if folder.name == chapters.ASSEMBLY.id:
         scene.frame_set(scene.frame_end)
-    tools.camera_view(scene)
+
+
+def bake(folder: Path) -> None:
+    """Save a self-contained Blender scene for one chapter."""
+    scene = bpy.context.scene
+    card = folder.name == chapters.END_CARD.id
+    scene["end_card"] = card
+    configure(scene)
+    if card:
+        scene.frame_start, scene.frame_end = 1, chapters.END_CARD.frames
+        display.end_card(scene, folder)
+    else:
+        _assembly(scene, folder)
+    tools.camera_view(scene, textured=card)
     scene.render.filepath = "//../frames/" + folder.name + "/shot-"
     bpy.context.preferences.filepaths.save_version = 0
     bpy.ops.wm.save_as_mainfile(

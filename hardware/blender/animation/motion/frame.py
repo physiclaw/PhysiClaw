@@ -4,6 +4,7 @@ import numpy as np
 
 from hardware.blender.animation.corners import FOOT, PLATE, at
 from hardware.blender.animation.motion.tracks import Delta, Motion, Parts, Vector, group
+from hardware.blender.animation.timing import FRAME_CLOSE
 
 
 def rails(motion: Motion) -> None:
@@ -31,7 +32,7 @@ def rails(motion: Motion) -> None:
 
     # Close both long sides with the preloaded nuts still captive.
     for rail, side in [(0, -1), (3, 1)]:
-        motion.move((rail, rail + 2), (side * 65, 0, 0), 3.332, 3.412)
+        motion.move((rail, rail + 2), (side * 65, 0, 0), *FRAME_CLOSE)
 
     # Counterclockwise with the loaded crossbeam at the top. Show each pair
     # just before it slides in, keeping the sockets at a fixed orientation.
@@ -69,14 +70,16 @@ def corners(motion: Motion) -> None:
 
     reveal(20, 9)
     for n in (0, 1):
-        first = 62 + 25 * n
+        first = 54 + 24 * n
         reveal(23 + n, 40 + n * 10)
-        motion.move(23 + n, 17, at(first), at(first + 24))
+        motion.move(23 + n, 17, at(first), at(first + 18))
         first = 140 + 23 * n
         reveal(21 + n, first - 12)
         motion.move(21 + n, -13, at(first), at(first + 22))
-        # Roll the two nuts into perpendicular alignment under the plate.
-        motion.spin(21 + n, 3, at(207 + n * 9), at(222 + n * 9), (2 * n - 1) / 8)
+
+    # Start each nut flush with the screw tip, aligned with its own slot.
+    nut_height = motion.bounds[21, 1, 2] - motion.bounds[21, 0, 2]
+    plate_gap = 10 - 4 - nut_height
     carry((20, 24), PLATE, 25, 275, 322)
     for j, start in [(20, 333), (25, 449), (35, 470), (30, 491)]:
         demo = j == 20
@@ -86,13 +89,11 @@ def corners(motion: Motion) -> None:
         motion.move((j, j + 4), 25, at(start), at(seated))
         for n in (0, 1):
             nut, bolt = j + 1 + n, j + 3 + n
-            # Leave thread for the nut. Start the quarter turn only once
-            # its narrow sides have entered the 6.2 mm slot mouth.
-            motion.move(nut, -1.4, at(start), at(seated))
+            # Keep the head on the plate. Lock only inside the extrusion.
             a = seated + (4 + n * 15 if demo else 0)
             b = a + (14 if demo else 6)
-            motion.spin(nut, 3, at(a), at(b), 0.25)
-            motion.move(bolt, 1.7, at(a), at(b))
+            motion.spin([nut, bolt], 3, at(a), at(b), 0.25)
+            motion.move(nut, -plate_gap, at(a), at(b))
 
     # Frame inverted. The long rails still run up the screen, so our first
     # foot is now at lower left and the other three follow counterclockwise.
@@ -100,9 +101,8 @@ def corners(motion: Motion) -> None:
     reveal(51, 617)
     motion.move(51, -37, at(642), at(694))
     reveal(50, 730)
-    # Of the 8.3 mm of screw past the foot, leave 0.4 mm of tip visible
-    # beyond the 3.3 mm nut so the loose fit reads in the close-up.
-    nut_gap = 8.3 - 3.3 - 0.4
+    # The loose screw extends 8.3 mm past the foot. Stop the nut at its tip.
+    nut_gap = 8.3 - nut_height
     motion.move(50, 15.4 - nut_gap, at(740), at(761))
     carry((49, 51), FOOT, -23, 803, 844)
     for j, start in [(49, 851), (43, 935), (40, 954), (46, 973)]:

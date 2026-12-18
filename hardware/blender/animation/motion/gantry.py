@@ -21,7 +21,8 @@ def y_rails(motion: Motion) -> None:
     # their slots before lowering them one at a time.
     motion.add(group((75, 96), (99, 122)), 20.30, fade=0.14)
     for rail, side, mount in ((71, -1, 21.075), (97, 1, 21.41)):
-        motion.add([rail, rail + 1], 18.97, fade=0.002)
+        # Reveal both rails during the opening hold, before the camera moves in.
+        motion.add([rail, rail + 1], 19.0)
         parts = (rail, rail + 25)
         motion.move(
             parts, (side * (timing.RAIL_X - 105), -438, 0), *timing.RAIL_TRANSFER
@@ -73,7 +74,7 @@ def x_rail(motion: Motion) -> None:
     """12. Install the X rail with its carriage centred."""
     # Keep the carriage centered until the travel check. Seat the first
     # screw, catch the nut on its tip, then show the other pairs.
-    motion.add([138, 139], 26.099, fade=0.014)
+    motion.add([138, 139], 26.025, fade=0.042)
     motion.add(140, 26.137, 21, 26.178, 26.25, fade=0.014)
     motion.add(141, 26.258, -12, 26.299, 26.36, fade=0.014)
     motion.spin(140, 3, 26.36, 26.414, 2)

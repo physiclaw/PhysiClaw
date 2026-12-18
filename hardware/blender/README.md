@@ -9,6 +9,10 @@ In chapter 01, [opener.py](animation/opener.py) controls the stylus tap
 and the camera zoom. The build prepares chapter 02 first because its
 opening frame appears on the [phone display](bake/display.py).
 
+Chapter 24 holds the crab and PhysiClaw.ai wordmark for three seconds.
+It shares the [opening artwork](bake/display.py) and builds without the
+assembly model. Run `make hw-video ARGS=24` to preview it at 540p.
+
 | Chapters | Assembly steps | Part motion | Camera shots |
 | --- | --- | --- | --- |
 | 02–09 | Frame, feet, idlers, motors and pulleys | [motion/frame.py](animation/motion/frame.py) | [shots/frame.py](animation/shots/frame.py) |
@@ -50,7 +54,7 @@ for prerequisites and rendering commands.
 | Phone dimensions and geometry | [Dimensions](animation/handset.py) and [phone model](scene/phone.py) |
 | Soundtrack | [Chords, melodies and cues](music/arrangement.py), [performance](music/score.py), [instruments](music/synthesis.py) and [stereo mix](music/mix.py) |
 
-Chapter 01 uses seconds. For chapters 02–23, `Chapter.times()` maps each
+Chapters 01 and 24 use local seconds. For chapters 02–23, `Chapter.times()` maps each
 chapter's frames to a shared assembly timeline.
 
 Specify positions and distances in millimetres and camera angles in degrees.
@@ -59,15 +63,20 @@ track stores the angle in radians.
 
 ## Edit the music
 
-Each `Phrase` in [the arrangement](music/arrangement.py) has four chords,
-one per bar. Melody notes pair a beat offset from the start of the phrase
-with a MIDI pitch. The tempo adjusts to fit whole phrases between cues.
-For example, `cue(23)` starts at the cut to chapter 23 and
-`cue(23, 54.9496)` lands when the webcam seats.
+*Four Corners* opens with F♯, A, E and D. Each `Phrase` in
+[the arrangement](music/arrangement.py) has four bars, one chord per bar.
+The melody and its optional answer both count beats from the start of the
+phrase. Each note pairs a beat offset with a MIDI pitch. For example,
+`(8.5, 69)` plays A4 half a beat into bar three.
+
+[The performance](music/score.py) assigns two instruments to each style
+and shapes each note to leave room for the next. The tempo adjusts to fit
+whole phrases between cues. For example, `cue(23)` starts at the cut to
+chapter 23 and `cue(23, 54.9496)` lands when the webcam seats.
 
 The video build writes the full 48 kHz stereo score to
 `hardware/output/blender/music.flac`. After a music-only change, run
-`make hw-video ARGS=--join` to update the complete draft from all 23
+`make hw-video ARGS=--join` to update the complete draft from all 24
 existing clips. This leaves the individual chapter files unchanged.
 
 ## How the build works

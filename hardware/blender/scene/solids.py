@@ -162,6 +162,24 @@ def _motor_socket(bm: Any) -> None:
                 ).material_index = 2
 
 
+def _stamping(bm: Any) -> None:
+    """Round the sheet folds and form the small lip above the voltage mark."""
+    folds = [
+        edge
+        for edge in bm.edges
+        if all(
+            abs(v.co.x) > 0.00749 and abs(v.co.z + 0.005) > 0.01499 for v in edge.verts
+        )
+    ]
+    bmesh.ops.bevel(bm, geom=folds, offset=0.00043, segments=5)
+    lip = bmesh.ops.create_cube(bm, size=1)["verts"]
+    for v in lip:
+        x, y, z = v.co
+        v.co = (0.00743 + x * 0.00068, y * 0.0046, 0.0091 + z * 0.00176)
+    edges = [e for v in lip for e in v.link_edges if e.verts[0] == v]
+    bmesh.ops.bevel(bm, geom=edges, offset=0.00019, segments=4)
+
+
 def _stitches(mesh: Any) -> None:
     """Map the knitted tip continuously from the pole around the hemisphere."""
     uv = mesh.uv_layers.new(name="Stitch layout")
@@ -205,6 +223,8 @@ def _mesh(label: str, points: NDArray[np.float64], faces: NDArray[np.int32]) -> 
                 face.material_index = _slot(label, face, half_length)
         if label == "Nema17Motor":
             _motor_socket(bm)
+        elif label == "Solenoid body":
+            _stamping(bm)
         bm.to_mesh(mesh)
     finally:
         bm.free()

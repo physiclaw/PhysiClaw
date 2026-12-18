@@ -14,12 +14,11 @@ def add_to(shots: ShotList, manual_angles: Vector) -> None:
     wide(2, 2.041, anchor=slot)
     view(2.19, (-170, -171, 58.5), 36, -39, 23, 2.393, anchor=slot)
     wide(2.553, 2.785, fit=2.704, anchor=(0, 162.5, 62))
-    view(2.875, (0, 143, 50), 214, 0, 58, 3.176, anchor=(-95, 162.5, 42))
-    # Follow the loaded beam to its left end. Show both matching faces
-    # before they meet, then lean in with the rail to watch the screw seats.
+    view(2.875, (0, 143, 50), 214, 0, 58, 3.165, anchor=(0, 162.5, 62))
+    # Show all four corners closing together before moving in for the screws.
     beam_end = (-115, 162.5, 42)
-    view(3.30, (-137, 157, 42), 97, -39, 25, 3.319, anchor=beam_end)
-    view(3.42, (-129, 160, 42), 66, -52, 21, 3.555, anchor=beam_end)
+    wide(3.225, 3.295, fit=3.225, anchor=beam_end)
+    view(3.41, (-129, 160, 42), 66, -52, 21, 3.555, anchor=beam_end)
     # Use the manual's direction reference for the counterclockwise screw
     # sequence, then return to the common overview before the chapter cut.
     az, el, roll = manual_angles
@@ -29,7 +28,7 @@ def add_to(shots: ShotList, manual_angles: Vector) -> None:
     wide(3.767, at(10), fit=at(17), anchor=PLATE)
     # Come down to the left of the frame. Look underneath only after
     # showing the screws going into the two holes from the other side.
-    view(at(58), (*PLATE[:2], 111), 44, -17, 33, at(107), anchor=PLATE)
+    view(at(52), (*PLATE[:2], 111), 44, -17, 33, at(107), anchor=PLATE)
     view(at(138), (*PLATE[:2], 95), 42, 12, -18, at(186), anchor=PLATE)
     view(at(206), (*PLATE[:2], 99), 33, -6, -46, at(232), anchor=PLATE)
     view(at(280), (-42, 0, 50), 357, -13, 44, at(300), anchor=(-95, 162.5, 78))
@@ -48,7 +47,7 @@ def add_to(shots: ShotList, manual_angles: Vector) -> None:
     view(at(851), (105, -162.5, 5), 74, -24, 20, at(859), anchor=(105, -162.5, 12))
     view(at(886), (105, -162.5, 12), 64, -18, 71, at(894), anchor=(105, -162.5, 11))
     view(at(928), (0, 0, 26), 368, -16, 40, at(RETURN[0]))
-    view(at(1024), (0, 0, 32), 465, 10, 34)
+    view(at(1024), (0, 0, 32), 465, -20, 36)
 
     # 04–05. Rear idlers
     wide(at(RETURN[1]), 6.086, fit=6.059, anchor=(-295, 130, 194))
@@ -80,7 +79,8 @@ def add_to(shots: ShotList, manual_angles: Vector) -> None:
         view(t + 0.552, (side * 151, 130.5, 66), 67, side * 14, 12, t + 0.785)
         bracket = (side * 124, 131, 67)
         view(t + 0.867, bracket, 94, side * 54, 17, t + 0.918, anchor=(x, 131, 70))
-    wide(8.994, 9.043, anchor=(295, 130, 194))
+    # Aim past the right block so it clears the top before the rail leaves.
+    wide(8.994, 9.043, anchor=(355, 130, 194))
 
     # 06. Front idlers
     wide(10.99, 11.043)
@@ -102,8 +102,11 @@ def add_to(shots: ShotList, manual_angles: Vector) -> None:
             seat, corner, 73, side * 25, 45, hold, anchor=corner if side == 1 else None
         )
     view(11.661, (0, -310, 95), 254, 0, 34)
-    # Pull straight back from the seated right idler for the spin check.
-    wide(12.63, 13.02)
+    # Show the spacer and wheel in profile before following the spin out
+    # to the full frame. Settle on the overview just before the motor cut.
+    wheel = (105, -137.5, 93.75)
+    view(12.575, (105, -140, 88), 46, 32, 23, 12.645, anchor=wheel)
+    wide(12.894, 13.02)
 
     # 07–08. Motor mounts
     wide(14.92, 15.02)

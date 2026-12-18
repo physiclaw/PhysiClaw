@@ -9,8 +9,9 @@ from hardware.scheme import BLENDER_DIR
 
 
 def chapter_id(value: str) -> Chapter:
-    if not value.isdecimal() or not 1 <= int(value) <= len(CHAPTERS):
-        raise argparse.ArgumentTypeError(f"Expected a chapter from 01 to {ASSEMBLY.id}")
+    last = len(CHAPTERS)
+    if not value.isdecimal() or not 1 <= int(value) <= last:
+        raise argparse.ArgumentTypeError(f"Expected a chapter from 01 to {last:02}")
     return CHAPTERS[int(value) - 1]
 
 
@@ -32,7 +33,7 @@ def main() -> None:
     mode.add_argument(
         "--pictures",
         action="store_true",
-        help="render the assembled machine from the final chapter",
+        help=f"render the assembled machine from chapter {ASSEMBLY.id}",
     )
     mode.add_argument(
         "--video",
@@ -47,7 +48,7 @@ def main() -> None:
     parser.add_argument(
         "--final",
         action="store_true",
-        help="render at 1080p with 64 samples (default: 540p with 6)",
+        help="render at 1080p with up to 64 samples (default: 540p)",
     )
     parser.add_argument(
         "--force",
@@ -61,7 +62,7 @@ def main() -> None:
         print(f"Total  {TOTAL_FRAMES / FPS:.2f}s")
         return
     if args.pictures and args.chapters:
-        parser.error("Pictures use the final chapter. Omit chapter numbers.")
+        parser.error(f"Pictures use chapter {ASSEMBLY.id}. Omit chapter numbers.")
     if args.join and (args.chapters or args.pictures or args.force):
         parser.error(
             "--join requires existing videos and takes no chapter numbers or --force"

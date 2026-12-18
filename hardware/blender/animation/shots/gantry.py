@@ -111,9 +111,10 @@ def add_to(shots: ShotList) -> None:
     view(34.083, (0, 17, 96), 36, 0, 82, 34.188, anchor=(0, 17, 96))
     # Keep the clamp in sight until the motors enter the frame.
     view(34.209, (0, 65, 84), 146, 0, 78)
-    # Keep both pulleys and all four sockets in view through tightening.
+    # Hold through tensioning, then ease closer as the four sockets turn.
     motors = (0, 153, 80)
-    view(34.228, motors, 114, 0, 78, 34.991, anchor=motors)
+    view(34.228, motors, 114, 0, 78, 34.29, anchor=motors)
+    view(34.96, (0, 154, 81), 84, 0, 78, 34.991, anchor=motors)
 
     # 16–17. Stylus and solenoid leads
     wide(35.253, 36.015, fit=35.52, anchor=(0, -358, 194))

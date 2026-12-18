@@ -27,7 +27,6 @@ def apply(objects: Iterable[Any], materials: Any) -> None:
         ("Steel  |  Ground guide rail", 0.4446),
         ("Aluminium  |  Turned faces", 0.42),
         ("1020  |  Satin aluminium", 0.39),
-        ("Solenoid  |  Zinc plated steel", 0.39),
     ):
         material = materials.get(name)
         if material:
@@ -145,8 +144,8 @@ def apply(objects: Iterable[Any], materials: Any) -> None:
     finish("Idler  |  Drawn seal", (0.345, 0.35, 0.347), 0.91, (0.275, 0.435))
 
     # Preserve the thread crests and the collar profile against the white sweep.
-    finish("Solenoid plunger", (0.19, 0.20, 0.21), 0.94, (0.26, 0.42), 0.22)
-    finish("Solenoid spring", (0.21, 0.22, 0.23), 0.92, (0.28, 0.46), 0.20)
+    finish("Solenoid plunger", (0.245, 0.228, 0.203), 0.97, (0.135, 0.27), 0.09)
+    finish("Solenoid spring", (0.29, 0.287, 0.278), 0.98, (0.115, 0.215), 0.06)
     finish("Stylus  |  Polished collar", (0.26, 0.27, 0.28), 0.94, (0.21, 0.39), 0.18)
     finish("Harness • Vermilion PVC", (0.33, 0.006, 0.004), 0, 0.41, specular=0.25)
 

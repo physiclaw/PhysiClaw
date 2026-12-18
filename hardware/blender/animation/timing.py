@@ -5,6 +5,9 @@ from numpy.typing import NDArray
 
 Array = NDArray[np.float64]
 
+# The score accents the instant the two long rails meet the crossbars.
+FRAME_CLOSE = (3.23, 3.285)
+
 # Carry both rails and the camera from the workbench to the frame together.
 RAIL_TRANSFER = (20.53, 21.05)
 RAIL_X = 38

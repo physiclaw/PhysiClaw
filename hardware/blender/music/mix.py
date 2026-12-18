@@ -53,9 +53,10 @@ def _equalize(samples: Audio) -> None:
     samples[:] = filter_audio(samples, 33, "highpass")
     samples[:] = filter_audio(samples, 13400, "lowpass")
     for frequency, q, db in (
-        (210, 0.8, -1.9),
-        (1400, 0.72, 1.9),
-        (5000, 0.74, 2.8),
+        (230, 0.8, -1.65),
+        (470, 1.05, -1.4),
+        (1450, 0.72, 1.65),
+        (5500, 0.74, 3.7),
     ):
         gain = 10 ** (db / 40)
         omega = 2 * math.pi * frequency / SAMPLE_RATE
@@ -88,7 +89,7 @@ def _master(mix: Audio) -> None:
         )
         mid = section.mean(axis=1)[:, None]
         wide = mid + (section - mid) * 1.24
-        section[:] = np.tanh(wide * slow[:, None] * 2.76)
+        section[:] = np.tanh(wide * slow[:, None] * 2.58)
     fade_in = min(len(mix), int(SAMPLE_RATE * 0.12))
     fade_out = min(len(mix), int(SAMPLE_RATE * 0.85))
     mix[:fade_in] *= np.linspace(0, 1, fade_in)[:, None]
@@ -128,7 +129,7 @@ def generate(output: Path, frames: int) -> None:
             "-bits_per_raw_sample",
             "24",
             "-metadata",
-            "title=Little Movements",
+            "title=Four Corners",
             "-metadata",
             "artist=PhysiClaw.ai",
             "-f",

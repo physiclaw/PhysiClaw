@@ -5,6 +5,7 @@ import math
 import numpy as np
 
 from hardware.blender.animation.motion.tracks import Motion, expand, group
+from hardware.blender.parts import CAMERA_LEAD
 
 
 def phone_bed(motion: Motion) -> None:
@@ -101,10 +102,7 @@ def tube_holder(motion: Motion) -> None:
 
 def solenoid_leads(motion: Motion) -> None:
     """Track the loose leads from stylus preparation through final wiring."""
-    # Fade the prepared leads before tracing their installed paths. Each
-    # wire stops just beyond its inlet until the rear view is steady.
-    fade = motion.ramp(38.22, 38.243)
-    stock = motion.ramp(36.065, 36.10) - fade
+    stock = motion.ramp(36.065, 36.10)
     ground = motion.timed(
         [
             (38.829, 0),
@@ -118,27 +116,28 @@ def solenoid_leads(motion: Motion) -> None:
     # Reveal the insulated tail and its stripped tip in one continuous pull.
     ground_tail = motion.ramp(53.605, 53.79)
     motion.grow(430, (ground_tail - 0.92) / 0.08)
+    wrap = motion.ramp(50.501, 50.637)
+    terminals = motion.ramp(52.82, 53.055)
     # Stop at knot 106, about 15 mm past the tie, until the wiring step.
-    for i, p, q in [
+    for i, holder, tie in [
         (426, 0.196, 0.7683133),
         (427, 0.211, 0.7802666),
         (428, 0.229, 0.8535813),
     ]:
         if i == 428:
-            g = p * ground
+            length = holder * ground
+            tail = np.minimum(ground_tail / 0.92, 1)
         else:
             inlet, delay = (0.263, 0.0) if i == 426 else (0.298, 0.007)
-            enter = motion.ramp(38.277 + delay, 38.35 + delay)
+            # Keep a short length at the housing as the loose ends bend
+            # towards the inlet. Pause inside the hole for the rear view.
+            enter = 0.45 + 0.55 * motion.ramp(38.277 + delay, 38.35 + delay)
             lift = motion.ramp(38.518 + delay, 38.632 + delay)
-            g = p * (stock + inlet * enter + (1 - inlet) * lift)
-        g += (q - p) * motion.ramp(50.501, 50.637)
-        if i == 428:
-            g += (1 - q) * np.minimum(ground_tail / 0.92, 1)
-        else:
-            g += (1 - q) * motion.ramp(52.82, 53.055)
-        motion.grow(i, g)
-        if i != 428:
-            motion.state[motion.time < 38.25, i, 4] *= 1 - fade[motion.time < 38.25]
+            length = holder * stock * (inlet * enter + (1 - inlet) * lift)
+            tail = terminals
+        motion.grow(i, length + (tie - holder) * wrap + (1 - tie) * tail)
+    # Fade in both stock leads with the coil before feeding them through.
+    motion.state[:, 426:428, 4] = stock[:, None]
 
 
 def wiring(motion: Motion) -> None:
@@ -201,9 +200,8 @@ def webcam(motion: Motion) -> None:
     motion.spin(273, 1, 55.415, 55.478, 1.5)
 
     # Secure the USB lead after it has passed both tie positions.
-    motion.grow(
-        376, 0.56 * motion.ramp(55.635, 55.729) + 0.44 * motion.ramp(55.805, 55.902)
-    )
-    motion.add(377, 55.732, fade=0.022)
-    motion.add(378, 55.769, fade=0.022)
-    motion.add((379, 382), 55.893, fade=0.019)
+    lead = motion.timed([(55.635, 0), (55.723, 0.5), (55.78, 0.5), (55.828, 1)])
+    motion.grow(CAMERA_LEAD, lead)
+    motion.add(377, 55.724, fade=0.017)
+    motion.add(378, 55.749, fade=0.017)
+    motion.add((379, 382), 55.823, fade=0.012)

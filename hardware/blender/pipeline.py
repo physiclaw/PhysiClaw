@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 
 from hardware.blender.animation import camera, handset, opener, timeline
-from hardware.blender.chapters import OPENER, RAILS, Chapter, assembly_clock
+from hardware.blender.chapters import END_CARD, OPENER, RAILS, Chapter, assembly_clock
 from hardware.port.filesystem import sha256_file
 from hardware.scheme import BLENDER_DIR, REPO_ROOT
 
@@ -106,11 +106,21 @@ def build(chapters: Iterable[Chapter], force: bool = False) -> None:
     ]
     if not needed:
         return
-    from hardware.blender import cad
-
     CACHE.mkdir(exist_ok=True, parents=True)
     with TemporaryDirectory(dir=CACHE) as work:
         root = Path(work)
+        # The end card needs only the artwork, even on a fresh checkout.
+        if END_CARD in needed:
+            folder = root / END_CARD.id
+            folder.mkdir()
+            blender("bake", folder)
+            publish(folder / "animation.blend", scene_path(END_CARD), inputs)
+            needed.remove(END_CARD)
+            if not needed:
+                return
+
+        from hardware.blender import cad
+
         print("Building assembly parts from CAD", flush=True)
         cad.export(root)
         blender("build", root)

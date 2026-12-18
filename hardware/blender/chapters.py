@@ -1,7 +1,7 @@
 """Assembly film in playback order, including chapter names and motion keys.
 
 Each key maps a local playback frame to a pose in the assembly choreography.
-The last key is the cut (exclusive). The opener uses seconds on its own clock.
+The last key is the cut (exclusive). The opener and end card use local seconds.
 """
 
 from dataclasses import dataclass
@@ -434,6 +434,7 @@ _TRACKS = (
         (1204, 55.6244975), (1332, 55.7911641), (1410, 55.9073257), (1421, 55.9410897),
         (1425, 55.9529469), (1446, 55.9614941),
     )),
+    ("PhysiClaw.ai", ((0, 0.0), (3 * FPS, 3.0))),
 )
 # fmt: on
 
@@ -450,10 +451,12 @@ def _playlist() -> tuple[Chapter, ...]:
 
 CHAPTERS = _playlist()
 OPENER, RAILS, CORNERS = CHAPTERS[:3]
-ASSEMBLY = CHAPTERS[-1]
-TOTAL_FRAMES = ASSEMBLY.offset + ASSEMBLY.frames
+ASSEMBLY_CHAPTERS = CHAPTERS[1:-1]
+ASSEMBLY = ASSEMBLY_CHAPTERS[-1]
+END_CARD = CHAPTERS[-1]
+TOTAL_FRAMES = END_CARD.offset + END_CARD.frames
 
 
 def assembly_clock() -> NDArray[np.float64]:
-    """The opener uses seconds. The remaining chapters share one assembly clock."""
-    return np.concatenate([chapter.times() for chapter in CHAPTERS[1:]])
+    """Only the assembly chapters share the continuous camera and part tracks."""
+    return np.concatenate([chapter.times() for chapter in ASSEMBLY_CHAPTERS])

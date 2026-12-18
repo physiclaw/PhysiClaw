@@ -93,11 +93,11 @@ def add_to(shots: ShotList) -> None:
     # Look past the motor cables at the blue lead leaving the holder.
     # Keep its copper tip against the dark rail, clear of the cut end.
     view(53.585, (-81, 198, 59), 46, 193, 13, 53.823, anchor=(-65, 181, 68))
-    view(53.965, arch, 164, 121, 12, 54.048, anchor=arch)
+    view(53.965, arch, 164, 121, 12, 54.034, anchor=arch)
 
     # 23. First see up under the tripod stud, then above the angle bracket
     # for the nut. Keep the base of the arm visible as its socket seats.
-    wide(54.067, 54.086, fit=54.118, anchor=(420, -25, 43))
+    wide(54.072, 54.086, fit=54.118, anchor=(420, -25, 43))
     view(54.118, (419, -25, 31), 65, 38, -19, 54.1691, anchor=(420, -25, 47))
     view(54.19325, (414, -25, 45), 72, 21, 17, 54.2839, anchor=(405, -25, 32))
     # Round the vertical leg to see the M5 tip and the loose T-nut.
@@ -120,7 +120,7 @@ def add_to(shots: ShotList) -> None:
     view(55.294, (133, -25, 40), 78, 14, 10, 55.495, anchor=mount)
     view(55.569, (35, -12, 126), 312, 38, 39, anchor=(15, -25, 220))
     view(55.624, (50, -18, 209), 144, 87, 14, 55.663)
-    # Keep the lead in profile through both ties, then ease back to the
-    # normal working-side view of the assembled machine.
-    view(55.739, (111, -20, 137), 123, 84, 0, 55.79, anchor=(109, -25, 127))
+    # Follow the cable from the two ties to the plug before the last orbit.
+    view(55.739, (111, -20, 137), 123, 84, 0, 55.768, anchor=(125, -18, 106))
+    view(55.811, (128, 52, 49), 195, 56, 30, 55.83, anchor=(125, 56, 24))
     wide(55.895, 56.01, fit=55.925)

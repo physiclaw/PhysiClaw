@@ -1,4 +1,4 @@
-"""Build the phone display and animate the tap and chapter 02 handoff."""
+"""Build the opening phone display and the matching closing card."""
 
 import subprocess
 from pathlib import Path
@@ -21,8 +21,18 @@ from hardware.blender.animation.handset import (
 from hardware.blender.scene import phone, tools
 from hardware.blender.scene.api import bpy
 
+BRAND = """<g transform="translate(-180 0)">@CRAB@</g>
+  <text x="0" y="332" text-anchor="middle" font-family="Adwaita Sans,sans-serif" font-size="137"
+    font-weight="700" letter-spacing="-2" fill="#18181b">PhysiClaw<tspan
+    font-weight="600" fill="#d4511a">.ai</tspan></text>"""
+
 DISPLAY = {
-    "home": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 2868" width="1320" height="2868">
+    "end": f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="3840" height="2160">
+  <rect width="1920" height="1080" fill="#f3f5f5"/>
+  <g transform="translate(960 336)">{BRAND}</g>
+</svg>
+""",
+    "home": f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 2868" width="1320" height="2868">
   <rect width="1320" height="2868" fill="#fff"/>
   <!-- Physical camera cutout. The rest of the display is full screen. -->
   <rect x="472" y="42" width="376" height="110" fill="#020307" rx="55"/>
@@ -30,10 +40,7 @@ DISPLAY = {
   <circle cx="790" cy="97" r="16" fill="#080e14"/>
   <circle cx="798" cy="91" r="6" fill="#193152"/>
   <!-- Center the crab above its wordmark, leaving room for the tools button. -->
-  <g transform="translate(480 1426)">@CRAB@</g>
-  <text x="660" y="1758" text-anchor="middle" font-family="Adwaita Sans,sans-serif" font-size="137"
-    font-weight="700" letter-spacing="-2" fill="#18181b">PhysiClaw<tspan
-    font-weight="600" fill="#d4511a">.ai</tspan></text>
+  <g transform="translate(660 1426)">{BRAND}</g>
 </svg>
 """,
     "icon": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="-165 -165 330 330" width="660" height="660">
@@ -61,6 +68,7 @@ def _texture(name: str, work: Path) -> Path:
     if "@CRAB@" in svg:
         mark = CRAB.read_text(encoding="utf-8").split(">", 1)[1].rsplit("</svg>", 1)[0]
         svg = svg.replace("@CRAB@", mark)
+    if name == "home":
         # Compensate for the bright OLED under the studio AgX transform.
         # This value renders as the manual's #d4511a on the white screen.
         svg = svg.replace("#d4511a", "#6e240c")
@@ -70,7 +78,7 @@ def _texture(name: str, work: Path) -> Path:
 
 
 def _panel(label: str, texture: Path, w: float, h: float, r: float, gain: float) -> Any:
-    """Flat emissive OLED with rounded glass corners and a packed UV texture."""
+    """Emissive panel with a packed UV texture and optional rounded glass."""
     verts = []
     for j, (x, y) in enumerate(((1, 1), (-1, 1), (-1, -1), (1, -1))):
         for angle in np.linspace(j, j + 1, 32 if r else 1) * np.pi / 2:
@@ -104,7 +112,7 @@ def _panel(label: str, texture: Path, w: float, h: float, r: float, gain: float)
     emission.inputs["Strength"].default_value = gain
     link(tex.outputs["Color"], emission.inputs["Color"])
     surface = nodes["Material Output"].inputs["Surface"]
-    if texture.suffix == ".exr":
+    if not r:
         link(emission.outputs[0], surface)
     else:
         # A faint reflection of the descending tip gives the glass depth.
@@ -119,6 +127,20 @@ def _panel(label: str, texture: Path, w: float, h: float, r: float, gain: float)
         link(add.outputs[0], surface)
     nodes.remove(nodes["Principled BSDF"])
     return panel
+
+
+def end_card(scene: Any, work: Path) -> None:
+    """Show only the crab and wordmark against the studio backdrop color."""
+    bpy.data.batch_remove(ids=list(scene.objects))
+    scene.view_settings.view_transform = "Standard"
+    scene.render.dither_intensity = 0
+    cam = tools.object_for("End card", bpy.data.cameras.new("End card"))
+    cam.data.type = "ORTHO"
+    # Leave a little bleed so antialiasing never samples the panel edges.
+    cam.data.ortho_scale = 1.90
+    cam.location.z = 2
+    scene.camera = cam
+    _panel("PhysiClaw.ai", _texture("end", work), 1920, 1080, 0, 1)
 
 
 def build(scene: Any, work: Path) -> None:

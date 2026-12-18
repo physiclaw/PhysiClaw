@@ -78,7 +78,7 @@ def visibility(obj: Any, hidden: NDArray[Any]) -> None:
     animate(obj, "hide_viewport", hidden)
 
 
-def camera_view(scene: Any) -> None:
+def camera_view(scene: Any, *, textured: bool = False) -> None:
     """Open saved scenes on the camera with the lights and guides hidden."""
     scene.sync_mode = "FRAME_DROP"
     scene.camera.data.passepartout_alpha = 1
@@ -91,4 +91,6 @@ def camera_view(scene: Any) -> None:
             space.region_3d.view_camera_zoom = 12
             space.overlay.show_overlays = False
             space.shading.type = "SOLID"
-            space.shading.color_type = "MATERIAL"
+            space.shading.color_type = "TEXTURE" if textured else "MATERIAL"
+            if textured:
+                space.shading.light = "FLAT"

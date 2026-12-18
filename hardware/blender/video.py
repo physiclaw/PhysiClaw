@@ -10,8 +10,8 @@ from tempfile import TemporaryDirectory
 
 from hardware.blender import pipeline
 from hardware.blender.chapters import (
-    ASSEMBLY,
     CHAPTERS,
+    END_CARD,
     FPS,
     SAMPLE_RATE,
     TOTAL_FRAMES,
@@ -187,14 +187,10 @@ def chapter_video(chapter: Chapter, folder: Path, *, final: bool, force: bool) -
             if not complete(frame, height):
                 frame.unlink()
         pipeline.render(chapter, "movie", work, final)
-        source = (
-            "-framerate",
-            str(FPS),
-            "-start_number",
-            "1",
-            "-i",
-            work / "shot-%04d.bmp",
-        )
+        source = ("-framerate", str(FPS))
+        if chapter == END_CARD:
+            source += ("-loop", "1", "-t", str(chapter.frames / FPS))
+        source += ("-start_number", "1", "-i", work / "shot-%04d.bmp")
     output = work / "chapter.mp4"
     mux(
         output,
@@ -202,7 +198,7 @@ def chapter_video(chapter: Chapter, folder: Path, *, final: bool, force: bool) -
         *source,
         encode=not reuse,
         offset=chapter.offset,
-        ending=chapter == ASSEMBLY,
+        ending=chapter == END_CARD,
         height=height,
     )
     pipeline.publish(output, movie, key)

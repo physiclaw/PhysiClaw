@@ -60,17 +60,19 @@ and camera files for each chapter.
 | Render stills from the last frame of chapter 23 | `make hw-blender ARGS=--pictures` |
 | Render chapter 10 at 540p | `make hw-video ARGS=10` |
 | Render chapter 10 at 1080p | `make hw-video ARGS="10 --final"` |
+| Render the PhysiClaw.ai end card at 540p | `make hw-video ARGS=24` |
 | Render all chapters and the complete video | `make hw-video` |
-| Join all 23 existing draft videos | `make hw-video ARGS=--join` |
-| Join all 23 existing final videos | `make hw-video ARGS="--join --final"` |
+| Join all 24 existing draft videos | `make hw-video ARGS=--join` |
+| Join all 24 existing final videos | `make hw-video ARGS="--join --final"` |
 
 By default, the build writes editable scenes to `hardware/output/blender/scenes/`.
 The adjacent `draft/` and `final/` directories hold the videos and a
-`pictures/` subdirectory for stills. Draft renders use 540p and 6 samples.
+`pictures/` subdirectory for stills. Draft renders use 540p and 6 samples,
+except for the end card, which uses 64 samples to keep the lettering sharp.
 Pass `--final` in `ARGS` for 1080p and up to 64 samples. Both video presets
 use 24 fps.
 
-Render any changed chapters before running `--join`. It combines the 23
+Render any changed chapters before running `--join`. It combines the 24
 existing chapter videos in the selected directory into
 `PhysiClaw-assembly.mp4` without rendering new frames.
 

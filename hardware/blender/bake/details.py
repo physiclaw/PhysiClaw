@@ -75,17 +75,36 @@ def _mount_components(board: Any, cooler: Any) -> None:
         mesh.free()
 
 
+def _return_spring(obj: Any) -> NDArray[np.float64]:
+    """Wind the tapered spring between the housing and the retaining clip, in mm."""
+    turns = np.linspace(0, 4.5, 433)[:, None]
+    angle = 2 * np.pi * turns
+    # Leave 5/8 of a turn flat at each seat so the coils clear at full stroke.
+    lift = np.clip((turns - 0.625) / 3.25, 0, 1)
+    wire = 0.24
+    section = 2 * np.pi * np.arange(16) / 16
+    radius = 6.06 - 2.58 * lift + wire * np.cos(section)
+    z = 90.5 + wire + (10.5 - 2 * wire) * lift - wire * np.sin(section)
+    x = radius * np.cos(angle)
+    y = radius * np.sin(angle) - 7.5
+    tools.loft(obj, np.stack((x, y, z), axis=-1))
+    return np.broadcast_to(lift, radius.shape)
+
+
 def stroke(obj: Any, index: int, distances: NDArray[np.float32]) -> None:
     """Compress the spring against its seat while the plunger follows the tip."""
+    spring = _return_spring(obj).flat if index == 254 else None
+    if not distances.any():
+        return
     travel = 5.5  # mm
     obj.shape_key_add(name="Released")
     key = obj.shape_key_add(name="Screen contact")
     world = obj.matrix_world.copy()
     local = world.inverted()
-    for point in key.data:
+    for i, point in enumerate(key.data):
         p = world @ point.co
-        if index == 254:
-            p.z = 0.090502 + (p.z - 0.090502) * (1 - travel / 10.5)
+        if spring is not None:
+            p.z -= 0.001 * travel * spring[i]
         elif p.z > 0.09052 or p.z < 0.05849:
             p.z -= 0.001 * travel
         point.co = local @ p

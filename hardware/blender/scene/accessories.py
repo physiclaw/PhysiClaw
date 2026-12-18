@@ -3,6 +3,7 @@
 import numpy as np
 
 from hardware.blender import paths
+from hardware.blender.parts import CAMERA_LEAD
 from hardware.blender.scene import gooseneck, harness, pcb, tools, webcam
 from hardware.blender.scene.api import Matrix, Vector, bpy
 from hardware.blender.scene.shapes import Components, label, part, turned
@@ -117,7 +118,7 @@ def _motors(names: tuple[str, ...]) -> None:
         "Steel  |  Laser mark",
         (0, -15.012, 74.8),
         1.95,
-        (90, -90, 0),
+        (90, 90, 0),
         1.1,
     )
     for i, x, z in ((337, -47.5, 51), (341, 47.5, 55)):
@@ -193,7 +194,7 @@ def _usb(names: tuple[str, ...]) -> None:
         (151, 120, 4.6),
         (151, 133, 5.12),
     ]
-    cable = part(names[376], plastic, "CURVE")
+    cable = part(names[CAMERA_LEAD], plastic, "CURVE")
     cable.location = np.array(points[0]) * 0.001
     data = cable.data
     data.dimensions = "3D"

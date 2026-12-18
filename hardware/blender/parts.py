@@ -6,6 +6,9 @@ label and occurrence within that procedure. Repeated hardware shares a label.
 
 from collections import Counter
 
+# The cable is a separate curve from the webcam and its strain relief.
+CAMERA_LEAD = 376
+
 # Each row gives the first channel index, the procedure and its component order.
 _LAYOUT: dict[str, tuple[str, ...]] = {
     # 000

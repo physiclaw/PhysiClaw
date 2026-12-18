@@ -3,6 +3,7 @@
 import argparse
 import subprocess
 import sys
+from itertools import pairwise
 from pathlib import Path
 
 import numpy as np
@@ -13,7 +14,10 @@ from hardware.blender.__main__ import chapter_id, main
 from hardware.blender.animation import camera, handset, opener, timeline, timing
 from hardware.blender.chapters import (
     ASSEMBLY,
+    ASSEMBLY_CHAPTERS,
     CHAPTERS,
+    CORNERS,
+    END_CARD,
     FPS,
     OPENER,
     RAILS,
@@ -26,6 +30,9 @@ def test_chapter_order_and_motion_keys():
     assert OPENER.id == "01"
     assert RAILS.id == "02"
     assert ASSEMBLY.id == "23"
+    assert END_CARD.id == "24"
+    assert END_CARD.title == "PhysiClaw.ai"
+    assert END_CARD.frames == 3 * FPS
     assert OPENER.frames / FPS == 9.5
     assert len(set(parts.NAMES)) == timeline.PART_COUNT
     assert len(parts.CAD_CHANNELS) == 334
@@ -43,7 +50,9 @@ def test_chapter_order_and_motion_keys():
         assert len(chapter.times()) == chapter.frames
         cursor += chapter.frames
     assert cursor == TOTAL_FRAMES
-    assert np.all(np.diff(assembly_clock()) > 0)
+    clock = assembly_clock()
+    assert np.all(np.diff(clock) > 0)
+    assert len(clock) + OPENER.frames == END_CARD.offset
 
 
 @pytest.fixture(scope="module")
@@ -59,15 +68,25 @@ def camera_track(part_bounds):
 
 def test_assembly_cuts_hold_the_same_view(camera_track):
     _, views = camera_track
-    for chapter in CHAPTERS[2:]:
+    for chapter in ASSEMBLY_CHAPTERS[1:]:
         cut = chapter.assembly_slice.start
         # Leave a stationary frame either side for the motion blur shutter.
         assert not np.diff(views[cut - 2 : cut + 2], axis=0).any(), chapter.title
 
 
-def test_overviews_keep_the_same_screen_direction(camera_track):
+def test_part_visibility_matches_across_assembly_cuts(part_bounds):
+    time = assembly_clock()
+    cuts = np.array([c.assembly_slice.start for c in ASSEMBLY_CHAPTERS[1:]])
+    pairs = np.column_stack((cuts - 1, cuts)).ravel()
+    opacity = timeline.poses(time[pairs], part_bounds)[:, :, 4]
+    np.testing.assert_array_equal(opacity[::2], opacity[1::2])
+
+
+def test_overviews_look_down_from_the_front_left(camera_track):
     _, views = camera_track
-    # Return to the same side of the frame as more hardware is added.
+    # The eye is left of the centre, in front of the frame and above the bench.
+    x, y, z = views[-1, 6:9]
+    assert x < 0 and y < 0 and z > 0
     for number in (*range(2, 14), 16, 18, 19, 20):
         start = CHAPTERS[number - 1].assembly_slice.start
         np.testing.assert_allclose(views[start, :9], views[-1, :9])
@@ -90,6 +109,7 @@ def test_camera_holds_for_insertions(camera_track, part_bounds):
     time, views = camera_track
     # Read the action frames from the part tracks so the test follows edits.
     for number, components, channel in (
+        (2, [0, 3], 1),  # Both long rails close against the crossbars
         (7, [222, 223, 224, 225], 6),  # Motor A screw turns
         (8, [232, 233, 234, 235], 6),  # Motor B screw turns
         (9, [241, 242, 244, 245], 6),  # Pulley set screws
@@ -103,6 +123,17 @@ def test_camera_holds_for_insertions(camera_track, part_bounds):
         moving = np.diff(poses[:, components, channel], axis=0) != 0
         assert moving.any(axis=0).all()
         assert not np.diff(views[span], axis=0)[moving.any(axis=1)].any(), chapter.title
+
+
+def test_corner_plate_screws_seat_before_the_nuts_go_on(part_bounds):
+    poses = timeline.poses(CORNERS.times(), part_bounds)
+    for second, screw in ((3, 23), (4, 24)):
+        # The screw and plate share the same lift once the head touches.
+        lifted = poses[second * FPS :, :, 3]
+        np.testing.assert_allclose(lifted[:, screw], lifted[:, 20], atol=1e-5)
+
+    # Keep each nut in its slot-entry orientation until the plate lands.
+    np.testing.assert_allclose(poses[6 * FPS : 15 * FPS, 21:23, 6], np.pi / 2)
 
 
 def test_camera_motion_uses_playback_frames(camera_track, part_bounds):
@@ -130,15 +161,32 @@ def test_camera_tracks_the_loaded_rails(camera_track, part_bounds):
     np.testing.assert_allclose(progress(camera_y), progress(rail_y), atol=1e-6)
 
 
+def test_camera_closes_in_during_final_motor_tightening(camera_track):
+    time, views = camera_track
+    first = timing.MOUNT_TURNS[0][1]
+    last = timing.MOUNT_TURNS[-1][1] + timing.TURN_DURATION
+    # The short socket turns are hard to see at the tensioning distance.
+    heights = views[(time >= first) & (time <= last), 12]
+    assert np.all(np.diff(heights) < 0)
+
+
+def test_prepared_leads_remain_visible_while_threading(part_bounds):
+    chapter = CHAPTERS[16]
+    leads = timeline.poses(chapter.times(), part_bounds)[:, 426:428]
+    assert np.all(leads[:, :, 4] == 1)
+    assert np.all(leads[:, :, 5] > 0)
+
+
 def test_chapter_selection():
     assert chapter_id("1") == chapter_id("01") == OPENER
     assert chapter_id(ASSEMBLY.id) == ASSEMBLY
-    for invalid in ("00", "-1", "24", "intro"):
+    assert chapter_id("24") == END_CARD
+    for invalid in ("00", "-1", "25", "intro"):
         with pytest.raises(argparse.ArgumentTypeError):
             chapter_id(invalid)
 
 
-def test_pictures_use_final_chapter(monkeypatch, tmp_path):
+def test_pictures_use_assembled_machine(monkeypatch, tmp_path):
     from hardware.blender import __main__ as command
 
     calls = []
@@ -177,7 +225,7 @@ def test_scene_cache_tracks_nested_modules_independently_of_music(
     for name in ("animation/shots/frame.py", "bake/belts.py", "scene/studio.py"):
         module = source / name
         module.parent.mkdir(parents=True)
-        module.write_text("settings = 1")
+        module.write_text("settings = 1", encoding="utf-8")
         after = pipeline.scene_inputs()
         assert after != before
         before = after
@@ -193,14 +241,16 @@ def test_music_phrases_fit_between_picture_cues():
 
     starts = [start for start, _ in MOVEMENTS]
     assert starts[0] == OPENER.frames / FPS
-    assert np.all(np.diff([*starts, WIDE_SHOT, TOTAL_FRAMES / FPS]) > 0)
+    assert np.all(np.diff([*starts, WIDE_SHOT, END_CARD.offset / FPS]) > 0)
     for _, phrases in MOVEMENTS:
         assert phrases
         for phrase in phrases:
             chords = phrase.chords.split()
             assert len(chords) == 4
             assert all(chord in CHORDS for chord in chords)
-            assert all(0 <= beat < 16 for beat, _ in phrase.melody)
+            for line in (phrase.melody, phrase.answer):
+                assert all(0 <= beat < 16 and 0 <= pitch <= 127 for beat, pitch in line)
+                assert all(a < b for (a, _), (b, _) in pairwise(line))
 
 
 def test_music_cache_follows_retimed_cuts_and_rail_motion(monkeypatch, tmp_path):
@@ -208,8 +258,8 @@ def test_music_cache_follows_retimed_cuts_and_rail_motion(monkeypatch, tmp_path)
     chapters = tmp_path / "chapters.py"
     rails = tmp_path / "animation/timing.py"
     rails.parent.mkdir()
-    chapters.write_text("cuts = [24, 48]")
-    rails.write_text("RAIL_TRANSFER = (1, 2)")
+    chapters.write_text("cuts = [24, 48]", encoding="utf-8")
+    rails.write_text("RAIL_TRANSFER = (1, 2)", encoding="utf-8")
     keys = []
 
     def current(path, key):
@@ -223,20 +273,24 @@ def test_music_cache_follows_retimed_cuts_and_rail_motion(monkeypatch, tmp_path)
         (rails, "RAIL_TRANSFER = (2, 3)"),
     ):
         video.soundtrack.__wrapped__()
-        file.write_text(text)
+        file.write_text(text, encoding="utf-8")
     video.soundtrack.__wrapped__()
     assert len(set(keys)) == 3
 
 
+@pytest.fixture
+def scene_output(tmp_path, monkeypatch):
+    monkeypatch.setattr(pipeline, "BLENDER_DIR", tmp_path)
+    monkeypatch.setattr(pipeline, "CACHE", tmp_path / ".cache")
+    monkeypatch.setattr(pipeline, "SCENES", tmp_path / "scenes")
+
+
 def test_opener_builds_its_display_from_the_rail_scene(
-    monkeypatch, tmp_path, part_bounds
+    monkeypatch, scene_output, part_bounds
 ):
     pytest.importorskip("build123d")
     from hardware.blender import cad
 
-    monkeypatch.setattr(pipeline, "BLENDER_DIR", tmp_path)
-    monkeypatch.setattr(pipeline, "CACHE", tmp_path / ".cache")
-    monkeypatch.setattr(pipeline, "SCENES", tmp_path / "scenes")
     monkeypatch.setattr(cad, "export", lambda folder: None)
     calls = []
 
@@ -272,6 +326,20 @@ def test_opener_builds_its_display_from_the_rail_scene(
     assert pipeline.scene_path(OPENER).read_bytes() == b"generated"
 
 
+def test_end_card_builds_without_the_parts_scene(scene_output, monkeypatch):
+    calls = []
+
+    def blender(stage, folder, *, scene=None):
+        calls.append((stage, folder.name, scene))
+        (folder / "animation.blend").touch()
+
+    monkeypatch.setattr(pipeline, "blender", blender)
+    pipeline.build([END_CARD])
+    pipeline.build([END_CARD])
+    assert calls == [("bake", END_CARD.id, None)]
+    assert pipeline.scene_path(END_CARD).is_file()
+
+
 def test_join_uses_one_continuous_score_and_ordered_chapters(tmp_path, monkeypatch):
     for chapter in CHAPTERS:
         (tmp_path / f"{chapter.stem}.mp4").touch()
@@ -289,6 +357,7 @@ def test_join_uses_one_continuous_score_and_ordered_chapters(tmp_path, monkeypat
             f"START={c.offset}" for c in CHAPTERS
         ]
         assert lines[-2] == f"END={TOTAL_FRAMES}"
+        assert lines[-1] == "title=24 · PhysiClaw.ai"
         output.touch()
 
     monkeypatch.setattr(video, "mux", mux)
