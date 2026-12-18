@@ -1,119 +1,93 @@
-# Firmware
+# FluidNC firmware
 
-Build the FluidNC bundle used by `physiclaw flash` for the MKS DLC32 V2.1 board.
-`firmware.py` combines upstream release binaries with the adjacent `config.yaml`.
-For installation, see the [setup guide](../docs/set-up/firmware.mdx)
-([中文](../docs/set-up/firmware.zh.mdx)).
+`make firmware` builds one bundle for both boards at `firmware/output/fluidnc.zip`.
+Each board has its own pin assignments and motor driver settings.
 
-## Build
+| Controller | `--board` | Machine configuration |
+| --- | --- | --- |
+| PCW-MC-01 v1.0 | `pcw-mc-01` | [pcw-mc-01/config.yaml](pcw-mc-01/config.yaml) |
+| MKS DLC32 V2.1 | `mks-dlc32` | [mks-dlc32/config.yaml](mks-dlc32/config.yaml) |
 
-From the repository root, with uv and Python 3.12 or newer:
+## Build and preview
+
+Run the commands from the repository root with Make, [uv](https://docs.astral.sh/uv/)
+and Python 3.12 or later. Each build clears `firmware/output/` except for
+`.cache/`.
 
 ```bash
 make firmware
-make firmware ARGS="--help"
-make firmware ARGS="--tag v4.1.0"
+uv run physiclaw flash --bundle firmware/output/fluidnc.zip --dry-run
 ```
 
-The default FluidNC release is **v4.1.0**, set by `DEFAULT_TAG` in `firmware.py`.
-The standalone script declares its image-building dependencies through PEP 723; uv installs
-them without requiring the PhysiClaw package. To run without Make or choose a
-custom destination:
+The preview checks both profiles, image sizes, partition boundaries and
+SHA-256 checksums without opening a serial port.
+
+## Flash a board
+
+Back up any custom files on the controller. Flashing replaces its filesystem.
+Connect the board over USB and turn on its 12 V supply.
 
 ```bash
-uv run firmware/firmware.py --out /tmp/fluidnc.zip
+uv run physiclaw flash --bundle firmware/output/fluidnc.zip
 ```
 
-## Output and cache
+The CLI identifies the board by its USB serial adapter. Use `--port` to
+select among multiple adapters and `--board` if the adapter is unrecognized.
+Without `--bundle`, the CLI downloads the published firmware.
 
-Paths are relative to this script, regardless of the working directory:
+## Flash layout
 
-```text
-firmware/output/
-├── fluidnc.zip          # completed flash bundle
-└── .cache/             # preserved between builds
-    ├── .build.lock     # prevents overlapping builds; unlocked automatically on exit
-    └── v4.1.0/         # release metadata and downloaded ZIP/ELF
-```
+The CLI writes four shared images and one board-specific LittleFS image.
+The ESP32 application targets 4 MiB of flash in DIO mode at 80 MHz.
 
-Every build clears generated files from `output/`, **preserving `.cache/`**.
-Images use a fresh temporary directory under `output/`; only the seven named
-entries below enter the ZIP. A failed build leaves no old managed bundle.
-`--help` changes nothing. A custom output outside `output/` is replaced only
-when the new ZIP is complete; its packaging temporary file sits beside it for
-atomic replacement.
+| Offset | Bundle file | Source |
+| --- | --- | --- |
+| `0x1000` | `bootloader.bin` | `wifi/bootloader.bin` from the FluidNC POSIX ZIP |
+| `0x8000` | `partitions.bin` | Adapted from `wifi/partitions.bin` |
+| `0xe000` | `boot_app0.bin` | `common/boot_app0.bin` from the POSIX ZIP |
+| `0x10000` | `firmware.bin` | Converted from `esp32-noradio-firmware.elf` |
+| `0x3d0000` | `<board>/littlefs.bin` | 128 KiB filesystem containing `/config.yaml` |
 
-Online builds check current GitHub release metadata and verify cached assets
-against GitHub's SHA-256 and size. Corrupt, partial, or replaced assets are
-redownloaded. Releases without checksums are downloaded fresh. Temporary
-failures retry up to eight times, resuming only the current download. Missing
-releases or assets fail immediately with a link to available releases.
+The ZIP also includes both source configurations, the FluidNC release tag
+in `fluidnc_version.txt` and the SHA-256 hashes in `checksums.json`.
 
-For an offline build, supply both inputs from the same release. Keep them
-outside the cleaned output folder or inside `.cache/`:
+The CLI requires 128 KiB for LittleFS and reserves the last 64 KiB at
+`0x3f0000` for [ESP32 core dumps](https://docs.espressif.com/projects/esp-idf/en/v4.4.7/esp32/api-guides/core_dump.html).
+Flashing preserves saved dumps unless you use `--erase` to clear the entire chip.
+
+## Build options
+
+The default release is **v4.1.1**. The builder checks the size and SHA-256
+of both downloads against `PINNED_ASSETS` in [firmware.py](firmware.py).
+Use `make firmware ARGS="--help"` for release and output options.
+
+To use local files, supply the POSIX ZIP and ELF from the same release.
+Keep them outside `firmware/output/` or in its `.cache/` directory.
 
 ```bash
-uv run firmware/firmware.py --tag v4.1.0 \
-  --posix-zip /path/to/fluidnc-v4.1.0-posix.zip \
+uv run firmware/firmware.py --tag v4.1.1 \
+  --posix-zip /path/to/fluidnc-v4.1.1-posix.zip \
   --elf /path/to/esp32-noradio-firmware.elf
 ```
 
-Successful cached builds print five lines: release and cleanup status, two
-verified inputs, the bundle path/size/file count, and its SHA-256. Downloads and
-failures add details as needed; image-converter diagnostics appear on failure.
-Colors are disabled for redirected output and when `NO_COLOR` is set.
+## Test changes
 
-## Bundle contents
-
-| File | Source | Flash offset |
-| --- | --- | --- |
-| `bootloader.bin` | `wifi/bootloader.bin` in the upstream POSIX ZIP | `0x1000` |
-| `partitions.bin` | `wifi/partitions.bin` in the same ZIP | `0x8000` |
-| `boot_app0.bin` | `common/boot_app0.bin` in the same ZIP | `0xe000` |
-| `firmware.bin` | Converted from `esp32-noradio-firmware.elf` | `0x10000` |
-| `littlefs.bin` | Generated filesystem containing only `/config.yaml` | `0x3d0000` |
-| `config.yaml` | This directory's machine configuration | Reference only |
-| `fluidnc_version.txt` | FluidNC release tag followed by a newline | Reference only |
-
-The POSIX ZIP lacks the `noradio` variant, so the builder converts its ELF with
-ESP32, DIO flash mode, 80 MHz flash frequency, and 4 MB flash size. LittleFS uses
-4096-byte blocks and the library's default disk version. Its size comes from
-the partition table. The builder rejects incompatible partition addresses,
-overlaps, and regions outside the 4 MB layout before conversion. Each image must
-fit its flash region, and the filesystem image must fill its partition exactly.
-
-`main()` parses options, locks and cleans the workspace, resolves release
-assets, then calls `build_bundle()`. That function accepts local inputs and
-never downloads. Image tools are imported lazily, so imports and `--help` need
-only the standard library. ZIP entry order, timestamps, and permissions are
-fixed for reproducible packaging.
-
-## Change and verify
-
-Keep config comments on their own lines: FluidNC's YAML subset does not support
-inline comments. Keep flash offsets aligned with
-[`physiclaw.cli.flash.FLASH_LAYOUT`](../src/physiclaw/cli/flash.py).
+Put YAML comments on their own lines. FluidNC does not support inline
+comments. When changing the partition layout, update both the builder and
+the [CLI validator](../src/physiclaw/cli/_flash_layout.py).
 
 ```bash
-uv run pytest tests/firmware tests/cli/test_flash.py tests/test_site_contract.py
-uv run ruff check firmware/ tests/firmware/
-uv run ruff format --check firmware/ tests/firmware/
+uv run pytest tests/firmware tests/cli/test_flash.py
 ```
-
-Tests cover cache integrity, cleanup, concurrency, download failures, image
-layout and deterministic packaging without flashing a board. Site contract
-checks require a sibling `PhysiClaw-site` checkout.
 
 ## Publish
 
-After building and validating:
+After verifying the bundle, replace the firmware release asset.
 
 ```bash
 gh release upload firmware_fluidNC firmware/output/fluidnc.zip \
   --clobber -R physiclaw/PhysiClaw
 ```
 
-Then redeploy `PhysiClaw-site`. Its `scripts/fetch-downloads.mjs` copies the asset
-to [the firmware download URL](https://physiclaw.ai/downloads/firmware/fluidnc.zip)
-used by `physiclaw flash`. The URL stays stable; `fluidnc_version.txt` records
-the bundled version.
+Redeploy `PhysiClaw-site` to refresh the [firmware download](https://physiclaw.ai/downloads/firmware/fluidnc.zip)
+used by `physiclaw flash`.

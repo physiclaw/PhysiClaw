@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 from pathlib import Path
 
 import pytest
@@ -15,7 +14,14 @@ from physiclaw.cli import _flash_layout
 from physiclaw.cli.flash import BOARD_NAMES, FLASH_LAYOUT
 from physiclaw.core.hardware.arm import X_TRAVEL, Y_TRAVEL
 from physiclaw.core.hardware.solenoid import Solenoid
-from tests.flash_helpers import flash_table, partition
+from tests.flash_helpers import (
+    COREDUMP,
+    checksummed_table,
+    extra_partitions,
+    flash_table,
+    partition,
+    upstream_table,
+)
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -42,16 +48,18 @@ def test_builder_and_cli_agree_on_flash_layout():
 @pytest.mark.parametrize("app_size", [0x1000, 0x1E0000])
 def test_builder_and_cli_agree_on_image_limits(app_size):
     table = flash_table(app_size=app_size)
-    digest = hashlib.md5(table, usedforsecurity=False).digest()
-    checksummed = table + b"\xeb\xeb" + b"\xff" * 14 + digest
     expected = {
         "bootloader.bin": 0x7000,
         "partitions.bin": 0x1000,
         "boot_app0.bin": 0x2000,
         "firmware.bin": app_size,
-        "littlefs.bin": 0x30000,
+        "littlefs.bin": 0x20000,
     }
-    for data in (table, checksummed):
+    for data in (
+        table,
+        checksummed_table(table),
+        flash_table(app_size=app_size, fs_label=b"littlefs"),
+    ):
         assert (
             firmware.image_capacities(data)
             == _flash_layout.image_capacities(data)
@@ -60,7 +68,7 @@ def test_builder_and_cli_agree_on_image_limits(app_size):
 
 
 @settings(derandomize=True, max_examples=30)
-@given(order=st.permutations(range(5)), tail=st.binary(min_size=1, max_size=31))
+@given(order=st.permutations(range(6)), tail=st.binary(min_size=1, max_size=31))
 def test_partition_order_does_not_matter_and_partial_records_are_rejected(order, tail):
     table = flash_table()
     reordered = b"".join(table[i * 32 : (i + 1) * 32] for i in order)
@@ -74,6 +82,17 @@ def test_partition_order_does_not_matter_and_partial_records_are_rejected(order,
 _SMALL_APP_TABLE = flash_table(app_size=0x1000)
 
 
+def test_esp32_needs_an_end_marker_within_the_first_3_kib():
+    # Of the 96 slots, a checksummed table needs two for the MD5 and end marker.
+    full = _SMALL_APP_TABLE + extra_partitions(90)
+    assert len(full) == 0xC00
+    for validate in (firmware.image_capacities, _flash_layout.image_capacities):
+        assert validate(checksummed_table(full[:-64])) == validate(_SMALL_APP_TABLE)
+        for invalid in (full, checksummed_table(full[:-32]), full + b"\xff" * 32):
+            with pytest.raises(ValueError, match="partition"):
+                validate(invalid)
+
+
 @pytest.mark.parametrize(
     "table",
     [
@@ -83,9 +102,38 @@ _SMALL_APP_TABLE = flash_table(app_size=0x1000)
         pytest.param(b"\xff" * 32 + partition(), id="end-marker"),
         pytest.param(partition(subtype=0), id="wrong-type"),
         pytest.param(flash_table() + b"\xeb\xeb" + bytes(30), id="checksum"),
+        pytest.param(
+            checksummed_table(flash_table(), after_md5=COREDUMP), id="record-after-md5"
+        ),
+        pytest.param(
+            checksummed_table(flash_table(), after_md5=b"\xeb\xeb" + bytes(30)),
+            id="second-md5",
+        ),
+        pytest.param(flash_table(fs_label=b"custom"), id="unmountable-filesystem"),
+        pytest.param(
+            flash_table(coredump=partition(1, 3, 0x3F0000, 0x10000, b"littlefs")),
+            id="coredump-shadows-filesystem",
+        ),
         pytest.param(flash_table(app_offset=0x20000, app_size=0x1D0000), id="moved"),
         pytest.param(flash_table(app_size=0x1F0000), id="overlap"),
-        pytest.param(flash_table(fs_size=0x2F000), id="short-filesystem"),
+        pytest.param(flash_table(fs_size=0x1F000), id="short-filesystem"),
+        pytest.param(upstream_table(), id="unsplit-filesystem"),
+        pytest.param(flash_table(coredump=b""), id="missing-coredump"),
+        pytest.param(
+            flash_table(coredump=partition(1, 2, 0x3F0000, 0x10000)), id="wrong-subtype"
+        ),
+        pytest.param(
+            flash_table(coredump=partition(1, 3, 0x3F0000, 0xF000)), id="short-coredump"
+        ),
+        pytest.param(
+            flash_table(coredump=partition(1, 3, 0x3EF000, 0x10000)),
+            id="moved-coredump",
+        ),
+        pytest.param(flash_table() + COREDUMP, id="duplicate-coredump"),
+        pytest.param(flash_table(fs_size=0x30000), id="coredump-overlaps-filesystem"),
+        pytest.param(
+            _SMALL_APP_TABLE + partition(1, 3, 0x20000, 0x10000), id="stray-coredump"
+        ),
         pytest.param(flash_table(fs_size=0x40000), id="outside-flash"),
         pytest.param(flash_table() + partition(), id="duplicate-filesystem"),
         pytest.param(flash_table()[:32] + flash_table()[64:], id="missing-ota-data"),

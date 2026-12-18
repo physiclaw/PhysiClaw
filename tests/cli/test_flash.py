@@ -33,7 +33,12 @@ from serial.tools import list_ports
 from typer.testing import CliRunner
 
 from physiclaw import port as platform
-from tests.flash_helpers import flash_table
+from tests.flash_helpers import (
+    LITTLEFS_SIZE,
+    checksummed_table,
+    flash_table,
+    upstream_table,
+)
 from tests.symlink_helpers import symlink_to
 from tests.terminal_fakes import Console
 
@@ -109,9 +114,9 @@ _BUNDLE_CONTENTS = {
     "firmware.bin": b"firmware.bin",
     "fluidnc_version.txt": b"v9.9.9\n",
     "mks-dlc32/config.yaml": b"board: MKS-DLC32 V2.1\n",
-    "mks-dlc32/littlefs.bin": b"MKS image".ljust(0x30000, b"\xff"),
+    "mks-dlc32/littlefs.bin": b"MKS image".ljust(LITTLEFS_SIZE, b"\xff"),
     "pcw-mc-01/config.yaml": b"board: PCW-MC-01 v1.0\n",
-    "pcw-mc-01/littlefs.bin": b"PCW image".ljust(0x30000, b"\xff"),
+    "pcw-mc-01/littlefs.bin": b"PCW image".ljust(LITTLEFS_SIZE, b"\xff"),
 }
 
 
@@ -235,7 +240,7 @@ def test_regression_flash_http_error_closes_response_before_exiting(mocker, espt
         ("partitions.bin", 0x1000),
         ("boot_app0.bin", 0x2000),
         ("firmware.bin", 0x1E0000),
-        ("pcw-mc-01/littlefs.bin", 0x30000),
+        ("pcw-mc-01/littlefs.bin", LITTLEFS_SIZE),
     ],
 )
 @pytest.mark.parametrize("empty", [True, False], ids=["empty", "oversize"])
@@ -256,7 +261,19 @@ def test_invalid_image_size_with_matching_hash_never_erases(
     [
         (b"!", "partitions.bin"),
         (flash_table() + b"!" * 32, "partitions.bin"),
+        pytest.param(
+            checksummed_table(flash_table(), after_md5=bytes(32)),
+            "Unexpected data after partition table checksum",
+            id="bad-padding",
+        ),
+        (flash_table(fs_label=b"custom"), "Invalid LittleFS partition label"),
         (flash_table(app_size=0x1000), "firmware.bin"),
+        (flash_table(fs_size=0x30000), "Overlapping"),
+        pytest.param(
+            checksummed_table(upstream_table()),
+            "Missing core dump partition",
+            id="unsplit-filesystem",
+        ),
     ],
 )
 def test_local_bundle_respects_partition_table_before_erase(
@@ -290,7 +307,7 @@ def test_flash_preserves_image_bytes_offsets_and_uv_options(folders, images):
         flash_table(),
         app0,
         firmware,
-        filesystem.ljust(0x30000, b"\xff"),
+        filesystem.ljust(LITTLEFS_SIZE, b"\xff"),
     ]
     members = [*_IMAGE_NAMES[:-1], "mks-dlc32/littlefs.bin"]
     files = _bundle_files(dict(zip(members, images, strict=True)))
@@ -637,7 +654,7 @@ def test_invalid_profile_never_reaches_erase(
         other = "mks-dlc32" if board == "pcw-mc-01" else "pcw-mc-01"
         files[image] = files[f"{other}/littlefs.bin"]
     elif case == "short image":
-        files = _bundle_files({image: bytes(0x2FFFF)})
+        files = _bundle_files({image: bytes(LITTLEFS_SIZE - 1)})
 
     _mock_download(mocker, _zip_bytes(files.items()))
     result = runner.invoke(app, ["--erase"])

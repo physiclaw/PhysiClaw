@@ -73,11 +73,19 @@ FLASH_OFFSETS = {
 }
 FLASH_SIZE = 4 * 1024 * 1024
 LFS_BLOCK_SIZE = 4096
+COREDUMP_SIZE = 64 * 1024
+COREDUMP_OFFSET = FLASH_SIZE - COREDUMP_SIZE
+
+# ESP-IDF partition record: magic, type, subtype, offset, size, label, flags.
+_RECORD = struct.Struct("<HBBII16sI")
+_TABLE_SIZE = 0xC00  # ESP-IDF reserves the last 1 KiB of the sector for signatures.
+_COREDUMP = (1, 0x03)
+_LITTLEFS = (1, 0x82)
 # ESP-IDF partition type and subtype for each image after the table.
 _PARTITIONS = {
     (1, 0): "boot_app0.bin",
     (0, 0x10): "firmware.bin",
-    (1, 0x82): "littlefs.bin",
+    _LITTLEFS: "littlefs.bin",
 }
 
 ORDER = [
@@ -254,29 +262,54 @@ def elf2image(elf: Path, out: Path) -> None:
         raise
 
 
-def _partition_entries(partitions: bytes) -> Iterator[tuple[int, int, int, int]]:
+def _partition_entries(
+    partitions: bytes,
+) -> Iterator[tuple[int, int, int, int, bytes, int]]:
     """Read complete partition records, stopping at the MD5 or end marker."""
-    entry_size = 32
-    for i in range(0, len(partitions), entry_size):
-        entry = partitions[i : i + entry_size]
+    if len(partitions) > LFS_BLOCK_SIZE:
+        raise ValueError("partitions.bin exceeds its flash region.")
+    if len(partitions) % _RECORD.size:
+        raise ValueError("Truncated partition record in partitions.bin")
+    for i in range(0, len(partitions), _RECORD.size):
+        entry = partitions[i : i + _RECORD.size]
+        if entry == b"\xff" * _RECORD.size:
+            break
+        if i + _RECORD.size >= _TABLE_SIZE:
+            raise ValueError("Missing partition table end marker in partitions.bin")
         if entry[:2] == b"\xeb\xeb":  # ESP-IDF partition table checksum
             digest = hashlib.md5(partitions[:i], usedforsecurity=False).digest()
             if entry[16:] != digest:
                 raise ValueError("Invalid partition table checksum in partitions.bin")
+            if partitions[i + _RECORD.size :].rstrip(b"\xff"):
+                raise ValueError("Unexpected data after partition table checksum")
             break
-        if entry == b"\xff" * entry_size:
-            break
-        if entry[:2] != b"\xaaP":
+        magic, kind, subtype, offset, size, label, flags = _RECORD.unpack(entry)
+        if magic != 0x50AA:
             raise ValueError(f"Invalid partition record at {i:#x} in partitions.bin")
-        yield struct.unpack_from("<BBII", entry, 2)
+        yield kind, subtype, offset, size, label, flags
+
+
+def _with_coredump(table: bytes) -> bytes:
+    """Split only FluidNC's original filesystem, preserving labels, flags and OTA slots."""
+    entries = list(_partition_entries(table))
+    start = FLASH_OFFSETS["littlefs.bin"]
+    for i, (kind, subtype, offset, size, label, flags) in enumerate(entries):
+        if (kind, subtype, offset, size) == (*_LITTLEFS, start, FLASH_SIZE - start):
+            entries[i] = (*_LITTLEFS, start, COREDUMP_OFFSET - start, label, flags)
+            break
+    else:
+        return table
+
+    entries.append((*_COREDUMP, COREDUMP_OFFSET, COREDUMP_SIZE, b"coredump", 0))
+    if (len(entries) + 2) * _RECORD.size > _TABLE_SIZE:  # MD5 and end marker
+        raise ValueError("No room for the core dump partition in partitions.bin")
+    records = b"".join(_RECORD.pack(0x50AA, *entry) for entry in entries)
+    digest = hashlib.md5(records, usedforsecurity=False).digest()
+    return (records + b"\xeb\xeb" + b"\xff" * 14 + digest).ljust(_TABLE_SIZE, b"\xff")
 
 
 def image_capacities(partitions: bytes) -> dict[str, int]:
     """Reject layouts incompatible with the fixed flash addresses and 4 MB image."""
-    if len(partitions) > LFS_BLOCK_SIZE:
-        raise ValueError("partitions.bin exceeds its flash region.")
-    if len(partitions) % 32:
-        raise ValueError("Truncated partition record in partitions.bin")
     capacities = {
         "bootloader.bin": FLASH_OFFSETS["partitions.bin"]
         - FLASH_OFFSETS["bootloader.bin"],
@@ -284,17 +317,27 @@ def image_capacities(partitions: bytes) -> dict[str, int]:
     }
     end = FLASH_OFFSETS["partitions.bin"] + LFS_BLOCK_SIZE
     entries = sorted(_partition_entries(partitions), key=lambda entry: entry[2])
-    for ptype, subtype, offset, size in entries:
-        if name := _PARTITIONS.get((ptype, subtype)):
+    has_coredump = False
+    for ptype, subtype, offset, size, label, _ in entries:
+        name = _PARTITIONS.get((ptype, subtype))
+        if (ptype, subtype) == _COREDUMP:
+            if (offset, size) != (COREDUMP_OFFSET, COREDUMP_SIZE):
+                raise ValueError("Invalid core dump partition in partitions.bin")
+            has_coredump = True
+        elif name:
             if name in capacities:
                 raise ValueError(f"Expected one partition for {name} in partitions.bin")
             if offset != FLASH_OFFSETS[name]:
                 raise ValueError(
                     f"{name} partition moved to {offset:#x}, expected {FLASH_OFFSETS[name]:#x}."
                 )
-            if name == "littlefs.bin" and size != FLASH_SIZE - offset:
-                raise ValueError(f"Invalid LittleFS partition size: {size} bytes")
             capacities[name] = size
+
+        # FluidNC looks up data partitions by label, regardless of subtype.
+        if ptype == 1:
+            has_fs_label = label.partition(b"\0")[0] in (b"spiffs", b"littlefs")
+            if has_fs_label != (name == "littlefs.bin"):
+                raise ValueError("Invalid LittleFS partition label in partitions.bin")
 
         alignment = 0x10000 if ptype == 0 else LFS_BLOCK_SIZE
         if size <= 0 or size % LFS_BLOCK_SIZE or offset % alignment:
@@ -305,13 +348,17 @@ def image_capacities(partitions: bytes) -> dict[str, int]:
             )
         if offset + size > FLASH_SIZE:
             raise ValueError(
-                f"Partition at {offset:#x} extends beyond the 4 MB flash layout"
+                f"Flash partition at {offset:#x} extends beyond the 4 MB flash layout"
             )
         end = offset + size
 
     for name in _PARTITIONS.values():
         if name not in capacities:
             raise ValueError(f"Expected one partition for {name} in partitions.bin")
+    if not has_coredump:
+        raise ValueError("Missing core dump partition in partitions.bin")
+    if capacities["littlefs.bin"] != COREDUMP_OFFSET - FLASH_OFFSETS["littlefs.bin"]:
+        raise ValueError("Invalid LittleFS partition size in partitions.bin")
     return capacities
 
 
@@ -468,6 +515,7 @@ def build_bundle(*, tag: str, posix_zip: Path, elf: Path, out: Path) -> None:
             for name, member in BOOT_IMAGES.items()
         }
 
+    files["partitions.bin"] = _with_coredump(files["partitions.bin"])
     capacities = image_capacities(files["partitions.bin"])
     validate_image_sizes(files, capacities)
     block_count = capacities["littlefs.bin"] // LFS_BLOCK_SIZE

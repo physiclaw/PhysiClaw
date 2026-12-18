@@ -19,12 +19,20 @@ import pytest
 
 from firmware import firmware
 from physiclaw.cli.flash import _prepare_bundle
-from tests.flash_helpers import flash_table, partition
+from tests.flash_helpers import (
+    COREDUMP,
+    LITTLEFS_SIZE,
+    checksummed_table,
+    extra_partitions,
+    flash_table,
+    partition,
+    upstream_table,
+)
 from tests.symlink_helpers import symlink_to
 from tests.terminal_fakes import Console
 from tests.timing_helpers import PROCESS_TIMEOUT
 
-FILESYSTEM_IMAGE = b"filesystem".ljust(0x30000, b"\xff")
+FILESYSTEM_IMAGE = b"filesystem".ljust(LITTLEFS_SIZE, b"\xff")
 
 
 @pytest.fixture
@@ -56,7 +64,7 @@ def _release_zip(table=None, tag="v-test"):
         archive.writestr(f"fluidnc-{tag}-posix/wifi/bootloader.bin", b"boot")
         archive.writestr(
             f"fluidnc-{tag}-posix/wifi/partitions.bin",
-            flash_table() if table is None else table,
+            upstream_table() if table is None else table,
         )
         archive.writestr(f"fluidnc-{tag}-posix/common/boot_app0.bin", b"app0")
     return data.getvalue()
@@ -80,7 +88,7 @@ def compilers(mocker):
     )
 
     def store_config(data):
-        fs.context.buffer = data.ljust(0x30000, b"\xff")
+        fs.context.buffer = data.ljust(LITTLEFS_SIZE, b"\xff")
 
     stream.write.side_effect = store_config
     littlefs = mocker.Mock(return_value=fs)
@@ -515,16 +523,16 @@ def test_elf2image_preserves_failure_and_diagnostics(
 def test_build_littlefs_flushes_config_before_returning_image(bundle, compilers):
     config = b"machine: test\n"
 
-    image = bundle.build_littlefs(config, 48)
+    image = bundle.build_littlefs(config, 32)
 
-    compilers.littlefs.assert_called_once_with(block_size=4096, block_count=48)
+    compilers.littlefs.assert_called_once_with(block_size=4096, block_count=32)
     assert [call.args for call in compilers.fs.open.call_args_list] == [
         ("/config.yaml", "wb"),
         ("/config.yaml", "rb"),
     ]
     compilers.stream.write.assert_called_once_with(config)
     compilers.fs.unmount.assert_called_once()
-    assert image == config.ljust(0x30000, b"\xff")
+    assert image == config.ljust(LITTLEFS_SIZE, b"\xff")
 
 
 def test_littlefs_readback_must_match_profile(bundle, compilers, local_release):
@@ -610,7 +618,8 @@ def test_local_inputs_build_complete_bundle_without_network(
     assert sibling.read_text(encoding="utf-8") == "keep"
     compilers.elf.assert_called_once()
     assert compilers.littlefs.call_count == 2
-    assert isinstance(compilers.littlefs.call_args.kwargs["block_count"], int)
+    for call in compilers.littlefs.call_args_list:
+        assert call.kwargs == {"block_size": 4096, "block_count": 32}
     output = capsys.readouterr().out
     assert str(Path("output/bundle.zip")) in output and "10 files" in output
     assert bundle.file_sha256(out) in output
@@ -620,7 +629,7 @@ def test_local_inputs_build_complete_bundle_without_network(
         checksums = json.loads(files.pop("checksums.json"))
         expected = {
             "bootloader.bin": b"boot",
-            "partitions.bin": flash_table(),
+            "partitions.bin": checksummed_table(flash_table()),
             "boot_app0.bin": b"app0",
             "firmware.bin": b"firmware:ELF",
             "fluidnc_version.txt": b"v-test\n",
@@ -628,7 +637,7 @@ def test_local_inputs_build_complete_bundle_without_network(
         for board in bundle.BOARD_NAMES:
             config = bundle.config_path(board).read_text(encoding="utf-8").encode()
             expected[f"{board}/config.yaml"] = config
-            expected[f"{board}/littlefs.bin"] = config.ljust(0x30000, b"\xff")
+            expected[f"{board}/littlefs.bin"] = config.ljust(LITTLEFS_SIZE, b"\xff")
         assert files == expected
         assert checksums == {
             name: hashlib.sha256(data).hexdigest() for name, data in files.items()
@@ -886,9 +895,20 @@ def test_make_firmware_runs_despite_existing_firmware_directory():
     "table,message",
     [
         (partition(offset=0x200000), "littlefs.bin partition moved"),
-        (flash_table(fs_size=0), "Invalid LittleFS partition size"),
-        (flash_table(fs_size=4097), "Invalid LittleFS partition size"),
-        (flash_table(fs_size=0x2F000), "Invalid LittleFS partition size"),
+        (flash_table(fs_size=0), "Invalid partition alignment or size"),
+        (flash_table(fs_size=4097), "Invalid partition alignment or size"),
+        (flash_table(fs_size=0x1F000), "Invalid LittleFS partition size"),
+        (flash_table(coredump=b""), "Missing core dump partition"),
+        pytest.param(
+            checksummed_table(upstream_table(), after_md5=COREDUMP),
+            "Unexpected data after partition table checksum",
+            id="record-after-md5",
+        ),
+        (upstream_table(fs_label=b"custom"), "Invalid LittleFS partition label"),
+        (
+            upstream_table() + b"\xeb\xeb" + bytes(30),
+            "Invalid partition table checksum",
+        ),
     ],
 )
 def test_main_refuses_invalid_partitions_before_conversion(
@@ -1263,9 +1283,9 @@ def test_config_requires_one_matching_top_level_board_label(bundle, tmp_path, co
 @pytest.mark.parametrize(
     "table",
     [
-        flash_table(app_offset=0x20000, app_size=0x1D0000),
-        flash_table(app_size=0x1F0000),
-        flash_table(fs_size=0x40000),
+        upstream_table(app_offset=0x20000, app_size=0x1D0000),
+        upstream_table(app_size=0x1F0000),
+        upstream_table(fs_size=0x40000),
     ],
     ids=["moved-app", "overlapping-apps", "filesystem-beyond-flash"],
 )
@@ -1282,11 +1302,28 @@ def test_incompatible_flash_layout_is_rejected_before_conversion(
     assert out.read_bytes() == b"previous bundle"
 
 
+def test_split_preserves_upstream_metadata_and_replaces_md5():
+    # Ensure the builder finds the filesystem by type and address, even if first.
+    other = upstream_table()[:-32]
+    original = checksummed_table(partition(size=0x30000, label=b"littlefs") + other)
+    expected = checksummed_table(partition(label=b"littlefs") + other + COREDUMP)
+
+    assert firmware._with_coredump(original) == expected
+    assert firmware._with_coredump(expected) == expected
+
+
+def test_split_requires_space_for_the_new_record_checksum_and_end_marker():
+    # 94 upstream entries leave two records for the MD5 and end marker.
+    original = checksummed_table(upstream_table(app_size=4096) + extra_partitions(89))
+    with pytest.raises(ValueError, match="No room for the core dump partition"):
+        firmware._with_coredump(original)
+
+
 def test_firmware_larger_than_app_partition_is_rejected(
     bundle, compilers, local_release
 ):
     posix, elf, out = local_release
-    posix.write_bytes(_release_zip(flash_table(app_size=0x1000)))
+    posix.write_bytes(_release_zip(upstream_table(app_size=0x1000)))
     elf.write_bytes(b"x" * 4096)
 
     with pytest.raises(ValueError, match="firmware.bin"):
@@ -1319,7 +1356,7 @@ def test_firmware_can_exactly_fill_its_application_slot(
     bundle, compilers, local_release
 ):
     posix, elf, out = local_release
-    posix.write_bytes(_release_zip(flash_table(app_size=0x1000)))
+    posix.write_bytes(_release_zip(upstream_table(app_size=0x1000)))
     elf.write_bytes(b"x" * (4096 - len(b"firmware:")))
 
     bundle.build_bundle(tag="v-test", posix_zip=posix, elf=elf, out=out)
