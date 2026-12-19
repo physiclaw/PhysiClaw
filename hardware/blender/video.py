@@ -21,7 +21,7 @@ from hardware.blender.chapters import (
     TOTAL_FRAMES,
     Chapter,
 )
-from hardware.blender.scene import render
+from hardware.blender.scene.render import Settings
 from hardware.log_style import display_path
 from hardware.scheme import BLENDER_DIR
 
@@ -55,12 +55,12 @@ def build(
     chapters: Sequence[Chapter],
     folder: Path,
     *,
-    final: bool,
+    settings: Settings,
     force: bool,
     join_only: bool,
 ) -> None:
     started = time.monotonic()
-    preset = "Final 1080p" if final else "Draft 540p"
+    preset = f"{settings.height}p  ·  {settings.quality.capitalize()} quality"
     selected = chapters or CHAPTERS
     single = chapters[0] if len(chapters) == 1 else None
     scope = f"Chapter {single.id}" if single else f"{len(selected)} chapters"
@@ -74,12 +74,14 @@ def build(
     if not join_only:
         _prepare_scenes(selected, force)
         for chapter in selected:
-            chapter_video(chapter, folder, final=final, force=force)
+            chapter_video(chapter, folder, settings=settings, force=force)
 
     if not chapters:
-        output = join(folder, final=final)
+        output = join(folder, settings=settings)
+    elif single:
+        output = folder / f"{single.stem}.mp4"
     else:
-        output = folder / f"{single.stem}.mp4" if single else folder
+        output = folder
     elapsed = progress.duration(time.monotonic() - started)
     progress.heading(f"\nReady in {elapsed}", success=True)
     progress.message(f"  {display_path(output)}")
@@ -104,7 +106,7 @@ def require_tools(*, encode: bool) -> None:
             raise ValueError("Install an FFmpeg build with the libx264 encoder.")
 
 
-# One score per command, shared by all chapter encodes and the final join.
+# One score per command, shared by all chapter encodes and the full film.
 @cache
 def soundtrack() -> None:
     """Rebuild when the score, chapter cuts or motion cues change."""
@@ -267,14 +269,14 @@ def complete(path: Path, height: int) -> bool:
 
 
 def _render_frames(
-    chapter: Chapter, work: Path, *, height: int, final: bool, force: bool
+    chapter: Chapter, work: Path, *, settings: Settings, force: bool
 ) -> None:
     # The end card loops a single still. Other chapters need one BMP per frame.
     count = 1 if chapter == END_CARD else chapter.frames
     # Keep frame order so a failed render identifies the first missing file.
     missing = dict.fromkeys(work / f"shot-{i:04}.bmp" for i in range(1, count + 1))
     for frame in work.glob("shot-*.bmp"):
-        if not force and frame in missing and complete(frame, height):
+        if not force and frame in missing and complete(frame, settings.height):
             del missing[frame]
         else:
             frame.unlink()
@@ -287,24 +289,25 @@ def _render_frames(
     if left < count:
         subject = "1 remaining frame" if left == 1 else f"{left} remaining frames"
     progress.message(f"  Rendering {subject}")
-    pipeline.render(chapter, "movie", work, final)
+    pipeline.render(chapter, "movie", work, settings)
     # A cancelled Blender job can return success despite an unfinished sequence.
     for frame in missing:
-        if not complete(frame, height):
+        if not complete(frame, settings.height):
             raise ValueError(
                 f"Chapter {chapter.id} has an incomplete frame ({frame.name}). {RESUME_HINT}"
             )
 
 
-def chapter_video(chapter: Chapter, folder: Path, *, final: bool, force: bool) -> None:
+def chapter_video(
+    chapter: Chapter, folder: Path, *, settings: Settings, force: bool
+) -> None:
     soundtrack()
     movie = folder / f"{chapter.stem}.mp4"
-    height = 1080 if final else 540
     # A change to logging, music or encoding must not strand interrupted frames.
-    samples = render.sample_count(final=final, card=chapter == END_CARD)
+    samples = settings.samples(card=chapter == END_CARD)
     frame_key = pipeline.digest(
         [pipeline.scene_path(chapter), pipeline.SOURCE / "scene/render.py"],
-        f"{height}:{samples}",
+        f"{settings.height}:{settings.quality}:{samples}",
     )
     # Bump the mux version for format changes outside these settings.
     movie_key = f"mux-v1:{frame_key}:{chapter.offset}:{chapter.frames}:{FPS}:{SAMPLE_RATE}:{H264}"
@@ -324,7 +327,7 @@ def chapter_video(chapter: Chapter, folder: Path, *, final: bool, force: bool) -
         progress.message(f"  Updating audio in {movie.name}")
         source: tuple[str | Path, ...] = ("-i", movie)
     else:
-        _render_frames(chapter, work, height=height, final=final, force=force)
+        _render_frames(chapter, work, settings=settings, force=force)
         progress.message(f"  Encoding {movie.name}")
         source = ("-framerate", str(FPS))
         if chapter == END_CARD:
@@ -338,26 +341,27 @@ def chapter_video(chapter: Chapter, folder: Path, *, final: bool, force: bool) -
         encode=not reuse,
         offset=chapter.offset,
         ending=chapter == END_CARD,
-        height=height,
+        height=settings.height,
     )
     pipeline.publish(output, movie, movie_key)
     shutil.rmtree(work)
 
 
-def join(folder: Path, *, final: bool) -> Path:
+def join(folder: Path, *, settings: Settings) -> Path:
     """Keep the encoded video frames and mix the entire score in one pass."""
-    height = 1080 if final else 540
     progress.heading(f"\nChecking {len(CHAPTERS)} chapter videos")
     playlist: list[str] = []
     metadata = [";FFMETADATA1", f"title={TITLE}"]
     for chapter in CHAPTERS:
         path = folder / f"{chapter.stem}.mp4"
         if not path.is_file():
-            command = "make video-hd" if final else "make video"
+            command = "make video-hd" if settings.height == 1080 else "make video"
+            if not settings.high:
+                command += ' ARGS="--quality low"'
             raise ValueError(
                 f"Missing {display_path(path)}. Run {command} to render the film."
             )
-        check_video(path, chapter.frames, height)
+        check_video(path, chapter.frames, settings.height)
         playlist.extend(
             (f"file ../{path.name}", f"duration {chapter.frames / FPS:.9f}")
         )
@@ -390,7 +394,7 @@ def join(folder: Path, *, final: bool) -> Path:
             "-i",
             listing,
             ending=True,
-            height=height,
+            height=settings.height,
             chapter_file=markers,
         )
         return output.replace(folder / output.name)

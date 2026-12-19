@@ -32,7 +32,16 @@ from hardware.blender.chapters import (
     assembly_clock,
 )
 from hardware.blender.scene import render
+from hardware.blender.scene.render import Settings
 from tests.timing_helpers import PROCESS_TIMEOUT
+
+DEFAULT_SETTINGS = Settings()
+RENDER_CASES = [
+    ([], 540, "high"),
+    (["--resolution", "1080p"], 1080, "high"),
+    (["--quality", "low"], 540, "low"),
+    (["--resolution", "1080p", "--quality", "low"], 1080, "low"),
+]
 
 
 def test_chapter_order_and_motion_keys():
@@ -195,20 +204,22 @@ def test_chapter_selection():
             chapter_id(invalid)
 
 
-def test_pictures_use_assembled_machine(monkeypatch, tmp_path):
+@pytest.mark.parametrize(("flags", "height", "quality"), RENDER_CASES)
+def test_pictures_use_assembled_machine(monkeypatch, tmp_path, flags, height, quality):
     from hardware.blender import __main__ as command
 
     calls = []
     monkeypatch.setattr(command, "BLENDER_DIR", tmp_path)
-    monkeypatch.setattr(sys, "argv", ["blender", "--pictures", "--final"])
+    monkeypatch.setattr(sys, "argv", ["blender", "--pictures", *flags])
     monkeypatch.setattr(
         pipeline, "build", lambda chapters, force: calls.append(chapters)
     )
     monkeypatch.setattr(pipeline, "render", lambda *args: calls.append(args))
     main()
+    folder = tmp_path / f"{height}p" / quality / "pictures"
     assert calls == [
         [ASSEMBLY],
-        (ASSEMBLY, "pictures", tmp_path / "final/pictures", True),
+        (ASSEMBLY, "pictures", folder, Settings(height, quality)),
     ]
 
 
@@ -220,7 +231,7 @@ def test_worker_command(monkeypatch, mocker, tmp_path, override, verbose):
     monkeypatch.setenv("VERBOSE", verbose)
     run = mocker.patch.object(subprocess, "run")
     output = tmp_path / "render 测试"
-    pipeline.render(RAILS, "movie", output, final=True)
+    pipeline.render(RAILS, "movie", output, Settings(1080, "low"))
     run.assert_called_once()
     (command,) = run.call_args.args
     assert command[0] == (override or "/bin/blender")
@@ -230,7 +241,7 @@ def test_worker_command(monkeypatch, mocker, tmp_path, override, verbose):
         assert command[1:3] == ["--quiet", "-b"]
     assert pipeline.scene_path(RAILS) in command
     assert command[command.index("--python") + 1] == pipeline.SOURCE / "worker.py"
-    assert command[command.index("--") + 1 :] == ["movie", output, "--final"]
+    assert command[command.index("--") + 1 :] == ["movie", output, "1080", "low"]
 
 
 def terminal(monkeypatch, encoding, columns):
@@ -398,7 +409,7 @@ def test_cached_scene_path_on_legacy_output_stream(scene_output, tmp_path, monke
     assert b"Scenes" not in output
 
 
-def _cycles_device(backend, *, final=False, driver=True, oidn=True):
+def _cycles_device(backend, *, settings=DEFAULT_SETTINGS, driver=True, oidn=True):
     bpy = MagicMock()
     prefs = bpy.context.preferences.addons["cycles"].preferences
     gpu = SimpleNamespace(type=backend, name="GPU", meets_driver_requirement=driver)
@@ -415,9 +426,12 @@ def _cycles_device(backend, *, final=False, driver=True, oidn=True):
         "hardware.blender.scene.studio": MagicMock(),
     }
     with patch.dict(sys.modules, modules):
-        render.run("movie", Path("frames"), final=final)
+        render.run("movie", Path("frames"), settings)
     bpy.ops.render.render.assert_called_once_with(animation=True)
-    assert scene.render.resolution_y == (1080 if final else 540)
+    assert scene.render.resolution_y == settings.height
+    assert scene.render.resolution_x == settings.height * 16 // 9
+    assert scene.render.use_motion_blur is settings.high
+    assert scene.cycles.use_adaptive_sampling is settings.high
     if scene.cycles.device == "GPU":
         prefs.get_devices_for_type.assert_called_once_with(backend)
         assert prefs.compute_device_type == backend
@@ -429,13 +443,19 @@ def _cycles_device(backend, *, final=False, driver=True, oidn=True):
 def test_metal_denoising():
     expected = ("GPU", "OPENIMAGEDENOISE", True)
     assert _cycles_device("METAL") == expected
-    assert _cycles_device("METAL", final=True) == expected
+    assert _cycles_device("METAL", settings=Settings(1080, "low")) == expected
     assert _cycles_device("METAL", oidn=False) == ("GPU", "OPENIMAGEDENOISE", False)
 
 
-def test_optix_denoising():
-    assert _cycles_device("OPTIX", oidn=False) == ("GPU", "OPTIX", True)
-    assert _cycles_device("OPTIX", final=True) == ("GPU", "OPENIMAGEDENOISE", True)
+@pytest.mark.parametrize("height", [540, 1080])
+def test_quality_is_independent_of_resolution(height, monkeypatch):
+    monkeypatch.delenv("PHYSICLAW_SAMPLES", raising=False)
+    low = Settings(height, "low")
+    high = Settings(height, "high")
+    assert low.samples(card=False) == 6
+    assert high.samples(card=False) == low.samples(card=True) == 64
+    assert _cycles_device("OPTIX", settings=low, oidn=False) == ("GPU", "OPTIX", True)
+    assert _cycles_device("OPTIX", settings=high) == ("GPU", "OPENIMAGEDENOISE", True)
 
 
 def test_cycles_without_a_usable_gpu():
@@ -677,7 +697,7 @@ def test_resume_keeps_complete_frames_unless_forced(tmp_path, monkeypatch):
     bmp = frame.getvalue()
     row = 16 * 3
 
-    def interrupt(chapter, mode, folder, final):
+    def interrupt(chapter, mode, folder, settings):
         seen.append(sorted(frame.name for frame in folder.glob("shot-*.bmp")))
         (folder / "shot-0001.bmp").write_bytes(bmp)
         (folder / "shot-0002.bmp").write_bytes(b"BM")
@@ -689,7 +709,7 @@ def test_resume_keeps_complete_frames_unless_forced(tmp_path, monkeypatch):
     monkeypatch.setattr(pipeline, "render", interrupt)
     for force in (False, False, True):
         with pytest.raises(InterruptedError):
-            video._render_frames(RAILS, tmp_path, height=9, final=False, force=force)
+            video._render_frames(RAILS, tmp_path, settings=Settings(9), force=force)
     assert seen == [[], ["shot-0001.bmp"], []]
 
 
@@ -697,14 +717,13 @@ def test_resume_after_forced_render_and_encoder_failures(
     video_output, monkeypatch, mocker
 ):
     chapter = replace(RAILS, keys=((0, 0.0), (2, 1.0)))
-    folder = video_output / "draft"
-    movie = folder / f"{chapter.stem}.mp4"
-    image = Image.new("RGB", (960, 540), "white")
+    movie = video_output / f"{chapter.stem}.mp4"
+    image = Image.new("RGB", (16, 9), "white")
 
     def build(*, force=False):
-        video.chapter_video(chapter, folder, final=False, force=force)
+        video.chapter_video(chapter, video_output, settings=Settings(9), force=force)
 
-    def render_frames(chapter, mode, work, final):
+    def render_frames(chapter, mode, work, settings):
         image.save(work / "shot-0001.bmp")
         image.save(work / "shot-0002.bmp")
 
@@ -737,37 +756,41 @@ def test_frame_cache_inputs(video_output, monkeypatch, mocker):
         video, "_render_frames", side_effect=InterruptedError
     )
 
-    def work_folder(*, final=False, samples="6", scene=b"original"):
+    def work_folder(settings=DEFAULT_SETTINGS, *, samples="6", scene=b"original"):
         pipeline.scene_path(RAILS).write_bytes(scene)
         monkeypatch.setenv("PHYSICLAW_SAMPLES", samples)
-        folder = video_output / ("final" if final else "draft")
         with pytest.raises(InterruptedError):
-            video.chapter_video(RAILS, folder, final=final, force=False)
+            video.chapter_video(RAILS, video_output, settings=settings, force=False)
         return render_frames.call_args.args[1]
 
     original = work_folder()
-    assert work_folder(final=True) != original
+    assert work_folder(Settings(1080)) != original
+    assert work_folder(Settings(540, "low")) != original
     assert work_folder(samples="8") != original
     assert work_folder(scene=b"changed") != original
     assert work_folder() == original
 
 
+@pytest.mark.parametrize(("flags", "height", "quality"), RENDER_CASES)
 def test_video_reports_fresh_and_cached_chapter(
-    video_output, monkeypatch, mocker, capsys
+    video_output, monkeypatch, mocker, capsys, flags, height, quality
 ):
     def blender(stage, folder, **kwargs):
         if stage == "bake":
             (folder / "animation.blend").touch()
         else:
             assert stage == "movie"
-            Image.new("RGB", (960, 540), "white").save(folder / "shot-0001.bmp")
+            assert kwargs["settings"] == Settings(height, quality)
+            image = Image.new("RGB", (height * 16 // 9, height), "white")
+            image.save(folder / "shot-0001.bmp")
 
-    monkeypatch.setattr(sys, "argv", ["blender", "--video", "24"])
+    monkeypatch.setattr(sys, "argv", ["blender", "--video", *flags, "24"])
     worker = mocker.patch.object(pipeline, "blender", side_effect=blender)
     mocker.patch.object(video, "mux", side_effect=lambda path, *a, **kw: path.touch())
     main()
     output = capsys.readouterr().out
-    assert "Draft 540p" in output and "24 fps" in output
+    assert f"{height}p  ·  {quality.capitalize()} quality  ·  24 fps" in output
+    assert (video_output / f"{height}p" / quality / "chapter-24.mp4").is_file()
     assert "Chapter 24" in output and END_CARD.title in output
     assert "Encoding chapter-24.mp4" in output
     assert "Ready in" in output and output.strip().endswith("chapter-24.mp4")
@@ -802,7 +825,7 @@ def test_join_uses_one_continuous_score_and_ordered_chapters(
 
     monkeypatch.setattr(video, "mux", mux)
     monkeypatch.setattr(video, "require_tools", lambda *, encode: None)
-    video.build([], tmp_path, final=False, force=False, join_only=True)
+    video.build([], tmp_path, settings=DEFAULT_SETTINGS, force=False, join_only=True)
     assert (tmp_path / "PhysiClaw-assembly.mp4").is_file()
     output = capsys.readouterr().out
     assert "Join only" in output and "Checking 24 chapter videos" in output
@@ -810,14 +833,19 @@ def test_join_uses_one_continuous_score_and_ordered_chapters(
 
 
 @pytest.mark.parametrize(
-    ("final", "command"), [(False, "make video"), (True, "make video-hd")]
+    ("settings", "command"),
+    [
+        (DEFAULT_SETTINGS, "make video"),
+        (Settings(1080), "make video-hd"),
+        (Settings(540, "low"), 'make video ARGS="--quality low"'),
+    ],
 )
 def test_join_checks_for_missing_videos_before_generating_music(
-    tmp_path, monkeypatch, final, command
+    tmp_path, monkeypatch, settings, command
 ):
     monkeypatch.setattr(
         video, "soundtrack", lambda: pytest.fail("Unexpected music build")
     )
     with pytest.raises(ValueError, match="chapter-01.mp4") as error:
-        video.join(tmp_path, final=final)
+        video.join(tmp_path, settings=settings)
     assert f"Run {command} to render the film" in str(error.value)

@@ -157,6 +157,10 @@ def browser_locations(browser: str | None = None) -> list[Path]:
     ]
 
 
+def supports_ansi() -> bool:
+    return True
+
+
 @contextmanager
 def key_input(stream: TextIO) -> Iterator[None]:
     termios = importlib.import_module("termios")

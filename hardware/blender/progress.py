@@ -16,16 +16,11 @@ from hardware.log_style import (
     _live_terminal,
     _single_line,
 )
+from hardware.port.terminal import color_enabled
 
 
 def live() -> bool:
     return _live_terminal(sys.stdout) and os.environ.get("VERBOSE") != "1"
-
-
-def _color() -> bool:
-    return "NO_COLOR" not in os.environ and (
-        os.name != "nt" or "WT_SESSION" in os.environ or "TERM" in os.environ
-    )
 
 
 def _utf8() -> bool:
@@ -43,7 +38,7 @@ def message(text: str) -> None:
 
 
 def heading(text: str, *, success: bool = False) -> None:
-    if live() and _color():
+    if live() and color_enabled():
         color = "1;32" if success else "1;36"
         text = f"\033[{color}m{text}\033[0m"
     message(text)
@@ -82,7 +77,7 @@ def _bar(done: int, total: int, width: int) -> str:
     if done < total:
         filled += tip
     track = empty * (width - len(filled))
-    if not _color():
+    if not color_enabled():
         return filled + track
     color = 32 if done == total else 36
     return f"\033[{color}m{filled}\033[0;2m{track}\033[0m"

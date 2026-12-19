@@ -165,8 +165,9 @@ hw-help:
 	@echo "    make hw-step ARGS=belt_20_clamp      Build one assembly step and its cumulative parts list"
 	@echo "    make hw-blender [ARGS=23]            Generate assembly scenes or use ARGS=--pictures for stills"
 	@echo "    make hw-video [ARGS=01]              Render a chapter or the full film"
-	@echo "    make video [ARGS=01]                 Render a 540p draft (alias for hw-video)"
+	@echo "    make video [ARGS=01]                 Render at 540p (alias for hw-video)"
 	@echo "    make video-hd [ARGS=01]              Render at 1080p"
+	@echo '      Both use high quality by default. Preview with ARGS="--quality low".'
 	@echo "      Rerun the same command without --force to resume."
 	@echo "      VERBOSE=1 shows Blender logs. NO_COLOR=1 disables color."
 	@echo "    make hw-parts                       Export part STEPs"
@@ -203,7 +204,7 @@ hw-video:
 	@$(HW) blender --video $(ARGS)
 
 video-hd:
-	@$(HW) blender --video --final $(ARGS)
+	@$(HW) blender --video --resolution 1080p $(ARGS)
 
 hw-check:
 	@$(HW_DOC) check $(ARGS)

@@ -1,13 +1,27 @@
 """Blender-side Cycles renderer for movies, stills and the opening phone display."""
 
 import os
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from hardware.blender.progress import frame_progress
 
 
-def select_device(context: Any, cycles: Any, *, final: bool) -> None:
+@dataclass(frozen=True)
+class Settings:
+    height: int = 540
+    quality: str = "high"
+
+    @property
+    def high(self) -> bool:
+        return self.quality == "high"
+
+    def samples(self, *, card: bool) -> int:
+        return int(os.environ.get("PHYSICLAW_SAMPLES", 64 if self.high or card else 6))
+
+
+def select_device(context: Any, cycles: Any, *, high: bool) -> None:
     """Choose a usable GPU in the render process, leaving baked scenes portable."""
     prefs = context.preferences.addons["cycles"].preferences
     available = {entry[0] for entry in prefs.get_device_types(context)}
@@ -25,7 +39,7 @@ def select_device(context: Any, cycles: Any, *, final: bool) -> None:
         if not names:
             continue
         cycles.device = "GPU"
-        if backend == "OPTIX" and not final:
+        if backend == "OPTIX" and not high:
             cycles.denoiser = "OPTIX"
             cycles.denoising_use_gpu = True
         else:
@@ -35,17 +49,18 @@ def select_device(context: Any, cycles: Any, *, final: bool) -> None:
     print("  Cycles rendering on CPU", flush=True)
 
 
-def sample_count(*, final: bool, card: bool) -> int:
-    return int(os.environ.get("PHYSICLAW_SAMPLES", 64 if final or card else 6))
+# Editable scenes open with inexpensive render settings. Exports override them.
+SCENE_DEFAULTS = Settings(540, "low")
 
 
-def configure(scene: Any, *, final: bool = False) -> None:
+def configure(scene: Any, settings: Settings = SCENE_DEFAULTS) -> None:
     render = scene.render
     render.engine = "CYCLES"
-    render.resolution_x, render.resolution_y = (1920, 1080) if final else (960, 540)
+    render.resolution_x = settings.height * 16 // 9
+    render.resolution_y = settings.height
     render.resolution_percentage = 100
     render.use_persistent_data = True
-    render.use_motion_blur = final
+    render.use_motion_blur = settings.high
     render.motion_blur_shutter = 0.18
     render.use_compositing = False
     render.image_settings.file_format = "BMP"
@@ -55,8 +70,8 @@ def configure(scene: Any, *, final: bool = False) -> None:
     cycles.device = "CPU"
     # Flat artwork is cheap to sample. Denoising roughens the letter edges.
     card = scene.get("end_card", False)
-    cycles.samples = sample_count(final=final, card=card)
-    cycles.use_adaptive_sampling = final and not card
+    cycles.samples = settings.samples(card=card)
+    cycles.use_adaptive_sampling = settings.high and not card
     cycles.adaptive_min_samples = 8
     cycles.adaptive_threshold = 0.012
     cycles.use_animated_seed = False
@@ -68,15 +83,16 @@ def configure(scene: Any, *, final: bool = False) -> None:
     cycles.denoising_quality = "HIGH"
 
 
-def run(mode: str, folder: Path, *, final: bool) -> None:
+def run(mode: str, folder: Path, settings: Settings) -> None:
     """Render the current scene in the format requested by the host pipeline."""
     from hardware.blender.scene import studio
     from hardware.blender.scene.api import bpy
 
     scene = bpy.context.scene
-    final = final or mode == "display"
-    configure(scene, final=final)
-    select_device(bpy.context, scene.cycles, final=final)
+    if mode == "display":
+        settings = Settings(1080)
+    configure(scene, settings)
+    select_device(bpy.context, scene.cycles, high=settings.high)
     render = scene.render
     if mode == "movie":
         # FFmpeg holds this one picture for the duration of the end card.

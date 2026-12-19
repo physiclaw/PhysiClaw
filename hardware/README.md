@@ -64,34 +64,38 @@ CAD model. The first video build also generates the full soundtrack.
 uv run --locked --group cad python -m hardware blender --video 24
 ```
 
-`make video` runs `make hw-video`. `make video-hd` adds `--final` for 1080p.
-Run `make hw-blender ARGS=--list` to see chapter numbers, titles and durations.
+`make video` runs `make hw-video` at 540p. `make video-hd` selects 1080p.
+Both default to high quality at 24 fps.
 
-| Task | Draft (540p) | Final (1080p) |
+| Task | 540p | 1080p |
 | --- | --- | --- |
 | Render the full video | `make video` | `make video-hd` |
-| Render chapter 10 (Y rails and carriages) | `make video ARGS=10` | `make video-hd ARGS=10` |
-| Join existing chapter videos | `make video ARGS=--join` | `make video-hd ARGS=--join` |
-| Render stills from chapter 23 | `make hw-blender ARGS=--pictures` | `make hw-blender ARGS="--pictures --final"` |
+| Render chapter 10 | `make video ARGS=10` | `make video-hd ARGS=10` |
+| Preview chapter 10 at low quality | `make video ARGS="10 --quality low"` | `make video-hd ARGS="10 --quality low"` |
+| Join existing clips | `make video ARGS=--join` | `make video-hd ARGS=--join` |
+| Render stills from chapter 23 | `make hw-blender ARGS=--pictures` | `make hw-blender ARGS="--pictures --resolution 1080p"` |
 
-**To resume, rerun the same command without `--force`.** Keep the output
-directory and its `.cache/` folder intact. The build reuses completed
-chapters and frames when the scenes and render settings match.
+At either resolution, `--quality high` uses up to 64 samples per pixel and
+adds motion blur to animation. `--quality low` uses 6 samples without motion
+blur. The end card uses 64 samples in both modes.
+
+The build saves clips and `PhysiClaw-assembly.mp4` in
+`hardware/output/blender/<resolution>/<quality>/` and stills in its
+`pictures/` subdirectory.
+
+**To resume, rerun the same command without `--force`.** Keep
+`hardware/output/blender/` and its `.cache/` folder intact. The build reuses
+completed chapters and frames when the scenes and render settings match.
 
 - `--force` rebuilds the selected scenes and renders every frame again.
-- `--join` uses all 24 existing clips. Render any changed chapters first.
+- `--join` uses all 24 clips at the selected resolution and quality. Render
+  any changed chapters first.
 - `VERBOSE=1` shows Blender logs. `NO_COLOR=1` disables terminal colors.
 
-The default output directory is `hardware/output/blender/`. Chapter clips
-and `PhysiClaw-assembly.mp4` go in `draft/` or `final/`, with stills in
-the corresponding `pictures/` subdirectory.
-
-Run `make hw-blender` to build all editable scenes in `scenes/`, or
+Run `make hw-blender ARGS=--list` to see chapter numbers, titles and durations.
+Use `make hw-blender` to build all editable scenes in `scenes/`, or
 `make hw-blender ARGS=23` for the assembled machine. See the
 [Blender source guide](blender/README.md) to edit a chapter.
-
-Both video presets use 24 fps. By default, drafts use 6 samples per pixel
-and final renders use up to 64. The end card uses 64 at either resolution.
 
 The command-line renderer uses Apple Metal or NVIDIA OptiX when available
 and falls back to the CPU. It reports the selected device without changing

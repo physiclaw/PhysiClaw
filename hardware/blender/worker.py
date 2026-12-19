@@ -22,7 +22,13 @@ def main() -> None:
     else:
         from hardware.blender.scene import render
 
-        render.run(stage, folder, final="--final" in flags)
+        if len(flags) >= 2:
+            height, quality = flags
+            settings = render.Settings(int(height), quality)
+        else:
+            # A render already in progress can launch workers with the old single flag.
+            settings = render.Settings(1080) if flags else render.SCENE_DEFAULTS
+        render.run(stage, folder, settings)
 
 
 if __name__ == "__main__":

@@ -11,7 +11,7 @@ and the camera zoom. The build prepares chapter 02 first because its
 opening frame appears on the [phone display](bake/display.py).
 
 Chapter 24 is a three-second end card. It reuses the [crab and wordmark](artwork.py)
-from the phone display. Run `make hw-video ARGS=24` to preview the card
+from the phone display. Run `make video ARGS=24` to render the card
 at 540p without building the assembly model.
 
 | Chapters | Assembly steps | Part motion | Camera shots |
@@ -39,6 +39,9 @@ make hw-blender ARGS=10
 Open `hardware/output/blender/scenes/chapter-10.blend` in Blender and play
 the timeline. The build reuses the scene if its inputs and the saved file
 are unchanged.
+
+For a quick preview, run `make video ARGS="10 --quality low"`. Open
+`hardware/output/blender/540p/low/chapter-10.mp4` to check the motion.
 
 ## Shared settings
 
@@ -76,8 +79,9 @@ chapter 23 and `cue(23, 54.9496)` lands when the webcam seats.
 
 The video build writes the full 48 kHz stereo score to
 `hardware/output/blender/music.flac`. After a music-only change, run
-`make hw-video ARGS=--join` to update the complete draft from all 24
-existing clips. This leaves the individual chapter files unchanged.
+`make video ARGS=--join` for 540p or `make video-hd ARGS=--join` for 1080p.
+Both commands use all 24 high-quality clips and leave them unchanged.
+To join low-quality clips, use `ARGS="--join --quality low"` instead.
 
 ## How the build works
 

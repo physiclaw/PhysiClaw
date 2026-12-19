@@ -4,7 +4,25 @@ import select
 import pytest
 
 from hardware.port import terminal
-from hardware.port.backends import posix
+from hardware.port.backends import posix, windows
+
+
+@pytest.mark.parametrize(
+    "backend,env,expected",
+    [
+        (posix, {}, True),
+        (windows, {}, False),
+        (windows, {"WT_SESSION": "session"}, True),
+        (windows, {"TERM": "xterm"}, True),
+        (windows, {"TERM": "xterm", "NO_COLOR": ""}, False),
+        (posix, {"NO_COLOR": "1"}, False),
+    ],
+)
+def test_terminal_color(monkeypatch, backend, env, expected):
+    monkeypatch.setattr(terminal, "_native", backend)
+    monkeypatch.setattr(os, "environ", env)
+
+    assert terminal.color_enabled() is expected
 
 
 @pytest.mark.parametrize(

@@ -38,6 +38,8 @@ ENCODING_COMMANDS = [
     for mode in (0, 1)
 ]
 CAD = ["--locked", "--group", "cad", "python", "-m", "hardware"]
+VIDEO = [*CAD, "blender", "--video"]
+VIDEO_HD = [*VIDEO, "--resolution", "1080p"]
 DOC = ["--locked", "python", "-m", "hardware"]
 PYTEST = ["--locked", "--group", "dev", "--group", "cad", "pytest"]
 COVERAGE = ["--cov", "--cov-report=term-missing", "--cov-report=html", "--cov-branch"]
@@ -92,15 +94,16 @@ ROUTES = [
     ("hw-parts", [], [[*CAD, "parts"]]),
     ("hw-build", ["ARGS=--bom"], [[*CAD, "build", "--bom"]]),
     ("hw-blender", ["ARGS=--pictures"], [[*CAD, "blender", "--pictures"]]),
-    ("video", [], [[*CAD, "blender", "--video"]]),
-    ("video", ["ARGS=24 --final"], [[*CAD, "blender", "--video", "24", "--final"]]),
-    ("video", ["hw-video"], [[*CAD, "blender", "--video"]]),
-    ("video-hd", [], [[*CAD, "blender", "--video", "--final"]]),
-    ("video-hd", ["ARGS=10"], [[*CAD, "blender", "--video", "--final", "10"]]),
-    ("video-hd", ["ARGS=--join"], [[*CAD, "blender", "--video", "--final", "--join"]]),
-    ("hw-video", ["ARGS=01"], [[*CAD, "blender", "--video", "01"]]),
-    ("hw-video", [], [[*CAD, "blender", "--video"]]),
-    ("hw-video", ["ARGS=--final"], [[*CAD, "blender", "--video", "--final"]]),
+    ("video", [], [VIDEO]),
+    ("video", ["ARGS=24 --quality low"], [[*VIDEO, "24", "--quality", "low"]]),
+    ("video", ["hw-video"], [VIDEO]),
+    ("video-hd", [], [VIDEO_HD]),
+    ("video-hd", ["ARGS=10"], [[*VIDEO_HD, "10"]]),
+    ("video-hd", ["ARGS=--join"], [[*VIDEO_HD, "--join"]]),
+    ("video-hd", ["ARGS=--quality low"], [[*VIDEO_HD, "--quality", "low"]]),
+    ("hw-video", ["ARGS=01"], [[*VIDEO, "01"]]),
+    ("hw-video", [], [VIDEO]),
+    ("hw-video", ["ARGS=--resolution 1080p"], [VIDEO_HD]),
     ("hw-check", ["ARGS=--help"], [[*DOC, "check", "--help"]]),
     ("hw-step", ["ARGS=procedure_name"], [[*CAD, "step", "procedure_name"]]),
     ("hw-print", [], [[*CAD, "print"]]),
@@ -420,6 +423,7 @@ def test_make_help_and_default_do_not_run_a_worker(make_project, target):
     assert "hw-build" in result.stdout and "hw-release" in result.stdout
     for command in ("hw-video", "video", "video-hd"):
         assert f"make {command} [" in result.stdout
+    assert "high quality" in result.stdout and "--quality low" in result.stdout
     assert all(
         target not in result.stdout
         for target in ("hw-mark", "hw-replay", "hw-annotate", "hw-camera")

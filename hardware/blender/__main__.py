@@ -8,6 +8,7 @@ from pathlib import Path
 
 from hardware.blender import pipeline, video
 from hardware.blender.chapters import ASSEMBLY, CHAPTERS, FPS, TOTAL_FRAMES, Chapter
+from hardware.blender.scene.render import Settings
 from hardware.scheme import BLENDER_DIR
 
 
@@ -19,6 +20,7 @@ def chapter_id(value: str) -> Chapter:
 
 
 def main() -> None:
+    defaults = Settings()
     parser = argparse.ArgumentParser(
         prog="python -m hardware blender",
         description=__doc__,
@@ -55,9 +57,14 @@ def main() -> None:
         help="assemble existing chapter videos without rendering",
     )
     parser.add_argument(
-        "--final",
-        action="store_true",
-        help="render at 1080p with up to 64 samples (default: 540p)",
+        "--resolution",
+        choices=("540p", "1080p"),
+        help=f"output resolution (default: {defaults.height}p)",
+    )
+    parser.add_argument(
+        "--quality",
+        choices=("low", "high"),
+        help=f"render quality (default: {defaults.quality})",
     )
     parser.add_argument(
         "--force",
@@ -78,19 +85,22 @@ def main() -> None:
         parser.error(
             "--join requires existing videos and takes no chapter numbers or --force"
         )
+    video_mode = args.video or args.join
+    if (args.resolution or args.quality) and not (video_mode or args.pictures):
+        parser.error("--resolution and --quality apply to video and picture output")
+    height = int(args.resolution[:-1]) if args.resolution else defaults.height
+    settings = Settings(height, args.quality or defaults.quality)
+    folder = BLENDER_DIR / f"{height}p" / settings.quality
     rendering = (args.video or args.prepare_scenes) and not args.join
-    if args.final and not (args.video or args.join or args.pictures):
-        parser.error("--final applies to video and picture output")
-    folder = BLENDER_DIR / ("final" if args.final else "draft")
     try:
         if args.prepare_scenes:
             pipeline.build(args.chapters or CHAPTERS, args.force, for_video=True)
             return
-        if args.video or args.join:
+        if video_mode:
             video.build(
                 args.chapters,
                 folder,
-                final=args.final,
+                settings=settings,
                 force=args.force,
                 join_only=args.join,
             )
@@ -98,7 +108,7 @@ def main() -> None:
         selected = [ASSEMBLY] if args.pictures else args.chapters or CHAPTERS
         pipeline.build(selected, args.force)
         if args.pictures:
-            pipeline.render(ASSEMBLY, "pictures", folder / "pictures", args.final)
+            pipeline.render(ASSEMBLY, "pictures", folder / "pictures", settings)
             print(folder / "pictures")
         else:
             for chapter in selected:

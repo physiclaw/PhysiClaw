@@ -14,6 +14,7 @@ import numpy as np
 from hardware.blender import artwork
 from hardware.blender.animation import camera, handset, opener, timeline
 from hardware.blender.chapters import END_CARD, OPENER, RAILS, Chapter, assembly_clock
+from hardware.blender.scene.render import Settings
 from hardware.port.desktop import find_blender
 from hardware.port.filesystem import sha256_file
 from hardware.scheme import BLENDER_DIR, REPO_ROOT
@@ -39,7 +40,7 @@ def blender(
     folder: Path,
     *,
     scene: Path | None = None,
-    final: bool = False,
+    settings: Settings | None = None,
     quiet: bool = False,
 ) -> None:
     """Run one build or render stage in Blender's embedded Python."""
@@ -61,7 +62,7 @@ def blender(
             "--",
             stage,
             folder,
-            *(["--final"] if final else []),
+            *([str(settings.height), settings.quality] if settings else []),
         ],
         check=True,
         env={**os.environ, "ALSOFT_DRIVERS": "null"},
@@ -203,6 +204,12 @@ def build(
             (folder / "poses.npz").unlink()
 
 
-def render(chapter: Chapter, mode: str, folder: Path, final: bool) -> None:
+def render(chapter: Chapter, mode: str, folder: Path, settings: Settings) -> None:
     folder.mkdir(parents=True, exist_ok=True)
-    blender(mode, folder, scene=scene_path(chapter), final=final, quiet=mode == "movie")
+    blender(
+        mode,
+        folder,
+        scene=scene_path(chapter),
+        settings=settings,
+        quiet=mode == "movie",
+    )

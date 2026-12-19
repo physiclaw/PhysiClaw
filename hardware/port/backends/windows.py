@@ -184,6 +184,10 @@ def browser_locations(browser: str | None = None) -> list[Path]:
     return locations
 
 
+def supports_ansi() -> bool:
+    return "WT_SESSION" in os.environ or "TERM" in os.environ
+
+
 @contextmanager
 def key_input(stream: TextIO) -> Iterator[None]:
     yield

@@ -1,11 +1,17 @@
-"""Terminal input with native mode restoration owned by a context manager."""
+"""Terminal color support and keyboard input with native mode restoration."""
 
+import os
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import TextIO
 
 from hardware.port._select import native as _native
+
+
+def color_enabled() -> bool:
+    """Return whether an interactive terminal can use ANSI colors."""
+    return "NO_COLOR" not in os.environ and _native.supports_ansi()
 
 
 @contextmanager
