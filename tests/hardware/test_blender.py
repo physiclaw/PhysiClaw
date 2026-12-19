@@ -1,9 +1,12 @@
 """Exercise the film build graph without requiring Blender or a GPU."""
 
 import argparse
+import io
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
+from dataclasses import replace
 from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,7 +16,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from hardware.blender import artwork, parts, pipeline, video
+from hardware.blender import artwork, parts, pipeline, progress, video
 from hardware.blender.__main__ import chapter_id, main
 from hardware.blender.animation import camera, handset, opener, timeline, timing
 from hardware.blender.chapters import (
@@ -210,18 +213,129 @@ def test_pictures_use_assembled_machine(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("override", ["", sys.executable])
-def test_worker_command(monkeypatch, mocker, tmp_path, override):
+@pytest.mark.parametrize("verbose", ["", "1"])
+def test_worker_command(monkeypatch, mocker, tmp_path, override, verbose):
     monkeypatch.setattr(pipeline, "find_blender", lambda: "/bin/blender")
     monkeypatch.setenv("BLENDER", f'"{override}"' if override else "")
+    monkeypatch.setenv("VERBOSE", verbose)
     run = mocker.patch.object(subprocess, "run")
     output = tmp_path / "render 测试"
     pipeline.render(RAILS, "movie", output, final=True)
     run.assert_called_once()
     (command,) = run.call_args.args
     assert command[0] == (override or "/bin/blender")
+    if verbose:
+        assert "--quiet" not in command
+    else:
+        assert command[1:3] == ["--quiet", "-b"]
     assert pipeline.scene_path(RAILS) in command
     assert command[command.index("--python") + 1] == pipeline.SOURCE / "worker.py"
     assert command[command.index("--") + 1 :] == ["movie", output, "--final"]
+
+
+def terminal(monkeypatch, encoding, columns):
+    stream = io.TextIOWrapper(io.BytesIO(), encoding=encoding, newline="")
+    monkeypatch.setattr(sys, "stdout", stream)
+    monkeypatch.setattr(stream, "isatty", lambda: True)
+    monkeypatch.setenv("COLUMNS", str(columns))
+    monkeypatch.setenv("TERM", "xterm")
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.delenv("VERBOSE", raising=False)
+    monkeypatch.setenv("NO_COLOR", "1")
+    return stream
+
+
+def report_frames(folder, total, *, interrupt_after=None):
+    handlers: list[Callable[..., None]] = []
+    try:
+        with progress.frame_progress(handlers, folder, total):
+            for _ in range(interrupt_after or total):
+                handlers[0]()
+            if interrupt_after:
+                raise InterruptedError
+    finally:
+        assert not handlers
+
+
+def test_live_frame_progress_after_resume(monkeypatch, mocker, tmp_path):
+    stream = terminal(monkeypatch, "utf-8", 80)
+    mocker.patch.object(progress, "time").monotonic.side_effect = [0, 2, 4, 6]
+    (tmp_path / "shot-0001.bmp").touch()
+    (tmp_path / "shot-0004.bmp").touch()
+    with pytest.raises(InterruptedError):
+        report_frames(tmp_path, 8, interrupt_after=3)
+    stream.seek(0)
+    output = stream.read()
+    assert "Reusing 2/8 frames" in output
+    assert "5/8 frames  Elapsed 00:00:06  ETA 00:00:06" in output
+    assert output.count("\r") == 3 and output.endswith("\n")
+
+
+@pytest.mark.parametrize("columns", [24, 40, 60, 80, 120])
+@pytest.mark.parametrize("encoding", ["utf-8", "ascii"])
+def test_progress_fits_and_aligns(monkeypatch, mocker, tmp_path, columns, encoding):
+    stream = terminal(monkeypatch, encoding, columns)
+    mocker.patch.object(progress, "time").monotonic.side_effect = range(0, 4400, 400)
+    report_frames(tmp_path, 10)
+    stream.seek(0)
+    rows = stream.read().splitlines()[1:]
+    assert len(rows) == 10
+    assert all(len(row) < columns and "\033" not in row for row in rows)
+    assert len({row.index("/10") for row in rows}) == 1
+    assert "100%  10/10" in rows[-1]
+    if columns >= 80:
+        assert "ETA --:--:--" in rows[0]
+        assert "Elapsed 01:00:00  ETA 00:06:40" in rows[8]
+        assert ("━" if encoding == "utf-8" else "=") in rows[-1]
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "ascii"])
+def test_scene_preparation_stays_on_one_line(
+    monkeypatch, mocker, encoding, scene_output
+):
+    stream = terminal(monkeypatch, encoding, 42)
+    launch = mocker.patch.object(subprocess, "Popen")
+    child = launch.return_value.__enter__.return_value
+    child.stdout = [
+        "Scenes      2 to build, 0 cached\n",
+        "  Building assembly parts from CAD...\n",
+        "  Building scene 02 · Frame rails and slide-in T-nuts\n",
+        "  Building scene 01 · PhysiClaw in action\n",
+        "  Cycles rendering on METAL · Apple M2\n",
+    ]
+    child.wait.return_value = 0
+    video._prepare_scenes([OPENER], True)
+    assert launch.call_args.args[0][-2:] == ["--force", "01"]
+    stream.seek(0)
+    output = stream.read()
+    assert output.count("\n") == 1
+    assert "CAD" in output and "METAL" in output
+    assert ("02 · Frame" if encoding == "utf-8" else "02 | Frame") in output
+    rows = output.rstrip("\n").split("\r")[1:]
+    assert all(len(row) <= 41 for row in rows)
+    assert rows[-1].strip().startswith("Scenes      Ready")
+    assert all(len(cur) >= len(prev.rstrip()) for prev, cur in pairwise(rows))
+
+
+def test_scene_failure_keeps_diagnostics(mocker, capsys):
+    child = mocker.Mock()
+    child.stdout = ["Building scene 01 · Test\n", "Error: Blender failed\n"]
+    child.wait.return_value = 1
+    with pytest.raises(SystemExit) as failure:
+        progress.scene_progress(child)
+    output = capsys.readouterr()
+    assert failure.value.code == 1
+    assert output.out.endswith("\n") and "Ready" not in output.out
+    assert output.err == "Error: Blender failed\n"
+
+
+def test_redirected_progress_reports_only_milestones(monkeypatch, tmp_path, capsys):
+    monkeypatch.delenv("VERBOSE", raising=False)
+    report_frames(tmp_path, 8)
+    output = capsys.readouterr().out
+    assert "\r" not in output and "\033" not in output
+    milestones = [line.split()[0] for line in output.splitlines()]
+    assert milestones == ["25%", "50%", "75%", "100%"]
 
 
 @pytest.mark.parametrize("override", ["", "missing.exe"])
@@ -265,6 +379,9 @@ def test_video_commands_use_the_discovered_executables(tmp_path, monkeypatch, mo
     with pytest.raises(ValueError, match="one video track"):
         video.check_video(tmp_path / "chapter.mp4", 72, 540)
     assert probe.call_args.args[0][0] == tools["ffprobe"]
+    probe.side_effect = subprocess.CalledProcessError(1, ["ffprobe"])
+    with pytest.raises(ValueError, match="ffprobe could not read .*chapter-02.mp4"):
+        video.check_video(tmp_path / "chapter-02.mp4", RAILS.frames, 540)
 
 
 def test_cached_scene_path_on_legacy_output_stream(scene_output, tmp_path, monkeypatch):
@@ -278,6 +395,7 @@ def test_cached_scene_path_on_legacy_output_stream(scene_output, tmp_path, monke
         timeout=PROCESS_TIMEOUT,
     )
     assert b"chapter-02.blend" in output
+    assert b"Scenes" not in output
 
 
 def _cycles_device(backend, *, final=False, driver=True, oidn=True):
@@ -341,6 +459,7 @@ def test_shared_scene_cache_excludes_artwork_music_and_video(monkeypatch, tmp_pa
     (source / "music/score.py").touch()
     (source / "artwork.py").touch()
     (source / "video.py").touch()
+    (source / "progress.py").touch()
     assert pipeline.scene_inputs() == before
 
 
@@ -400,6 +519,7 @@ def scene_output(tmp_path, monkeypatch):
         "render",
         lambda name, folder, converter: (folder / f"{name}.png").touch(),
     )
+    return root
 
 
 def test_opener_builds_its_display_from_the_rail_scene(
@@ -509,29 +629,158 @@ def test_artwork_changes_only_rebuild_scenes_that_use_it(
     assert converters == [None, "/bin/rsvg-convert", None, None]
 
 
-def test_resume_keeps_complete_frames_unless_forced(scene_output, monkeypatch):
+@pytest.fixture
+def video_output(scene_output, monkeypatch):
+    from hardware.blender import __main__ as command
+
+    monkeypatch.setattr(command, "BLENDER_DIR", scene_output)
     pipeline.CACHE.mkdir(parents=True)
     pipeline.SCENES.mkdir()
     pipeline.scene_path(RAILS).touch()
+    music = scene_output / "music.flac"
+    music.touch()
+    monkeypatch.setattr(video, "MUSIC", music)
     monkeypatch.setattr(video, "soundtrack", lambda: None)
+    monkeypatch.setattr(video, "require_tools", lambda *, encode: None)
+    return scene_output
+
+
+@pytest.mark.parametrize(
+    ("failure", "code", "message"),
+    [
+        (KeyboardInterrupt, 130, "Render interrupted"),
+        (subprocess.CalledProcessError(1, ["Blender"]), 1, "Blender failed"),
+        (None, 1, "incomplete frame (shot-0001.bmp)"),
+    ],
+)
+def test_failed_render_offers_resume_before_encoding(
+    video_output, monkeypatch, mocker, capsys, failure, code, message
+):
+    monkeypatch.setattr(sys, "argv", ["blender", "--video", "02", "--force"])
+    monkeypatch.delenv("VERBOSE", raising=False)
+    mocker.patch.object(pipeline, "build")
+    mocker.patch.object(pipeline, "render", side_effect=failure)
+    mux = mocker.patch.object(video, "mux")
+    with pytest.raises(SystemExit) as error:
+        main()
+    assert error.value.code == code
+    output = capsys.readouterr()
+    assert message in output.err and "without --force" in output.err
+    assert "Ready in" not in output.out
+    mux.assert_not_called()
+
+
+def test_resume_keeps_complete_frames_unless_forced(tmp_path, monkeypatch):
     seen = []
+    frame = io.BytesIO()
+    Image.new("RGB", (16, 9), "white").save(frame, format="BMP")
+    bmp = frame.getvalue()
+    row = 16 * 3
 
     def interrupt(chapter, mode, folder, final):
         seen.append(sorted(frame.name for frame in folder.glob("shot-*.bmp")))
-        Image.new("RGB", (960, 540), "white").save(folder / "shot-0001.bmp")
+        (folder / "shot-0001.bmp").write_bytes(bmp)
         (folder / "shot-0002.bmp").write_bytes(b"BM")
+        (folder / "shot-0003.bmp").write_bytes(b"XX" + bmp[2:])
+        (folder / "shot-0004.bmp").write_bytes(bmp[:-row] + bytes(row))
+        (folder / "shot-9999.bmp").write_bytes(bmp)
         raise InterruptedError
 
     monkeypatch.setattr(pipeline, "render", interrupt)
     for force in (False, False, True):
         with pytest.raises(InterruptedError):
-            video.chapter_video(
-                RAILS, pipeline.CACHE.parent / "draft", final=False, force=force
-            )
+            video._render_frames(RAILS, tmp_path, height=9, final=False, force=force)
     assert seen == [[], ["shot-0001.bmp"], []]
 
 
-def test_join_uses_one_continuous_score_and_ordered_chapters(tmp_path, monkeypatch):
+def test_resume_after_forced_render_and_encoder_failures(
+    video_output, monkeypatch, mocker
+):
+    chapter = replace(RAILS, keys=((0, 0.0), (2, 1.0)))
+    folder = video_output / "draft"
+    movie = folder / f"{chapter.stem}.mp4"
+    image = Image.new("RGB", (960, 540), "white")
+
+    def build(*, force=False):
+        video.chapter_video(chapter, folder, final=False, force=force)
+
+    def render_frames(chapter, mode, work, final):
+        image.save(work / "shot-0001.bmp")
+        image.save(work / "shot-0002.bmp")
+
+    render = mocker.patch.object(pipeline, "render", side_effect=render_frames)
+    mux = mocker.patch.object(
+        video, "mux", side_effect=lambda path, *a, **kw: path.write_bytes(b"old")
+    )
+    build()
+    render.side_effect = InterruptedError
+    with pytest.raises(InterruptedError):
+        build(force=True)
+    render.side_effect = render_frames
+    mux.side_effect = subprocess.CalledProcessError(1, ["ffmpeg"])
+    with pytest.raises(subprocess.CalledProcessError):
+        build()
+    assert movie.read_bytes() == b"old"
+
+    # A retry with different encoder settings still has all the frames.
+    monkeypatch.setattr(video, "H264", (*video.H264, "-threads", "2"))
+    mux.side_effect = lambda path, *a, **kw: path.write_bytes(b"new")
+    build()
+    assert movie.read_bytes() == b"new"
+    assert not mux.call_args.args[0].parent.exists()
+    build()
+    assert render.call_count == mux.call_count == 3
+
+
+def test_frame_cache_inputs(video_output, monkeypatch, mocker):
+    render_frames = mocker.patch.object(
+        video, "_render_frames", side_effect=InterruptedError
+    )
+
+    def work_folder(*, final=False, samples="6", scene=b"original"):
+        pipeline.scene_path(RAILS).write_bytes(scene)
+        monkeypatch.setenv("PHYSICLAW_SAMPLES", samples)
+        folder = video_output / ("final" if final else "draft")
+        with pytest.raises(InterruptedError):
+            video.chapter_video(RAILS, folder, final=final, force=False)
+        return render_frames.call_args.args[1]
+
+    original = work_folder()
+    assert work_folder(final=True) != original
+    assert work_folder(samples="8") != original
+    assert work_folder(scene=b"changed") != original
+    assert work_folder() == original
+
+
+def test_video_reports_fresh_and_cached_chapter(
+    video_output, monkeypatch, mocker, capsys
+):
+    def blender(stage, folder, **kwargs):
+        if stage == "bake":
+            (folder / "animation.blend").touch()
+        else:
+            assert stage == "movie"
+            Image.new("RGB", (960, 540), "white").save(folder / "shot-0001.bmp")
+
+    monkeypatch.setattr(sys, "argv", ["blender", "--video", "24"])
+    worker = mocker.patch.object(pipeline, "blender", side_effect=blender)
+    mocker.patch.object(video, "mux", side_effect=lambda path, *a, **kw: path.touch())
+    main()
+    output = capsys.readouterr().out
+    assert "Draft 540p" in output and "24 fps" in output
+    assert "Chapter 24" in output and END_CARD.title in output
+    assert "Encoding chapter-24.mp4" in output
+    assert "Ready in" in output and output.strip().endswith("chapter-24.mp4")
+    main()
+    cached = capsys.readouterr().out
+    assert "Cached" in cached and "Encoding" not in cached
+    assert cached.strip().endswith("chapter-24.mp4")
+    assert [call.args[0] for call in worker.call_args_list] == ["bake", "movie"]
+
+
+def test_join_uses_one_continuous_score_and_ordered_chapters(
+    tmp_path, monkeypatch, capsys
+):
     for chapter in CHAPTERS:
         (tmp_path / f"{chapter.stem}.mp4").touch()
     monkeypatch.setattr(video, "soundtrack", lambda: None)
@@ -552,13 +801,23 @@ def test_join_uses_one_continuous_score_and_ordered_chapters(tmp_path, monkeypat
         output.touch()
 
     monkeypatch.setattr(video, "mux", mux)
-    video.join(tmp_path, final=False)
+    monkeypatch.setattr(video, "require_tools", lambda *, encode: None)
+    video.build([], tmp_path, final=False, force=False, join_only=True)
     assert (tmp_path / "PhysiClaw-assembly.mp4").is_file()
+    output = capsys.readouterr().out
+    assert "Join only" in output and "Checking 24 chapter videos" in output
+    assert output.strip().endswith("PhysiClaw-assembly.mp4")
 
 
-def test_join_checks_for_missing_videos_before_generating_music(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("final", "command"), [(False, "make video"), (True, "make video-hd")]
+)
+def test_join_checks_for_missing_videos_before_generating_music(
+    tmp_path, monkeypatch, final, command
+):
     monkeypatch.setattr(
         video, "soundtrack", lambda: pytest.fail("Unexpected music build")
     )
-    with pytest.raises(ValueError, match="chapter-01.mp4"):
-        video.join(tmp_path, final=False)
+    with pytest.raises(ValueError, match="chapter-01.mp4") as error:
+        video.join(tmp_path, final=final)
+    assert f"Run {command} to render the film" in str(error.value)

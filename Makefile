@@ -1,5 +1,5 @@
 .PHONY: test-bootstrap test test-cov test-all-cov test-fast test-encoding test-encoding-0 test-encoding-1 test-slow test-integration test-all testall test-ui mutate lint fmt typecheck loc help firmware pcb-build pcb-check bump build publish release release-check release-start release-status release-approve release-watch docs-deploy check-site-assets \
-        manual hw-help hw-parts hw-build hw-blender hw-video hw-check hw-step hw-print hw-manual hw-manual-pdf hw-sourcing hw-url hw-drawing hw-rebuild hw-preflight hw-prepare hw-verify hw-publish hw-release
+        manual video video-hd hw-help hw-parts hw-build hw-blender hw-video hw-check hw-step hw-print hw-manual hw-manual-pdf hw-sourcing hw-url hw-drawing hw-rebuild hw-preflight hw-prepare hw-verify hw-publish hw-release
 
 PY ?= uv run
 PYTHON ?= $(PY) python
@@ -164,7 +164,11 @@ hw-help:
 	@echo '  Build or edit one output (flags through ARGS="..."):'
 	@echo "    make hw-step ARGS=belt_20_clamp      Build one assembly step and its cumulative parts list"
 	@echo "    make hw-blender [ARGS=23]            Generate assembly scenes or use ARGS=--pictures for stills"
-	@echo "    make hw-video [ARGS=01]              Render a chapter or the full assembly film"
+	@echo "    make hw-video [ARGS=01]              Render a chapter or the full film"
+	@echo "    make video [ARGS=01]                 Render a 540p draft (alias for hw-video)"
+	@echo "    make video-hd [ARGS=01]              Render at 1080p"
+	@echo "      Rerun the same command without --force to resume."
+	@echo "      VERBOSE=1 shows Blender logs. NO_COLOR=1 disables color."
 	@echo "    make hw-parts                       Export part STEPs"
 	@echo "    make hw-print                       Package custom parts for 3D printing"
 	@echo "    make hw-manual                      Build bilingual manual HTML"
@@ -193,8 +197,13 @@ hw-build:
 hw-blender:
 	@$(HW) blender $(ARGS)
 
+video: hw-video
+
 hw-video:
 	@$(HW) blender --video $(ARGS)
+
+video-hd:
+	@$(HW) blender --video --final $(ARGS)
 
 hw-check:
 	@$(HW_DOC) check $(ARGS)

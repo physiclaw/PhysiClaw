@@ -56,7 +56,7 @@ installation, set `BLENDER` to the full path of the executable
 For video, install FFmpeg with the `libx264` encoder and make sure
 `ffmpeg` and `ffprobe` are on `PATH`.
 
-Test the setup with `make hw-video ARGS=24` or the equivalent command
+Test the setup with `make video ARGS=24` or the equivalent command
 below. Chapter 24 renders the three-second end card without building the
 CAD model. The first video build also generates the full soundtrack.
 
@@ -64,26 +64,28 @@ CAD model. The first video build also generates the full soundtrack.
 uv run --locked --group cad python -m hardware blender --video 24
 ```
 
-Replace `24` with `--final` to render all 24 chapters at 1080p and join
-them into `PhysiClaw-assembly.mp4`. Run `make hw-blender ARGS=--list` to
-see chapter numbers, titles and durations.
+`make video` runs `make hw-video`. `make video-hd` adds `--final` for 1080p.
+Run `make hw-blender ARGS=--list` to see chapter numbers, titles and durations.
 
 | Task | Draft (540p) | Final (1080p) |
 | --- | --- | --- |
-| Render the full video | `make hw-video` | `make hw-video ARGS=--final` |
-| Render chapter 10 (Y rails and carriages) | `make hw-video ARGS=10` | `make hw-video ARGS="10 --final"` |
-| Join existing chapter videos | `make hw-video ARGS=--join` | `make hw-video ARGS="--join --final"` |
+| Render the full video | `make video` | `make video-hd` |
+| Render chapter 10 (Y rails and carriages) | `make video ARGS=10` | `make video-hd ARGS=10` |
+| Join existing chapter videos | `make video ARGS=--join` | `make video-hd ARGS=--join` |
 | Render stills from chapter 23 | `make hw-blender ARGS=--pictures` | `make hw-blender ARGS="--pictures --final"` |
 
-To resume an interrupted video render, rerun the same command. To start
-over, add `--force`. For example, `make hw-video ARGS="10 --force"` rebuilds
-chapter 10 and renders every frame again.
+**To resume, rerun the same command without `--force`.** Keep the output
+directory and its `.cache/` folder intact. The build reuses completed
+chapters and frames when the scenes and render settings match.
 
-`--join` combines all 24 clips at the selected resolution without rendering
-new frames. Render any chapters with visual changes before joining.
+- `--force` rebuilds the selected scenes and renders every frame again.
+- `--join` uses all 24 existing clips. Render any changed chapters first.
+- `VERBOSE=1` shows Blender logs. `NO_COLOR=1` disables terminal colors.
 
-The default output directory is `hardware/output/blender/`. Videos go in
-`draft/` or `final/`, with stills in the corresponding `pictures/` subdirectory.
+The default output directory is `hardware/output/blender/`. Chapter clips
+and `PhysiClaw-assembly.mp4` go in `draft/` or `final/`, with stills in
+the corresponding `pictures/` subdirectory.
+
 Run `make hw-blender` to build all editable scenes in `scenes/`, or
 `make hw-blender ARGS=23` for the assembled machine. See the
 [Blender source guide](blender/README.md) to edit a chapter.

@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 from collections.abc import Iterable
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -34,12 +35,20 @@ def _blender_executable() -> str:
 
 
 def blender(
-    stage: str, folder: Path, *, scene: Path | None = None, final: bool = False
+    stage: str,
+    folder: Path,
+    *,
+    scene: Path | None = None,
+    final: bool = False,
+    quiet: bool = False,
 ) -> None:
     """Run one build or render stage in Blender's embedded Python."""
+    quiet = quiet and os.environ.get("VERBOSE") != "1"
     subprocess.run(
         [
             _blender_executable(),
+            # Quiet must precede -b to suppress the startup banner as well.
+            *(["--quiet"] if quiet else []),
             "-b",
             "--factory-startup",
             "--disable-autoexec",
@@ -77,7 +86,7 @@ def scene_inputs() -> str:
         path
         for path in sorted(SOURCE.rglob("*.py"))
         if path.relative_to(SOURCE).parts[0]
-        not in {"__main__.py", "artwork.py", "music", "video.py"}
+        not in {"__main__.py", "artwork.py", "music", "progress.py", "video.py"}
     )
     return digest(files)
 
@@ -108,7 +117,9 @@ def scene_path(chapter: Chapter) -> Path:
     return SCENES / f"{chapter.stem}.blend"
 
 
-def build(chapters: Iterable[Chapter], force: bool = False) -> None:
+def build(
+    chapters: Iterable[Chapter], force: bool = False, *, for_video: bool = False
+) -> None:
     """Build once per invocation. The phone display comes from the actual rail scene."""
     selected = list(chapters)
     if OPENER in selected:
@@ -123,33 +134,41 @@ def build(chapters: Iterable[Chapter], force: bool = False) -> None:
             f"{sources}:{converter or 'resvg-py'}",
         )
     needed = {}
-    for chapter in dict.fromkeys(selected):
+    unique = dict.fromkeys(selected)
+    for chapter in unique:
         inputs = artwork_inputs if chapter in (OPENER, END_CARD) else sources
         if force or not current(scene_path(chapter), inputs):
             needed[chapter] = inputs
+    if for_video:
+        print(
+            f"Scenes      {len(needed)} to build, {len(unique) - len(needed)} cached",
+            flush=True,
+        )
     if not needed:
         return
     # Fail before exporting the full CAD assembly on a misconfigured machine.
     _blender_executable()
+    run = partial(blender, quiet=True) if for_video else blender
     CACHE.mkdir(exist_ok=True, parents=True)
     with TemporaryDirectory(dir=CACHE) as work:
         root = Path(work)
         # The end card needs only the artwork, even on a fresh checkout.
         if END_CARD in needed:
+            print(f"  Building scene {END_CARD.id} · {END_CARD.title}", flush=True)
             inputs = needed.pop(END_CARD)
             folder = root / END_CARD.id
             folder.mkdir()
             artwork.render("end", folder, converter)
-            blender("bake", folder)
+            run("bake", folder)
             publish(folder / "animation.blend", scene_path(END_CARD), inputs)
             if not needed:
                 return
 
         from hardware.blender import cad
 
-        print("Building assembly parts from CAD", flush=True)
+        print("  Building assembly parts from CAD...", flush=True)
         cad.export(root)
-        blender("build", root)
+        run("build", root)
         bounds = np.load(root / "bounds.npy")
         if bounds.shape != (timeline.PART_COUNT, 2, 3) or not np.isfinite(bounds).all():
             raise ValueError("Invalid part geometry in the assembly")
@@ -157,13 +176,13 @@ def build(chapters: Iterable[Chapter], force: bool = False) -> None:
         clock = assembly_clock()
         cameras = camera.cameras(clock, bounds)
         for chapter, inputs in needed.items():
-            print(f"Building {chapter.id} · {chapter.title}", flush=True)
+            print(f"  Building scene {chapter.id} · {chapter.title}", flush=True)
             folder = root / chapter.id
             folder.mkdir()
             if chapter == OPENER:
                 artwork.render("home", folder, converter)
                 artwork.render("icon", folder, converter)
-                blender("display", folder, scene=scene_path(RAILS))
+                run("display", folder, scene=scene_path(RAILS))
                 views, states = opener.tracks(
                     chapter.times(), bounds, clock[-1], cameras[-1]
                 )
@@ -179,11 +198,11 @@ def build(chapters: Iterable[Chapter], force: bool = False) -> None:
                 bounds=bounds,
                 times=times,
             )
-            blender("bake", folder, scene=root / "parts.blend")
+            run("bake", folder, scene=root / "parts.blend")
             publish(folder / "animation.blend", scene_path(chapter), inputs)
             (folder / "poses.npz").unlink()
 
 
 def render(chapter: Chapter, mode: str, folder: Path, final: bool) -> None:
     folder.mkdir(parents=True, exist_ok=True)
-    blender(mode, folder, scene=scene_path(chapter), final=final)
+    blender(mode, folder, scene=scene_path(chapter), final=final, quiet=mode == "movie")

@@ -4,6 +4,7 @@ import argparse
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 from hardware.blender import pipeline, video
 from hardware.blender.chapters import ASSEMBLY, CHAPTERS, FPS, TOTAL_FRAMES, Chapter
@@ -19,7 +20,12 @@ def chapter_id(value: str) -> Chapter:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        prog="python -m hardware blender", description=__doc__
+        prog="python -m hardware blender",
+        description=__doc__,
+        epilog=(
+            f"Video renders reuse saved frames. {video.RESUME_HINT} "
+            "Set VERBOSE=1 for Blender logs or NO_COLOR=1 to disable color."
+        ),
     )
     parser.add_argument(
         "chapters",
@@ -32,6 +38,7 @@ def main() -> None:
         "--list", action="store_true", help="show chapter numbers, titles and durations"
     )
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--prepare-scenes", action="store_true", help=argparse.SUPPRESS)
     mode.add_argument(
         "--pictures",
         action="store_true",
@@ -65,34 +72,53 @@ def main() -> None:
         return
     if args.pictures and args.chapters:
         parser.error(f"Pictures use chapter {ASSEMBLY.id}. Omit chapter numbers.")
-    if args.join and (args.chapters or args.pictures or args.force):
+    if args.join and (
+        args.chapters or args.pictures or args.force or args.prepare_scenes
+    ):
         parser.error(
             "--join requires existing videos and takes no chapter numbers or --force"
         )
-    if args.final and not (args.video or args.pictures or args.join):
+    rendering = (args.video or args.prepare_scenes) and not args.join
+    if args.final and not (args.video or args.join or args.pictures):
         parser.error("--final applies to video and picture output")
     folder = BLENDER_DIR / ("final" if args.final else "draft")
-    selected = [ASSEMBLY] if args.pictures else args.chapters or CHAPTERS
     try:
-        if args.video or args.join:
-            video.require_tools(encode=not args.join)
-        if args.join:
-            video.join(folder, final=args.final)
+        if args.prepare_scenes:
+            pipeline.build(args.chapters or CHAPTERS, args.force, for_video=True)
             return
+        if args.video or args.join:
+            video.build(
+                args.chapters,
+                folder,
+                final=args.final,
+                force=args.force,
+                join_only=args.join,
+            )
+            return
+        selected = [ASSEMBLY] if args.pictures else args.chapters or CHAPTERS
         pipeline.build(selected, args.force)
         if args.pictures:
             pipeline.render(ASSEMBLY, "pictures", folder / "pictures", args.final)
             print(folder / "pictures")
-        elif args.video:
-            for chapter in selected:
-                video.chapter_video(chapter, folder, final=args.final, force=args.force)
-            if not args.chapters:
-                video.join(folder, final=args.final)
         else:
             for chapter in selected:
                 print(pipeline.scene_path(chapter))
-    except (OSError, ValueError, subprocess.CalledProcessError) as error:
-        parser.exit(1, f"{error}\n")
+    except KeyboardInterrupt:
+        if rendering:
+            parser.exit(130, f"\nRender interrupted. {video.RESUME_HINT}\n")
+        raise
+    except (OSError, ValueError) as error:
+        parser.exit(1, f"Error: {error}\n")
+    except subprocess.CalledProcessError as error:
+        message = str(error)
+        if (rendering or args.join) and os.environ.get("VERBOSE") != "1":
+            tool = Path(error.cmd[0]).name
+            message = (
+                f"{tool} failed (exit {error.returncode}). Set VERBOSE=1 for details."
+            )
+        if rendering:
+            message += f"\n{video.RESUME_HINT}"
+        parser.exit(1, f"Error: {message}\n")
 
 
 if __name__ == "__main__":

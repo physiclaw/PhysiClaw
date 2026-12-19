@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 from typing import Any
 
+from hardware.blender.progress import frame_progress
+
 
 def select_device(context: Any, cycles: Any, *, final: bool) -> None:
     """Choose a usable GPU in the render process, leaving baked scenes portable."""
@@ -28,9 +30,13 @@ def select_device(context: Any, cycles: Any, *, final: bool) -> None:
             cycles.denoising_use_gpu = True
         else:
             cycles.denoising_use_gpu = prefs.has_oidn_gpu_devices()
-        print(f"Cycles rendering on {backend} · {', '.join(names)}", flush=True)
+        print(f"  Cycles rendering on {backend} · {', '.join(names)}", flush=True)
         return
-    print("Cycles rendering on CPU", flush=True)
+    print("  Cycles rendering on CPU", flush=True)
+
+
+def sample_count(*, final: bool, card: bool) -> int:
+    return int(os.environ.get("PHYSICLAW_SAMPLES", 64 if final or card else 6))
 
 
 def configure(scene: Any, *, final: bool = False) -> None:
@@ -49,9 +55,7 @@ def configure(scene: Any, *, final: bool = False) -> None:
     cycles.device = "CPU"
     # Flat artwork is cheap to sample. Denoising roughens the letter edges.
     card = scene.get("end_card", False)
-    cycles.samples = int(
-        os.environ.get("PHYSICLAW_SAMPLES", 64 if final or card else 6)
-    )
+    cycles.samples = sample_count(final=final, card=card)
     cycles.use_adaptive_sampling = final and not card
     cycles.adaptive_min_samples = 8
     cycles.adaptive_threshold = 0.012
@@ -81,7 +85,8 @@ def run(mode: str, folder: Path, *, final: bool) -> None:
         # A cancelled job leaves its completed frames in the build cache.
         render.filepath = str(folder / "shot-")
         render.use_overwrite = False
-        bpy.ops.render.render(animation=True)
+        with frame_progress(bpy.app.handlers.render_write, folder, scene.frame_end):
+            bpy.ops.render.render(animation=True)
     elif mode == "display":
         # Keep the light-linear first frame for the emissive phone screen.
         scene.frame_set(scene.frame_start)

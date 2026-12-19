@@ -22,11 +22,11 @@ from typing import Any, TextIO, cast
 
 from hardware.scheme import REPO_ROOT
 
-# Keep event-specific worker fields in JSON logs even when the console omits them.
-type EventRecord = dict[str, object]
+# Use aliases that Blender's embedded Python can parse too.
+EventRecord = dict[str, object]
 # The formatter reads different fields for each event. Keep dynamic access
 # local to this read-only view of the JSON payload.
-type _EventView = Mapping[str, Any]
+_EventView = Mapping[str, Any]
 
 WORKER_PREFIX = "PHYSICLAW_BUILD_EVENT "
 LEVELS = {
@@ -39,6 +39,10 @@ LEVELS = {
 _FINAL_EVENTS = {"build_finished", "command_finished"}
 
 _CONTEXT_WIDTH = 26
+
+
+def display_path(path: Path) -> Path:
+    return path.relative_to(REPO_ROOT) if path.is_relative_to(REPO_ROOT) else path
 
 
 def _color_enabled() -> bool:
@@ -371,15 +375,8 @@ class BuildFormatter(logging.Formatter):
                 else record.get("output_dir")
             )
             if path:
-                path = Path(path)
-                shown = (
-                    path.relative_to(REPO_ROOT)
-                    if path.is_relative_to(REPO_ROOT)
-                    else path
-                )
-                details.append(
-                    f"{'Details' if record.get('exit_code') else 'Output'}: {shown}"
-                )
+                label = "Details" if record.get("exit_code") else "Output"
+                details.append(f"{label}: {display_path(Path(path))}")
             record = {**record, "terminal_details": details}
         return {**record, "message": message}
 

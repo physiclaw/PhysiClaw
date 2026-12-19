@@ -3,12 +3,16 @@
 import json
 import os
 import shutil
+import struct
 import subprocess
+import sys
+import time
+from collections.abc import Sequence
 from functools import cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from hardware.blender import pipeline
+from hardware.blender import pipeline, progress
 from hardware.blender.chapters import (
     CHAPTERS,
     END_CARD,
@@ -17,10 +21,68 @@ from hardware.blender.chapters import (
     TOTAL_FRAMES,
     Chapter,
 )
+from hardware.blender.scene import render
+from hardware.log_style import display_path
 from hardware.scheme import BLENDER_DIR
 
 TITLE = "PhysiClaw.ai"
 MUSIC = BLENDER_DIR / "music.flac"
+RESUME_HINT = "Rerun the same command without --force to resume."
+
+
+def _prepare_scenes(chapters: Sequence[Chapter], force: bool) -> None:
+    if not progress.live():
+        pipeline.build(chapters, force, for_video=True)
+        return
+
+    # CAD and Blender both write to the terminal during scene preparation.
+    command = [sys.executable, "-m", "hardware.blender", "--prepare-scenes"]
+    if force:
+        command.append("--force")
+    command.extend(chapter.id for chapter in chapters)
+    with subprocess.Popen(
+        command,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        env={**os.environ, "PYTHONIOENCODING": "utf-8:backslashreplace"},
+        encoding="utf-8",
+        errors="replace",
+    ) as child:
+        progress.scene_progress(child)
+
+
+def build(
+    chapters: Sequence[Chapter],
+    folder: Path,
+    *,
+    final: bool,
+    force: bool,
+    join_only: bool,
+) -> None:
+    started = time.monotonic()
+    preset = "Final 1080p" if final else "Draft 540p"
+    selected = chapters or CHAPTERS
+    single = chapters[0] if len(chapters) == 1 else None
+    scope = f"Chapter {single.id}" if single else f"{len(selected)} chapters"
+    if join_only:
+        scope = "Join only"
+    elif force:
+        scope += "  ·  Force rebuild"
+    progress.heading(f"PhysiClaw assembly video  ·  {preset}  ·  {FPS} fps  ·  {scope}")
+
+    require_tools(encode=not join_only)
+    if not join_only:
+        _prepare_scenes(selected, force)
+        for chapter in selected:
+            chapter_video(chapter, folder, final=final, force=force)
+
+    if not chapters:
+        output = join(folder, final=final)
+    else:
+        output = folder / f"{single.stem}.mp4" if single else folder
+    elapsed = progress.duration(time.monotonic() - started)
+    progress.heading(f"\nReady in {elapsed}", success=True)
+    progress.message(f"  {display_path(output)}")
 
 
 def _executable(name: str) -> str:
@@ -54,7 +116,9 @@ def soundtrack() -> None:
         ],
     )
     if pipeline.current(MUSIC, key):
+        progress.message("Soundtrack  Cached")
         return
+    progress.message("Soundtrack  Generating audio")
     from hardware.blender import music
 
     with TemporaryDirectory(dir=BLENDER_DIR) as temp:
@@ -64,18 +128,21 @@ def soundtrack() -> None:
 
 
 def check_video(path: Path, frames: int, height: int) -> None:
-    raw = subprocess.check_output(
-        [
-            _executable("ffprobe"),
-            "-v",
-            "error",
-            "-show_entries",
-            "stream=codec_type,codec_name,height,width,nb_frames,duration,avg_frame_rate,time_base,sample_rate,channels",
-            "-of",
-            "json",
-            path,
-        ]
-    )
+    shown = display_path(path)
+    command: list[str | Path] = [
+        _executable("ffprobe"),
+        "-v",
+        "error",
+        "-show_entries",
+        "stream=codec_type,codec_name,height,width,nb_frames,duration,avg_frame_rate,time_base,sample_rate,channels",
+        "-of",
+        "json",
+        path,
+    ]
+    try:
+        raw = subprocess.check_output(command)
+    except subprocess.CalledProcessError as error:
+        raise ValueError(f"ffprobe could not read {shown}.") from error
     streams = json.loads(raw)["streams"]
     video = [s for s in streams if s["codec_type"] == "video"]
     audio = [s for s in streams if s["codec_type"] == "audio"]
@@ -84,21 +151,26 @@ def check_video(path: Path, frames: int, height: int) -> None:
         or len(audio) != 1
         or any(s["codec_type"] == "subtitle" for s in streams)
     ):
-        raise ValueError(f"Expected one video track and one audio track in {path}")
+        raise ValueError(f"Expected one video track and one audio track in {shown}")
     v, a = video[0], audio[0]
     if (
         v["codec_name"] != "h264"
         or v["height"] != height
         or v["width"] != height * 16 // 9
         or v["avg_frame_rate"] != f"{FPS}/1"
-        or int(v["nb_frames"]) != frames
+        or int(v.get("nb_frames", -1)) != frames
         or v["time_base"] != "1/24000"
         or a["codec_name"] != "aac"
         or a["channels"] != 2
         or int(a["sample_rate"]) != SAMPLE_RATE
-        or abs(float(a["duration"]) - frames / FPS) > 0.002
+        or abs(float(a.get("duration", -1)) - frames / FPS) > 0.002
     ):
-        raise ValueError(f"Unexpected video or audio timing in {path}: {streams}")
+        details = f"\n{streams}" if os.environ.get("VERBOSE") == "1" else ""
+        raise ValueError(
+            f"Unexpected video or audio format in {shown}. "
+            f"Expected {frames} frames of {height}p H.264 at {FPS} fps "
+            f"and {SAMPLE_RATE} Hz stereo AAC audio.{details}"
+        )
 
 
 def ffmpeg(*args: str | Path) -> None:
@@ -175,11 +247,18 @@ def mux(
 
 def complete(path: Path, height: int) -> bool:
     """A cancelled BMP write can leave full-sized, zero-filled rows."""
-    line = height * 16 // 9 * 3
-    if path.stat().st_size != 54 + line * height:
+    width = height * 16 // 9
+    line = width * 3
+    size = 54 + line * height
+    if not path.is_file() or path.stat().st_size != size:
         return False
     with path.open("rb") as file:
-        file.seek(54)
+        # Blender writes a 40-byte DIB header and uncompressed 24-bit RGB.
+        header = struct.pack(
+            "<2sI4xIIiiHHI", b"BM", size, 54, 40, width, height, 1, 24, 0
+        )
+        if not file.read(54).startswith(header):
+            return False
         bottom = file.read(line)
         file.seek(-line, 2)
         top = file.read(line)
@@ -187,27 +266,66 @@ def complete(path: Path, height: int) -> bool:
     return any(bottom) and any(top)
 
 
+def _render_frames(
+    chapter: Chapter, work: Path, *, height: int, final: bool, force: bool
+) -> None:
+    # The end card loops a single still. Other chapters need one BMP per frame.
+    count = 1 if chapter == END_CARD else chapter.frames
+    # Keep frame order so a failed render identifies the first missing file.
+    missing = dict.fromkeys(work / f"shot-{i:04}.bmp" for i in range(1, count + 1))
+    for frame in work.glob("shot-*.bmp"):
+        if not force and frame in missing and complete(frame, height):
+            del missing[frame]
+        else:
+            frame.unlink()
+    if not missing:
+        progress.message("  All frames cached. Skipping Blender.")
+        return
+
+    left = len(missing)
+    subject = "the end card" if chapter == END_CARD else f"{count} frames"
+    if left < count:
+        subject = "1 remaining frame" if left == 1 else f"{left} remaining frames"
+    progress.message(f"  Rendering {subject}")
+    pipeline.render(chapter, "movie", work, final)
+    # A cancelled Blender job can return success despite an unfinished sequence.
+    for frame in missing:
+        if not complete(frame, height):
+            raise ValueError(
+                f"Chapter {chapter.id} has an incomplete frame ({frame.name}). {RESUME_HINT}"
+            )
+
+
 def chapter_video(chapter: Chapter, folder: Path, *, final: bool, force: bool) -> None:
     soundtrack()
     movie = folder / f"{chapter.stem}.mp4"
     height = 1080 if final else 540
-    key = pipeline.digest(
-        [pipeline.scene_path(chapter), Path(__file__)],
-        f"{chapter.offset}:{height}:{os.environ.get('PHYSICLAW_SAMPLES')}",
+    # A change to logging, music or encoding must not strand interrupted frames.
+    samples = render.sample_count(final=final, card=chapter == END_CARD)
+    frame_key = pipeline.digest(
+        [pipeline.scene_path(chapter), pipeline.SOURCE / "scene/render.py"],
+        f"{height}:{samples}",
     )
-    reuse = not force and pipeline.current(movie, key)
+    # Bump the mux version for format changes outside these settings.
+    movie_key = f"mux-v1:{frame_key}:{chapter.offset}:{chapter.frames}:{FPS}:{SAMPLE_RATE}:{H264}"
+    reuse = not force and pipeline.current(movie, movie_key)
+    title = f"Chapter {chapter.id}/{len(CHAPTERS)}  ·  {chapter.title}  ·  {chapter.frames / FPS:.1f}s"
     if reuse and movie.stat().st_mtime_ns >= MUSIC.stat().st_mtime_ns:
+        progress.message(f"{title}  ·  Cached")
         return
-    work = pipeline.CACHE / f"{chapter.stem}-{key[:16]}"
+    progress.heading(f"\n{title}")
+    work = pipeline.CACHE / f"{chapter.stem}-{frame_key[:16]}"
     work.mkdir(exist_ok=True)
+    if force:
+        # Keep the old file playable, but don't let it mask an interrupted rebuild.
+        pipeline.stamp(movie).unlink(missing_ok=True)
     if reuse:
         # An updated score only needs the existing video stream.
+        progress.message(f"  Updating audio in {movie.name}")
         source: tuple[str | Path, ...] = ("-i", movie)
     else:
-        for frame in work.glob("shot-*.bmp"):
-            if force or not complete(frame, height):
-                frame.unlink()
-        pipeline.render(chapter, "movie", work, final)
+        _render_frames(chapter, work, height=height, final=final, force=force)
+        progress.message(f"  Encoding {movie.name}")
         source = ("-framerate", str(FPS))
         if chapter == END_CARD:
             source += ("-loop", "1", "-t", str(chapter.frames / FPS))
@@ -222,20 +340,23 @@ def chapter_video(chapter: Chapter, folder: Path, *, final: bool, force: bool) -
         ending=chapter == END_CARD,
         height=height,
     )
-    pipeline.publish(output, movie, key)
+    pipeline.publish(output, movie, movie_key)
     shutil.rmtree(work)
-    print(movie, flush=True)
 
 
-def join(folder: Path, *, final: bool) -> None:
+def join(folder: Path, *, final: bool) -> Path:
     """Keep the encoded video frames and mix the entire score in one pass."""
     height = 1080 if final else 540
+    progress.heading(f"\nChecking {len(CHAPTERS)} chapter videos")
     playlist: list[str] = []
     metadata = [";FFMETADATA1", f"title={TITLE}"]
     for chapter in CHAPTERS:
         path = folder / f"{chapter.stem}.mp4"
         if not path.is_file():
-            raise ValueError(f"Missing {path}. Run make hw-video to render the film.")
+            command = "make video-hd" if final else "make video"
+            raise ValueError(
+                f"Missing {display_path(path)}. Run {command} to render the film."
+            )
         check_video(path, chapter.frames, height)
         playlist.extend(
             (f"file ../{path.name}", f"duration {chapter.frames / FPS:.9f}")
@@ -251,6 +372,7 @@ def join(folder: Path, *, final: bool) -> None:
         )
 
     soundtrack()
+    progress.message("  Joining chapters and mixing audio")
     with TemporaryDirectory(dir=folder) as work:
         listing = Path(work) / "playlist.ffconcat"
         listing.write_text("\n".join(playlist) + "\n", encoding="utf-8")
@@ -271,4 +393,4 @@ def join(folder: Path, *, final: bool) -> None:
             height=height,
             chapter_file=markers,
         )
-        print(output.replace(folder / output.name))
+        return output.replace(folder / output.name)

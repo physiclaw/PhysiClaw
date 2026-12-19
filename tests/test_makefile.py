@@ -92,6 +92,12 @@ ROUTES = [
     ("hw-parts", [], [[*CAD, "parts"]]),
     ("hw-build", ["ARGS=--bom"], [[*CAD, "build", "--bom"]]),
     ("hw-blender", ["ARGS=--pictures"], [[*CAD, "blender", "--pictures"]]),
+    ("video", [], [[*CAD, "blender", "--video"]]),
+    ("video", ["ARGS=24 --final"], [[*CAD, "blender", "--video", "24", "--final"]]),
+    ("video", ["hw-video"], [[*CAD, "blender", "--video"]]),
+    ("video-hd", [], [[*CAD, "blender", "--video", "--final"]]),
+    ("video-hd", ["ARGS=10"], [[*CAD, "blender", "--video", "--final", "10"]]),
+    ("video-hd", ["ARGS=--join"], [[*CAD, "blender", "--video", "--final", "--join"]]),
     ("hw-video", ["ARGS=01"], [[*CAD, "blender", "--video", "01"]]),
     ("hw-video", [], [[*CAD, "blender", "--video"]]),
     ("hw-video", ["ARGS=--final"], [[*CAD, "blender", "--video", "--final"]]),
@@ -412,6 +418,8 @@ def test_make_help_and_default_do_not_run_a_worker(make_project, target):
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout.isascii()
     assert "hw-build" in result.stdout and "hw-release" in result.stdout
+    for command in ("hw-video", "video", "video-hd"):
+        assert f"make {command} [" in result.stdout
     assert all(
         target not in result.stdout
         for target in ("hw-mark", "hw-replay", "hw-annotate", "hw-camera")
