@@ -3,9 +3,13 @@
 import numpy as np
 
 from hardware.blender.scene.shapes import Components, label
+from hardware.parts._fits import DRIVER_PINS_PER_ROW, DRIVER_ROW_PITCH, HDR_PITCH
 
 DRIVERS = (91, 73, 57)
 MOTORS = (93, 79.5, 66, 52.5)
+XH_PITCH = 2.54  # Match the board model's four-pin motor sockets.
+XH_PINS = tuple((j - 1.5) * XH_PITCH for j in range(4))
+HEADER_PINS = tuple(-3.11 - HDR_PITCH * j for j in range(DRIVER_PINS_PER_ROW))
 WHITE = "Warm white epoxy"
 TIN = "Tin plating"
 MOLD = "Mold compound"
@@ -101,9 +105,9 @@ def _silkscreen(names: tuple[str, ...]) -> None:
 
 def _drivers(names: tuple[str, ...]) -> None:
     for i, z in enumerate(DRIVERS[:2], 410):
-        # The pad and aluminium are slots 0 and 1. details.driver_headers
+        # The pad and aluminium are slots 0 and 1. details.mount_components
         # transfers the SMD components in the remaining slots to the driver.
-        sink = _Board(WHITE, "Cobalt anodized aluminum", MOLD, TIN)
+        sink = _Board(WHITE, "Cobalt anodized aluminum", MOLD, TIN, GOLD)
         sink.box(-12, z, 8.4, 9.4, 196.915, 0.23)
         sink.box(-12, z, 15, 10.3, 197.755, 1.45, 1)
         for j in range(8):
@@ -112,6 +116,17 @@ def _drivers(names: tuple[str, ...]) -> None:
             sink.box(x, z, 1, 3.2, 196.975, 0.55, 2)
             for dz in (-2.0, 2.0):
                 sink.box(x, z + dz, 1, 0.8, 196.98, 0.56, 3)
+        # The driver IC sits under the exposed thermal pad, between the
+        # two spacer strips. Its four rows of lands wrap the package edges.
+        sink.box(-12, z, 5, 5, 194.58, 0.9, 2)
+        for sign in (-1, 1):
+            for pin in np.linspace(-1.5, 1.5, 7):
+                sink.box(-12 + pin, z + sign * 2.45, 0.26, 0.7, 195, 0.2, 3)
+                sink.box(-12 + sign * 2.45, z + pin, 0.7, 0.26, 195, 0.2, 3)
+            for x in HEADER_PINS:
+                sink.disc(
+                    x, z + sign * DRIVER_ROW_PITCH / 2, 1.09, 196.72, 0.04, 4, 0.96, 20
+                )
         sink.build(names[i], 0.105, 3)
 
     switches = _Board(PBT, WHITE, TIN)
@@ -129,24 +144,28 @@ def _drivers(names: tuple[str, ...]) -> None:
         caps.disc(x, z, r, 192.155, 0.13, 0)
         caps.disc(x, z, r - 0.37, 192.227, 0.014, 1, r - 0.48)
         caps.disc(x, z, r + 0.86, 184.1105, 0.015, 2, r + 0.72)
+        if z in DRIVERS[:2]:
+            # The two unprinted lids have a cross-scored pressure vent.
+            for angle in (-np.pi / 4, np.pi / 4):
+                caps.box(x, z, 4.7, 0.12, 192.225, 0.012, 1, angle)
     caps.build(names[413])
 
     pads = _Board(GOLD, TIN)
     for x in (-31, 31):
         for z in (21, 103):
             pads.disc(x, z, 3.57, 184.118, 0.026, 0, 1.72)
-    for terminal in MOTORS:
-        for dz in (-3.81, -1.27, 1.27, 3.81):
-            pads.box(-27, terminal + dz, 0.65, 0.65, 187.61, 4.02)
     for j in range(15):
         x = 24 - 3.5 * j
         pads.disc(x, 18.2, 0.29, 184.122, 0.034, 1, 0.16, 16)
         if x < 0:
             pads.disc(x, 105.8, 0.29, 184.122, 0.034, 1, 0.16, 16)
     for base in DRIVERS:
-        for dz in (6.35, -6.35):
-            for j in range(8):
-                pads.disc(-3.11 - 2.54 * j, base + dz, 0.36, 191.72, 0.84, 0, sides=12)
+        for dz in (DRIVER_ROW_PITCH / 2, -DRIVER_ROW_PITCH / 2):
+            for x in HEADER_PINS:
+                # Spring contacts line each 1 mm socket, leaving the 0.64 mm
+                # square pin clear during insertion.
+                for dx in (-0.425, 0.425):
+                    pads.box(x + dx, base + dz, 0.17, 0.85, 191.45, 2)
     pads.build(names[414], 0)
 
 
@@ -186,6 +205,17 @@ def _connectors(names: tuple[str, ...]) -> None:
         headers.box(33, 53.5 + 4.75 * sign, 2.2, 0.6, 186.106, 0.011, 4)
     for j in range(8):
         headers.box(19, 57.35 - j * 1.1, 1.2, 0.65, 184.24, 0.28, 1)
+    # Two contacts on each face of the USB-B tongue.
+    for y in (190.74, 192.46):
+        for z in (68.75, 71.25):
+            headers.box(32, z, 7.6, 0.74, y, 0.14, 1)
+    # Fold seam and sprung tabs on the receptacle shield.
+    headers.box(28.8, 70, 16.2, 0.09, 195.11, 0.026, 4)
+    for z in (66.8, 73.2):
+        headers.box(31.2, z, 4.7, 1.4, 195.11, 0.026, 4)
+        headers.box(31.33, z, 4.45, 1.1, 195.15, 0.12, 3)
+    for x in (3.46, 8.54):
+        headers.disc(x, 102, 2.33, 193.24, 0.28, 0, 2.04)
     headers.build(names[415])
 
     fuse = _Board(PBT, TIN, FUSE, WHITE, GOLD, INK)

@@ -8,8 +8,8 @@ from numpy.typing import NDArray
 
 from hardware.blender import chapters, parts
 from hardware.blender.animation.timing import ease
-from hardware.blender.bake import details, display, finishes, routing
-from hardware.blender.scene import render, studio, threads, tools
+from hardware.blender.bake import details, display, routing
+from hardware.blender.scene import motion_details, render, studio, threads, tools
 from hardware.blender.scene.api import Matrix, Vector, bpy
 
 
@@ -43,9 +43,9 @@ def visible_parts(scene: Any, visible: NDArray[np.bool_]) -> list[Any]:
         material.node_tree.links.new(
             info.outputs["Alpha"], nodes["Principled BSDF"].inputs["Alpha"]
         )
-    if objects[292] is not None:
-        details.driver_headers(objects)
-    finishes.apply(scene.objects, bpy.data.materials)
+    for board, cooler in ((324, 410), (329, 411)):
+        if objects[board] is not None:
+            details.mount_components(objects[board], objects[cooler])
     return objects
 
 
@@ -56,6 +56,9 @@ def animate_parts(
     times: NDArray[np.float64],
 ) -> None:
     objects = visible_parts(scene, np.any(states[:, :, 4] > 0, axis=0))
+    for motor, wheel in ((220, 240), (230, 243)):
+        if states[:, wheel, 6].any():
+            motion_details.couple_shaft(objects[motor], objects[wheel])
     has_routing = times[-1] >= 30
     for i, obj in enumerate(objects):
         if obj is None or (has_routing and i in routing.DYNAMIC):
@@ -101,7 +104,7 @@ def animate_parts(
                 obj.keyframe_insert(channel, frame=frame)
             if i in threads.FOOT_SCREWS:
                 key = obj.data.shape_keys.key_blocks["Free tip"]
-                key.value = float(row[0]) / 4
+                key.value = float(row[0]) / parts.FOOT_EXTENSION_MM
                 key.keyframe_insert("value", frame=frame)
     if has_routing:
         routing.build(objects, states, times)

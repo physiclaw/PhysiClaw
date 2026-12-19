@@ -8,10 +8,13 @@ from numpy.typing import NDArray
 
 from hardware.blender import paths
 from hardware.blender.animation.timing import ease
-from hardware.blender.scene import tools
+from hardware.blender.scene import pcb, tools
 from hardware.blender.scene.shapes import Components, part
 
 Array = NDArray[Any]
+
+# The PH nose extends 3.47 mm inward, leaving 0.08 mm at the motor face.
+_PH_X = 72.05
 
 
 def _unit(v: Array) -> Array:
@@ -270,7 +273,7 @@ def _plugs(
 ) -> None:
     """Keyed six-position PH housing and the four-position board plug."""
     plug, pins = Components(), Components()
-    x, y = side * 72.5, 130.5
+    x, y = side * _PH_X, 130.5
     plug.box(x - side * 0.045, y, z + 1.09, 6.85, 11.78, 0.48)
     plug.box(x - side * 1.625, y, z - 1.525, 3.69, 11.78, 1.35)
     plug.box(x + side * 3.06, y, z - 1.525, 0.64, 11.78, 1.35)
@@ -281,49 +284,55 @@ def _plugs(
     back = x + side * 3.11
     plug.box(back, y, z + 1.505, 0.54, 12.6, 0.35)
     for d in (-1, 1):
-        plug.box(x + side * 0.61, y + d * 3, z, 1.06, 1.44, 1.7)
         plug.box(back, y + d * 6.095, z - 0.435, 0.54, 0.41, 3.53)
         plug.box(back, y + d * 3.1217, z - 2.345, 0.54, 6.0078, 0.29)
         plug.box(x - side * 0.13, y + d * 4.1, z + 1.72, 6.05, 0.66, 0.82)
+    # Positions 2 and 5 stay open. The four fitted terminals have folded
+    # retention tabs visible through the windows under the housing.
     for offset in (-5.0, -1.0, 1.0, 5.0):
         for d in (-1, 1):
             pins.box(x - side * 0.41, y + offset, z + d * 0.43, 5.56, 1.152, 0.36)
             pins.box(x - side * 0.41, y + offset + d * 0.515, z, 5.56, 0.1, 0.68)
-        pins.box(x + side * 1.615, y + offset, z - 1.28, 1.81, 1.008, 1.34)
-        pins.box(x + side * 1.645, y + offset, z - 2.02, 0.95, 0.68, 0.14)
-    nylon = ["Harness • Natural nylon"]
-    nickel = ["Steel  |  Hardened nickel"]
+            pins.box(
+                x + side * 1.615, y + offset + d * 0.42, z - 1.28, 1.81, 0.16, 1.34
+            )
+        pins.box(x + side * 1.645, y + offset, z - 2.02, 0.95, 1, 0.14)
+    nylon = ["Connector  |  Natural nylon"]
+    tin = ["PCB • Tin plating"]
     plug.build(names[index], nylon, 0.048, position=(x, y, z))
-    pins.build(names[index + 1], nickel, 0.019, position=(x, y, z))
+    pins.build(names[index + 1], tin, 0.019, position=(x, y, z))
 
     plug, pins = Components(), Components()
     x, y, z = -27, 190.1, terminal
-    plug.box(x - 1.4, y + 0.44, z, 1.1, 8.78, 8.98)
-    plug.box(x + 1.4, y - 1.865, z, 1.1, 4.17, 8.98)
-    plug.box(x + 1.4, y + 3.785, z, 1.1, 2.09, 8.98)
-    for gap in (-4.48, -2.54, 0, 2.54, 4.48):
-        h = 0.02 if abs(gap) > 4 else 1.22
+    # The end walls grow outward to keep all four XH cavities 1.32 mm wide.
+    plug.box(x - 1.4, y + 0.44, z, 1.1, 8.78, 9.5)
+    plug.box(x + 1.4, y - 1.865, z, 1.1, 4.17, 9.5)
+    plug.box(x + 1.4, y + 3.785, z, 1.1, 2.09, 9.5)
+    for gap in (-4.61, -pcb.XH_PITCH, 0, pcb.XH_PITCH, 4.61):
+        h = 0.28 if abs(gap) > 4 else 1.22
         plug.box(x, y + 0.44, z + gap, 1.7, 8.78, h)
         plug.box(x + 1.4, y + 1.48, z + gap, 1.1, 2.52, h)
     plug.box(x - 2.125, y + 4.56, z, 0.35, 0.54, 9.8)
     for d in (-1, 1):
-        plug.box(x, y + 4.56, z + d * 4.695, 3.9, 0.54, 0.41)
+        plug.box(x, y + 4.56, z + d * 4.825, 3.9, 0.54, 0.15)
         plug.box(x + 2.095, y + 4.56, z + d * 2.3797, 0.29, 0.54, 4.5798)
         plug.box(x - 2.34, y + 0.58, z + d * 4.025, 0.8, 7.5, 0.76)
-    for offset in (-3.81, -1.27, 1.27, 3.81):
+    for offset in pcb.XH_PINS:
         for d in (-1, 1):
             pins.box(x + d * 0.465, y - 0.65, z + offset, 0.29, 6.04, 1.152)
             pins.box(x, y - 0.65, z + offset + d * 0.515, 0.68, 6.04, 0.1)
-        pins.box(x + 1.155, y + 1.615, z + offset, 1.09, 1.81, 1.008)
-        pins.box(x + 1.77, y + 1.645, z + offset, 0.14, 0.95, 0.68)
+            pins.box(x + 1.155, y + 1.615, z + offset + d * 0.42, 1.09, 1.81, 0.16)
+        pins.box(x + 1.77, y + 1.645, z + offset, 0.14, 0.95, 1)
     plug.build(names[index + 2], nylon, 0.048, position=(x, y, z))
-    pins.build(names[index + 3], nickel, 0.019, position=(x, y, z))
+    pins.build(names[index + 3], tin, 0.019, position=(x, y, z))
 
 
 def _motor(names: tuple[str, ...], side: int) -> None:
     """Route a flat four-core cable along the back of the frame."""
     right = side > 0
-    index, z, terminal = (440, 41.9, 93.0) if right else (432, 37.9, 79.5)
+    index, z, terminal = (
+        (440, 41.9, pcb.MOTORS[0]) if right else (432, 37.9, pcb.MOTORS[1])
+    )
     _plugs(names, index, side, z, terminal)
     # The wider right-hand loop crosses the frame under the electronics.
     if right:
@@ -358,7 +367,7 @@ def _motor(names: tuple[str, ...], side: int) -> None:
         ]
     knots = np.array(
         [
-            (74.84 * side, 130.5, z),
+            ((_PH_X + 2.34) * side, 130.5, z),
             (78 * side, 130.5, z),
             (82.7 * side, 130.5, z - 0.41),
             (87.15 * side, 130.7, z - 2.7),
@@ -390,7 +399,7 @@ def _motor(names: tuple[str, ...], side: int) -> None:
     # Fan the wires out to the pin pitch. Green and blue cross at the
     # motor, with one above the other for insulation clearance.
     spread = ease(distance, distance[-1] - 15, distance[-1] - 4)
-    offsets = (1.935 + (3.81 - 1.935) * spread)[:, None] * axis
+    offsets = (1.935 + (pcb.XH_PINS[-1] - 1.935) * spread)[:, None] * axis
     gather = ease(distance, 4.2, 17.6)[:, None]
     outer = (1 - gather) * 5 * axis + gather * offsets
     lift = 1.06 * np.sin(np.pi * gather) ** 0.6

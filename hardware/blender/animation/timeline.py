@@ -97,11 +97,15 @@ def _travel_checks(motion: Motion) -> None:
         for i in expand(wheel):
             motion.state[:, i, 6] = free_spin
             motion.state[:, i, 7] = 3
-    gantry(motion.state, x, y, motion.time >= 34)
+    gantry(motion.state, motion.bounds, x, y, coupled=motion.time >= 34)
 
 
 def gantry(
-    state: Values, x: Values, y: Values, coupled: NDArray[np.bool_] | bool = True
+    state: Values,
+    bounds: NDArray[np.float64],
+    x: Values,
+    y: Values,
+    coupled: NDArray[np.bool_] | bool = True,
 ) -> None:
     """Translate the CoreXY stages and couple the pulleys to belt travel."""
     head = group((246, 250), (253, 271), 429)
@@ -109,24 +113,29 @@ def gantry(
     state[:, expand(group(72, 98, (123, 171), head)), 2] += y[:, None]
     state[:, 334:336, 8] = x[:, None]
     state[:, 334:336, 9] = y[:, None]
-    for wheel, phase in [
-        (160, x),
-        (164, -x),
-        (156, x),
-        (169, -x),
-        (209, x + y),
-        (178, x + y),
-        (174, x + y),
-        (194, x + y),
-        (216, y - x),
-        (192, y - x),
-        (196, y - x),
-        (176, y - x),
-        (240, -x - y),
-        (243, x - y),
+    for wheels, travel, radius in [
+        ([160], x, 6.37),
+        ([164], -x, 7.05),
+        ([156], x, 7.05),
+        ([169], -x, 6.37),
+        ([209, 178, 174, 194], x + y, 7.05),
+        ([216, 192, 196, 176], y - x, 7.05),
+        ([240], -x - y, 6.37),
+        ([243], x - y, 6.37),
     ]:
-        for i in expand(wheel):
-            state[:, i, 6] += np.where(
-                coupled, phase / (6.37 if wheel in (240, 243, 160, 169) else 7.05), 0
-            )
+        angle = np.where(coupled, travel / radius, 0)
+        for i in expand(wheels):
+            state[:, i, 6] += angle
             state[:, i, 7] = 3
+
+    # Once seated, the set screws orbit the motor shaft with their hub.
+    # Preserve their independent tightening turns before the belts engage.
+    for wheel in (240, 243):
+        angle = state[:, wheel, 6]
+        c, s = np.cos(angle) - 1, np.sin(angle)
+        state[angle != 0, wheel + 1 : wheel + 3, 7] = 3
+        for screw in (wheel + 1, wheel + 2):
+            dx, dy, _ = (bounds[screw] - bounds[wheel]).mean(axis=0)
+            state[:, screw, 1] += dx * c - dy * s
+            state[:, screw, 2] += dx * s + dy * c
+            state[:, screw, 6] += angle

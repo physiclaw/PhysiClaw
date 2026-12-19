@@ -17,8 +17,29 @@ from hardware.blender.animation.handset import (
     UPPER,
     WIDTH,
 )
-from hardware.blender.scene import tools
+from hardware.blender.scene import shapes, tools
 from hardware.blender.scene.api import bpy
+
+
+def _pentalobe(x: float, z: float, metal: Any, dark: Any) -> None:
+    """Chamfer the rim and recess the five-lobed drive into the screw head."""
+    angle = tau * np.arange(60) / 60
+    radial = np.column_stack((np.cos(angle), np.zeros_like(angle), np.sin(angle)))
+    drive = 0.32 + 0.08 * np.sin(5 * angle[:, None])
+    rings = [
+        (x, LOWER - depth, z) + r * radial
+        for depth, r in (
+            (-0.01, 0.75),
+            (0.04, 0.7),
+            (0.04, drive + 0.025),
+            (0.024, drive),
+            (0.004, drive),
+        )
+    ]
+    screw = shapes.part("iPhone · Pentalobe screw", metal.name)
+    screw.data.materials.append(dark)
+    tools.loft(screw, rings)
+    screw.data.polygons[-1].material_index = 1
 
 
 def build() -> None:
@@ -153,17 +174,7 @@ def build() -> None:
     part("USB-C opening", dark, port, 9.1, 3.01, [(0.04, 0), (0.08, 0)], "lower")
     part("USB-C tongue", satin, port, 6.6, 0.51, [(0.06, 0), (0.10, 0.06)], "lower")
     for offset in (-6.93, 6.93):
-        screw = CX + offset, LOWER, mid
-        part(
-            "Pentalobe screw",
-            edge,
-            screw,
-            1.50,
-            1.50,
-            [(-0.01, 0), (0.04, 0.05)],
-            "lower",
-        )
-        part("Recess", dark, screw, 0.68, 0.68, [(0.03, 0), (0.06, 0.02)], "lower")
+        _pentalobe(CX + offset, mid, edge, dark)
     for start, count in ((20.11, 4), (50.70, 6)):
         for j in range(count):
             x = CX - WIDTH / 2 + start + 2.255 * j

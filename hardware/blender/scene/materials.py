@@ -1,6 +1,7 @@
 """Procedural finishes for the machine, wiring, electronics and studio."""
 
 from functools import partial
+from math import tau
 from typing import Any
 
 from hardware.blender.scene import tools
@@ -8,7 +9,7 @@ from hardware.blender.scene import tools
 RGB = tuple[float, float, float]
 
 
-def _linear(hex_rgb: str) -> RGB:
+def _linear(hex_rgb: str, gain: float = 1) -> RGB:
     """Convert an sRGB swatch to scene-linear RGB."""
 
     def channel(byte: int) -> float:
@@ -16,7 +17,7 @@ def _linear(hex_rgb: str) -> RGB:
         return x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4
 
     r, g, b = bytes.fromhex(hex_rgb)
-    return channel(r), channel(g), channel(b)
+    return gain * channel(r), gain * channel(g), gain * channel(b)
 
 
 def _node(tree: Any, kind: str, x: int, y: int, label: str = "") -> Any:
@@ -33,7 +34,8 @@ def _material(
     metallic: float,
     roughness: float,
     *,
-    coat: float = 0,
+    coat: tuple[float, float] = (0, 0.23),
+    specular: float = 0.5,
     transmission: float = 0,
 ) -> Any:
     """Accept either an sRGB hex swatch or a linear RGB triple."""
@@ -45,8 +47,8 @@ def _material(
     shader.location = 0, 300
     tree.nodes["Material Output"].location = 340, 300
     inputs = shader.inputs
-    inputs["Coat Weight"].default_value = coat
-    inputs["Coat Roughness"].default_value = 0.23
+    inputs["Coat Weight"].default_value, inputs["Coat Roughness"].default_value = coat
+    inputs["Specular IOR Level"].default_value = specular
     inputs["Transmission Weight"].default_value = transmission
     return tree
 
@@ -80,24 +82,51 @@ def _grain_noise(tree: Any, vector: Any, scale: float) -> Any:
     return noise.outputs["Fac"]
 
 
+def _machining(tree: Any, stretch: RGB | None) -> None:
+    """Spread highlights across the grain, even in wide shots."""
+    if stretch:
+        tangent = _node(tree, "VectorTransform", -260, -360)
+        tangent.vector_type = "VECTOR"
+        tangent.convert_from, tangent.convert_to = "OBJECT", "WORLD"
+        # The smallest coordinate scale gives the longest tool marks.
+        axis = stretch.index(min(stretch))
+        tangent.inputs["Vector"].default_value = tuple(int(i == axis) for i in range(3))
+    else:
+        tangent = _node(tree, "Tangent", -260, -360)
+        tangent.direction_type = "RADIAL"
+        tangent.axis = "Z"
+    inputs = tree.nodes["Principled BSDF"].inputs
+    tree.links.new(tangent.outputs[0], inputs["Tangent"])
+    inputs["Anisotropic"].default_value = 0.28 if stretch else 0.4
+    inputs["Anisotropic Rotation"].default_value = 0.25
+
+
 def _grain(
     name: str,
     color: str | RGB,
     metallic: float,
-    roughness: float,
+    roughness: float | tuple[float, float],
     *,
     stretch: RGB | None = None,
     rings: bool = False,
-    wave: float = 0,
+    pitch_um: float = 0,
+    grain_scale: float = 4800,
     depth: float = 2,
     strength: float = 0.44,
-    limits: tuple[float, float] | None = None,
-    coat: float = 0,
+    coat: tuple[float, float] = (0, 0.23),
+    specular: float = 0.5,
 ) -> None:
-    tree = _material(name, color, metallic, roughness, coat=coat)
+    if isinstance(roughness, tuple):
+        limits = roughness
+        roughness = sum(limits) / 2
+    else:
+        limits = (roughness - 0.13, roughness + 0.13)
+    tree = _material(name, color, metallic, roughness, coat=coat, specular=specular)
     # Object space keeps grooves fixed to moving parts. The long axis of the
     # grain follows the extrusion or the direction of the machining pass.
     coords = _node(tree, "TexCoord", -1280, 160).outputs["Object"]
+    if stretch or rings:
+        _machining(tree, stretch)
     vector = coords
     if stretch:
         scale = _node(tree, "VectorMath", -1030, 240)
@@ -105,8 +134,8 @@ def _grain(
         tree.links.new(coords, scale.inputs[0])
         scale.inputs[1].default_value = stretch
         vector = scale.outputs[0]
-    texture = height = _grain_noise(tree, vector, 12000 if stretch else 4800)
-    if wave:
+    texture = height = _grain_noise(tree, vector, grain_scale)
+    if pitch_um:
         grooves = _node(tree, "TexWave", -780, -230)
         if rings:
             grooves.wave_type = "RINGS"
@@ -114,14 +143,14 @@ def _grain(
         else:
             grooves.bands_direction = "Z"
         tree.links.new(coords, grooves.inputs["Vector"])
-        grooves.inputs["Scale"].default_value = wave
-        grooves.inputs["Distortion"].default_value = 0.3
-        grooves.inputs["Detail"].default_value = 1
+        # Cycles evaluates the wave at 20 radians per scaled metre.
+        grooves.inputs["Scale"].default_value = tau * 1e6 / (20 * pitch_um)
         add = _node(tree, "Math", -520, -60)
-        tree.links.new(texture, add.inputs[0])
-        tree.links.new(grooves.outputs["Fac"], add.inputs[1])
+        add.operation = "MULTIPLY_ADD"
+        tree.links.new(grooves.outputs["Fac"], add.inputs[0])
+        add.inputs[1].default_value = 1 if rings else 0.25
+        tree.links.new(texture, add.inputs[2])
         height = add.outputs[0]
-    limits = limits or (roughness - 0.13, roughness + 0.13)
     _relief(tree, texture, height, limits, strength, depth)
 
 
@@ -240,87 +269,162 @@ def _fabric() -> None:
 
 def build() -> None:
     """Populate the materials by name before assigning them to CAD meshes."""
-    brushed = partial(_grain, stretch=(1, 1, 0.048))
-    sawn = partial(_grain, stretch=(0.045, 1, 1))
-    turned = partial(sawn, rings=True, wave=3900)
+    machined = partial(_grain, grain_scale=12000)
+    brushed = partial(machined, stretch=(1, 1, 0.012), depth=5)
+    sawn = partial(machined, stretch=(0.045, 1, 1))
+    turned = partial(machined, rings=True, pitch_um=80)
     matte = partial(_grain, depth=9)
-    layered = partial(_grain, wave=680, depth=45)
 
-    brushed("1020  |  Satin aluminium", "c5c8ca", 0.83, 0.29)
-    brushed("2040  |  Black anodized aluminium", "26272b", 0.76, 0.293, coat=0.15)
-
-    sawn("Aluminium  |  Sawn edge", "b3afac", 0.9, 0.312)
-    _solenoid_housing()
-    sawn(
-        "Steel  |  Ground guide rail",
-        "bcbfc0",
-        0.88,
-        0.299,
-        depth=4,
-        limits=(0.154, 0.444),
+    # Set the final studio finishes once for every chapter.
+    brushed("PCB • ESP32 shield", _linear("c5c8ca", 0.39), 0.83, 0.29)
+    brushed(
+        "1020  |  Satin aluminium", (0.19, 0.20, 0.21), 0.9, (0.27, 0.46), strength=0.3
     )
+    brushed(
+        "2040  |  Black anodized aluminium",
+        (0.012, 0.014, 0.0165),
+        0.76,
+        (0.25, 0.43),
+        strength=0.32,
+        coat=(0.055, 0.34),
+    )
+    sawn(
+        "Aluminium  |  Sawn edge",
+        (0.27, 0.27, 0.28),
+        0.94,
+        (0.29, 0.48),
+        depth=12,
+        strength=0.3,
+    )
+    _solenoid_housing()
+    steel = partial(sawn, depth=4)
+    steel("USB  |  Steel shield", _linear("bcbfc0", 0.4446), 0.88, (0.154, 0.444))
+    steel(
+        "Steel  |  Ground guide rail",
+        (0.135, 0.146, 0.15),
+        0.94,
+        (0.24, 0.40),
+        strength=0.25,
+    )
+    steel("Carriage  |  Body", (0.121, 0.128, 0.136), 0.95, (0.26, 0.42), strength=0.21)
+    steel(
+        "Steel  |  Zinc-plated nut",
+        (0.178, 0.186, 0.196),
+        0.94,
+        (0.265, 0.46),
+        strength=0.27,
+    )
+    steel("Steel  |  Satin", (0.17, 0.179, 0.188), 0.95, (0.235, 0.375), strength=0.2)
 
     turned(
-        "Aluminium  |  Turned faces", "d4d6d7", 0.9, 0.265, depth=5, limits=(0.12, 0.41)
+        "Aluminium  |  Turned pulley",
+        (0.164, 0.17, 0.18),
+        0.95,
+        (0.24, 0.405),
+        depth=5,
+        strength=0.26,
     )
-    turned("Brass  |  Plated", "e8b36e", 0.92, 0.202)
+    # A ground steel D-shaft catches a narrower highlight than the turned boss.
+    machined(
+        "Motor  |  Ground shaft",
+        (0.44, 0.445, 0.45),
+        1,
+        (0.16, 0.26),
+        stretch=(1, 1, 0.14),
+        pitch_um=45,
+        depth=0.4,
+        strength=0.1,
+    )
+    turned("Motor  |  Mounting boss", (0.25, 0.255, 0.26), 0.95, 0.36, strength=0.2)
     turned("Capacitor  |  Aluminium", "bfc0bf", 0.81, 0.35)
-    turned("Idler  |  Drawn seal", "a9a9a6", 0.91, 0.264)
-    turned("Idler  |  Inner race", "8a8b8c", 0.88, 0.31)
-    turned("Idler  |  Race edge", "636264", 0.85, 0.347)
-    turned("Steel  |  Hardened nickel", "d8d7d2", 0.94, 0.189, limits=(0.06, 0.319))
+    _grain(
+        "Bearing  |  Dust shield", (0.17, 0.174, 0.18), 0.91, (0.30, 0.46), strength=0.3
+    )
+    turned("Bearing  |  Race", (0.305, 0.31, 0.32), 0.96, (0.16, 0.29), strength=0.16)
+    turned(
+        "Bearing  |  Race edge", (0.05, 0.055, 0.06), 0.86, (0.29, 0.43), strength=0.3
+    )
+    plated = partial(_grain, grain_scale=10000)
+    plated("Brass  |  Plated", "e8b36e", 0.96, 0.26)
+    plated("Steel  |  Hardened nickel", "d8d7d2", 0.94, 0.22)
+    plated(
+        "Carriage  |  Screws", (0.38, 0.385, 0.395), 0.92, (0.30, 0.48), strength=0.3
+    )
+    plated(
+        "Solenoid  |  Plunger",
+        (0.245, 0.228, 0.203),
+        0.97,
+        (0.135, 0.27),
+        strength=0.09,
+    )
+    plated(
+        "Solenoid  |  Spring", (0.29, 0.287, 0.278), 0.98, (0.115, 0.215), strength=0.06
+    )
     turned(
         "Stylus  |  Polished collar",
-        (0.68, 0.67, 0.645),
-        0.985,
-        0.101,
+        (0.26, 0.27, 0.28),
+        0.94,
+        (0.21, 0.39),
         depth=0.76,
-        strength=0.24,
-        limits=(0.065, 0.133),
+        strength=0.18,
     )
 
-    matte("Black ABS  |  Housing", "14151a", 0.07, 0.326)
+    plastic = partial(matte, metallic=0, roughness=0.34, depth=5)
+    plastic("Black ABS  |  Housing", "14151a")
+    plastic("PCB • Blue spindle terminal", (0.01, 0.074, 0.35))
+    plastic("PCB • Green driver socket", (0.017, 0.217, 0.083))
+    plastic("PCB • Red driver spacer", (0.37, 0.009, 0.016))
     _grain("Camera  |  Gunmetal satin", "252529", 0.62, 0.42, depth=5)
-    matte("Carriage  |  End caps", "047561", 0.05, 0.36)
-    matte("DLC32  |  Solder mask", "1a1c21", 0.21, 0.36, coat=0.14)
-    matte("Flex arm  |  Coated steel", "242426", 0.49, 0.307)
-    matte("Rubber  |  Bumpers", "1b1c1d", 0, 0.551)
+    matte(
+        "Carriage  |  End caps",
+        (0.002, 0.04, 0.016),
+        0,
+        (0.33, 0.52),
+        strength=0.26,
+        specular=0.20,
+    )
+    matte("DLC32  |  Solder mask", "1a1c21", 0.21, 0.36, coat=(0.14, 0.23))
+    matte("Rubber  |  Bumpers", "1b1c1d", 0, 0.64, depth=18)
     matte(
         "Steel  |  Black enamel",
-        "1e2023",
-        0.47,
-        0.41,
-        coat=0.2,
+        (0.012, 0.0135, 0.016),
+        0.6,
+        (0.30, 0.475),
         depth=25,
-        limits=(0.265, 0.555),
+        strength=0.29,
+        coat=(0.055, 0.34),
     )
+    matte("Steel  |  Black oxide", "303033", 0.67, (0.285, 0.575), depth=6)
     matte(
-        "Steel  |  Black oxide", "303033", 0.67, 0.43, depth=17, limits=(0.285, 0.575)
+        "Steel  |  Black oxide screw",
+        (0.021, 0.022, 0.025),
+        0.78,
+        (0.21, 0.39),
+        depth=6,
+        strength=0.23,
     )
     matte("Stepper  |  Thermal label", "d1cbb9", 0, 0.54)
 
-    _material("Carriage  |  Wiper seal", "bc2d27", 0.05, 0.477)
-    _material("Connector  |  Natural nylon", "ece9dc", 0, 0.45)
-    _material("Optics  |  Multicoated lens", "111635", 0.65, 0.093, coat=0.5)
+    _material("PCB • DIP switch housing", "bc2d27", 0, 0.477)
+    _material("Carriage  |  Wiper seal", (0.17, 0.008, 0.006), 0, 0.58, specular=0.24)
+    _material("Connector  |  Natural nylon", (0.52, 0.50, 0.45), 0, 0.51, specular=0.3)
+    _material("Optics  |  Multicoated lens", "111635", 0.65, 0.093, coat=(0.5, 0.23))
     _material("PCB  |  Silkscreen", "e6e3d9", 0.03, 0.54)
-    _material("Sleeve  |  PTFE", "191a20", 0.03, 0.4)
+    _material("Sleeve  |  PTFE", "191a20", 0, 0.4)
     _material("Steel  |  Laser mark", "625b50", 0.53, 0.44)
-    _material("TMC2209  |  FR4", "116447", 0.18, 0.3, coat=0.2)
-    _material("Webcam  |  Aperture", "03050a", 0.1, 0.41)
-    _material("Webcam  |  IR filter", "123054", 0.71, 0.144, coat=0.47)
-    _material("Webcam  |  Mold seam", "101115", 0.15, 0.5)
-    _material("Wire  |  Blue", "18549e", 0, 0.34)
-    _material("Wire  |  Red", "bd1423", 0, 0.34)
+    _material("TMC2209  |  FR4", "116447", 0.18, 0.3, coat=(0.2, 0.23))
 
-    layered("GT2  |  Neoprene", "151618", 0.04, 0.52)
-    layered("Motor  |  Laminations", "2a292b", 0.6, 0.5, limits=(0.27, 0.53))
+    matte("GT2  |  Neoprene", "151618", 0, 0.55, pitch_um=460, depth=30)
+    matte(
+        "Motor  |  Laminations", (0.018, 0.019, 0.021), 0.7, (0.29, 0.50), strength=0.31
+    )
     _grain(
         "Solenoid  |  Black coil insulation",
         (0.005, 0.004, 0.003),
         0.04,
         0.22,
         depth=3,
-        coat=0.06,
+        coat=(0.06, 0.23),
     )
 
     _material("Harness • Charcoal PVC", (0.008, 0.009, 0.012), 0, 0.31)
@@ -332,19 +436,21 @@ def build() -> None:
     tools.material(
         "Harness • Heat shrink", (0.016, 0.019, 0.023), 0, 0.48
     ).use_fake_user = True
-    _material("Harness • Natural nylon", (0.78, 0.76, 0.68), 0, 0.4)
     _material("Harness • Royal blue PVC", (0.014, 0.098, 0.64), 0, 0.34)
-    _material("Harness • Stranded bare copper", (0.89, 0.36, 0.15), 0.88, 0.28)
-    _material("Harness • Vermilion PVC", (0.67, 0.018, 0.012), 0, 0.34)
+    _material("Harness • Stranded bare copper", (0.48, 0.146, 0.041), 0.88, 0.28)
+    _material("Harness • Vermilion PVC", (0.33, 0.006, 0.004), 0, 0.41, specular=0.25)
 
+    # Black SLS/MJF PA12 has fine grain and faint layers on the side walls.
     _grain(
-        "Nylon  |  Graphite FDM",
-        "28292b",
-        0.065,
-        0.5,
-        wave=1720,
-        depth=64,
-        limits=(0.355, 0.645),
+        "Nylon  |  Graphite PA12",
+        (0.013, 0.014, 0.016),
+        0,
+        (0.48, 0.70),
+        strength=0.41,
+        specular=0.24,
+        pitch_um=100,
+        grain_scale=10000,
+        depth=32,
     )
 
     _material("PCB • Ceramic", (0.46, 0.3, 0.155), 0.12, 0.4)
@@ -359,4 +465,21 @@ def build() -> None:
     _material("PCB • Tin plating", (0.5, 0.53, 0.56), 0.82, 0.3)
     _material("PCB • Warm white epoxy", (0.8, 0.815, 0.76), 0, 0.4)
 
+    # Camera arm hardware has different finishes on the two seating faces.
+    black = (0.006, 0.0065, 0.008)
+    nickel = (0.18, 0.19, 0.205)
+    matte("Flex arm  |  Coated steel", "242426", 0.49, 0.307)
+    matte("Flex arm  |  Jacket", black, 0.42, (0.21, 0.35), strength=0.25)
+    matte("Flex arm  |  Ferrule", black, 0.55, (0.195, 0.335), depth=6, strength=0.25)
+    matte("Flex arm  |  Socket", nickel, 0.85, (0.25, 0.39), depth=6, strength=0.25)
+    matte(
+        "Flex arm  |  Stud seat",
+        nickel,
+        0.85,
+        (0.25, 0.39),
+        depth=25,
+        strength=0.25,
+        coat=(0.2, 0.23),
+    )
+    plated("Flex arm  |  Stud", nickel, 0.91, (0.26, 0.40), strength=0.25)
     _fabric()

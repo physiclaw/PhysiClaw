@@ -4,7 +4,14 @@ import numpy as np
 
 from hardware.blender import paths
 from hardware.blender.parts import CAMERA_LEAD
-from hardware.blender.scene import gooseneck, harness, pcb, tools, webcam
+from hardware.blender.scene import (
+    gooseneck,
+    harness,
+    motion_details,
+    pcb,
+    tools,
+    webcam,
+)
 from hardware.blender.scene.api import Matrix, Vector, bpy
 from hardware.blender.scene.shapes import Components, label, part, turned
 
@@ -66,7 +73,7 @@ def _idlers(names: tuple[str, ...]) -> None:
         index = 448 + i * 4
         turned(
             names[index],
-            "Idler  |  Drawn seal",
+            "Bearing  |  Race",
             (x, y, z + 0.052),
             [
                 (5.74, -0.062),
@@ -79,7 +86,7 @@ def _idlers(names: tuple[str, ...]) -> None:
         )
         turned(
             names[index + 1],
-            "Idler  |  Inner race",
+            "Bearing  |  Dust shield",
             (x, y, z + 0.0325),
             [
                 (4.13, -0.0425),
@@ -92,13 +99,13 @@ def _idlers(names: tuple[str, ...]) -> None:
         )
         turned(
             names[index + 2],
-            "Idler  |  Race edge",
+            "Bearing  |  Race edge",
             (x, y, z + 0.013),
             [(5.64, -0.023), (5.78, -0.023), (5.78, 0.023), (5.64, 0.023)],
         )
         turned(
             names[index + 3],
-            "Steel  |  Hardened nickel",
+            "Bearing  |  Race",
             (x, y, z + 0.11),
             [
                 (2.71, -0.12),
@@ -121,12 +128,8 @@ def _motors(names: tuple[str, ...]) -> None:
         (90, 90, 0),
         1.1,
     )
-    for i, x, z in ((337, -47.5, 51), (341, 47.5, 55)):
-        caps = Components()
-        for height in (z - 9.9, z + 9.9):
-            caps.box(x, 130.5, height, 33, 42.22, 0.5)
-            caps.box(x, 130.5, height, 42.22, 33, 0.5)
-        caps.build(names[i], ["Motor  |  Laminations"], 0.15, 4)
+    motion_details.motor_stack(names[337], -47.5, 51)
+    motion_details.motor_stack(names[341], 47.5, 55)
     sticker = Components()
     sticker.box(-47.5, 109.45, 51, 22, 0.1, 12.4)
     sticker.build(names[338], ["Stepper  |  Thermal label"], 0.048, 4)
@@ -222,7 +225,7 @@ def _usb(names: tuple[str, ...]) -> None:
         tools.loft(part(names[i], rubber), rings[::-1], solid=False)
     for i, material, width, length, height, y, bevel in (
         (379, plastic, 16.6, 24, 10.2, 145, 1.85),
-        (380, "Steel  |  Ground guide rail", 12, 12.15, 4.6, 163, 0.24),
+        (380, "USB  |  Steel shield", 12, 12.15, 4.6, 163, 0.24),
     ):
         plug = Components()
         plug.box(151, y, 5.12, width, length, height)
@@ -241,10 +244,10 @@ def _usb(names: tuple[str, ...]) -> None:
 def _camera(names: tuple[str, ...]) -> None:
     for i, mat in enumerate(
         (
-            "Flex arm  |  Coated steel",
-            "Steel  |  Black enamel",
-            "Steel  |  Black oxide",
-            "Steel  |  Black oxide",
+            "Flex arm  |  Jacket",
+            "Flex arm  |  Stud seat",
+            "Flex arm  |  Ferrule",
+            "Flex arm  |  Ferrule",
         ),
         345,
     ):
@@ -274,7 +277,7 @@ def _group_details(names: tuple[str, ...]) -> None:
     groups = {
         "CoreXY belts": (334, 335),
         "Bearing races and seals": range(448, 488),
-        "Motor end caps and markings": range(337, 343),
+        "Motor laminations and markings": range(337, 343),
         "Solenoid and stylus wiring": (336, *range(425, 431)),
         "Camera and USB lead": range(345, 383),
         "Controller markings and components": (*range(383, 410), *range(412, 423)),

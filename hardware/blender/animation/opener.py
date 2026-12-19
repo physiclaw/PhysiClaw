@@ -39,19 +39,9 @@ def _tap(
     # The neutral plunger lies 7.5 mm in front of the workbench origin.
     x = (25 + (CX - 25) * approach).astype("f")
     y = (32 + (ICON_Y - 32) * approach + 7.5).astype("f")
-    timeline.gantry(state, x, y)
+    timeline.gantry(state, bounds, x, y)
     state[:, 323, 8] = x
     state[:, 323, 9] = y
-
-    # Each grub screw turns about the shaft, not its own centre.
-    for wheel in (240, 243):
-        angle = state[:, wheel, 6]
-        for screw in (wheel + 1, wheel + 2):
-            dx, dy, _ = (bounds[screw] - bounds[wheel]).mean(axis=0)
-            state[:, screw, 1] = dx * (np.cos(angle) - 1) - dy * np.sin(angle)
-            state[:, screw, 2] = dy * (np.cos(angle) - 1) + dx * np.sin(angle)
-            state[:, screw, 6] = angle
-            state[:, screw, 7] = 3
 
     # Hold contact for four frames at 24 fps. Release before the gantry moves.
     press = ease(time, 164 / FPS, 167 / FPS) - ease(time, 170 / FPS, 174 / FPS)

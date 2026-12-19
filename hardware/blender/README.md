@@ -52,7 +52,7 @@ For a quick preview, run `make video ARGS="10 --quality low"`. Open
 | Lighting, exposure and inspection views | [Studio](scene/studio.py) |
 | Camera and work surface keyframes | [Chapter animation](bake/chapter.py) |
 | Part IDs and movement | [Part list](parts.py) and [motion controls](animation/motion/tracks.py) |
-| Materials and surface finishes | [Base materials](scene/materials.py) and [film finishes](bake/finishes.py) |
+| Materials and surface finishes | [Material definitions](scene/materials.py) and [CAD part assignments](scene/solids.py) |
 | Belts, tubing and wiring | [Shared paths](paths.py), [installed harness](scene/harness.py) and [animation](bake/routing.py) |
 | Phone dimensions and geometry | [Dimensions](animation/handset.py) and [phone model](scene/phone.py) |
 | Soundtrack | [Chords, melodies and cues](music/arrangement.py), [performance](music/score.py), [instruments](music/synthesis.py) and [stereo mix](music/mix.py) |

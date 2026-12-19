@@ -188,11 +188,48 @@ def test_camera_closes_in_during_final_motor_tightening(camera_track):
     assert np.all(np.diff(heights) < 0)
 
 
+@pytest.mark.parametrize(
+    ("wheel", "side", "tighten"), [(240, 1, 17.42), (243, -1, 18.39)]
+)
+def test_set_screws_follow_the_drive_pulley(part_bounds, wheel, side, tighten):
+    bounds = part_bounds.copy()
+    screws = slice(wheel + 1, wheel + 3)
+    offsets = side * np.array([[4.5, 0], [0, -5]])
+    bounds[screws, :, :2] += offsets[:, None]
+    # Chapter 09 tightens each screw on its own axis. The travel checks
+    # in chapters 15 and 21 turn the entire hub around the motor shaft.
+    tightening, belt, tube = timeline.poses(np.array([tighten, 35.43, 50.36]), bounds)
+    assert tightening[wheel + 1, 6] != 0
+    np.testing.assert_array_equal(tightening[screws, 7], [1, 2])
+    for pose in (belt, tube):
+        angle = pose[wheel, 6]
+        assert angle != 0
+        c, s = np.cos(angle), np.sin(angle)
+        np.testing.assert_allclose(
+            offsets + pose[screws, 1:3], offsets @ [[c, s], [-s, c]], atol=1e-6
+        )
+        np.testing.assert_array_equal(pose[screws, 6], angle)
+        np.testing.assert_array_equal(pose[screws, 7], 3)
+
+
 def test_prepared_leads_remain_visible_while_threading(part_bounds):
     chapter = CHAPTERS[16]
     leads = timeline.poses(chapter.times(), part_bounds)[:, 426:428]
     assert np.all(leads[:, :, 4] == 1)
     assert np.all(leads[:, :, 5] > 0)
+
+
+def test_motor_cables_follow_both_plug_insertions(part_bounds):
+    poses = timeline.poses(CHAPTERS[21].times(), part_bounds)
+    for plug in (432, 440):
+        motor, board = poses[:, plug, 1], poses[:, plug + 2, 2]
+        assert motor.any() and board.any()
+        assert motor[-1] == board[-1] == 0
+        np.testing.assert_array_equal(poses[:, plug + 1, 1], motor)
+        np.testing.assert_array_equal(poses[:, plug + 3, 2], board)
+        for wire in range(plug + 4, plug + 8):
+            np.testing.assert_array_equal(poses[:, wire, 1], motor)
+            np.testing.assert_array_equal(poses[:, wire, 9], board)
 
 
 def test_chapter_selection():
@@ -540,6 +577,47 @@ def scene_output(tmp_path, monkeypatch):
         lambda name, folder, converter: (folder / f"{name}.png").touch(),
     )
     return root
+
+
+THREAD_SIZES = {
+    "M3": (3, 0.5),
+    "M4": (4, 0.7),
+    "M5": (5, 0.8),
+    "M6": (6, 1),
+    "1/4-20": (6.35, 1.27),
+}
+
+
+def test_threads_cover_all_fasteners_and_only_tapped_mounts():
+    pytest.importorskip("build123d")
+    from hardware.blender import cad
+
+    mounts = {
+        **dict.fromkeys(
+            ("Grub screw", "Tip", "Nema17Motor", "Carriage"), THREAD_SIZES["M3"]
+        ),
+        "Solenoid body": (2.8, 0.5),
+        "Extrusion2040_190mm": THREAD_SIZES["M6"],
+    }
+    empty = np.empty((0, 3))
+    for label in {label for _, label in parts.CAD_CHANNELS} - {"Nut"}:
+        if label.startswith(("Screw_", "TNut_")):
+            expected = THREAD_SIZES[label.split("_")[-1].split("x")[0]]
+        else:
+            expected = mounts.get(label, (0, 0))
+        assert cad.thread_spec(label, empty) == expected, label
+
+
+@pytest.mark.parametrize("size", ["M3", "M4", "M5", "1/4-20"])
+def test_nut_threads_follow_the_cad_bore(size):
+    pytest.importorskip("build123d")
+    from hardware.blender import cad
+    from hardware.parts.standard.nut import Nut
+
+    shape = "hex" if size == "1/4-20" else "square"
+    points, _ = cad._mesh(Nut(shape, size).build())
+    points -= (points.min(axis=0) + points.max(axis=0)) / 2
+    assert cad.thread_spec("Nut", points) == THREAD_SIZES[size]
 
 
 def test_opener_builds_its_display_from_the_rail_scene(

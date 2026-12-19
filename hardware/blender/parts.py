@@ -9,6 +9,9 @@ from collections import Counter
 # The cable is a separate curve from the webcam and its strain relief.
 CAMERA_LEAD = 376
 
+# The exposed foot screw returns to its full length as it clears the corner bolt.
+FOOT_EXTENSION_MM = 4.0
+
 # Each row gives the first channel index, the procedure and its component order.
 _LAYOUT: dict[str, tuple[str, ...]] = {
     # 000
@@ -254,16 +257,16 @@ NAMES = (
     "GT2  /  A  ·  6 mm",  # 334
     "GT2  /  B  ·  6 mm",  # 335
     "Coil  ·  laser mark",  # 336
-    "NEMA A  ·  End caps",  # 337
+    "NEMA A  ·  Laminations",  # 337
     "NEMA A  ·  Label",  # 338
     "NEMA A  ·  Ratings",  # 339
     "NEMA A  ·  Plate",  # 340
-    "NEMA B  ·  End caps",  # 341
+    "NEMA B  ·  Laminations",  # 341
     "NEMA A  ·  Frame size",  # 342
     "GT2  /  A  ·  Pitch stamp",  # 343
     "GT2  /  B  ·  Pitch stamp",  # 344
     "Gooseneck   ·   Flexible jacket",  # 345
-    "Swivel   ·   Lock nut",  # 346
+    "Swivel   ·   Stud seat",  # 346
     "Swivel   ·   Ferrule",  # 347
     "Arm   ·   Collar",  # 348
     "Webcam   ·   Shell seam",  # 349

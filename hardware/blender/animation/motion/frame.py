@@ -5,6 +5,7 @@ import numpy as np
 from hardware.blender.animation.corners import FOOT, PLATE, at
 from hardware.blender.animation.motion.tracks import Delta, Motion, Parts, Vector, group
 from hardware.blender.animation.timing import FRAME_CLOSE
+from hardware.blender.parts import FOOT_EXTENSION_MM
 
 
 def rails(motion: Motion) -> None:
@@ -121,7 +122,7 @@ def corners(motion: Motion) -> None:
         motion.shift(j + 2, 3, -loose)
         # The static model trims the buried end to clear the cross screw.
         # Show the actual M5 x 16 length while it is out in the open.
-        motion.state[:, j + 2, 0] = np.minimum(4, lift + loose)
+        motion.state[:, j + 2, 0] = np.minimum(FOOT_EXTENSION_MM, lift + loose)
 
 
 def rear_idlers(motion: Motion) -> None:

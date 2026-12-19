@@ -17,12 +17,27 @@ from hardware.assembly.procedures.wire_10_tmc2209 import WI10Tmc2209
 from hardware.assembly.projection import CADShape
 from hardware.blender.parts import CAD_CHANNELS
 from hardware.parts.standard.bumper import body_height
+from hardware.parts.standard.extrusion_spec import end_tap
+from hardware.parts.standard.mgn9h import mount_hole_dia as carriage_hole
+from hardware.parts.standard.motor import mount_hole_dia as motor_hole
+from hardware.parts.standard.pulley import set_screw_d
+from hardware.parts.standard.screw import COMMON
+from hardware.parts.standard.solenoid import bottom_rod_radius, groove_pitch
+from hardware.parts.standard.tip import m3_hole_dia
 
 _CHILD_NAMES = {
     "MGN9H": ("Linear rail", "Carriage"),
     "pulley": ("Motor pulley", "Grub screw", "Grub screw"),
     "Solenoid": ("Solenoid body", "Spring", "Bushing"),
 }
+_DIAMETERS: dict[str, float] = {
+    "Extrusion2040_190mm": COMMON[end_tap]["d"],
+    "Carriage": carriage_hole,
+    "Nema17Motor": motor_hole,
+    "Grub screw": set_screw_d,
+    "Tip": m3_hole_dia,
+}
+_PITCH = {spec["d"]: spec["P"] for spec in COMMON.values()}
 
 
 def _parts() -> list[tuple[str, str, CADShape]]:
@@ -74,6 +89,25 @@ def _mesh(part: CADShape) -> tuple[NDArray[np.float64], NDArray[np.int32]]:
     return points, triangles[(a != b) & (b != c) & (c != a)]
 
 
+def thread_spec(label: str, points: NDArray[np.float64]) -> tuple[float, float]:
+    """Major diameter and pitch in mm, from the same dimensions as the CAD."""
+    if label.startswith(("Screw_", "TNut_")):
+        size = label.rsplit("_", 1)[1].partition("x")[0]
+        spec = COMMON[size]
+        return spec["d"], spec["P"]
+    if label == "Solenoid body":
+        return 2 * bottom_rod_radius, groove_pitch
+    diameter = _DIAMETERS.get(label)
+    if label == "Nut":
+        # Square and hex nuts share a CAD label. Measure their centred bore.
+        diameter = round(2 * float(np.hypot(points[:, 0], points[:, 1]).min()), 2)
+    if diameter is None:
+        return 0, 0
+    if diameter not in _PITCH:
+        raise ValueError(f"Unknown thread diameter for {label}: {diameter} mm")
+    return diameter, _PITCH[diameter]
+
+
 def export(folder: Path) -> None:
     """Write one array archive with local geometry and installed poses."""
     # CAD uses -Y up and measures Z from the front edge of the long beams.
@@ -82,11 +116,13 @@ def export(folder: Path) -> None:
     parts = _parts()
     instances = []
     poses = []
+    threads = []
     meshes: dict[tuple[str, bytes], int] = {}
     for i, (_, label, part) in enumerate(parts):
         points, faces = _mesh(part)
         center = (points.min(axis=0) + points.max(axis=0)) / 2
         points -= center
+        threads.append(thread_spec(label, points))
         # Identical hardware shares a mesh even when it is repeated in
         # different procedures. Keep the instance pivots at the part centres.
         mesh = meshes.setdefault((label, points.tobytes()), i)
@@ -104,5 +140,6 @@ def export(folder: Path) -> None:
         folder / "cad.npz",
         instances=instances,
         poses=poses,
+        threads=threads,
         **arrays,
     )
