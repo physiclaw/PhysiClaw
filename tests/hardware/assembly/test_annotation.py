@@ -103,6 +103,28 @@ def test_mount_ground_starts_at_the_same_housing_contact_as_tapz_10(
     assert set(captured) == {specs.BLUE, specs.RED, specs.GREEN}
 
 
+def test_ground_wire_runs_left_then_lines_up_across_the_mount(mount_routes):
+    root, projection, routes = mount_routes
+    lead, bend, slot = routes[specs.GREEN].edges()[:3]
+    x, y = projection.point(lead.start_point())
+    bend_x, bend_y = projection.point(bend.start_point())
+    assert bend_x < x - 4
+    assert bend_y == pytest.approx(y, abs=0.02)
+    assert projection.point(slot.start_point())[1] > bend_y
+    assert lead.tangent_at(1) == bend.tangent_at(0)
+    assert bend.tangent_at(1) == slot.tangent_at(0)
+
+    [mount] = geometry.select_parts(root, "SolenoidMount")
+    visible = geometry.visible_routes(mount, projection, {"bend": bend, "slot": slot})
+    [approach] = visible["bend"]
+    [exit_line] = visible["slot"]
+    before, start = map(Vector, approach.coords[-2:])
+    end, after = map(Vector, exit_line.coords[:2])
+    gap = end - start
+    assert gap.get_angle(start - before) < 1
+    assert gap.get_angle(after - end) < 1
+
+
 @pytest.mark.parametrize("power", [specs.BLUE, specs.RED])
 def test_mount_ground_stays_separate_from_power_on_the_holder(mount_routes, power):
     _, projection, routes = mount_routes
@@ -667,14 +689,15 @@ def _coaxial_circles(shape, screw):
     from build123d import GeomType
 
     inverse = screw.global_location.inverse()
-    return [
-        (edge, (inverse * Location(edge.arc_center)).position.Z)
-        for edge in geometry.world_shape(shape).edges().filter_by(GeomType.CIRCLE)
-        if (inverse * Location(edge.arc_center)).position.X ** 2
-        + (inverse * Location(edge.arc_center)).position.Y ** 2
-        < 1e-10
-        and abs(edge.length - math.tau * edge.radius) < 1e-5
-    ]
+    circles = []
+    for edge in geometry.world_shape(shape).edges().filter_by(GeomType.CIRCLE):
+        center = (inverse * Location(edge.arc_center)).position
+        if (
+            math.hypot(center.X, center.Y) < 1e-5
+            and abs(edge.length - math.tau * edge.radius) < 1e-5
+        ):
+            circles.append((edge, center.Z))
+    return circles
 
 
 def test_planar_highlights_are_occluded_only_by_material_in_front():
@@ -913,64 +936,40 @@ def test_belt_clamp_marks_all_four_slider_openings_behind_belt():
     assert occluded_count == 2
 
 
-def test_x_beam_screw_receivers_follow_both_joint_countersinks():
-    from hardware.assembly.procedures.linear_31_x import LI31X
+@pytest.mark.parametrize(
+    "stem,selector,feature,count",
+    [
+        ("linear_31_x", "**/XyJoint*", "joint-countersink", 2),
+        ("board_10_holder_tnut", "PcbHolder", "countersink-wall", 2),
+        ("tapz_20_solenoid_mount", "**/SolenoidMount", "plate-bore", 4),
+        ("tapz_20_solenoid_mount", "**/SolenoidMount", "exploded-countersink", 2),
+    ],
+)
+def test_highlights_follow_the_bore_walls(stem, selector, feature, count):
+    from hardware.assembly.dispatch import load_class
     from hardware.assembly.projection import camera_view
 
-    assembly = LI31X(exploded=True)
-    visible = assembly.build()
-    assembled = LI31X(exploded=False).build()
-    projection = geometry.Projection(camera_view(visible, assembly.cameras[1]))
-    figure = next(f for f in specs.FIGURES.values() if f.name == "rail_mount")
-    [highlight] = [h for h in figure.highlights if h.assembled]
-    screws = geometry.select_parts(assembled, highlight.part)
-    joints = geometry.select_parts(assembled, "**/XyJoint*")
-    assert len(screws) == len(joints) == 2
+    [figure] = specs.figures_for(stem, exploded=True).values()
+    [highlight] = [h for h in figure.highlights if h.feature == feature]
+    assembly = load_class(stem)(exploded=not highlight.assembled)
+    root = assembly.build()
+    projection = geometry.Projection(camera_view(root, assembly.cameras[1]))
+    seats = geometry.select_parts(root, selector)
+    screws = geometry.select_parts(root, highlight.part)
+    assert len(screws) == count
     for screw in screws:
-        circles = [
-            circle for joint in joints for circle in _coaxial_circles(joint, screw)
-        ]
+        circles = [circle for seat in seats for circle in _coaxial_circles(seat, screw)]
         entry, entry_z = max(circles, key=lambda item: item[1])
+        # Stop at the next circle, where a countersink meets the straight bore.
         throat, _ = max(
             (item for item in circles if item[1] < entry_z - 1e-5),
             key=lambda item: item[1],
         )
-        expected = _project_circle(entry, projection).difference(
-            _project_circle(throat, projection)
-        )
-        marker = features.feature_region(screw, projection, highlight.feature)
-        assert marker.symmetric_difference(expected).area < 0.03
-        assert marker.intersection(_project_circle(throat, projection)).area < 0.01
-
-
-@pytest.mark.parametrize(
-    "feature,count", [("plate-bore", 4), ("exploded-countersink", 2)]
-)
-def test_solenoid_mount_highlights_follow_actual_inner_walls(feature, count):
-    from hardware.assembly.procedures.tapz_20_solenoid_mount import TZ20SolenoidMount
-    from hardware.assembly.projection import camera_view
-
-    assembly = TZ20SolenoidMount(exploded=True)
-    root = assembly.build()
-    projection = geometry.Projection(camera_view(root, assembly.cameras[1]))
-    [mount] = geometry.select_parts(root, "**/SolenoidMount")
-    figure = next(f for f in specs.FIGURES.values() if f.name == "mount_fasteners")
-    [highlight] = [h for h in figure.highlights if h.feature == feature]
-    screws = geometry.select_parts(root, highlight.part)
-    assert len(screws) == count
-    for screw in screws:
-        circles = _coaxial_circles(mount, screw)
-        entry, entry_z = max(circles, key=lambda item: item[1])
-        # For a countersink use its throat, before the straight through-bore.
-        exit, _ = max(
-            (item for item in circles if item[1] < entry_z - 1e-5),
-            key=lambda item: item[1],
-        )
-        expected = _project_circle(entry, projection).difference(
-            _project_circle(exit, projection)
-        )
+        opening = _project_circle(throat, projection)
+        expected = _project_circle(entry, projection).difference(opening)
         marker = features.feature_region(screw, projection, feature)
         assert marker.symmetric_difference(expected).area < 0.03
+        assert marker.intersection(opening).area < 0.01
 
 
 def test_seated_beam_nuts_have_no_missing_shoulder_or_hidden_wing_overfill():
@@ -1009,6 +1008,41 @@ def test_seated_beam_nuts_have_no_missing_shoulder_or_hidden_wing_overfill():
 
         assert marker.buffer(0.01).covers(Point(shoulder))
         assert not marker.buffer(0.01).covers(Point(hidden_wing))
+
+
+def test_tube_arch_and_highlight_between_the_two_sockets():
+    from build123d import GeomType
+
+    from hardware.assembly.procedures.board_40_teflon import BO40Teflon
+    from hardware.assembly.projection import MAIN_FRAME_VIEW, camera_view
+    from hardware.parts.custom import solenoid_mount
+
+    assembly = BO40Teflon()
+    assert assembly.camera == MAIN_FRAME_VIEW
+    root = assembly.build()
+    [tube] = geometry.select_parts(root, "Teflon")
+    # World -Y is up. The tangent turns steadily from upward to downward.
+    side = max(tube.edges(), key=lambda edge: edge.length)
+    slopes = [(side % (i / 20)).Y for i in range(21)]
+    assert slopes == sorted(slopes)
+
+    projection = geometry.Projection(camera_view(root, MAIN_FRAME_VIEW))
+    [mount] = geometry.select_parts(root, "**/SolenoidMount")
+    figure = next(f for f in specs.FIGURES.values() if f.name == "teflon_tube")
+    [highlight] = figure.highlights
+    region = features.feature_region(tube, projection, highlight.feature)
+    circles = geometry.world_shape(mount).edges().filter_by(GeomType.CIRCLE)
+    bore = [
+        e
+        for e in circles
+        if e.radius == pytest.approx(solenoid_mount.tube_hole_diameter / 2)
+    ]
+    rim = _project_circle(min(bore, key=lambda e: e.arc_center.Y), projection)
+    assert region.covers(rim.centroid)
+    assert region.bounds[3] < rim.bounds[3]
+    ends = geometry.world_shape(tube).faces().filter_by(GeomType.PLANE)
+    fixed = max(ends, key=lambda f: f.center().Z)
+    assert region.covers(Point(projection.point(fixed.center())))
 
 
 def test_tube_holder_highlight_fills_seated_fastener_openings():

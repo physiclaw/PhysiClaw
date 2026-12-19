@@ -12,7 +12,7 @@ import re
 from collections.abc import Callable, Iterable, Iterator
 from functools import partial
 
-from build123d import Compound, GeomType, Keep, Location, Plane, Shape, Vector
+from build123d import Box, Compound, GeomType, Keep, Location, Plane, Shape, Vector
 from shapely import union_all
 from shapely.geometry import Polygon
 from shapely.geometry.base import BaseGeometry
@@ -51,6 +51,28 @@ def _board_front(part: CADShape, projection: Projection) -> BaseGeometry:
         ]
     )
     return silhouette(part, projection).difference(board_plane)
+
+
+def _driver_carrier(part: CADShape, projection: Projection) -> BaseGeometry:
+    """Include the exposed pin tips and solder, stopping at the PCB underside."""
+    carrier, solder, pins = select_parts(part, "carrier|solder|pins")
+    # Split only the pins so their contact with the board cannot hide tips.
+    tips = world_shape(pins).split(Plane(part.global_location), Keep.TOP)
+    assert isinstance(tips, list)
+    top = Compound(children=[world_shape(carrier), world_shape(solder), *tips])
+    return silhouette(top, projection)
+
+
+def _exposed_tube(part: CADShape, projection: Projection) -> BaseGeometry:
+    """Stop the tube highlight at the socket rim on the moving head."""
+    from hardware.parts.custom import solenoid_mount as mount
+
+    assert part.parent is not None
+    [holder] = select_parts(part.parent, "**/SolenoidMount")
+    # Treat the plate as solid here. A plane would also trim the fixed end.
+    plate = Box(mount.length, mount.width, mount.thickness)
+    exposed = world_shape(part).cut(plate.move(holder.global_location))
+    return silhouette(exposed, projection, tolerance=0.03)
 
 
 def _joint_pocket(
@@ -200,54 +222,26 @@ def _screw_size(label: str) -> str:
 def _countersink(
     part: CADShape, projection: Projection, *, feature: str
 ) -> BaseGeometry:
-    """Visible wall of a joint countersink or an underside mounting countersink."""
+    """The plate hides the conical wall outside the projected entry rim."""
     from hardware.parts.standard.screw import FHCS_DIMS, head_skirt
 
-    location = part.global_location
-
     size = _screw_size(part.label)
-    head = FHCS_DIMS[f"M{size}"]
-    top = head["k"] + head_skirt
+    top = FHCS_DIMS[f"M{size}"]["k"] + head_skirt
     if feature == "joint-countersink":
         from hardware.parts.custom import xy_joint_left as joint
 
         outer = joint.big_csk_head_diameter / 2
         inner = joint.big_csk_hole_diameter / 2
-        bottom = top - (outer - inner) / math.tan(math.radians(joint.csk_angle / 2))
-        return disc(part, projection, outer, top).difference(
-            disc(part, projection, inner, bottom)
-        )
-    # Only the inward-facing half of a countersink is visible from below
-    # the plate. Project its actual conical wall rather than a flat disc.
-    from hardware.parts._fits import M5_NORMAL
+        angle = joint.csk_angle
+    else:
+        from hardware.parts._fits import CSK_ANGLE, M5_CSK_HEAD, M5_NORMAL
 
-    outer, inner = head["dk"] / 2, M5_NORMAL / 2
-    bottom = top - (outer - inner)
-    direction = projection.direction_in(location)
-    polygons = []
-    for i in range(160):
-        a, b = i * math.tau / 160, (i + 1) * math.tau / 160
-        mid = (a + b) / 2
-        if Vector(-math.cos(mid), -math.sin(mid), 1).dot(direction) <= 0:
-            continue
-        polygons.append(
-            Polygon(
-                [
-                    projection.point(
-                        (
-                            location * Location((r * math.cos(t), r * math.sin(t), z))
-                        ).position
-                    )
-                    for r, z, t in (
-                        (outer, top, a),
-                        (outer, top, b),
-                        (inner, bottom, b),
-                        (inner, bottom, a),
-                    )
-                ]
-            )
-        )
-    return union_all(polygons)
+        outer, inner, angle = M5_CSK_HEAD / 2, M5_NORMAL / 2, CSK_ANGLE
+
+    bottom = top - (outer - inner) / math.tan(math.radians(angle / 2))
+    return disc(part, projection, outer, top).difference(
+        disc(part, projection, inner, bottom)
+    )
 
 
 def _mount_opening(
@@ -421,6 +415,8 @@ FEATURES: dict[str, Callable[[CADShape, Projection], BaseGeometry]] = {
     "silhouette": silhouette,
     "surface": partial(silhouette, fill_holes=False),
     "board-front": _board_front,
+    "driver-carrier": _driver_carrier,
+    "exposed-tube": _exposed_tube,
     "front-pocket": partial(_joint_pocket, feature="front-pocket"),
     "front-pocket-right": partial(_joint_pocket, feature="front-pocket-right"),
     "slant-pocket": partial(_joint_pocket, feature="slant-pocket"),

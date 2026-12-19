@@ -6,7 +6,7 @@ from pathlib import Path
 from build123d import MM, Compound, ExportSVG, GeomType, LineType, ShapeList, Unit
 
 from hardware.assembly import render_checkpoint
-from hardware.assembly.projection import ISO, Camera, camera_view, without_belt_seams
+from hardware.assembly.projection import ISO, Camera, camera_view, drawing_geometry
 from hardware.assembly.svg_utils import inject_non_scaling_strokes, strip_root_dims
 from hardware.parts.base import BasePart
 from hardware.port.filesystem import (
@@ -126,15 +126,17 @@ class BaseAssembly(BasePart[Compound]):
         if resumed is None:
             assembly = self.build()
             solid, ghost = _split_solid_ghost(assembly)
-            solid = without_belt_seams(solid)
             cameras = self.cameras
+            # A belt edge can outline a fold in one view and cross it in another.
+            # Keep each camera's drawing in the same order in the checkpoint.
+            drawings = Compound(drawing_geometry(solid, cameras[i]) for i in indices)
             views = {
                 str(i): [list(v) for v in camera_view(assembly, cameras[i])]
                 for i in indices
             }
-            render_checkpoint.save(checkpoint, solid, ghost, views)
+            render_checkpoint.save(checkpoint, drawings, ghost, views)
         else:
-            solid, ghost, views = resumed
+            drawings, ghost, views = resumed
 
         with warnings.catch_warnings():
             # Hidden-line removal can leave a sub-micron ellipse at the edge of
@@ -142,7 +144,8 @@ class BaseAssembly(BasePart[Compound]):
             warnings.filterwarnings(
                 "ignore", message="Skipping ellipse that is too small"
             )
-            for i in indices:
+            for i, drawing in zip(indices, drawings, strict=True):
+                assert isinstance(drawing, Compound)
                 path = self.svg_path(index=i)
                 require_local_directory(path.parent)
                 if only_missing and is_nonempty_file(path):
@@ -160,7 +163,7 @@ class BaseAssembly(BasePart[Compound]):
                         line_type=self.ghost_line_type,
                     )
 
-                solid_visible, _ = solid.project_to_viewport(
+                solid_visible, _ = drawing.project_to_viewport(
                     cam_pos, up, look_at=look_at
                 )
                 if self.min_spline_length:

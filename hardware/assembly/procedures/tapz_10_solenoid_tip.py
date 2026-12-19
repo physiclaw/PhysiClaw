@@ -24,7 +24,7 @@ class TZ10SolenoidTip(BaseAssembly):
     camera = [FRONT_LEFT_LOW_R70, Camera(-36.53, 5.28, 3.80)]
     views = [EXPLODED_CAM1, ASSEMBLED_CAM1]
     # Round stroke caps turn tiny projection remnants on each coil into dots.
-    min_spline_length = 0.005 * MM
+    min_spline_length = 0.02 * MM
 
     def _build(self) -> Compound:
         solenoid = Solenoid().build()

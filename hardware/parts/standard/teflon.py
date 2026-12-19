@@ -50,10 +50,8 @@ default_direction1 = (0, 0, 1)
 default_point2 = (30 * MM, 0, 20 * MM)
 default_direction2 = (1, 0, 0)
 
-# Apex offset (fraction of the chord) inserted when the end tangents oppose, so
-# the U / inverted-U sweep stays clean. Larger = taller bulge (needs a larger
-# tangent_scalar to sweep without kinking).
-WAYPOINT_FRAC = 0.3
+# Raise the midpoint by this fraction of the span when both sockets face up.
+WAYPOINT_FRAC = 0.4
 
 
 class Teflon(BaseStandardPart):
@@ -135,14 +133,13 @@ class Teflon(BaseStandardPart):
 
     def _build(self) -> Part:
         spine = self._spline
-        # Annular profile, square to the path start. Rotationally symmetric →
-        # no frenet/twist needed. (`spine` is a plain edge, so `@`/`%` work.)
+        # Follow the bend with a circular section normal to the spine.
         start_plane = Plane(origin=spine @ 0, z_dir=spine % 0)
         with BuildPart() as tube:
             with BuildSketch(start_plane):
                 Circle(radius=self.od / 2)
                 Circle(radius=self.id / 2, mode=Mode.SUBTRACT)
-            sweep(path=spine)
+            sweep(path=spine, is_frenet=True)
         part = built_part(tube)
         part.label = "Teflon"
 

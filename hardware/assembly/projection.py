@@ -3,12 +3,10 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import Any
 
-from build123d import Compound, Edge, Face, GeomType, Shape, Vector
+from build123d import Compound, Edge, Face, GeomType, Location, Shape, Vector
 from OCP.BRep import BRep_Builder
 from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy
-from OCP.BRepTools import BRepTools_ReShape
 from OCP.GeomAbs import GeomAbs_Shape
-from OCP.TopoDS import TopoDS
 
 # Shape's invariant parameter is the native OCCT type, which varies across an assembly.
 type CADShape = Shape[Any]
@@ -92,31 +90,69 @@ def camera_view(
     return look_at + camera * (reach * distance_factor), camera.up, look_at
 
 
-def without_belt_seams(solid: Compound) -> Compound:
-    """Hide shallow belt joints in the drawing without changing the STEP model."""
-    belts = [part for part in solid.descendants if part.label == "Belt"]
-    if not belts:
-        return solid
-
-    replacements = BRepTools_ReShape()
+def _smooth_belt(drawing: CADShape, direction: Vector) -> None:
+    """Hide joints between bend facets except along this view's silhouette."""
     builder = BRep_Builder()
-    for belt in belts:
-        # Copy only the topology. Continuity belongs to the shared edges.
-        drawing = Compound.cast(BRepBuilderAPI_Copy(belt.wrapped, False).Shape())
-        adjacent: dict[Edge, list[Face]] = defaultdict(list)
-        for face in drawing.faces():
-            for edge in face.edges():
-                adjacent[edge].append(face)
-        for edge, faces in adjacent.items():
-            if len(faces) != 2 or edge.geom_type != GeomType.LINE:
-                continue
-            a, b = faces
-            point = edge.center()
-            # The climb into the clamp bends less than 2°. Treat those joins
-            # as smooth for hidden-line removal, keeping pulley bends visible.
-            if a.normal_at(point).get_angle(b.normal_at(point)) < 2:
-                builder.Continuity(
-                    edge.wrapped, a.wrapped, b.wrapped, GeomAbs_Shape.GeomAbs_G2
-                )
-        replacements.Replace(belt.wrapped, drawing.wrapped)
-    return Compound(TopoDS.Compound(replacements.Apply(solid.wrapped)))
+    adjacent: dict[Edge, list[Face]] = defaultdict(list)
+    for face in drawing.faces():
+        for edge in face.edges():
+            adjacent[edge].append(face)
+    for edge, faces in adjacent.items():
+        if len(faces) != 2 or edge.geom_type != GeomType.LINE:
+            continue
+        point = edge.center()
+        a, b = faces
+        na, nb = a.normal_at(point), b.normal_at(point)
+        # The belt bends in steps of at most 10 degrees. Keep the edge
+        # where one face turns away from the camera.
+        if na.get_angle(nb) < 11 and na.dot(direction) * nb.dot(direction) > 0:
+            builder.Continuity(
+                edge.wrapped, a.wrapped, b.wrapped, GeomAbs_Shape.GeomAbs_G2
+            )
+
+
+def _smooth_seams(drawing: CADShape) -> None:
+    """Hide the wrap seam on a pulley hub or a swept spring wire."""
+    builder = BRep_Builder()
+    for face in drawing.faces().filter_by(GeomType.PLANE, reverse=True):
+        for seam in face.seams:
+            builder.Continuity(
+                seam.wrapped, face.wrapped, face.wrapped, GeomAbs_Shape.GeomAbs_CN
+            )
+
+
+def drawing_geometry(solid: Compound, camera: Camera) -> Compound:
+    """Prepare one view without changing the assembly or its STEP export."""
+    parts = []
+    for part in solid.leaves:
+        parent = part.parent
+        parent_label = parent.label if parent is not None else ""
+        location = part.global_location
+        if (
+            part.label == "TNut_hammer_M5"
+            and parent_label == "frame_40_bumper_tnut"
+            and parent is not solid
+        ):
+            # The standalone foot shows the loose nut at the screw tip. In
+            # the frame its boss seats against the bumper inside the slot.
+            bumper = parent.children[0]
+            gap = part.bounding_box().min.Z - bumper.bounding_box().max.Z
+            location = location * Location((0, gap, 0))
+
+        wrapped = part.wrapped.Located(location.wrapped)
+        hub = parent_label == "pulley" and part is parent.children[0]
+        if hub or part.label in ("Belt", "Spring"):
+            # Copy only the topology before changing shared edge continuity.
+            shape = Compound.cast(BRepBuilderAPI_Copy(wrapped, False).Shape())
+            if part.label == "Belt":
+                _smooth_belt(shape, camera * 1)
+            else:
+                _smooth_seams(shape)
+        else:
+            shape = Compound.cast(wrapped)
+        if part.label.startswith(("Screw_SHOULDER_", "Screw_SHCS_1/4-", "Nema17Motor")):
+            # Exactly coincident shaft and bore surfaces confuse hidden-line
+            # removal. Give the shaft sub-micron clearance about its own axis.
+            shape = shape.scale(1 - 1e-5)
+        parts.append(shape)
+    return Compound(parts)

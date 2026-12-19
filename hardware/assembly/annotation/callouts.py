@@ -203,25 +203,21 @@ def _mount_wiring(root: CADShape, projection: Projection, drawing: Drawing) -> N
     slot_z = mount.thickness / 2 + mount.wall_height - mount.screen_top_slot_from_top
     outlet_y = mount.width / 2 - mount.wall_thickness - mount.keyboard_slot_h / 2
 
-    def upward(entry_x: float, lane: float = 0, *, ground: bool = False) -> list[Edge]:
-        # Keep the ground separate from the loose power pair; the routes
-        # can pass over the hole pattern without following its edges.
+    def through_mount(lane: float = 0, *, ground: bool = False) -> list[Edge]:
         side = 1 if ground else -1
         outlet_x = 2.0 if ground else lane
-        entry_drop = 1.6 if ground else 0
-        entry_z = slot_z - lane + entry_drop
-        entry = place(entry_x, front, entry_z)
+        x = side * slot_x + lane
+        z = slot_z - lane
+        rear = place(x, back, z - 2 if ground else z)
+        entry = place(x, front, z + 1.6 if ground else z)
         shoulder = place(side * 14 + lane, front, slot_z - 4)
         top = place(outlet_x, outlet_y, 3)
         control = place(8 if ground else -2 + lane, front, 10 if ground else 14)
         return [
+            Edge.make_line(rear, entry),
             Edge.make_bezier(
                 entry,
-                place(
-                    entry_x,
-                    front - 1.6,
-                    entry_z + entry_drop * 1.6 / (back - front),
-                ),
+                entry + (entry - rear) * (1.6 / (back - front)),
                 place(
                     16 if ground else -14.5 + lane,
                     front,
@@ -254,9 +250,8 @@ def _mount_wiring(root: CADShape, projection: Projection, drawing: Drawing) -> N
                 (x, -coil.depth - coil.wire_length, coil.wire_z - coil.wire_drop)
             )
         ).position
-        entry_x = -slot_x + lane
-        rise = upward(entry_x, lane)
-        rear = place(entry_x, back, slot_z - lane)
+        rise = through_mount(lane)
+        rear = rise[0].start_point()
         routes[color] = Wire(
             [
                 Edge.make_bezier(
@@ -265,25 +260,20 @@ def _mount_wiring(root: CADShape, projection: Projection, drawing: Drawing) -> N
                     rear + Vector(8, 0, 0),
                     rear,
                 ),
-                Edge.make_line(rear, rise[0].start_point()),
                 *rise,
             ]
         )
 
-    # Use the TAPZ_10 housing contact. In the exploded view the wire first
-    # leaves the shell horizontally, then rolls into the downward bend.
+    # Leave the housing level, then align both visible ends across the plate.
     anchor = _ground_anchor(solenoid)
-    rear = place(slot_x, back, slot_z)
-    rise = upward(slot_x, ground=True)
+    left = Vector(-6, 0, 0)
+    bend = anchor + left
+    rise = through_mount(ground=True)
+    rear, entry = rise[0].start_point(), rise[0].end_point()
     routes[GREEN] = Wire(
         [
-            Edge.make_bezier(
-                anchor,
-                anchor + Vector(-14.4, 0, 0),
-                rear + Vector(12, -10, -10),
-                rear,
-            ),
-            Edge.make_line(rear, rise[0].start_point()),
+            Edge.make_line(anchor, bend),
+            Edge.make_bezier(bend, bend + left, rear + (rear - entry) * 4.5, rear),
             *rise,
         ]
     )

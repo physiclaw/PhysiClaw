@@ -4,7 +4,6 @@ from build123d import (
     MM,
     Align,
     Axis,
-    Box,
     BuildPart,
     BuildSketch,
     Circle,
@@ -19,6 +18,7 @@ from build123d import (
     RegularPolygon,
     chamfer,
     extrude,
+    fillet,
 )
 
 from hardware.parts.base import BaseStandardPart, BomKey, built_part
@@ -34,9 +34,13 @@ belt_width = 6 * MM  # toothed band axial length
 tooth_pitch = 2 * MM  # 2GT
 tooth_count = 20
 tooth_depth = 0.76 * MM  # GT2 tooth-gap radial depth
+groove_radius = 0.60 * MM
+tooth_tip_radius = 0.15 * MM
 
 # Derived: pitch diameter on which the belt sits (D = N·p / π).
 pitch_diameter = tooth_count * tooth_pitch / math.pi
+pitch_radius = pitch_diameter / 2
+groove_center_radius = pitch_radius - tooth_depth + groove_radius
 
 # Hub: only on the motor pulley. Adds shaft-clamp length and carries an
 # M3 tapped set-screw that presses against the motor's D-flat. The hub
@@ -129,48 +133,26 @@ class Pulley2GT20T(BaseStandardPart):
         is_pulley = self.kind == "pulley"
         hub_h = hub_height if is_pulley else 0.0
         flange_thick = (flange_belt_h - belt_width) / 2
+        band_z = hub_h + flange_thick
+        base_align = (Align.CENTER, Align.CENTER, Align.MIN)
 
         with BuildPart() as p:
             if is_pulley:
-                Cylinder(
-                    radius=hub_diameter / 2,
-                    height=hub_h,
-                    align=(Align.CENTER, Align.CENTER, Align.MIN),
-                )
+                Cylinder(hub_diameter / 2, hub_h, align=base_align)
 
             with Locations((0, 0, hub_h)):
-                Cylinder(
-                    radius=flange_diameter / 2,
-                    height=flange_thick,
-                    align=(Align.CENTER, Align.CENTER, Align.MIN),
-                )
-            with Locations((0, 0, hub_h + flange_thick)):
-                Cylinder(
-                    radius=pitch_diameter / 2,
-                    height=belt_width,
-                    align=(Align.CENTER, Align.CENTER, Align.MIN),
-                )
-            with Locations((0, 0, hub_h + flange_thick + belt_width)):
-                Cylinder(
-                    radius=flange_diameter / 2,
-                    height=flange_thick,
-                    align=(Align.CENTER, Align.CENTER, Align.MIN),
-                )
+                Cylinder(flange_diameter / 2, flange_thick, align=base_align)
 
-            # Belt teeth — always present on the pulley; optional on idlers.
-            if self.toothed:
-                overshoot = 0.5 * MM
-                radial_center = pitch_diameter / 2 - tooth_depth / 2 + overshoot / 2
-                chord = math.pi * pitch_diameter / tooth_count / 2  # half-pitch chord
-                band_z_center = hub_h + flange_thick + belt_width / 2
-                with Locations((0, 0, band_z_center)):
-                    with PolarLocations(radial_center, tooth_count):
-                        Box(
-                            chord,
-                            tooth_depth + overshoot,
-                            belt_width,
-                            mode=Mode.SUBTRACT,
-                        )
+            with BuildSketch(Plane.XY.offset(band_z)) as band:
+                Circle(pitch_radius)
+                if self.toothed:
+                    with PolarLocations(groove_center_radius, tooth_count):
+                        Circle(groove_radius, mode=Mode.SUBTRACT)
+                    fillet(band.vertices(), radius=tooth_tip_radius)
+            extrude(amount=belt_width)
+
+            with Locations((0, 0, band_z + belt_width)):
+                Cylinder(flange_diameter / 2, flange_thick, align=base_align)
 
             # Through-bore: 1 mm of overshoot above the top face for a
             # clean Boolean cut; the bottom face is hidden against the motor
@@ -179,7 +161,7 @@ class Pulley2GT20T(BaseStandardPart):
             Cylinder(
                 radius=bore_diameter / 2,
                 height=total_h + 1 * MM,
-                align=(Align.CENTER, Align.CENTER, Align.MIN),
+                align=base_align,
                 mode=Mode.SUBTRACT,
             )
 

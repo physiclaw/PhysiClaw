@@ -47,6 +47,24 @@ def output(tmp_path, monkeypatch):
     return tmp_path
 
 
+def test_belt_outlines_match_when_rendered_together_or_separately(output, monkeypatch):
+    from hardware.assembly.belt_routing import motor_path
+    from hardware.assembly.procedures.board_20_frame import BO20Frame
+    from hardware.parts.standard.belt import Belt
+
+    assembly = TwoViews()
+    assembly.camera = BO20Frame.camera
+    model = Compound(children=[Belt(motor_path("A")).build()])
+    monkeypatch.setattr(assembly, "build", lambda: model)
+    assembly.render()
+    for i in assembly.view_indices:
+        path = assembly.svg_path(i)
+        together = path.read_bytes()
+        assembly.views = [("assembled", i)]
+        assembly.render()
+        assert path.read_bytes() == together
+
+
 def test_resume_preserves_exact_layers_cameras_and_finished_views(output, monkeypatch):
     build_procedures._run_one(TwoViews, False)
     expected = [(output / f"cam{i}.svg").read_bytes() for i in range(2)]
@@ -103,12 +121,21 @@ def test_retry_replaces_empty_files_and_never_writes_through_staging_links(outpu
 
 def test_corrupt_checkpoint_is_rebuilt_instead_of_loaded(output):
     folder = output / "checkpoints" / "frame_10_checkpoint_assembled"
-    render_checkpoint.save(folder, Box(3, 4, 5), None, {"0": CAMERA, "1": CAMERA})
+    drawings = Compound([Box(3, 4, 5), Box(3, 4, 5)])
+    render_checkpoint.save(folder, drawings, None, {"0": CAMERA, "1": CAMERA})
     assert render_checkpoint.load(folder, [0, 1]) is not None
+    assert render_checkpoint.load(folder, [1, 0]) is None
     (folder / "solid.brep").write_bytes(b"truncated geometry")
     TwoViews().render(only_missing=True)
     assert (output / "cam0.svg").is_file()
     assert (output / "cam1.svg").is_file()
+
+
+def test_checkpoint_requires_one_drawing_per_camera(tmp_path):
+    render_checkpoint.save(
+        tmp_path, Compound([Box(1, 2, 3)]), None, {"0": CAMERA, "1": CAMERA}
+    )
+    assert render_checkpoint.load(tmp_path, [0, 1]) is None
 
 
 def test_empty_geometry_cannot_be_published(tmp_path, monkeypatch):
@@ -138,13 +165,13 @@ def test_checkpoint_rejects_unexpected_layer_paths(tmp_path):
 
 def test_linked_checkpoint_directory_never_reads_or_replaces_target(tmp_path):
     external = tmp_path / "external"
-    render_checkpoint.save(external, Box(1, 2, 3), None, {"0": CAMERA})
+    render_checkpoint.save(external, Compound([Box(1, 2, 3)]), None, {"0": CAMERA})
     original = (external / "solid.brep").read_bytes()
     checkpoint = tmp_path / "checkpoint"
     symlink_to(checkpoint, external, target_is_directory=True)
 
     assert render_checkpoint.load(checkpoint, [0]) is None
-    render_checkpoint.save(checkpoint, Box(2, 3, 4), None, {"0": CAMERA})
+    render_checkpoint.save(checkpoint, Compound([Box(2, 3, 4)]), None, {"0": CAMERA})
 
     assert not checkpoint.is_symlink()
     assert render_checkpoint.load(checkpoint, [0]) is not None
@@ -168,7 +195,7 @@ def test_linked_checkpoint_directory_never_reads_or_replaces_target(tmp_path):
     ],
 )
 def test_damaged_checkpoint_metadata_is_rejected(tmp_path, damage):
-    render_checkpoint.save(tmp_path, Box(1, 2, 3), None, {"0": CAMERA})
+    render_checkpoint.save(tmp_path, Compound([Box(1, 2, 3)]), None, {"0": CAMERA})
     manifest = tmp_path / "checkpoint.json"
     data = json.loads(manifest.read_text(encoding="utf-8"))
     data.update(damage)

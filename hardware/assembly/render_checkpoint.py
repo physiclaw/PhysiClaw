@@ -1,8 +1,8 @@
 """Save exact geometry and camera positions for retries within one build.
 
-The BREP files preserve the solid and optional ghost layer. Both reuse the
-camera computed from the full assembly so their projections align. The
-dispatcher clears these checkpoints before a fresh build of the step.
+The solid BREP groups the drawings in camera order. Each drawing shares its
+camera with the optional ghost layer so their projections align. The dispatcher
+clears these checkpoints before a fresh build of the step.
 """
 
 from __future__ import annotations
@@ -83,7 +83,7 @@ def load(
             not isinstance(layers, dict)
             or set(layers) not in ({"solid"}, {"solid", "ghost"})
             or not isinstance(raw_views, dict)
-            or set(raw_views) != {str(i) for i in view_indices}
+            or list(raw_views) != [str(i) for i in view_indices]
         ):
             return None
         views: CameraViews = {}
@@ -101,7 +101,12 @@ def load(
             if not isinstance(shape, Compound):
                 return None
             shapes[name] = shape
-        return shapes["solid"], shapes.get("ghost"), views
+        drawings = shapes["solid"]
+        if len(drawings) != len(views) or any(
+            not isinstance(drawing, Compound) for drawing in drawings
+        ):
+            return None
+        return drawings, shapes.get("ghost"), views
     except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
         return None
 

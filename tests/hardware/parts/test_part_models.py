@@ -7,7 +7,9 @@ import pytest
 
 pytest.importorskip("build123d", reason="CAD group not installed")
 
-from hardware.parts.standard import board, solenoid
+from build123d import Axis, GeomType
+
+from hardware.parts.standard import board, pulley, solenoid
 from hardware.parts.standard.belt import Belt, _expand_wraps
 from hardware.parts.standard.extrusion import Extrusion2040
 from hardware.parts.standard.mgn9h import MGN9H
@@ -37,6 +39,23 @@ def test_tube_requires_a_positive_wall_thickness() -> None:
 def test_slider_position_requires_a_fraction_of_the_rail(position: float) -> None:
     with pytest.raises(ValueError, match="slider_position"):
         MGN9H(slider_position=position)
+
+
+@pytest.mark.parametrize(
+    "kind,toothed", [("pulley", True), ("idler", True), ("idler", False)]
+)
+def test_gt2_tooth_profile(kind: str, toothed: bool) -> None:
+    wheel = pulley.Pulley2GT20T(kind, toothed).build()
+    assert wheel.is_valid
+    faces = wheel.faces().filter_by(GeomType.CYLINDER)
+    groove = pytest.approx(pulley.groove_radius)
+    tip = pytest.approx(pulley.tooth_tip_radius)
+    roots = [f.center() for f in faces if f.radius == groove]
+    assert len(roots) == (20 if toothed else 0)
+    assert sum(f.radius == tip for f in faces) == 2 * len(roots)
+    for root in roots:
+        depth = pulley.pitch_radius - math.hypot(root.X, root.Y)
+        assert depth == pytest.approx(0.76)
 
 
 @pytest.mark.parametrize("dz", [0, 1e-7, -1e-7])
@@ -121,10 +140,35 @@ def test_solenoid_plunger_remains_continuous_through_collar() -> None:
     assert rod.is_inside(((solenoid.rod_diameter + solenoid.ring_od) / 4, y, z))
 
 
-def test_solenoid_leads_end_at_the_coil_surface() -> None:
+def test_solenoid_spring_tapers_from_housing_to_retaining_clip() -> None:
+    model = solenoid.Solenoid().build()
+    [spring] = [part for part in model.children if part.label == "Spring"]
+    assert spring.is_valid and len(spring.solids()) == 1
+    bottom, top = spring.faces().filter_by(GeomType.PLANE).sort_by(Axis.Z)
+    axis_y = -solenoid.depth / 2
+    assert bottom.bounding_box().max.Y - axis_y == pytest.approx(6.30)
+    assert axis_y - top.bounding_box().min.Y == pytest.approx(3.72)
+    assert axis_y - top.bounding_box().max.Y > solenoid.rod_diameter / 2
+
+    housing = solenoid.outer_h / 2
+    clip = housing + solenoid.rod_height - solenoid.ring_z_from_top
+    bounds = spring.bounding_box()
+    extent = (bounds.min.Z, bounds.max.Z)
+    assert extent == pytest.approx((housing, clip - solenoid.ring_thick / 2))
+
+
+def test_solenoid_leads_curve_from_the_coil_to_downward_tips() -> None:
     model = solenoid.Solenoid().build()
     [leads] = [part for part in model.children if part.label == "leads"]
     center = (0, -solenoid.depth / 2, solenoid.wire_z)
-    assert len(leads.solids()) == 2
-    for lead in leads.solids():
+    tip_y = -solenoid.depth - solenoid.wire_length
+    tip_z = solenoid.wire_z - solenoid.wire_drop
+    offsets = (-solenoid.wire_x_offset, solenoid.wire_x_offset)
+    for lead, x in zip(leads.solids().sort_by(Axis.X), offsets, strict=True):
         assert lead.distance_to(center) == pytest.approx(solenoid.cyl_radius)
+        # Stay level at the shell and round the bend outside it.
+        assert lead.is_inside((x, -solenoid.depth, solenoid.wire_z))
+        assert lead.distance_to((x, tip_y, solenoid.wire_z)) > solenoid.wire_radius
+        [tip] = lead.faces().filter_by(GeomType.PLANE)
+        assert tuple(tip.center()) == pytest.approx((x, tip_y, tip_z))
+        assert tuple(tip.normal_at()) == pytest.approx((0, 0, -1))

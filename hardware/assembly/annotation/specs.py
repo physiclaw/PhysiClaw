@@ -182,7 +182,7 @@ FIGURES: dict[str, Figure] = _index_figures(
         name="pcb_fasteners",
         highlights=(
             Highlight("Nut[0]|Nut[1]"),
-            Highlight("MksBoard", 0.15),
+            Highlight("MksBoard", 0.15, occluded_by="Screw_BHCS_M3*"),
             Highlight("Screw_BHCS_M3*"),
         ),
         crop=(30.56, -38.111, 135.1481, 158.2284),
@@ -207,7 +207,7 @@ FIGURES: dict[str, Figure] = _index_figures(
     Figure(
         view="board_40_teflon_assembled_cam0",
         name="teflon_tube",
-        highlights=(Highlight("Teflon", 0.65),),
+        highlights=(Highlight("Teflon", 0.65, feature="exposed-tube"),),
     ),
     Figure(
         view="camera_40_frame_assembled_cam0",
@@ -583,7 +583,7 @@ FIGURES: dict[str, Figure] = _index_figures(
     Figure(
         view="wire_10_tmc2209_assembled_cam0",
         name="driver_carrier",
-        highlights=(Highlight("Tmc2209/carrier", 0.65),),
+        highlights=(Highlight("Tmc2209", 0.65, feature="driver-carrier"),),
     ),
     Figure(
         view="wire_10_tmc2209_assembled_cam1",

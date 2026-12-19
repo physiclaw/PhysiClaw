@@ -1,24 +1,27 @@
+import math
+
 from build123d import (
     MM,
+    Bezier,
     Box,
     BuildPart,
     BuildSketch,
     Circle,
     Compound,
     Cylinder,
-    Helix,
     Location,
     Locations,
     Mode,
     Plane,
     Rectangle,
     RigidJoint,
-    Sphere,
+    Spline,
     extrude,
     sweep,
 )
 
 from hardware.parts.base import BaseStandardPart, built_part
+from hardware.parts.standard import solenoid_spec as spring
 
 # ── Parameters ────────────────────────────────────────────────────────────────
 outer_w = 15 * MM  # X, on XZ plane
@@ -48,11 +51,6 @@ ring_od = 8 * MM
 ring_thick = 1 * MM
 ring_z_from_top = 9 * MM
 
-# Compression spring between shell top face and ring bottom, around the rod.
-spring_id = 6 * MM  # just over rod_diameter for slip fit
-spring_wire_dia = 0.8 * MM
-spring_pitch = 2 * MM
-
 # Bottom pin extending in -Z from the shell bottom face.
 bottom_rod_radius = 1.4 * MM
 bottom_rod_height = 10 * MM
@@ -73,14 +71,28 @@ mount_hole_dia = 3 * MM
 mount_hole_depth = (outer_w - inner_w) / 2
 mount_hole_z_spacing = 15 * MM
 
-# Two lead wires exiting the shell back face (-Y), near the bottom.
-# Each is an L: a circle extruded out along -Y, then bent down along -Z,
-# with a sphere rounding the elbow.
+# Two leads exit the coil along -Y and turn down along -Z.
 wire_radius = 0.5 * MM
 wire_length = 4 * MM  # protrusion along -Y from the back face
 wire_drop = 8 * MM  # then bends down along -Z
 wire_x_offset = 4 * MM  # half-spacing → wires at x = ±wire_x_offset
 wire_z = -outer_h / 2 + 4 * MM  # height up from the shell bottom
+
+
+def _spring_path(bottom: float, top: float) -> Spline:
+    """Wind up the plunger, starting on local +Y (installed +X)."""
+    rise = top - bottom - 2 * spring.wire_radius
+    lift_per_radian = 1 / (math.tau * spring.active_turns)
+    points, tangents = [], []
+    for angle, radius, lift in spring.winding(16):
+        s, c = math.sin(angle), math.cos(angle)
+        z = bottom + spring.wire_radius + rise * lift
+        points.append((-radius * s, radius * c - depth / 2, z))
+        # Horizontal tangents keep the flat turns from dipping into either seat.
+        rate = lift_per_radian if 0 < lift < 1 else 0
+        dr = (spring.top_radius - spring.base_radius) * rate
+        tangents.append((-radius * c - dr * s, -radius * s + dr * c, rise * rate))
+    return Spline(*points, tangents=tangents)
 
 
 class Solenoid(BaseStandardPart):
@@ -154,21 +166,14 @@ class Solenoid(BaseStandardPart):
                     )
         part = built_part(p)
 
-        # Helical spring between shell top and ring bottom. Built as a separate
-        # solid in a Compound — fusing it into the main BuildPart breaks the
-        # boolean union where the wire is tangent to the shell/ring faces.
-        wire_r = spring_wire_dia / 2
-        spring_path = Helix(
-            pitch=spring_pitch,
-            height=(ring_z - ring_thick / 2) - top_z - 2 * wire_r,
-            radius=(spring_id + spring_wire_dia) / 2,
-            center=(0, -depth / 2, top_z + wire_r),
-        )
-        with BuildPart() as spring:
-            with BuildSketch(Plane(origin=spring_path @ 0, z_dir=spring_path % 0)):
-                Circle(wire_r)
-            sweep(path=spring_path)
-        spring_part = built_part(spring)
+        # Keep the moving spring separate from the housing and retaining clip.
+        path = _spring_path(top_z, ring_z - ring_thick / 2)
+        with BuildPart() as coil:
+            with BuildSketch(Plane(origin=path @ 0, z_dir=path % 0, x_dir=(0, 0, -1))):
+                Circle(spring.wire_radius)
+            sweep(path=path)
+        spring_part = built_part(coil)
+        spring_part.label = "Spring"
 
         # Bushing ring just below the shell — separate solid so its inner
         # subtract doesn't carve into the bottom rod (id > rod diameter).
@@ -182,26 +187,21 @@ class Solenoid(BaseStandardPart):
                 )
         bottom_ring_part = built_part(bottom_ring)
 
-        # Start at the coil center, then trim both leads to its curved surface.
-        coil_y = -depth / 2
+        # Keep the leads nearly level through the shell before turning down.
         tip_y = -depth - wire_length
+        corner = (0, tip_y, wire_z)
+        bend = Bezier(
+            (0, -depth / 2, wire_z),
+            corner,
+            corner,
+            (0, tip_y, wire_z - wire_drop),
+        )
         with BuildPart() as wires:
-            with BuildSketch(Plane.XZ.offset(-coil_y)):
-                with Locations((-wire_x_offset, wire_z), (wire_x_offset, wire_z)):
+            # Put the sweep seam on the underside of the insulation.
+            with BuildSketch(Plane(origin=bend @ 0, z_dir=bend % 0, x_dir=(0, 0, -1))):
+                with Locations((0, -wire_x_offset), (0, wire_x_offset)):
                     Circle(wire_radius)
-            extrude(amount=wire_length - coil_y)
-            # Bend: from each horizontal tip (Y=tip_y), drop along -Z.
-            with BuildSketch(Plane.XY.offset(wire_z)):
-                with Locations((-wire_x_offset, tip_y), (wire_x_offset, tip_y)):
-                    Circle(wire_radius)
-            extrude(amount=-wire_drop)
-            # Round elbow: a sphere at each corner fills the outer notch the
-            # two perpendicular cylinders leave, fusing them into one wire.
-            with Locations(
-                (-wire_x_offset, tip_y, wire_z),
-                (wire_x_offset, tip_y, wire_z),
-            ):
-                Sphere(radius=wire_radius)
+            sweep(path=bend)
         wires_part = built_part(wires).cut(part)
         wires_part.label = "leads"
 

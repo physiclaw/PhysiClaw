@@ -7,6 +7,7 @@ from numpy.typing import NDArray
 
 from hardware.blender.scene import tools
 from hardware.blender.scene.api import bmesh
+from hardware.parts.standard import solenoid_spec
 
 
 def mount_components(board: Any, cooler: Any) -> None:
@@ -37,13 +38,10 @@ def mount_components(board: Any, cooler: Any) -> None:
 
 def _return_spring(obj: Any) -> NDArray[np.float64]:
     """Wind the tapered spring between the housing and the retaining clip, in mm."""
-    turns = np.linspace(0, 4.5, 433)[:, None]
-    angle = 2 * np.pi * turns
-    # Leave 5/8 of a turn flat at each seat so the coils clear at full stroke.
-    lift = np.clip((turns - 0.625) / 3.25, 0, 1)
-    wire = 0.24
+    wire = solenoid_spec.wire_radius
+    angle, coil_radius, lift = np.asarray(solenoid_spec.winding(96)).T[..., None]
     section = 2 * np.pi * np.arange(16) / 16
-    radius = 6.06 - 2.58 * lift + wire * np.cos(section)
+    radius = coil_radius + wire * np.cos(section)
     z = 90.5 + wire + (10.5 - 2 * wire) * lift - wire * np.sin(section)
     x = radius * np.cos(angle)
     y = radius * np.sin(angle) - 7.5

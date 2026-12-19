@@ -17,9 +17,9 @@ from hardware.parts.custom import belt_clamp as BC
 from hardware.parts.custom import tube_holder as TH
 from hardware.parts.standard.teflon import Teflon
 
-TUBE_OD = 4  # mm — OD4 PTFE (plugs the 4 mm sockets)
+TUBE_OD = 4  # mm
 TUBE_ID = 2  # mm
-TANGENT_SCALAR = 2.0  # Bézier-handle length — full enough for the ∩ apex to sweep
+TANGENT_SCALAR = 1.1  # Keep a continuous bend between the upright socket ends.
 EXPLODE = 40  # mm — exploded: tube lifted off along +Z
 
 # Socket mouth + boss axis in the TubeHolder native frame (placed by board_32).
