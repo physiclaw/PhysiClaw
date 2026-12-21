@@ -17,14 +17,15 @@ from physiclaw.core.hardware._validation import validate_dwell
 log = logging.getLogger(__name__)
 
 DwellFn = Callable[[float], None]
-SendFn = Callable[..., None]
+SendFn = Callable[[str], None]
 
 
 class Solenoid:
     """Drive the stylus coil with separate strike and hold settings."""
 
     # Electrical / mechanical parameters (PWM duty on a 0..PWM_MAX scale).
-    HIT_S = 1000  # peak strike duty — pulls the iron core in (brief only!)
+    PWM_MAX = 1000
+    HIT_S = PWM_MAX  # peak strike duty — pulls the iron core in (brief only!)
     # Keep hold duty below HIT_S to prevent overheating. S500 maintained contact
     # during swipes but released stationary touches after the strike. S750
     # sustained both on the reference rig.
@@ -39,8 +40,6 @@ class Solenoid:
     # The longest strike-only contact used by calibration/AssistiveTouch.
     # Longer contacts must use hit-and-keep rather than sustain peak current.
     MAX_TAP_SECONDS = 0.15
-    SPINDLE_MODE = 0  # $32=0 — spindle mode; laser mode emits PWM only while moving
-    PWM_MAX = 1000  # $30 — S-value range ceiling
 
     GCODE_ON = "M3 S{s}"  # energize at PWM duty S
     GCODE_OFF = "M5"  # release (coil off)
@@ -57,34 +56,17 @@ class Solenoid:
         self._send = send
         self._dwell = dwell
 
-    def configure(self) -> None:
-        """Request spindle mode and the PWM range, then switch the coil off.
-
-        Some controllers configure these settings in firmware and reject writes
-        at runtime. The two configuration writes are optional.
-        """
-        self._send(f"$32={self.SPINDLE_MODE}", optional=True)  # spindle, not laser
-        self._send(f"$30={self.PWM_MAX}", optional=True)  # S-range ceiling
-        self._send(self.GCODE_OFF)  # failsafe — start with the coil off
-
-    def _force_off(self) -> None:
-        """Attempt to release the tip and allow spring recovery. Log driver errors during cleanup."""
-        try:
-            self._send(self.GCODE_OFF)
-            self._dwell(self.RELEASE_MS / 1000.0)
-        except Exception:
-            log.exception("solenoid: emergency release (M5) failed")
-
     @contextmanager
     def _energized(self) -> Iterator[None]:
         """Attempt to switch the coil off if a command sequence fails or is interrupted."""
-        done = False
         try:
             yield
-            done = True
-        finally:
-            if not done:
-                self._force_off()
+        except BaseException:
+            try:
+                self.release()
+            except Exception:
+                log.exception("solenoid: emergency release (M5) failed")
+            raise
 
     # ─── Press / release ─────────────────────────────────────
 

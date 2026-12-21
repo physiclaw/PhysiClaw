@@ -10,17 +10,17 @@ Usage:
     .venv/bin/python scripts/grbl_solenoid_test.py             # 3 taps + 2s hold
     .venv/bin/python scripts/grbl_solenoid_test.py --keep-on 5 # diagnostic: 5s on, no timing
     .venv/bin/python scripts/grbl_solenoid_test.py --hold 10 --s-hold 150
-    .venv/bin/python scripts/grbl_solenoid_test.py --laser     # PWM on laser pin instead
 
 Empirical baseline (MKS DLC32, 2026-05-06):
-    $32=0 (spindle mode required — laser mode emits PWM only during motion)
     Hit S1000, 80 ms settle, hold S150 — coil stays cool 10 s+, drops out at S100.
 """
 
 import argparse
 import logging
+import math
 import sys
 import time
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -29,22 +29,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from physiclaw.common.log_style import (
     add_log_arguments,
     configure_console,
-    report_error,
     run_diagnostic,
 )
-
-log = logging.getLogger("physiclaw.scripts.grbl_solenoid_test")
-
-try:
-    import serial
-    import serial.tools.list_ports
-except ImportError:
-    report_error(
-        "pyserial not installed; install pyserial to run this diagnostic.",
-        tag="diagnostic",
-    )
-    raise SystemExit(1) from None
-
 
 # Support both direct script execution and package imports.
 if TYPE_CHECKING or __package__:
@@ -52,121 +38,11 @@ if TYPE_CHECKING or __package__:
 else:
     import grbl_protocol
 
+from physiclaw.core.hardware.solenoid import Solenoid
 
-# ─── GRBL connection helpers ───────────────────────────────────────
-
-BAUD = 115200
-_SKIP = ("bluetooth", "bt-", "debug", "wlan", "wifi", "airpods")
-_LIKELY = (
-    "ch340",
-    "cp210",
-    "ftdi",
-    "usbserial",
-    "usbmodem",
-    "wch",
-    "arduino",
-    "prolific",
-)
-
-
-def find_port() -> str | None:
-    """Probe likely USB-serial ports for a GRBL board, return first hit."""
-    candidates = []
-    for p in serial.tools.list_ports.comports():
-        name = (p.device + " " + (p.description or "")).lower()
-        if any(k in name for k in _SKIP):
-            continue
-        priority = 0 if any(k in name for k in _LIKELY) else 1
-        candidates.append((priority, p.device))
-    candidates.sort()
-
-    for _, dev in candidates:
-        log.debug("Probing %s", dev)
-        try:
-            with serial.Serial(dev, BAUD, timeout=2, write_timeout=2) as ser:
-                time.sleep(2)
-                ser.reset_input_buffer()
-                ser.write(b"$I\n")
-                time.sleep(0.5)
-                resp = ser.read(ser.in_waiting or 256).decode("utf-8", "ignore")
-                if "grbl" in resp.lower() or "[VER:" in resp:
-                    first = resp.strip().splitlines()[0] if resp.strip() else "ok"
-                    log.debug("GRBL detected on %s: %s", dev, first)
-                    return dev
-                log.debug("No GRBL response on %s", dev)
-        except (serial.SerialException, OSError) as e:
-            log.debug("Cannot open %s: %s", dev, e)
-    return None
-
-
-def connect(port: str | None) -> serial.Serial:
-    """Resolve port (auto-detect if None), open, drain the reset banner."""
-    if port is None:
-        log.info("Scanning serial ports for a GRBL board")
-        port = find_port()
-        if port is None:
-            raise SystemExit("No GRBL device found. Pass --port explicitly.")
-    log.info("Opening %s at %d baud", port, BAUD)
-    ser = serial.Serial(port, BAUD, timeout=3, write_timeout=3)
-    try:
-        time.sleep(2)  # wait for board reset (DTR pulse on open)
-        banner = (
-            ser.read(min(ser.in_waiting or 256, 4096)).decode("utf-8", "ignore").strip()
-        )
-        if banner:
-            log.debug("Reset banner: %r", banner)
-        ser.reset_input_buffer()
-    except BaseException:
-        ser.close()
-        raise
-    return ser
-
-
+log = logging.getLogger("physiclaw.scripts.grbl_solenoid_test")
+send = partial(grbl_protocol.send, log=log)
 RESPONSE_TIMEOUT_SECONDS = grbl_protocol.RESPONSE_TIMEOUT_SECONDS
-
-
-def send(
-    ser: serial.Serial,
-    cmd: str,
-    *,
-    optional: bool = False,
-    timeout: float = RESPONSE_TIMEOUT_SECONDS,
-) -> None:
-    """Send a command through the shared protocol with this diagnostic's logger."""
-    grbl_protocol.send(ser, cmd, log=log, optional=optional, timeout=timeout)
-
-
-def query_status(ser: serial.Serial, *, timeout: float = 3.0) -> str:
-    """Send '?' and return the first complete status line."""
-    return grbl_protocol.query_status(ser, timeout=timeout)
-
-
-def unlock_if_alarmed(ser: serial.Serial) -> None:
-    """Print status; if Alarm, send $X to clear it."""
-    status = query_status(ser)
-    log.debug("Status: %s", status)
-    if "Alarm" in status:
-        log.warning("Board alarm — sending $X to unlock")
-        send(ser, "$X")
-
-
-# ─── Script-specific helpers ─────────────────────────────────────────
-
-
-def dump_settings(ser: serial.Serial, duration: float = 2.0) -> None:
-    """Send `$$` and print every line received over `duration` seconds.
-
-    Time-bounded — doesn't try to detect a trailing `ok`, since stale
-    `ok`s from prior commands can stop a stop-on-ok loop early.
-    """
-    log.debug("Settings dump ($$)")
-    ser.reset_input_buffer()
-    ser.write(b"$$\n")
-    deadline = time.monotonic() + duration
-    while (line := grbl_protocol.read_line(ser, deadline)) is not None:
-        if line:
-            log.debug("Setting: %s", line)
-    log.debug("Settings dump complete")
 
 
 # ─── Main ────────────────────────────────────────────────────────────
@@ -189,7 +65,10 @@ def main() -> int:
         help="long-hold seconds, 0 to skip (default: 2.0)",
     )
     ap.add_argument(
-        "--s-hit", type=int, default=1000, help="peak S-value (default: 1000)"
+        "--s-hit",
+        type=int,
+        default=Solenoid.HIT_S,
+        help="peak S-value (default: %(default)s)",
     )
     ap.add_argument(
         "--s-hold",
@@ -198,7 +77,10 @@ def main() -> int:
         help="hold S-value (default: 150 = 15%% duty)",
     )
     ap.add_argument(
-        "--settle-ms", type=int, default=80, help="settle dwell after hit (default: 80)"
+        "--settle-ms",
+        type=int,
+        default=Solenoid.SETTLE_MS,
+        help="settle dwell after hit (default: %(default)s)",
     )
     ap.add_argument(
         "--keep-on",
@@ -206,41 +88,36 @@ def main() -> int:
         default=0.0,
         help="diagnostic: hold M3 on for N seconds, skip taps + hold",
     )
-    ap.add_argument(
-        "--laser",
-        action="store_true",
-        help="use laser mode ($32=1) instead of spindle mode ($32=0)",
-    )
     add_log_arguments(ap)
     args = ap.parse_args()
+    if not 0 < args.s_hit <= Solenoid.PWM_MAX:
+        ap.error(f"--s-hit must be between 1 and {Solenoid.PWM_MAX}")
+    if not math.isfinite(args.keep_on) or args.keep_on < 0:
+        ap.error("--keep-on must be finite and non-negative")
+    if not args.keep_on:
+        if args.taps < 0 or not math.isfinite(args.gap) or args.gap < 0:
+            ap.error("--taps and --gap must be finite and non-negative")
+        if not math.isfinite(args.hold) or args.hold < 0:
+            ap.error("--hold must be finite and non-negative")
+        if args.hold and not 0 < args.s_hold < args.s_hit:
+            ap.error("--s-hold must be positive and below --s-hit")
+        max_ms = int(Solenoid.MAX_TAP_SECONDS * 1000)
+        if args.taps and not 0 < args.tap_ms <= max_ms:
+            ap.error(f"--tap-ms must be between 1 and {max_ms}")
+        if args.hold and not 0 < args.settle_ms <= max_ms:
+            ap.error(f"--settle-ms must be between 1 and {max_ms}")
     configure_console("diagnostic", verbose=args.verbose, log_format=args.log_format)
-    laser_mode = 1 if args.laser else 0
 
-    with connect(args.port) as ser:
-        send(ser, "$I")
-        unlock_if_alarmed(ser)
-
-        # PWM setup. Optional because each firmware accepts a different
-        # subset — FluidNC v4 takes these from YAML config and rejects
-        # the live writes, the legacy MKS GRBL fork accepts $32 and
-        # ignores the rest. We try the writes anyway so this script also
-        # works on a bare GRBL board with no config.
-        send(ser, f"$32={laser_mode}", optional=True)
-        send(ser, "$33=20000", optional=True)  # 20 kHz, above adult hearing
-        send(ser, "$30=1000", optional=True)  # S-range 0..1000
-
-        dump_settings(ser)
+    with grbl_protocol.connect(args.port, log) as ser:
+        grbl_protocol.prepare_controller(ser, log)
         send(ser, "M5")  # failsafe — start with coil off
 
         try:
             if args.keep_on > 0:
-                pin = "LASER" if laser_mode else "SPINDLE"
                 log.info(
-                    "Keep on for %.1fs at S%d ($32=%d, %s pin)",
+                    "Keep on for %.1fs at S%d (FluidNC PWM)",
                     args.keep_on,
                     args.s_hit,
-                    laser_mode,
-                    pin,
                 )
                 send(ser, f"M3 S{args.s_hit}")
                 time.sleep(args.keep_on)

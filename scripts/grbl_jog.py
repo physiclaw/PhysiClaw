@@ -23,6 +23,7 @@ import logging
 import math
 import sys
 import time
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -31,22 +32,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from physiclaw.common.log_style import (
     add_log_arguments,
     configure_console,
-    report_error,
     run_diagnostic,
 )
 
-log = logging.getLogger("physiclaw.scripts.grbl_jog")
-
-try:
+if TYPE_CHECKING:
     import serial
-    import serial.tools.list_ports
-except ImportError:
-    report_error(
-        "pyserial not installed; install pyserial to run this diagnostic.",
-        tag="diagnostic",
-    )
-    raise SystemExit(1) from None
-
 
 # Support both direct script execution and package imports.
 if TYPE_CHECKING or __package__:
@@ -54,114 +44,22 @@ if TYPE_CHECKING or __package__:
 else:
     import grbl_protocol
 
+from physiclaw.core.hardware.arm import GCODE_ABSOLUTE, GCODE_REL_LINEAR, MOTION_SETUP
 
-# ─── GRBL connection helpers ───────────────────────────────────────
-
-BAUD = 115200
-_SKIP = ("bluetooth", "bt-", "debug", "wlan", "wifi", "airpods")
-_LIKELY = (
-    "ch340",
-    "cp210",
-    "ftdi",
-    "usbserial",
-    "usbmodem",
-    "wch",
-    "arduino",
-    "prolific",
-)
-
-
-def find_port() -> str | None:
-    """Probe likely USB-serial ports for a GRBL board, return first hit."""
-    candidates = []
-    for p in serial.tools.list_ports.comports():
-        name = (p.device + " " + (p.description or "")).lower()
-        if any(k in name for k in _SKIP):
-            continue
-        priority = 0 if any(k in name for k in _LIKELY) else 1
-        candidates.append((priority, p.device))
-    candidates.sort()
-
-    for _, dev in candidates:
-        log.debug("Probing %s", dev)
-        try:
-            with serial.Serial(dev, BAUD, timeout=2, write_timeout=2) as ser:
-                time.sleep(2)
-                ser.reset_input_buffer()
-                ser.write(b"$I\n")
-                time.sleep(0.5)
-                resp = ser.read(ser.in_waiting or 256).decode("utf-8", "ignore")
-                if "grbl" in resp.lower() or "[VER:" in resp:
-                    first = resp.strip().splitlines()[0] if resp.strip() else "ok"
-                    log.debug("GRBL detected on %s: %s", dev, first)
-                    return dev
-                log.debug("No GRBL response on %s", dev)
-        except (serial.SerialException, OSError) as e:
-            log.debug("Cannot open %s: %s", dev, e)
-    return None
-
-
-def connect(port: str | None) -> serial.Serial:
-    """Resolve port (auto-detect if None), open, drain the reset banner."""
-    if port is None:
-        log.info("Scanning serial ports for a GRBL board")
-        port = find_port()
-        if port is None:
-            raise SystemExit("No GRBL device found. Pass --port explicitly.")
-    log.info("Opening %s at %d baud", port, BAUD)
-    ser = serial.Serial(port, BAUD, timeout=3, write_timeout=3)
-    try:
-        time.sleep(2)  # wait for board reset (DTR pulse on open)
-        banner = (
-            ser.read(min(ser.in_waiting or 256, 4096)).decode("utf-8", "ignore").strip()
-        )
-        if banner:
-            log.debug("Reset banner: %r", banner)
-        ser.reset_input_buffer()
-    except BaseException:
-        ser.close()
-        raise
-    return ser
-
-
-RESPONSE_TIMEOUT_SECONDS = grbl_protocol.RESPONSE_TIMEOUT_SECONDS
-
-
-def send(
-    ser: serial.Serial,
-    cmd: str,
-    *,
-    optional: bool = False,
-    timeout: float = RESPONSE_TIMEOUT_SECONDS,
-) -> None:
-    """Send a command through the shared protocol with this diagnostic's logger."""
-    grbl_protocol.send(ser, cmd, log=log, optional=optional, timeout=timeout)
-
-
-def query_status(ser: serial.Serial, *, timeout: float = 3.0) -> str:
-    """Send '?' and return the first complete status line."""
-    return grbl_protocol.query_status(ser, timeout=timeout)
-
-
-def unlock_if_alarmed(ser: serial.Serial) -> None:
-    """Print status; if Alarm, send $X to clear it."""
-    status = query_status(ser)
-    log.debug("Status: %s", status)
-    if "Alarm" in status:
-        log.warning("Board alarm — sending $X to unlock")
-        send(ser, "$X")
+log = logging.getLogger("physiclaw.scripts.grbl_jog")
+send = partial(grbl_protocol.send, log=log)
 
 
 # ─── Script-specific helpers ─────────────────────────────────────────
 
 
-def wait_idle(ser: serial.Serial, timeout: float = 10.0) -> None:
+def wait_idle(ser: "serial.Serial", timeout: float = 10.0) -> None:
     """Poll '?' until status reports 'Idle', or raise."""
     time.sleep(0.05)  # let GRBL transition Idle→Run after buffering
     deadline = time.monotonic() + timeout
     while (remaining := deadline - time.monotonic()) > 0:
-        status = query_status(ser, timeout=min(3.0, remaining))
-        if status == "<Idle>" or status.startswith("<Idle|"):
+        status = grbl_protocol.query_status(ser, timeout=min(3.0, remaining))
+        if grbl_protocol.is_idle(status):
             return
         time.sleep(min(0.1, max(0.0, deadline - time.monotonic())))
     raise RuntimeError(f"not idle after {timeout}s")
@@ -207,38 +105,25 @@ def main() -> int:
         ap.error("--loops must be positive")
     configure_console("diagnostic", verbose=args.verbose, log_format=args.log_format)
 
-    with connect(args.port) as ser:
-        send(ser, "$I")
-        unlock_if_alarmed(ser)
-        send(ser, "G21")  # mm
-        send(ser, "G94")  # feed is mm/min even after a prior G93 job
-        send(ser, "G90")  # absolute
-        send(ser, "G92 X0 Y0 Z0")  # zero work coords here
-        send(ser, "$10=0")  # report WPos in '?'
+    with grbl_protocol.connect(args.port, log) as ser:
+        grbl_protocol.prepare_controller(ser, log)
+        for command in MOTION_SETUP:
+            send(ser, command)
 
         def jog(dx: float, dy: float) -> None:
-            parts = []
-            if dx:
-                parts.append(f"X{dx:.3f}")
-            if dy:
-                parts.append(f"Y{dy:.3f}")
-            move = " ".join(parts)
-            log.debug("Jog %s at F%d", move, args.feed)
-            # G0 ignores F and moves at the controller's rapid rate.
-            send(ser, f"G91 G1 {move} F{args.feed}")
-            send(ser, "G90")
+            send(ser, GCODE_REL_LINEAR.format(x=dx, y=dy, f=args.feed))
+            send(ser, GCODE_ABSOLUTE)
             travel_seconds = math.hypot(dx, dy) * 60 / args.feed
             wait_idle(ser, timeout=max(15.0, travel_seconds + 5.0))
 
         for name, (sx, sy) in PHASES:
-            fx, fy = sx * args.dist, sy * args.dist
             log.info("Phase: %s", name)
             for i in range(args.loops):
                 log.info("Cycle %d/%d (%s)", i + 1, args.loops, name)
-                jog(+fx, +fy)
-                jog(-fx, -fy)
+                jog(sx * args.dist, sy * args.dist)
+                jog(-sx * args.dist, -sy * args.dist)
 
-        log.info("Final status: %s", query_status(ser))
+        log.info("Final status: %s", grbl_protocol.query_status(ser))
     log.info("Diagnostic completed", extra={"event": "diagnostic.completed"})
     return 0
 

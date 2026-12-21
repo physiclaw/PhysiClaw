@@ -1,10 +1,31 @@
-"""Check how the virtual camera handles valid and invalid focus positions."""
+"""Check the virtual FluidNC serial port and camera controls."""
+
+from contextlib import closing
+from io import StringIO
 
 import cv2
 import numpy as np
 import pytest
 
-from physiclaw.dryrun.devices import CaptureControls, CaptureDevice
+from physiclaw.cli.flash import BOARD_NAMES, USB_BOARDS
+from physiclaw.core.hardware.arm import StylusArm
+from physiclaw.dryrun.devices import CaptureControls, CaptureDevice, SerialDevice
+
+
+def test_arm_discovers_and_initializes_virtual_fluidnc_without_rejections(mocker):
+    mocker.patch("time.sleep")
+    transcript = StringIO()
+    device = SerialDevice(12 + 34j, mocker.Mock(), transcript)
+    (port,) = device.list_ports()
+    board = USB_BOARDS[port.vid, port.pid]
+    assert board == "pcw-mc-01"
+    with closing(StylusArm(backend=device)) as arm:
+        arm.setup()
+        assert arm.position() == (0.0, 0.0)
+
+    assert device.failure is None
+    assert f"$/board={BOARD_NAMES[board]}" in transcript.getvalue()
+    assert "error:" not in transcript.getvalue()
 
 
 @pytest.mark.parametrize("value", [True, -1, 137.5, float("nan"), float("inf"), 2**31])

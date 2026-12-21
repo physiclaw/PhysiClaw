@@ -32,7 +32,7 @@ class Recorder:
 
     def __init__(self, fail_on=None) -> None:
         self.calls: list[
-            tuple[Literal["send"], str, bool] | tuple[Literal["dwell"], float]
+            tuple[Literal["send"], str] | tuple[Literal["dwell"], float]
         ] = []
         self._fail_on = fail_on
 
@@ -40,8 +40,8 @@ class Recorder:
     def sends(self) -> list[str]:
         return [c[1] for c in self.calls if c[0] == "send"]
 
-    def send(self, cmd: str, optional: bool = False) -> None:
-        self.calls.append(("send", cmd, optional))
+    def send(self, cmd: str) -> None:
+        self.calls.append(("send", cmd))
         if self._fail_on and self._fail_on("send", cmd):
             raise Boom(f"transport failed on {cmd!r}")
 
@@ -86,73 +86,33 @@ def test_calibrated_assistive_touch_duration_is_allowed(rec, sol, method):
     assert rec.sends[-1] == "M5"
 
 
-def test_configure_sets_pwm_mode_and_range_optionally_then_coil_off(
-    rec: Recorder, sol: Solenoid
-) -> None:
-    sol.configure()
-
-    assert rec.calls == [
-        ("send", "$32=0", True),  # spindle mode, optional
-        ("send", "$30=1000", True),  # S-range, optional
-        ("send", "M5", False),  # failsafe coil-off
-    ]
-
-
-# ---------- press / release ----------
-
-
-def test_press_strikes_settles_then_holds(rec: Recorder, sol: Solenoid) -> None:
-    sol.press()
-
-    assert rec.calls == [
-        ("send", "M3 S1000", False),  # strike at HIT_S
-        ("dwell", 0.08),  # settle before reducing strike current
-        ("send", "M3 S750", False),  # drop to HOLD_S, coil left energized
-    ]
+# These are the bench-calibrated wire sequences, independent of the driver's
+# constants. Reading SETTLE_MS / RELEASE_MS from the implementation in the
+# expected result would let a broken unit conversion or changed timing pass.
+_PRESS = [("send", "M3 S1000"), ("dwell", 0.08), ("send", "M3 S750")]
+_RELEASE = [("send", "M5"), ("dwell", 0.2)]
+_TAP = [("send", "M3 S1000"), ("dwell", 0.08)]
+_GESTURES = [
+    ("press", (), _PRESS),
+    ("tap", (0.08,), _TAP + _RELEASE),
+    (
+        "double_tap",
+        (0.08,),
+        _TAP + [("send", "M5"), ("dwell", 0.1)] + _TAP + _RELEASE,
+    ),
+    ("press_and_hold", (1.2,), _PRESS + [("dwell", 1.2)] + _RELEASE),
+]
 
 
-def test_release_cuts_then_waits_for_rebound(rec: Recorder, sol: Solenoid) -> None:
-    sol.release()
-
-    assert rec.calls == [
-        ("send", "M5", False),  # cut the coil
-        ("dwell", 0.2),  # wait for the spring to lift
-    ]
-
-
-# ---------- tap / press_and_hold ----------
+@pytest.mark.parametrize(
+    "method,args,expected", [*_GESTURES, ("release", (), _RELEASE)]
+)
+def test_solenoid_command_sequence(rec, sol, method, args, expected):
+    getattr(sol, method)(*args)
+    assert rec.calls == expected
 
 
-def test_tap_fires_for_duration_then_releases(rec: Recorder, sol: Solenoid) -> None:
-    sol.tap(0.08)
-
-    assert rec.calls == [
-        ("send", "M3 S1000", False),  # strike at HIT_S
-        ("dwell", 0.08),  # contact duration
-        ("send", "M5", False),  # release (via release())
-        ("dwell", 0.2),  # spring rebound
-    ]
-    # No hold step for a momentary tap.
-    assert ("send", "M3 S750", False) not in rec.calls
-
-
-def test_double_tap_uses_short_gap_then_full_release(
-    rec: Recorder, sol: Solenoid
-) -> None:
-    sol.double_tap(0.08)
-
-    assert rec.calls == [
-        ("send", "M3 S1000", False),  # first strike
-        ("dwell", 0.08),  # contact duration
-        ("send", "M5", False),  # lift
-        ("dwell", 0.1),  # brief gap — break contact only
-        ("send", "M3 S1000", False),  # second strike
-        ("dwell", 0.08),  # contact duration
-        ("send", "M5", False),  # release
-        ("dwell", 0.2),  # full spring-clear after the pair
-    ]
-    # The inter-tap gap must stay below a full release, or down-to-down drifts
-    # past the iOS double-tap window and the pair reads as two single taps.
+def test_double_tap_gap_is_shorter_than_full_release():
     assert Solenoid.DOUBLE_TAP_GAP_MS < Solenoid.RELEASE_MS
 
 
@@ -165,21 +125,6 @@ def test_double_tap_forces_coil_off_when_a_strike_fails(rec: Recorder) -> None:
         sol.double_tap(0.08)
 
     assert rec.sends[-1] == "M5"  # emergency release fired
-
-
-def test_press_and_hold_drops_to_hold_current_for_duration(
-    rec: Recorder, sol: Solenoid
-) -> None:
-    sol.press_and_hold(1.2)
-
-    assert rec.calls == [
-        ("send", "M3 S1000", False),  # strike at HIT_S
-        ("dwell", 0.08),  # settle
-        ("send", "M3 S750", False),  # hold current
-        ("dwell", 1.2),  # hold duration
-        ("send", "M5", False),  # release
-        ("dwell", 0.2),  # spring rebound
-    ]
 
 
 # ---------- formatting uses the configured S-values ----------
@@ -292,22 +237,6 @@ def test_force_off_failure_is_swallowed_and_original_error_survives(
     assert "M5" in rec.sends  # release was still attempted
 
 
-# These are the bench-calibrated wire sequences, independent of the driver's
-# constants. Reading SETTLE_MS / RELEASE_MS from the implementation in the
-# expected result would let a broken unit conversion or changed timing pass.
-_PRESS = [("send", "M3 S1000", False), ("dwell", 0.08), ("send", "M3 S750", False)]
-_RELEASE = [("send", "M5", False), ("dwell", 0.2)]
-_TAP = [("send", "M3 S1000", False), ("dwell", 0.08)]
-_GESTURES = [
-    ("press", (), _PRESS),
-    ("tap", (0.08,), _TAP + _RELEASE),
-    (
-        "double_tap",
-        (0.08,),
-        _TAP + [("send", "M5", False), ("dwell", 0.1)] + _TAP + _RELEASE,
-    ),
-    ("press_and_hold", (1.2,), _PRESS + [("dwell", 1.2)] + _RELEASE),
-]
 _FAULT_CASES = [
     pytest.param(method, args, expected[:step], id=f"{method}-operation-{step}")
     for method, args, expected in _GESTURES
@@ -372,5 +301,5 @@ def test_tap_safe_duration_preserves_contact_and_finishes_with_rebound(
 
     getattr(sol, method)(duration)
 
-    assert rec.calls[:2] == [("send", "M3 S1000", False), ("dwell", duration)]
+    assert rec.calls[:2] == [("send", "M3 S1000"), ("dwell", duration)]
     assert rec.calls[-2:] == _RELEASE

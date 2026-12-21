@@ -105,7 +105,7 @@ def _offline_hardware_lines(deep: bool) -> Iterator[Check]:
             if relevant:
                 yield _fmt_warn(
                     "Arm",
-                    "No GRBL controller responded",
+                    "No FluidNC controller responded",
                     f"Ports checked: {', '.join(relevant)}",
                     "Check the USB connection and the control board's 12V power.",
                 )
@@ -207,10 +207,9 @@ def _probe_vision_model_deep() -> Check:
 def _probe_camera_frame(index: int) -> Check:
     """cap.read() catches the macOS-TCC-denied case (isOpened lies).
 
-    Reproduces the server's real capture negotiation (backend + FOURCC +
-    size + exposure via `configure_capture`) so the frame it meters is
-    the frame sessions will see, then judges it with `quality.assess` —
-    catching a blown/blurry rig at doctor time instead of mid-task."""
+    Use the server's capture settings and quality checks to distinguish
+    exposure and focus problems from a screen with too little detail.
+    """
     import cv2
 
     from physiclaw import port as os_platform
@@ -294,17 +293,13 @@ def _frame_quality_verdict(frame: "np.ndarray", index: int) -> tuple[bool, str]:
             )
     r = quality.assess(frame)
     stats = (
-        f"Sharpness {r.sharpness:.0f}, clipped pixels {r.clip_pct:.0%}, "
+        f"Sharpness {r.sharpness:.0f}, focus score {r.focus_score:.1f}, "
+        f"clipped pixels {r.clip_pct:.0%}, "
         f"median brightness {r.median_luma:.0f}, bright regions {r.white_blobs}. "
         f"Measured: {scope}."
     )
-    if r.blown:
-        return False, f"Overexposed. Reduce exposure or glare.\n{stats}"
-    if r.dark:
-        return False, f"Too dark. Check lighting and exposure.\n{stats}"
-    if r.blurry:
-        return False, f"Blurry. Adjust the camera focus.\n{stats}"
-    return True, f"Image quality passed.\n{stats}"
+    advice = r.advice
+    return advice is None, f"{advice or 'Image quality passed.'}\n{stats}"
 
 
 def _probe_calibration_deep() -> Check:

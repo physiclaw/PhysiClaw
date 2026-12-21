@@ -7,7 +7,7 @@ kinematics:
 
 stepping:
   engine: RMT
-  idle_ms: 250
+  idle_ms: 8000
   pulse_us: 4
   dir_delay_us: 1
   disable_delay_us: 0

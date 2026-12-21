@@ -10,6 +10,7 @@ from __future__ import annotations
 import time
 from unittest.mock import MagicMock, Mock
 
+import cv2
 import numpy as np
 import pytest
 from hypothesis import given
@@ -30,6 +31,12 @@ def _flat(value: int = 128) -> np.ndarray:
     return np.full((200, 100, 3), value, dtype=np.uint8)
 
 
+def _blurred() -> np.ndarray:
+    frame = _flat(145)
+    frame[80:120, 30:70] = 60
+    return cv2.GaussianBlur(frame, (0, 0), 1.6)
+
+
 def _blown() -> np.ndarray:
     """Washed-out frame: a large clipped block on a dark screen — the
     two-factor blown rule fires (clip 30%, median 50)."""
@@ -39,12 +46,11 @@ def _blown() -> np.ndarray:
 
 
 def _observer(frames: list[np.ndarray], *, detect=None, fix=None) -> GestureObserver:
-    """Observer over a scripted frame sequence; quality is neutralized
-    via the injectable monitor (re-armed per test through `_quality`),
-    settle sleeps are zeroed, and the gesture blur-retry is disabled —
-    flat synthetic frames (Laplacian variance 0) would otherwise read
-    blurry and consume two frames per grab. Retry tests re-raise the
-    threshold themselves."""
+    """Use a scripted sequence with warnings and gesture delays disabled.
+
+    Flat test frames cannot confirm focus. Only retry tests enable the
+    gesture focus check so other tests consume one frame per grab.
+    """
     it = iter(PublishedFrame(frame, 100.0 + i) for i, frame in enumerate(frames))
     monitor = MagicMock()
     monitor.observe.return_value = None
@@ -90,6 +96,21 @@ def test_grab_screen_returns_sharp_frame_without_retry(mocker) -> None:
     sleep.assert_not_called()
 
 
+def test_sparse_sharp_peek_and_gesture_are_comparable_without_retry(mocker):
+    sleep = mocker.patch.object(time, "sleep")
+    frame = np.full((960, 480, 3), 145, dtype=np.uint8)
+    frame[460:500, 220:260] = 60
+    obs = _observer([frame, frame])
+    obs.GRAB_BLUR_THRESHOLD = quality.BLUR_THRESHOLD
+
+    peek = obs.peek_frame()
+    gesture = obs.grab_screen()
+
+    assert peek.report is not None and peek.report.sharpness < quality.BLUR_THRESHOLD
+    assert peek.comparable_to(gesture)
+    sleep.assert_not_called()
+
+
 def test_grab_screen_settles_before_capture(mocker) -> None:
     sleep = mocker.patch.object(time, "sleep")
     obs = _observer([_sharp()])
@@ -100,12 +121,11 @@ def test_grab_screen_settles_before_capture(mocker) -> None:
     sleep.assert_called_once_with(1.5)
 
 
-def test_grab_screen_retries_once_when_blurry(mocker) -> None:
-    # A frame captured mid-autofocus-hunt (low Laplacian variance) is
-    # re-grabbed once after a settle wait.
+@pytest.mark.parametrize("first", [_blurred, _flat])
+def test_grab_screen_retries_once_when_focus_is_unconfirmed(mocker, first) -> None:
     sleep = mocker.patch.object(time, "sleep")
     sharp = _sharp()
-    obs = _observer([_flat(), sharp])
+    obs = _observer([first(), sharp])
     obs.GRAB_BLUR_THRESHOLD = 50.0
 
     g = obs.grab_screen()
@@ -134,7 +154,7 @@ def test_grab_screen_flags_frame_still_blurry_after_retry(mocker) -> None:
     # The retry frame is kept for the fused view but flagged unsharp so
     # the caller withholds the verdict (blur diffs as changed everywhere).
     mocker.patch.object(time, "sleep")
-    blurry = _flat()
+    blurry = _blurred()
     obs = _observer([blurry, blurry])
     obs.GRAB_BLUR_THRESHOLD = 50.0
 
@@ -142,6 +162,7 @@ def test_grab_screen_flags_frame_still_blurry_after_retry(mocker) -> None:
 
     assert g.frame is blurry
     assert g.sharp is False
+    assert g.report is not None and g.report.blurry
 
 
 def test_grab_screen_fixes_exposure_when_retry_stays_blown(mocker) -> None:
@@ -290,15 +311,15 @@ def test_peek_frame_returns_sharp_frame_without_retry(mocker) -> None:
 
 
 def test_peek_frame_retries_once_and_keeps_retry_frame(mocker) -> None:
-    # Unlike grab_screen there's no verdict to protect: a still-blurry
-    # retry frame is used as-is, with no second blur gate (only a
-    # still-BLOWN one escalates further, to the exposure fix).
+    # A low-detail retry still supplies an image, without a second retry.
     sleep = mocker.patch.object(time, "sleep")
     retry = _flat()
     obs = _observer([_flat(), retry])
 
     grab = obs.peek_frame()
     assert grab.frame is retry
+    assert grab.report is not None and grab.report.edge_focus == "unknown"
+    assert not grab.sharp and not grab.report.blurry
     sleep.assert_called_once_with(obs.PEEK_RETRY_SECONDS)
 
 
@@ -450,7 +471,7 @@ def test_failed_flip_regrab_keeps_after_view_and_time_but_withholds_verdict(mock
     assert out.observed_after == 101.0
 
 
-def test_failed_blur_retry_keeps_first_capture_and_time(mocker):
+def test_failed_focus_retry_keeps_first_capture_and_time(mocker):
     mocker.patch.object(time, "sleep")
     first = _flat(90)
     obs = _observer([first])
@@ -486,12 +507,10 @@ def test_with_view_unmarked_when_grabs_fail() -> None:
     assert out == GestureResult(text="Acted", jpeg=None, listing=None)
 
 
-def test_with_view_withholds_verdict_when_side_blurry(mocker) -> None:
-    # A blurry side diffs as "changed everywhere" (false `changed`, the
-    # harmful direction) — verdict skipped, view still attached.
+def test_with_view_withholds_verdict_when_focus_is_unconfirmed(mocker) -> None:
     mocker.patch.object(time, "sleep")
     mocker.patch.object(observation, "encode_view_jpeg", return_value=b"VIEW_JPG")
-    # Every grab reads blurry → each grab_screen consumes two frames.
+    # Both low-detail captures need a retry.
     obs = _observer([_flat(128), _flat(128), _flat(30), _flat(30)])
     obs.GRAB_BLUR_THRESHOLD = float("inf")
 
@@ -604,18 +623,12 @@ def test_with_view_no_quality_check_without_after_frame() -> None:
 # ---------- observe_quality ----------
 
 
-def _report_of(frame: np.ndarray) -> quality.QualityReport:
-    """The acquisition paths hand observe_quality an already-computed
-    report — mirror that contract here."""
-    return quality.assess(frame)
-
-
 def test_observe_quality_returns_warning_line() -> None:
     obs = _observer([])
     assert isinstance(obs._quality.observe, Mock)
     obs._quality.observe.return_value = "⚠ camera: bad"
 
-    assert obs.observe_quality("peek", _report_of(_flat())) == "⚠ camera: bad"
+    assert obs.observe_quality("peek", quality.assess(_flat())) == "⚠ camera: bad"
 
 
 def test_quality_notices_follow_issue_changes_without_repeating_measurements(caplog):
@@ -623,23 +636,36 @@ def test_quality_notices_follow_issue_changes_without_repeating_measurements(cap
 
     obs = GestureObserver(park=MagicMock(), grab=MagicMock(), detect=MagicMock())
     reports = [
-        _report_of(frame)
-        for frame in (_flat(0), _flat(1), _flat(128), _sharp(), _flat(0))
+        quality.assess(frame)
+        for frame in (
+            _flat(0),
+            _flat(1),
+            _flat(128),
+            _sharp(),
+            _flat(0),
+            _blurred(),
+            _blown(),
+        )
     ]
     with caplog.at_level(logging.DEBUG, logger=observation.__name__):
         warnings = [obs.observe_quality("peek", report) for report in reports]
-    assert all(warnings[i] is not None for i in (0, 1, 2, 4))
-    assert warnings[3] is None
+    assert [i for i, warning in enumerate(warnings) if warning is None] == [3]
     notices = [r for r in caplog.records if r.levelno == logging.WARNING]
-    assert len(notices) == 3
-    assert all("hardware setup" in r.console_message for r in notices)
+    dark = "Camera view — Too dark. Check whether the display is awake and text is visible."
+    assert [r.console_message for r in notices] == [
+        dark,
+        quality.LOW_DETAIL_NOTE,
+        dark,
+        "Camera view — Blurry. Check whether text stays soft with the phone still.",
+        "Camera view — Overexposed. Reduce exposure or glare.",
+    ]
     assert sum("Camera view clear again" in r.getMessage() for r in caplog.records) == 1
 
 
 def test_observe_quality_none_on_good_view() -> None:
     obs = _observer([])
 
-    assert obs.observe_quality("peek", _report_of(_flat())) is None
+    assert obs.observe_quality("peek", quality.assess(_sharp())) is None
 
 
 def test_observe_quality_fails_open_on_crash() -> None:
@@ -648,7 +674,7 @@ def test_observe_quality_fails_open_on_crash() -> None:
     assert isinstance(obs._quality.observe, Mock)
     obs._quality.observe.side_effect = RuntimeError("boom")
 
-    assert obs.observe_quality("peek", _report_of(_flat())) is None
+    assert obs.observe_quality("peek", quality.assess(_flat())) is None
 
 
 def test_observe_quality_feeds_report_and_streak_to_on_quality() -> None:
@@ -664,7 +690,7 @@ def test_observe_quality_feeds_report_and_streak_to_on_quality() -> None:
         on_quality=lambda report, streak: calls.append((report, streak)),
     )
 
-    obs.observe_quality("peek", _report_of(_flat()))
+    obs.observe_quality("peek", quality.assess(_flat()))
 
     assert len(calls) == 1
     report, streak = calls[0]
@@ -683,14 +709,14 @@ def test_observe_quality_callback_crash_never_costs_the_view() -> None:
         on_quality=MagicMock(side_effect=RuntimeError("boom")),
     )
 
-    assert obs.observe_quality("peek", _report_of(_flat())) == "⚠ camera: bad"
+    assert obs.observe_quality("peek", quality.assess(_flat())) == "⚠ camera: bad"
 
 
 def test_observe_quality_uses_real_monitor() -> None:
-    # Un-mocked path: a flat frame's report reads blurry to the real monitor.
+    # A flat frame gets a low-detail notice without diagnosing a focus fault.
     obs = GestureObserver(park=MagicMock(), grab=MagicMock(), detect=MagicMock())
 
-    line = obs.observe_quality("peek", _report_of(_flat()))
+    line = obs.observe_quality("peek", quality.assess(_flat()))
 
     assert line is not None and "⚠ camera" in line
 
@@ -710,7 +736,7 @@ def test_grab_missing_frame_cannot_supply_screen_change_evidence():
     from dataclasses import replace
 
     frame = _flat(128)
-    good = observation.Grab(frame, _report_of(frame), sharp=True, retuned=False)
+    good = observation.Grab(frame, quality.assess(frame), sharp=True, retuned=False)
     missing = replace(good, frame=None)
 
     comparable = good.comparable_to(missing)

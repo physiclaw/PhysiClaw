@@ -112,8 +112,9 @@ class PhysiClaw:
     def peek(self) -> ViewResult:
         """Return a rectified camera view, an element listing and any quality warning.
 
-        The observer retries a blurry or overexposed frame once and may adjust
-        exposure. The timestamp is the host publication time of the selected frame.
+        The observer retries once when focus is unconfirmed or the frame is
+        overexposed. It may then adjust exposure. The timestamp is the host
+        publication time of the selected frame.
         """
         with self.rig.engaged(wait_seconds=TOOL_LOCK_WAIT_SECONDS):
             grab = self._observer.peek_frame()

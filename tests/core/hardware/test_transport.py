@@ -32,25 +32,46 @@ class _FakeSerial:
     def __init__(self, responses=()):
         self.writes: list[bytes] = []
         self.responses = deque(responses)
+        # Scripted replies become available only once a command is written.
+        self.pending = bytearray()
+        self.reply = bytearray()
+        self.reading = False
         self.timeout: float | None = 3.0
         self.closed = False
 
     @property
     def in_waiting(self):
-        return len(self.responses[0]) if self.responses else 0
+        if self.pending:
+            return len(self.pending)
+        return len(self.responses[0]) if self.reading and self.responses else 0
 
     def write(self, data: bytes) -> int:
         self.writes.append(data)
+        self.reading = True
+        self.reply.clear()
         return len(data)
 
     def read(self, n: int) -> bytes:
+        if self.pending:
+            out = bytes(self.pending[:n])
+            del self.pending[:n]
+            return out
         chunk = self.responses.popleft() if self.responses else b""
         if len(chunk) > n:
             self.responses.appendleft(chunk[n:])
-        return chunk[:n]
+        part = chunk[:n]
+        self.reply.extend(part)
+        if b"\n" in part:
+            self.reading = not any(
+                line.strip() == b"ok" or line.startswith((b"error:", b"<"))
+                for line in self.reply.split(b"\n")[:-1]
+            )
+        return part
 
     def reset_input_buffer(self) -> None:
         self.responses.clear()
+        self.pending.clear()
+        self.reading = False
 
     def close(self) -> None:
         self.closed = True
@@ -149,6 +170,29 @@ def test_regression_split_ack_is_reassembled() -> None:
     assert ser.writes == [b"G90\n"]
 
 
+def test_query_returns_complete_lines_and_consumes_its_acknowledgment():
+    ser = _FakeSerial(
+        [b"13 GPIO13 O1\r\n27 G", b"PIO27 O1\r\no", b"k\n", b"error:23\n"]
+    )
+    transport = SerialTransport(ser)
+
+    assert transport.query("$GD") == ["13 GPIO13 O1", "27 GPIO27 O1"]
+    with pytest.raises(ProtocolError, match="error:23"):
+        transport.send("G90")
+
+
+def test_query_bounds_total_reply_and_blocks_motion_after_overflow():
+    ser = _FakeSerial([b"123456789\n"] * 410 + [b"ok\n"])
+    transport = SerialTransport(ser)
+
+    with pytest.raises(ProtocolError, match="query reply exceeds"):
+        transport.query("$GD")
+    with pytest.raises(ProtocolError, match="unsynchronized"):
+        transport.send("G90")
+
+    assert ser.writes == [b"$GD\n"]
+
+
 def test_regression_incomplete_ack_is_not_success() -> None:
     transport = SerialTransport(_FakeSerial([b"ok"]))
 
@@ -240,11 +284,12 @@ def test_native_read_uses_remaining_budget_and_restores_port_timeout(mocker) -> 
     clock = SimpleNamespace(now=0.0)
     observed = []
     mocker.patch.object(time, "monotonic", side_effect=lambda: clock.now)
+    native_read = ser.read
 
     def read(n):
         observed.append(ser.timeout)
         clock.now += 0.1
-        return b"ok\n"
+        return native_read(n)
 
     mocker.patch.object(ser, "read", side_effect=read)
     transport = SerialTransport(ser)
@@ -298,6 +343,168 @@ def test_query_status_accepts_report_after_diagnostic(diagnostic, mocker) -> Non
     assert status == "<Idle|WPos:1.0,2.0>"
 
 
+@pytest.mark.parametrize("reply", [b"ok", b"<Idle|WPos:0,0>"])
+@pytest.mark.parametrize("fault_first", [True, False], ids=["before", "after"])
+@pytest.mark.parametrize(
+    "fault, expected_error",
+    [
+        (b"ALARM:1", DeviceAlarm),
+        (b"error:9", ProtocolError),
+        (b"ok", ProtocolError),
+        (b"rst:0x1 (POWERON_RESET),boot:0x13 (SPI_FAST_FLASH_BOOT)", ProtocolError),
+        (b"[MSG:RST]", ProtocolError),
+        (b"Grbl 4.1 [FluidNC v4.1.1 (esp32-noradio) '$' for help]", ProtocolError),
+    ],
+)
+def test_fault_in_same_read_as_success_blocks_next_move(
+    mocker, reply, fault_first, fault, expected_error
+):
+    mocker.patch.object(time, "sleep")
+    first, last = (fault, reply) if fault_first else (reply, fault)
+    ser = _FakeSerial([first + b"\r\n[MSG:info]\r\n" + last + b"\r\n"])
+    transport = SerialTransport(ser)
+
+    if reply == b"ok":
+        first_write = b"G90\n"
+        with pytest.raises(expected_error):
+            transport.send("G90")
+    else:
+        first_write = b"?"
+        with pytest.raises(expected_error):
+            transport.query_status()
+    for command in ("G0 X1", "M5"):
+        with pytest.raises(ProtocolError, match="unsynchronized; reconnect"):
+            transport.send(command)
+
+    assert ser.writes == [first_write, b"M5\n"]
+
+
+def test_status_after_rejection_skips_trailing_diagnostic(mocker) -> None:
+    mocker.patch.object(time, "sleep")
+    ser = _FakeSerial(
+        [
+            b"error:162\r\n[MSG:ERR: Read-only setting]\r\n",
+            b"<Idle|WPos:0,0>\r\n",
+            b"ok\r\n",
+        ]
+    )
+    transport = SerialTransport(ser)
+
+    with pytest.raises(ProtocolError, match="error:162"):
+        transport.send("$13=0")
+    assert transport.query_status() == "<Idle|WPos:0,0>"
+    transport.send("M5")
+
+    assert ser.writes == [b"$13=0\n", b"?", b"M5\n"]
+
+
+def test_only_a_fresh_status_can_confirm_idle(mocker):
+    mocker.patch.object(time, "sleep")
+    ser = _FakeSerial([b"ok\n<Idle>\n", b"<Run|WPos:1,0>\n", b"<Idle>\n<Run>\n"])
+    transport = SerialTransport(ser)
+    transport.send("G0 X2")
+    ser.pending.extend(b"<Idle|WPos:0,0>\n")
+    assert transport.query_status() == "<Run|WPos:1,0>"
+    assert transport.query_status() == "<Run>"
+
+
+@pytest.mark.parametrize(
+    "prefix, tail",
+    [
+        (b"o", b"k"),
+        (b"ok\r", b""),
+        (b"ALARM:", b"1"),
+        (b"Grbl ", b"4.1"),
+        (b"error:", b"9"),
+    ],
+)
+def test_fragment_of_an_unsolicited_reply_cannot_cross_the_next_write(prefix, tail):
+    ser = _FakeSerial([b"ok\n" + prefix, tail + b"\n", b"error:23\n"])
+    transport = SerialTransport(ser)
+    with pytest.raises(HardwareError):
+        transport.send("G90")
+    with pytest.raises(ProtocolError, match="unsynchronized"):
+        transport.send("G0 X1")
+    assert ser.writes == [b"G90\n"]
+
+
+@pytest.mark.parametrize("chunk_size", [1, 7, 9, 128])
+@pytest.mark.parametrize(
+    "trailing, error",
+    [
+        (b"<Run>\n", None),
+        (b"<Alarm>\n", DeviceAlarm),
+        (b"<Idle|WPos:1,2\xff.5>\n", ProtocolError),
+        (b"<Run", ProtocolError),
+    ],
+)
+def test_status_checks_all_queued_bytes_before_returning(
+    mocker, chunk_size, trailing, error
+):
+    mocker.patch.object(time, "sleep")
+    ser = _FakeSerial()
+    native_read, native_write = ser.read, ser.write
+
+    def write(data):
+        ser.pending.extend(b"<Idle>\n" + trailing)
+        return native_write(data)
+
+    mocker.patch.object(ser, "write", side_effect=write)
+    mocker.patch.object(
+        ser, "read", side_effect=lambda n: native_read(min(n, chunk_size))
+    )
+    transport = SerialTransport(ser)
+    if error is None:
+        assert transport.query_status() == "<Run>"
+    else:
+        with pytest.raises(error):
+            transport.query_status()
+        with pytest.raises(ProtocolError, match="unsynchronized"):
+            transport.send("G0 X1")
+    assert ser.writes == [b"?"]
+
+
+def test_stale_ack_in_a_second_chunk_never_confirms_a_new_command(mocker):
+    ser = _FakeSerial()
+    ser.pending.extend(b"[MSG:ready]\nok\n")
+    native_read = ser.read
+    mocker.patch.object(ser, "read", side_effect=lambda n: native_read(min(n, 12)))
+    with pytest.raises(ProtocolError, match="Unexpected GRBL acknowledgment"):
+        SerialTransport(ser).send("G90")
+    assert ser.writes == []
+
+
+def test_fragmented_error_diagnostic_is_completed_before_next_write():
+    ser = _FakeSerial([b"error:162\n[MSG:", b"ERR: Read-only setting]\n", b"ok\n"])
+    transport = SerialTransport(ser)
+    with pytest.raises(ProtocolError, match="error:162"):
+        transport.send("$13=0")
+    transport.send("M5")
+    assert ser.writes == [b"$13=0\n", b"M5\n"]
+
+
+@pytest.mark.parametrize("cmd", ["G0 X1", "M5"])
+def test_queued_reset_prevents_a_move_but_never_prevents_release(cmd):
+    ser = _FakeSerial()
+    ser.pending.extend(b"Grbl 4.1 [FluidNC]\n")
+    transport = SerialTransport(ser)
+    with pytest.raises(ProtocolError, match="GRBL reset"):
+        transport.send(cmd)
+    assert ser.writes == ([b"M5\n"] if cmd == "M5" else [])
+
+
+@pytest.mark.parametrize("alarm", [b"Alarm", b"ConfigAlarm", b"Critical"])
+def test_following_status_alarm_overrides_idle_and_blocks_park(mocker, alarm):
+    mocker.patch.object(time, "sleep")
+    ser = _FakeSerial([b"<Idle>\n<" + alarm + b"|WPos:1,2>\n"])
+    transport = SerialTransport(ser)
+    with pytest.raises(DeviceAlarm):
+        transport.query_status()
+    with pytest.raises(ProtocolError, match="unsynchronized"):
+        transport.send("G0 X1")
+    assert ser.writes == [b"?"]
+
+
 def test_hierarchy_is_runtime_error() -> None:
     """Pre-existing `except RuntimeError` handlers up the stack must keep
     catching driver failures — the taxonomy refines, never escapes."""
@@ -321,7 +528,7 @@ def test_send_serializes_against_concurrent_sender(monkeypatch) -> None:
     class _SlowSerial(_FakeSerial):
         def write(self, data: bytes) -> int:
             order.append(f"write:{data!r}")
-            return len(data)
+            return super().write(data)
 
         def read(self, n) -> bytes:
             # First reader parks until the main thread releases it.
@@ -407,44 +614,30 @@ def test_send_bounded_skips_when_wire_lock_is_held() -> None:
 
 
 @pytest.mark.parametrize(
-    "reply", [b"error:3\n", b"error: 3\n", b"error:162\n", b"error: 162\n"]
+    "reply",
+    [
+        b"error:2\n",
+        b"error:3\n",
+        b"error: 3\n",
+        b"error:23\n",
+        b"error:162\n",
+        b"error: 162\n",
+        b"error:163\n",
+    ],
 )
-def test_setting_rejection_is_an_error_unless_explicitly_optional(reply):
-    ser = _FakeSerial([reply + b"ok\n"])
+def test_setting_rejection_raises_and_preserves_next_acknowledgment(reply):
+    ser = _FakeSerial(
+        [reply + b"[MSG:ERR: read-only setting]\n", b"ok\n", b"error:23\n"]
+    )
     transport = SerialTransport(ser)
 
     with pytest.raises(ProtocolError, match="GRBL error"):
-        transport.send("$32=0")
-    transport.send("M5")
-
-    assert ser.writes == [b"$32=0\n", b"M5\n"]
-
-
-@pytest.mark.parametrize(
-    "reply", [b"error:3\n", b"error: 3\n", b"error:162\n", b"error: 162\n"]
-)
-def test_optional_setting_rejection_leaves_next_command_acknowledgment_intact(reply):
-    ser = _FakeSerial([reply + b"[MSG:ERR: read-only setting]\nok\nerror:23\n"])
-    transport = SerialTransport(ser)
-
-    transport.send("$32=0", optional=True)
+        transport.send("$13=0")
     transport.send("M5")
     with pytest.raises(ProtocolError, match="error:23"):
         transport.send("G0 X1")
 
-    assert ser.writes == [b"$32=0\n", b"M5\n", b"G0 X1\n"]
-
-
-@pytest.mark.parametrize("reply", [b"error:2\n", b"error:23\n", b"error:163\n"])
-def test_optional_setting_never_swallows_other_firmware_errors(reply):
-    ser = _FakeSerial([reply + b"ok\n"])
-    transport = SerialTransport(ser)
-
-    with pytest.raises(ProtocolError, match="GRBL error"):
-        transport.send("$32=0", optional=True)
-    transport.send("M5")
-
-    assert ser.writes == [b"$32=0\n", b"M5\n"]
+    assert ser.writes == [b"$13=0\n", b"M5\n", b"G0 X1\n"]
 
 
 def test_unacknowledged_send_blocks_motion_even_if_late_ok_arrives():
@@ -528,7 +721,13 @@ _REPLY_STREAM = b"[MSG:ready]\r\nok\r\nerror:23\r\nok\n"
 
 
 def _fragment_reply(cuts):
-    boundaries = [0, *sorted(cuts), len(_REPLY_STREAM)]
+    # Split arbitrarily within each response. The next response only becomes
+    # available once its command has been sent.
+    boundaries = [
+        0,
+        *sorted(cuts | {_REPLY_STREAM.index(b"error"), _REPLY_STREAM.rindex(b"ok")}),
+        len(_REPLY_STREAM),
+    ]
     return [_REPLY_STREAM[start:end] for start, end in pairwise(boundaries)]
 
 
@@ -664,12 +863,21 @@ def test_status_diagnostics_exhaust_budget_without_reporting_a_position(
     assert ser.timeout == native_timeout
 
 
+def test_startup_does_not_block_on_a_quiet_port(mocker):
+    ser = _FakeSerial()
+    read = mocker.spy(ser, "read")
+
+    assert SerialTransport(ser).read_startup() == ""
+    read.assert_not_called()
+
+
 def test_startup_returns_complete_available_banner_with_replacement_noise_ignored():
     banner = b"Grbl 1.1\n" + b"[MSG:booting]\n" * 30 + b"\xff"
-    ser = _FakeSerial([banner])
+    ser = _FakeSerial()
+    ser.pending.extend(banner)
     transport = SerialTransport(ser)
 
-    startup = transport.read_startup()
+    startup = transport.read_startup(max_bytes=256)
 
     assert startup == "Grbl 1.1\n" + "[MSG:booting]\n" * 30
     assert ser.writes == []

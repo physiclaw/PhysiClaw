@@ -527,6 +527,20 @@ def test_single_blown_view_schedules_retune(mocker, rig, per: Perception) -> Non
     sched.assert_called_once()
 
 
+def test_washout_diagnostic_distinguishes_highlights_from_clipping(mocker, rig, per):
+    rig._cam.exposure_tunable = True
+    sched = mocker.patch.object(per, "_schedule_retune")
+    report = QualityReport(
+        sharpness=10, median_luma=240, clip_pct=0, highlight_pct=0.94
+    )
+
+    per.on_quality_report(report, streak=3)
+
+    sched.assert_called_once_with(
+        "washed-out view (0% clipped, 94% highlights, longest warning streak 3)"
+    )
+
+
 def test_bright_view_after_deferred_tune_schedules_retune(
     mocker, rig, per: Perception
 ) -> None:

@@ -12,7 +12,7 @@ i2so:
 # I2S_STREAM causes drift on this board.
 stepping:
   engine: I2S_STATIC
-  idle_ms: 250
+  idle_ms: 8000
   pulse_us: 4
   dir_delay_us: 1
   disable_delay_us: 0

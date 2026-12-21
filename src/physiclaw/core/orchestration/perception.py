@@ -339,11 +339,12 @@ class Perception:
         if self.needs_inline_fix(report):
             if report.blown:
                 self._schedule_retune(
-                    f"washed-out view ({report.clip_pct:.0%} clip, streak {streak})"
+                    f"washed-out view ({report.clip_pct:.0%} clipped, "
+                    f"{report.highlight_pct:.0%} highlights, longest warning streak {streak})"
                 )
             elif report.dark:
                 self._schedule_retune(
-                    f"dark view (median {report.median_luma:.0f}, streak {streak})"
+                    f"dark view (median {report.median_luma:.0f}, longest warning streak {streak})"
                 )
             else:
                 self._schedule_retune("in-band view — clearing a stale hold")

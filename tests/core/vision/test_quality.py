@@ -53,10 +53,91 @@ def test_sharp_normal_frame_is_ok() -> None:
     assert not r.blown
 
 
-def test_flat_frame_is_blurry() -> None:
+def test_flat_frame_cannot_establish_focus_or_escalate_to_hardware_advice() -> None:
     r = assess(_flat())
     assert r.sharpness == 0.0
-    assert r.blurry
+    assert not r.is_sharp() and not r.blurry
+    monitor = QualityMonitor()
+    for _ in range(quality.PERSIST_AFTER + 1):
+        assert monitor.observe(r) == f"⚠ camera: {quality.LOW_DETAIL_NOTE}"
+    assert monitor.streak == 0
+
+
+@pytest.mark.parametrize("scale", [1, 2])
+@pytest.mark.parametrize("background, ink", [(145, 65), (55, 220)])
+def test_same_sparse_target_sharp_and_out_of_focus(scale, background, ink):
+    frame = _flat(960 * scale, 480 * scale, background)
+    cv2.circle(
+        frame, (240 * scale, 480 * scale), 22 * scale, (ink,) * 3, -1, cv2.LINE_AA
+    )
+    sharp = assess(frame)
+    assert sharp.sharpness == laplacian_variance(frame) < quality.BLUR_THRESHOLD
+    assert sharp.is_sharp() and not sharp.blurry
+    assert not sharp.is_sharp(float("inf"))
+    assert QualityMonitor().observe(sharp) is None
+
+    blurred = assess(cv2.GaussianBlur(frame, (0, 0), 1.6 * scale))
+    assert blurred.blurry and not blurred.is_sharp()
+    assert BLUR_NOTE in present(QualityMonitor().observe(blurred))
+
+
+@pytest.mark.parametrize("kernel", [np.ones((1, 9)), np.ones((9, 1)), np.eye(9)])
+def test_motion_blur_on_sparse_text_cannot_pass_on_one_direction(kernel):
+    frame = np.full((960, 480), 150, np.uint8)
+    cv2.putText(
+        frame, "Tap", (200, 480), cv2.FONT_HERSHEY_SIMPLEX, 1, 55, 2, cv2.LINE_AA
+    )
+    assert assess(frame).is_sharp()
+    assert not assess(cv2.filter2D(frame, -1, kernel / 9)).is_sharp()
+
+
+def test_sensor_noise_cannot_confirm_focus_on_blank_or_soft_text():
+    background = np.full((960, 480), 130, np.uint8)
+    text = background.copy()
+    cv2.putText(
+        text, "Hello", (180, 480), cv2.FONT_HERSHEY_SIMPLEX, 1.4, 20, 3, cv2.LINE_AA
+    )
+    noise = np.random.default_rng(11).normal(0, 2, background.shape)
+
+    def noisy(frame):
+        return assess(np.clip(np.rint(frame + noise), 0, 255).astype(np.uint8))
+
+    blank = noisy(background)
+    soft = noisy(cv2.GaussianBlur(text, (0, 0), 2.0))
+    assert blank.sharpness > quality.BLUR_THRESHOLD and not blank.is_sharp()
+    assert blank.edge_focus == "unknown" and not blank.blurry
+    assert soft.sharpness > quality.BLUR_THRESHOLD and soft.blurry
+    assert noisy(text).is_sharp()
+
+
+def test_faint_edges_still_distinguish_sharp_from_soft_and_featureless() -> None:
+    frame = np.full((960, 480), 90, np.uint8)
+    frame[280:355, 120:260] = 54
+    assert assess(frame).is_sharp()
+    assert assess(cv2.GaussianBlur(frame, (0, 0), 1.6)).blurry
+    frame[280:355, 120:260] = 84
+    assert assess(frame).edge_focus == "unknown"
+
+
+def test_status_bar_glint_and_lone_line_are_insufficient_evidence() -> None:
+    frame = np.full((960, 480), 150, np.uint8)
+    frame[10:40, 50:110] = 75
+    frame[470:490, 230:250] = 255
+    assert assess(frame).edge_focus == "unknown"
+    frame[470:490, 230:250] = 150
+    frame[320:322, 80:400] = 80
+    assert assess(frame).edge_focus == "unknown"
+
+
+def test_sparse_edges_do_not_override_washed_exposure() -> None:
+    frame = np.full((960, 480), 240, np.uint8)
+    frame[460:500, 220:260] = 45
+    report = assess(frame)
+    assert report.is_sharp() and report.blown
+    warning = present(QualityMonitor().observe(report))
+    assert quality.BLOWN_NOTE in warning
+    assert "100% highlights" in warning
+    assert "0% of the view" not in warning
 
 
 def test_white_patches_on_dark_screen_are_blown() -> None:
@@ -173,7 +254,8 @@ def test_sharpness_score_survives_a_higher_resolution_camera() -> None:
 def test_blurry_high_resolution_frame_still_flagged() -> None:
     big = _checkerboard(1920, NORMALIZED_WIDTH * 2, cell=4)
     blurred = cv2.GaussianBlur(big, (31, 31), 10)
-    assert assess(blurred).blurry
+    # This much blur destroys all texture. It still fails the capture gate.
+    assert not assess(blurred).is_sharp()
 
 
 def test_narrow_frame_is_not_upscaled_into_false_blur() -> None:
@@ -260,8 +342,27 @@ def test_good_view_resets_the_streak() -> None:
     assert "report it to your user" not in present(m.observe(_bad()))
 
 
-def test_streak_property_mirrors_consecutive_bad_views() -> None:
-    # Read by the orchestration layer's re-tune policy.
+def test_different_camera_problems_do_not_escalate_as_one_persistent_issue() -> None:
+    monitor = QualityMonitor()
+    for report in (_bad(), _blown(), _bad(), assess(_flat(value=4)), _bad()):
+        assert "report it to your user" not in present(monitor.observe(report))
+        assert monitor.streak == 1
+
+
+def test_persistent_washout_survives_intermittent_blur():
+    monitor = QualityMonitor()
+    both = QualityReport(sharpness=10, clip_pct=0.3, median_luma=100)
+    lines = [
+        present(monitor.observe(both if index % 2 else _blown()))
+        for index in range(quality.PERSIST_AFTER)
+    ]
+    assert "report it to your user" in lines[-1]
+    assert monitor.streak == quality.PERSIST_AFTER
+    monitor.observe(_bad())
+    assert monitor.streak == 1
+
+
+def test_streak_counts_the_same_warning_on_consecutive_views() -> None:
     m = QualityMonitor()
     assert m.streak == 0
     m.observe(_blown())
@@ -271,7 +372,78 @@ def test_streak_property_mirrors_consecutive_bad_views() -> None:
     assert m.streak == 0
 
 
-# ---------- dark: the two-axis underexposure predicate ----------
+# ---------- dark-mode content and underexposure ----------
+
+
+def _dark_timer(ink: int, scale: int = 1) -> np.ndarray:
+    frame = np.full((960 * scale, 480 * scale), 5, np.uint8)
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    for (x, y), text in [((47, 187), "Timer"), ((278, 480), "15:00")]:
+        xy = x * scale, y * scale
+        cv2.putText(frame, text, xy, font, scale, ink, 2 * scale, cv2.LINE_AA)
+    return frame
+
+
+def test_sparse_dark_timer_below_both_global_thresholds_is_readable() -> None:
+    report = assess(_dark_timer(165))
+    assert report.p99_luma < DARK_P99_LUMA
+    assert report.sharpness < quality.BLUR_THRESHOLD
+    assert report.is_sharp() and not report.dark
+    assert QualityMonitor().observe(report) is None
+
+
+@pytest.mark.parametrize("scale", [1, 2])
+@pytest.mark.parametrize("ink", [quality.CLIP_LUMA - 1, quality.CLIP_LUMA, 255])
+def test_thin_white_text_stays_readable_across_clipping_threshold(scale, ink):
+    report = assess(_dark_timer(ink, scale))
+    assert (report.clip_pct > 0) == (ink >= quality.CLIP_LUMA)
+    assert report.p99_luma < DARK_P99_LUMA
+    assert report.lit_detail and not report.dark
+    assert QualityMonitor().observe(report) is None
+
+
+def test_defocused_lit_text_warns_about_blur_instead_of_exposure() -> None:
+    report = assess(cv2.GaussianBlur(_dark_timer(230), (0, 0), 1.6))
+    assert report.p99_luma < DARK_P99_LUMA
+    assert report.blurry and not report.dark
+    warning = present(QualityMonitor().observe(report))
+    assert BLUR_NOTE in warning and DARK_NOTE not in warning
+
+
+def test_dim_sharp_text_still_warns_about_exposure() -> None:
+    report = assess(_dark_timer(70))
+    assert report.is_sharp() and report.dark
+    assert DARK_NOTE in present(QualityMonitor().observe(report))
+
+
+def test_scattered_hot_pixels_cannot_hide_underexposure() -> None:
+    frame = np.full((960, 480), 3, np.uint8)
+    frame[100:-100:18, 60:-60:17] = 180
+    report = assess(frame)
+    assert report.sharpness > quality.BLUR_THRESHOLD
+    assert report.dark
+
+
+@pytest.mark.parametrize("scale", [1, 2])
+@pytest.mark.parametrize("radius", [5, 11])
+def test_status_icons_reflections_and_a_line_do_not_light_a_dark_screen(scale, radius):
+    frame = np.full((960, 480), 3, np.uint8)
+    frame[20:38, 25:90] = 220
+    frame[925:930, 100:380] = 210
+    frame[450:453, 50:420] = 190
+
+    def resize() -> np.ndarray:
+        return cv2.resize(
+            frame, (480 * scale, 960 * scale), interpolation=cv2.INTER_NEAREST
+        )
+
+    assert assess(resize()).dark
+    frame[450:453, 50:420] = 3
+    cv2.circle(frame, (75, 320), 20, 210, thickness=4)
+    assert assess(resize()).dark
+    for x, y in [(200, 120), (300, 460), (70, 720)]:
+        cv2.circle(frame, (x, y), radius, 255, -1, cv2.LINE_AA)
+    assert assess(resize()).dark
 
 
 def test_dark_requires_missing_highlights_not_just_low_median() -> None:
@@ -316,8 +488,7 @@ def test_saturated_frame_is_blown_despite_white_median() -> None:
 
 
 def test_monitor_reports_dark_instead_of_blur() -> None:
-    # A crushed frame always meters blurry too — naming the sharpness
-    # would steer the agent at the camera when the problem is light.
+    # Low light can hide sharp edges. Check the display before judging focus.
     monitor = QualityMonitor()
     crushed = QualityReport(sharpness=20.0, clip_pct=0.0, median_luma=7.0)
 

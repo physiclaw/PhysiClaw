@@ -1,6 +1,170 @@
 """Shared wire contracts exercised through both diagnostic scripts."""
 
+import sys
+from types import SimpleNamespace
+
 import pytest
+import serial as pyserial
+
+from scripts import grbl_jog, grbl_protocol
+
+
+def _mock_port(mocker, description="USB CP210"):
+    port = SimpleNamespace(device="FAKE", description=description, vid=0x10C4)
+    mocker.patch.object(pyserial.tools.list_ports, "comports", return_value=[port])
+
+
+def test_connect_probes_fluidnc_and_drains_banner(diagnostic_device, mocker, mks_reply):
+    probe = diagnostic_device(grbl_jog, responder=mks_reply)
+    banner = b"Grbl ready\n"
+    port = diagnostic_device(grbl_jog, [banner], responder=mks_reply)
+    _mock_port(mocker)
+    open_port = mocker.patch.object(pyserial, "Serial", side_effect=[probe, port])
+
+    connected = grbl_protocol.connect(None, grbl_jog.log)
+
+    assert probe.writes == [b"$I\n"]
+    assert probe.closed
+    assert port.read_sizes == [len(banner)]
+    assert not port.replies
+    assert connected is port
+    assert open_port.call_args_list == [
+        mocker.call("FAKE", 115200, timeout=2, write_timeout=2),
+        mocker.call("FAKE", 115200, timeout=3, write_timeout=3),
+    ]
+
+
+@pytest.mark.parametrize("description", ["Bluetooth", "Unknown USB device"])
+def test_connect_auto_detection_without_fluidnc_fails_cleanly(
+    diagnostic_device, mocker, description
+):
+    probe = diagnostic_device(grbl_jog, responder=lambda _: [b"[VER:1.1h:]\nok\n"])
+    _mock_port(mocker, description)
+    mocker.patch.object(pyserial, "Serial", return_value=probe)
+
+    with pytest.raises(SystemExit, match="No FluidNC device found"):
+        grbl_protocol.connect(None, grbl_jog.log)
+    assert probe.writes == ([] if description == "Bluetooth" else [b"$I\n"])
+
+
+def test_connect_skips_unopenable_candidate(diagnostic_device, mocker):
+    diagnostic_device(grbl_jog)
+    _mock_port(mocker)
+    mocker.patch.object(pyserial, "Serial", side_effect=OSError("port busy"))
+
+    with pytest.raises(SystemExit, match="No FluidNC device found"):
+        grbl_protocol.connect(None, grbl_jog.log)
+
+
+def test_connect_does_not_block_for_a_missing_banner(diagnostic_device, mocker):
+    port = diagnostic_device(grbl_jog)
+    mocker.patch.object(pyserial, "Serial", return_value=port)
+
+    with grbl_protocol.connect("FAKE", grbl_jog.log):
+        assert not port.read_sizes
+    assert port.closed
+
+
+@pytest.mark.parametrize("stage", ["read", "reset_input_buffer"])
+def test_connect_initialization_failure_closes_open_handle(
+    diagnostic_device, mocker, stage, mks_reply
+):
+    serial = diagnostic_device(grbl_jog, [b"Grbl ready\n"], responder=mks_reply)
+    mocker.patch.object(pyserial, "Serial", return_value=serial)
+    mocker.patch.object(serial, stage, side_effect=OSError("startup failed"))
+
+    with pytest.raises(OSError, match="startup failed"):
+        grbl_protocol.connect("FAKE", grbl_jog.log)
+
+    assert serial.closed
+
+
+def test_connect_interrupted_settle_closes_open_handle(diagnostic_device, mocker):
+    serial = diagnostic_device(grbl_jog)
+    mocker.patch.object(pyserial, "Serial", return_value=serial)
+    mocker.patch("scripts.grbl_protocol.time.sleep", side_effect=KeyboardInterrupt)
+
+    with pytest.raises(KeyboardInterrupt):
+        grbl_protocol.connect("FAKE", grbl_jog.log)
+
+    assert serial.closed
+
+
+def test_legacy_firmware_is_rejected_before_unlock_or_actuation(
+    diagnostic_script, diagnostic_device, monkeypatch, mocker
+):
+    serial = diagnostic_device(diagnostic_script, [b"[VER:1.1h:]\nok\n", b"<Alarm>\n"])
+    mocker.patch.object(grbl_protocol, "connect", return_value=serial)
+    mocker.patch.object(diagnostic_script, "configure_console")
+    monkeypatch.setattr(sys, "argv", ["diagnostic", "--port", "FAKE"])
+
+    with pytest.raises(RuntimeError, match="FluidNC"):
+        diagnostic_script.main()
+    assert serial.writes == [b"$I\n"]
+    assert serial.closed
+
+
+def test_mks_unlock_requires_a_fresh_idle_status(diagnostic_device):
+    serial = diagnostic_device(
+        grbl_jog,
+        [
+            b"[VER:4.1 FluidNC v4.1.1 :]\nok\n",
+            b"$/board=MKS-DLC32 V2.1\nok\n",
+            b"<Alarm>\n",
+            b"ok\n",
+            b"<Idle>\n",
+        ],
+    )
+    grbl_protocol.prepare_controller(serial, grbl_jog.log)
+    assert serial.writes == [b"$I\n", b"$/board\n", b"?", b"$X\n", b"?"]
+
+
+@pytest.mark.parametrize(
+    "status, gate, error",
+    [
+        (b"<Alarm>", b"O1", "Alarm"),
+        (b"<ConfigAlarm>", b"O1", "ConfigAlarm"),
+        (b"<Idle>\n<Alarm>", b"O1", "Alarm"),
+        (b"<Idle>\n<Run>", b"O1", "Run"),
+        (b"<Run>", b"O1", "Run"),
+        (b"rst:0x1\n<Idle>", b"O1", "GRBL reset"),
+        (b"ok\n<Idle>", b"O1", "Unexpected GRBL acknowledgment"),
+        (b"<Idle>", b"O0", "gate is disabled"),
+        (b"<Idle>", b"O1", None),
+    ],
+)
+def test_pcw_diagnostics_obey_arm_interlock_and_profile(
+    diagnostic_script, diagnostic_device, monkeypatch, mocker, status, gate, error
+):
+    replies = {
+        b"$I\n": b"[VER:4.1 FluidNC v4.1.1 :]\nok\n",
+        b"$/board\n": b"$/board=PCW-MC-01 v1.0\nok\n",
+        b"?": status + b"\n",
+        b"$/user_outputs/digital0_pin\n": b"$/user_outputs/digital0_pin=gpio.27\nok\n",
+        b"$GD\n": b"27 GPIO27 " + gate + b"\nok\n",
+    }
+    serial = diagnostic_device(
+        diagnostic_script, responder=lambda cmd: [replies.get(cmd, b"ok\n")]
+    )
+    mocker.patch.object(grbl_protocol, "connect", return_value=serial)
+    mocker.patch.object(diagnostic_script, "configure_console")
+    monkeypatch.setattr(sys, "argv", ["diagnostic"])
+    if error:
+        with pytest.raises(RuntimeError, match=error):
+            diagnostic_script.main()
+        assert set(serial.writes) <= replies.keys()
+    else:
+        assert diagnostic_script.main() == 0
+        assert serial.writes[:5] == list(replies)
+        assert not any(
+            cmd.startswith((b"$X", b"$$", b"$1=", b"$30=", b"$32=", b"$33="))
+            for cmd in serial.writes
+        )
+        if diagnostic_script is grbl_jog:
+            assert b"$13=0\n" in serial.writes
+        else:
+            assert serial.writes[-1] == b"M5\n"
+    assert serial.closed
 
 
 def test_send_empty_early_read_does_not_discard_later_reply(
@@ -30,7 +194,7 @@ def test_send_bounds_a_port_without_a_native_timeout(
 def test_query_status_zero_budget_does_not_read(diagnostic_script, diagnostic_device):
     serial = diagnostic_device(diagnostic_script)
 
-    status = diagnostic_script.query_status(serial, timeout=0)
+    status = grbl_protocol.query_status(serial, timeout=0)
 
     assert status == ""
     assert serial.read_sizes == []
@@ -48,32 +212,32 @@ def test_send_reassembles_reply_and_uses_one_line_ending(
     assert serial.timeout_updates == []
 
 
-@pytest.mark.parametrize("reply", [b"error:3\n", b"error: 162\n"])
-def test_send_optional_accepts_only_known_unsupported_settings(
-    diagnostic_script, diagnostic_device, reply
-):
-    serial = diagnostic_device(diagnostic_script, [reply])
-
-    diagnostic_script.send(serial, "$32=0", optional=True)
-
-    assert serial.writes == [b"$32=0\n"]
-
-
 @pytest.mark.parametrize(
-    ("reply", "optional", "message"),
+    ("reply", "message"),
     [
-        (b"error:3\n", False, "GRBL error"),
-        (b"error:23\n", True, "GRBL error"),
-        (b"ALARM:1\n", True, "GRBL alarm"),
+        (b"error:3\n", "GRBL error"),
+        (b"error: 162\n", "GRBL error"),
+        (b"error:23\n", "GRBL error"),
+        (b"ALARM:1\n", "GRBL alarm"),
     ],
 )
 def test_send_controller_failure_is_not_swallowed(
-    diagnostic_script, diagnostic_device, reply, optional, message
+    diagnostic_script, diagnostic_device, reply, message
 ):
     serial = diagnostic_device(diagnostic_script, [reply])
 
     with pytest.raises(RuntimeError, match=message):
-        diagnostic_script.send(serial, "G90", optional=optional)
+        diagnostic_script.send(serial, "$13=0")
+
+
+def test_setup_rejects_excessive_query_reply_before_board_selection(diagnostic_device):
+    serial = diagnostic_device(grbl_jog, [b"[MSG:waiting]\n" * 320 + b"ok\n"])
+
+    with pytest.raises(RuntimeError, match="query reply exceeds"):
+        grbl_protocol.prepare_controller(serial, grbl_jog.log)
+
+    assert serial.timeout == 3
+    assert serial.writes == [b"$I\n"]
 
 
 @pytest.mark.parametrize("reply", [b"[MSG:waiting]\n" * 100, b"x" * 1000])
@@ -156,7 +320,7 @@ def test_query_status_rejects_incomplete_report(
 ):
     serial = diagnostic_device(diagnostic_script, [reply])
 
-    result = diagnostic_script.query_status(serial)
+    result = grbl_protocol.query_status(serial)
 
     assert result == ""
     assert serial.clock.now == pytest.approx(3)

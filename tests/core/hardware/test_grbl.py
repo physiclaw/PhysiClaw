@@ -7,9 +7,11 @@ so tests don't touch real hardware.
 from __future__ import annotations
 
 import time
+from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
 import serial
 
 from physiclaw.core.hardware.grbl import (
@@ -109,88 +111,77 @@ def test_detect_grbl_returns_none_when_no_candidates(mocker) -> None:
     assert detect_grbl() is None
 
 
-def test_detect_grbl_returns_port_on_successful_probe(mocker) -> None:
+_FLUIDNC_REPLY = b"[VER:4.1 FluidNC v4.1.1 (esp32-noradio) :]\r\n[OPT:PHS]\r\nok\r\n"
+
+
+def _probe_reply(reply: bytes = _FLUIDNC_REPLY) -> MagicMock:
+    port = MagicMock(in_waiting=0, timeout=2.0)
+    port.read.side_effect = BytesIO(reply).read
+    return port
+
+
+@pytest.mark.parametrize(
+    "reply", [_FLUIDNC_REPLY, b"  [VER:4.1 FluidNC v4.1.1:]  \n ok \n"]
+)
+def test_detect_grbl_returns_port_on_successful_probe(mocker, reply) -> None:
     fake_ports = [_port_info("/dev/cu.usbserial-X", "CH340")]
     mocker.patch.object(serial.tools.list_ports, "comports", return_value=fake_ports)
 
-    fake_serial = MagicMock()
-    fake_serial.in_waiting = 64
-    fake_serial.read.return_value = b"Grbl 1.1h ['$' for help]\r\n"
-    fake_serial.__enter__ = MagicMock(return_value=fake_serial)
-    fake_serial.__exit__ = MagicMock(return_value=None)
+    fake_serial = _probe_reply(reply)
     open_port = mocker.patch.object(serial, "Serial", return_value=fake_serial)
     mocker.patch.object(time, "sleep")
 
     out = detect_grbl()
 
     assert out == "/dev/cu.usbserial-X"
+    fake_serial.write.assert_called_once_with(b"$I\n")
+    fake_serial.close.assert_called_once_with()
     assert open_port.call_args.kwargs["write_timeout"] == 2
 
 
-def test_detect_grbl_returns_port_when_response_contains_ver_marker(mocker) -> None:
-    fake_ports = [_port_info("/dev/cu.usbserial-Y", "FTDI USB Serial")]
-    mocker.patch.object(serial.tools.list_ports, "comports", return_value=fake_ports)
-
-    fake_serial = MagicMock()
-    fake_serial.in_waiting = 64
-    fake_serial.read.return_value = b"[VER:1.1h.20190825:]\r\n[OPT:V,15,128]\r\n"
-    fake_serial.__enter__ = MagicMock(return_value=fake_serial)
-    fake_serial.__exit__ = MagicMock(return_value=None)
-    mocker.patch.object(serial, "Serial", return_value=fake_serial)
-    mocker.patch.object(time, "sleep")
-
-    out = detect_grbl()
-
-    assert out == "/dev/cu.usbserial-Y"
-
-
-def test_detect_grbl_skips_port_when_response_is_not_grbl(mocker) -> None:
+@pytest.mark.parametrize(
+    "reply",
+    [
+        b"random output",
+        b"Grbl 1.1h ['$' for help]\r\n",
+        b"[VER:1.1h.20190825:]\r\n[OPT:V,15,128]\r\nok\r\n",
+        b"[VER:1.1h:FluidNC]\r\nok\r\n",
+        b"[VER:4.1 FluidNC v4.1.1:]\n[VER:1.1h:]\nok\n",
+        b"[VER:4.1 FluidNC v4.1.1:][VER:1.1h:]\nok\n",
+        b"[VER:4.1 Flu\xffidNC v4.1.1:]\nok\n",
+        b"[VER:4.1 FluidNC v4.1.1:]\n",
+        b"[VER:4.1 FluidNC v4.1.1:]\nerror:23\n",
+    ],
+)
+def test_detect_grbl_skips_non_fluidnc_or_ambiguous_reply(mocker, reply) -> None:
     fake_ports = [
         _port_info("/dev/cu.fake", "FTDI"),
         _port_info("/dev/cu.real", "CH340"),
     ]
     mocker.patch.object(serial.tools.list_ports, "comports", return_value=fake_ports)
 
-    # First port returns junk; second returns Grbl banner.
-    fake_first = MagicMock()
-    fake_first.in_waiting = 8
-    fake_first.read.return_value = b"random output"
-    fake_first.__enter__ = MagicMock(return_value=fake_first)
-    fake_first.__exit__ = MagicMock(return_value=None)
-
-    fake_second = MagicMock()
-    fake_second.in_waiting = 32
-    fake_second.read.return_value = b"Grbl 1.1h\r\n"
-    fake_second.__enter__ = MagicMock(return_value=fake_second)
-    fake_second.__exit__ = MagicMock(return_value=None)
-
-    mocker.patch.object(serial, "Serial", side_effect=[fake_first, fake_second])
+    first, second = _probe_reply(reply), _probe_reply()
+    mocker.patch.object(serial, "Serial", side_effect=[first, second])
     mocker.patch.object(time, "sleep")
 
     out = detect_grbl()
 
     assert out == "/dev/cu.real"
+    first.close.assert_called_once_with()
+    second.close.assert_called_once_with()
 
 
 def test_detect_grbl_continues_after_serial_exception_on_a_port(mocker) -> None:
-    import serial as pyserial
-
     fake_ports = [
         _port_info("/dev/cu.dead", "FTDI"),
         _port_info("/dev/cu.live", "CH340"),
     ]
     mocker.patch.object(serial.tools.list_ports, "comports", return_value=fake_ports)
 
-    fake_live = MagicMock()
-    fake_live.in_waiting = 32
-    fake_live.read.return_value = b"Grbl 1.1h\r\n"
-    fake_live.__enter__ = MagicMock(return_value=fake_live)
-    fake_live.__exit__ = MagicMock(return_value=None)
-
     mocker.patch.object(
         serial,
         "Serial",
-        side_effect=[pyserial.SerialException("port busy"), fake_live],
+        side_effect=[serial.SerialException("port busy"), _probe_reply()],
     )
     mocker.patch.object(time, "sleep")
 
@@ -203,12 +194,7 @@ def test_detect_grbl_returns_none_when_all_probes_fail(mocker) -> None:
     fake_ports = [_port_info("/dev/cu.x", "CH340")]
     mocker.patch.object(serial.tools.list_ports, "comports", return_value=fake_ports)
 
-    fake_serial = MagicMock()
-    fake_serial.in_waiting = 8
-    fake_serial.read.return_value = b"random response"
-    fake_serial.__enter__ = MagicMock(return_value=fake_serial)
-    fake_serial.__exit__ = MagicMock(return_value=None)
-    mocker.patch.object(serial, "Serial", return_value=fake_serial)
+    mocker.patch.object(serial, "Serial", return_value=_probe_reply(b"random response"))
     mocker.patch.object(time, "sleep")
 
     assert detect_grbl() is None

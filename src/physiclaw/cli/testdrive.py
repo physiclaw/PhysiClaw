@@ -220,9 +220,7 @@ def testdrive(
 
 
 def _drive_board(port: str | None, action: _Action | None) -> bool:
-    # Lazy: importing StylusArm runs the core.hardware package __init__,
-    # which pulls in the camera stack (cv2) — too heavy for CLI import
-    # time. Same rule as `flash` and `server`.
+    # Defer the serial driver import until a test drive starts.
     from physiclaw.core.hardware.arm import StylusArm
     from physiclaw.core.hardware.device import HardwareError
 

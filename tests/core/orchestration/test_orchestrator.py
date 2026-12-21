@@ -46,12 +46,9 @@ def pc(at_double, quality_monitor) -> PhysiClaw:
     p = PhysiClaw()
     p.rig._assistive_touch = at_double()
     p._observer.GESTURE_SETTLE_SECONDS = 0
-    # Synthetic test frames are flat (Laplacian variance 0) — disable the
-    # autofocus blur-retry so grabs stay one-frame-per-call.
+    # Flat synthetic frames cannot confirm focus. Disable their retry and
+    # low-detail warning here. Camera tests enable these checks explicitly.
     p._observer.GRAB_BLUR_THRESHOLD = 0
-    # Flat frames also read as blurry to the camera-quality monitor —
-    # neutralize it so its ⚠ line doesn't join every listing. The
-    # camera-quality tests below re-arm it per test.
     p._observer._quality = quality_monitor
     return p
 
@@ -985,17 +982,15 @@ def test_go_back_unchanged_verdict_signals_no_pop(
 def test_grab_screen_wiring_retries_through_orchestrator(
     mocker, pc: PhysiClaw, wire_rig
 ) -> None:
-    # The observer's blur-retry drives the rig-park + perception-crop
-    # wiring — a blurry first crop grabs a second one. (The retry logic
-    # itself is unit-tested in test_observation.py.)
+    # A low-detail crop triggers a second capture through the rig and perception.
     _, camera = wire_rig(pc.rig)
     pc._observer.GRAB_BLUR_THRESHOLD = 50.0
     camera.snapshot.return_value = np.zeros((4, 4, 3), dtype=np.uint8)
     rng = np.random.default_rng(7)
     sharp = rng.integers(0, 255, size=(200, 100, 3), dtype=np.uint8)
-    blurry = np.full((200, 100, 3), 128, dtype=np.uint8)
+    flat = np.full((200, 100, 3), 128, dtype=np.uint8)
     rectify = mocker.patch.object(
-        perception, "rectify_phone_screen", side_effect=[blurry, sharp]
+        perception, "rectify_phone_screen", side_effect=[flat, sharp]
     )
     mocker.patch.object(time, "sleep")
 
@@ -1006,15 +1001,13 @@ def test_grab_screen_wiring_retries_through_orchestrator(
     assert rectify.call_count == 2
 
 
-def test_blurry_after_frame_withholds_verdict_but_keeps_view(
+def test_low_detail_withholds_verdict_but_keeps_view(
     mocker, pc: PhysiClaw, wire_rig
 ) -> None:
-    # Sharp-vs-blurry frames diff as a full-screen change — the verdict
-    # must fail open (no marker), while the view still attaches.
     wire_rig(pc.rig)
     before = np.full((200, 100, 3), 128, dtype=np.uint8)
     after = np.full((200, 100, 3), 30, dtype=np.uint8)
-    # Every grab reads blurry → each grab_screen consumes two crops.
+    # Neither crop confirms focus, so each needs a retry.
     _wire_verdict_frames(mocker, pc, [before, before, after, after])
     pc._observer.GRAB_BLUR_THRESHOLD = float("inf")
     mocker.patch.object(time, "sleep")

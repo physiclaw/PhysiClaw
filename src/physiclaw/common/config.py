@@ -127,7 +127,8 @@ class VisionConfig:
     """
 
     # quality.py — is a view usable?
-    blur_threshold: float = 80.0  # Laplacian variance floor (sharp ≥ 300)
+    # Below this contrast-supported focus score, check individual edges.
+    blur_threshold: float = 80.0
     blown_clip_pct: float = 0.12  # clipped-pixel fraction for the blown rule
     blown_median_luma: float = 200.0  # ...only when the median is below this
     blown_blob_count: int = 6  # icon-grid white-out blob count

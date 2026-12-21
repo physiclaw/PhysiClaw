@@ -473,14 +473,17 @@ def test_max_exposure_param_caps_the_brightening_ladder() -> None:
     assert rig.manual_calls == [-6, -5]  # never steps to -4
 
 
-def test_converge_accepts_correctly_exposed_dark_content() -> None:
-    # Dark-mode UI: median ~7 with bright text (p99 clears the floor).
-    # Acceptance shares `dark`'s two axes — laddering this correct
-    # exposure hot (or reverting a good hold) was the audit's top
-    # coherence finding.
+@pytest.mark.parametrize("p99, lit_detail", [(250.0, False), (131.0, True)])
+def test_converge_accepts_correctly_exposed_dark_content(p99, lit_detail) -> None:
+    # Bright text may occupy less than 1% of a sparse dark-mode view.
     dark_ui = QualityReport(
-        sharpness=400.0, clip_pct=0.01, median_luma=7.0, p99_luma=250.0
+        sharpness=400.0,
+        clip_pct=0.01,
+        median_luma=7.0,
+        p99_luma=p99,
+        lit_detail=lit_detail,
     )
+    assert not exposure.wants_retry(None, dark_ui)
     rig = Rig(dark_ui, {})
 
     res = converge(rig.meter, rig.set_auto, rig.set_manual, start=-6)

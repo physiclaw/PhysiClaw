@@ -48,7 +48,9 @@ class DiagnosticSerial:
 
     @property
     def in_waiting(self):
-        return len(self.replies[0]) if self.replies else 0
+        # Pre-scripted reads describe future replies. Only a responder
+        # enqueues actual bytes when the matching command is written.
+        return len(self.replies[0]) if self.responder and self.replies else 0
 
     def read(self, size):
         self.read_timeouts.append(self.timeout)
@@ -90,6 +92,21 @@ def diagnostic_device(monkeypatch):
         timing = SimpleNamespace(monotonic=clock.monotonic, sleep=clock.sleep)
         monkeypatch.setattr(module, "time", timing)
         monkeypatch.setattr(module.grbl_protocol, "time", timing)
+        monkeypatch.setattr(module.grbl_protocol.grbl, "time", timing)
         return DiagnosticSerial(clock, replies, **kwargs)
 
     return make
+
+
+@pytest.fixture
+def mks_reply():
+    replies = {
+        b"$I\n": b"[VER:4.1 FluidNC v4.1.1 :]\nok\n",
+        b"$/board\n": b"$/board=MKS-DLC32 V2.1\nok\n",
+        b"?": b"<Idle|WPos:0,0>\n",
+    }
+
+    def respond(command):
+        return [replies.get(command, b"ok\n")]
+
+    return respond

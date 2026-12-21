@@ -117,17 +117,16 @@ class GestureObserver:
         self._fix_exposure = fix_exposure
         self._needs_fix = needs_fix if needs_fix is not None else lambda r: r.blown
 
-    def _fix_exposure_grab(
-        self, source: str, report: quality.QualityReport
-    ) -> tuple[PublishedFrame | None, quality.QualityReport, bool]:
-        """Attempt an exposure adjustment and capture a replacement frame.
+    def _grab_with_quality(self) -> tuple[PublishedFrame, quality.QualityReport]:
+        sample = self._grab()
+        return sample, quality.assess(sample.frame)
 
-        Return the sample, its quality report and whether adjustment was
-        attempted. If there is no replacement sample, return the original
-        report so the caller can keep the frame it describes.
-        """
+    def _fix_exposure_grab(
+        self, source: str, sample: PublishedFrame, report: quality.QualityReport
+    ) -> tuple[PublishedFrame, quality.QualityReport, bool]:
+        """Keep the original frame and report together if recapture fails."""
         if self._fix_exposure is None:
-            return None, report, False
+            return sample, report, False
         cause = (
             "frame still blown after retry"
             if report.blown
@@ -136,19 +135,19 @@ class GestureObserver:
             else "clearing a stale hold"
         )
         log.info(
-            "%s: %s (clip %.0f%%, median %.0f) — tuning exposure before the view ships",
+            "%s: %s (clip %.0f%%, highlights %.0f%%, median %.0f) — tuning exposure before the view ships",
             source,
             cause,
             report.clip_pct * 100,
+            report.highlight_pct * 100,
             report.median_luma,
         )
         try:
             self._fix_exposure()
-            sample = self._grab()
-            return sample, quality.assess(sample.frame), True
+            sample, report = self._grab_with_quality()
         except Exception:
             log.warning("inline exposure fix failed", exc_info=True)
-            return None, report, True
+        return sample, report, True
 
     def observe_quality(
         self,
@@ -168,24 +167,16 @@ class GestureObserver:
             log.exception("camera-quality check failed — skipping")
             return None
         if warning is not None:
-            issues = (report.dark, report.blurry, report.blown)
-            labels = [
-                label
-                for active, label in zip(
-                    issues, ("dark", "blurry", "overexposed"), strict=True
-                )
-                if active
-            ]
+            issues = report.warning_flags
+            message = report.advice or warning
+            if any(issues):
+                message = f"Camera view — {message}"
             log.log(
                 logging.WARNING if issues != self._quality_notice else logging.DEBUG,
                 "%s: %s",
                 source,
                 warning,
-                extra={
-                    "console_message": "Camera view "
-                    + (", ".join(labels) or "unreliable")
-                    + " — check focus and lighting in hardware setup"
-                },
+                extra={"console_message": message},
             )
             self._quality_notice = issues
         elif self._quality_notice is not None:
@@ -201,7 +192,7 @@ class GestureObserver:
     def _acquire_frame(self, source: str) -> Grab:
         """Capture and assess a frame for a peek or gesture.
 
-        Retry a blurry or overexposed frame once after the configured delay.
+        Retry once if focus is unconfirmed or the frame is overexposed.
         Keep the first capture if the retry fails. The exposure policy then
         decides whether to retune and capture again.
 
@@ -212,39 +203,33 @@ class GestureObserver:
         peek = source == "peek"
         threshold = self.PEEK_BLUR_THRESHOLD if peek else self.GRAB_BLUR_THRESHOLD
         retry_seconds = self.PEEK_RETRY_SECONDS if peek else self.GRAB_RETRY_SECONDS
-        sample = self._grab()
-        report = quality.assess(sample.frame)
-        blurry = report.sharpness < threshold
-        if blurry or report.blown:
-            kind = "blurry" if blurry else "blown"
+        sample, report = self._grab_with_quality()
+        blown = report.blown
+        if blown or not report.is_sharp(threshold):
+            kind = "blown" if blown else "focus unconfirmed"
             if peek:
                 log.debug(
-                    "peek: %s frame (sharpness %.1f, clip %.0f%%) — retrying",
+                    "peek: %s frame (focus score %.1f, clip %.0f%%) — retrying",
                     kind,
-                    report.sharpness,
+                    report.focus_score,
                     report.clip_pct * 100,
                 )
             else:
                 log.debug("gesture frame %s — waiting for AF/AE", kind)
             time.sleep(retry_seconds)
             try:
-                retry = self._grab()
-                retry_report = quality.assess(retry.frame)
+                sample, report = self._grab_with_quality()
             except Exception:
                 log.warning(
                     "%s: retry failed; using the first capture", source, exc_info=True
                 )
-            else:
-                sample, report = retry, retry_report
         retuned = False
         if self._needs_fix(report):
-            fixed, report, retuned = self._fix_exposure_grab(source, report)
-            if fixed is not None:
-                sample = fixed
+            sample, report, retuned = self._fix_exposure_grab(source, sample, report)
         return Grab(
             sample.frame,
             report,
-            report.sharpness >= threshold,
+            report.is_sharp(threshold),
             retuned,
             sample.published_at,
         )
@@ -269,7 +254,7 @@ class GestureObserver:
                 time.sleep(settle)
             grab = self._acquire_frame("gesture view")
             if not grab.sharp:
-                log.debug("gesture frame blurry — verdict withheld")
+                log.debug("gesture frame focus unconfirmed — verdict withheld")
             return grab
         except Exception:
             log.warning("screen frame grab failed", exc_info=True)

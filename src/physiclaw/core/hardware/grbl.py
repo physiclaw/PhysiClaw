@@ -1,8 +1,9 @@
-"""Auto-detect GRBL devices on serial ports."""
+"""Detect FluidNC controllers and check that the arm is ready for use."""
 
 import logging
+import re
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from contextlib import closing
 from typing import Protocol
 
@@ -11,10 +12,22 @@ import serial.tools.list_ports
 from serial.tools.list_ports_common import ListPortInfo
 
 from physiclaw.common.logger.evidence import record_event
+from physiclaw.core.hardware.device import (
+    DeviceAlarm,
+    DeviceTimeout,
+    HardwareError,
+    ProtocolError,
+)
+from physiclaw.core.hardware.transport import SerialTransport, machine_state
 
 log = logging.getLogger(__name__)
 
 GRBL_BAUDRATE = 115200
+GCODE_UNLOCK = "$X"
+GCODE_VERSION = "$I"
+_MKS_PROFILE = "MKS-DLC32 V2.1"
+_PCW_PROFILE = "PCW-MC-01 V1.0"
+type _Query = Callable[[str], list[str]]
 
 # Skip ports that are never GRBL devices
 _SKIP_KEYWORDS = {"bluetooth", "bt-", "debug", "wlan", "wifi", "airpods"}
@@ -94,28 +107,22 @@ NATIVE_SERIAL = NativeSerialBackend()
 def _probe_port(
     port: str, baudrate: int = GRBL_BAUDRATE, *, backend: SerialBackend = NATIVE_SERIAL
 ) -> str | None:
-    """Try to connect to a port and identify a GRBL device.
-
-    Uses $I query (no reset side-effect, faster than soft-reset).
-    Returns the version string if GRBL is detected, None otherwise.
-    """
+    """Identify FluidNC with $I without resetting the controller."""
     try:
         with closing(backend.open(port, baudrate, timeout=2, write_timeout=2)) as ser:
             time.sleep(2)
             ser.reset_input_buffer()
-            ser.write(b"$I\r\n")
-            time.sleep(0.5)
-            resp = ser.read(ser.in_waiting or 256).decode("utf-8", errors="ignore")
+            probe = SerialTransport(ser)
+            probe.RESPONSE_TIMEOUT_SECONDS = 2
+            lines = probe.query(GCODE_VERSION)
             record_event(
-                "arm.serial_probe_reply", port=port, baudrate=baudrate, reply=resp
+                "arm.serial_probe_reply",
+                port=port,
+                baudrate=baudrate,
+                reply="\n".join(lines),
             )
-            if "grbl" in resp.lower() or "[VER:" in resp:
-                # Extract version line
-                for line in resp.splitlines():
-                    if "grbl" in line.lower() or "[VER:" in line:
-                        return line.strip()
-                return "GRBL"
-    except (serial.SerialException, OSError) as exc:
+            return _fluidnc_version(lines)
+    except (serial.SerialException, OSError, HardwareError) as exc:
         record_event(
             "arm.serial_probe_failed",
             port=port,
@@ -162,7 +169,7 @@ def candidate_ports(*, backend: SerialBackend = NATIVE_SERIAL) -> list[str]:
 
 
 def detect_grbl(*, backend: SerialBackend = NATIVE_SERIAL) -> str | None:
-    """Scan serial ports and return the first GRBL device port, or None.
+    """Scan serial ports and return the first FluidNC device port, or None.
 
     Skips Bluetooth/debug ports and probes likely USB-serial ports first.
     """
@@ -193,8 +200,74 @@ def detect_grbl(*, backend: SerialBackend = NATIVE_SERIAL) -> str | None:
 
         version = _probe_port(port_info.device, backend=backend)
         if version:
-            log.debug("GRBL found on %s [%s]", port_info.device, version)
+            log.debug("FluidNC found on %s [%s]", port_info.device, version)
             return port_info.device
-        log.debug("[GRBL] %s didn't answer", port_info.device)
+        log.debug("[GRBL] No FluidNC response on %s", port_info.device)
 
     return None
+
+
+def _fluidnc_version(lines: Sequence[str]) -> str:
+    """Require a single FluidNC version in the $I reply."""
+    # [VER:firmware:user build info]. Ignore the user-supplied suffix.
+    versions = [line for line in lines if line.startswith("[VER:")]
+    if len(versions) != 1:
+        raise ProtocolError("Missing or ambiguous GRBL firmware version in $I")
+    match = re.fullmatch(r"\[VER:([^:\[\]]+)(?::[^\[\]]*)?\]", versions[0])
+    if not match:
+        raise ProtocolError("Malformed GRBL firmware version in $I")
+    version = match[1].strip()
+    if "fluidnc" not in version.lower().split():
+        raise ProtocolError(
+            f"Unsupported firmware version: {version}. FluidNC required."
+        )
+    return version
+
+
+def _fluidnc_setting(query: _Query, path: str) -> str:
+    """Read one named setting without changing the active FluidNC profile."""
+    cmd = f"$/{path}"
+    values = [
+        line.partition("=")[2].strip()
+        for line in query(cmd)
+        if line.startswith(f"{cmd}=")
+    ]
+    if len(values) != 1 or not values[0]:
+        raise ProtocolError(f"Missing or ambiguous FluidNC setting {cmd}")
+    return values[0]
+
+
+def _check_pcw_interlock(query: _Query) -> None:
+    """A disarmed PCW still acknowledges moves and advances its reported position."""
+    if _fluidnc_setting(query, "user_outputs/digital0_pin") != "gpio.27":
+        raise ProtocolError("Unexpected PCW-MC-01 actuator gate configuration")
+    pins = (line.split() for line in query("$GD"))
+    gate = [fields for fields in pins if fields and fields[0] == "27"]
+    if gate == [["27", "GPIO27", "O0"]]:
+        raise DeviceAlarm(
+            "PCW-MC-01 actuator gate is disabled (GPIO27 low). "
+            "Check the rig and restore the parked position before restarting the board."
+        )
+    if gate != [["27", "GPIO27", "O1"]]:
+        raise ProtocolError("Cannot verify PCW-MC-01 actuator gate on GPIO27")
+
+
+def prepare_controller(query: _Query, query_status: Callable[[], str]) -> None:
+    """Verify that a supported FluidNC controller is idle and armed."""
+    _fluidnc_version(query(GCODE_VERSION))
+    board = _fluidnc_setting(query, "board").upper()
+
+    status = query_status()
+    # On PCW, $X runs an after_unlock macro that enables both actuators.
+    if board == _MKS_PROFILE and machine_state(status) == "Alarm":
+        log.debug("[GRBL] alarm detected, unlocking...")
+        query(GCODE_UNLOCK)
+        status = query_status()
+    if not status:
+        raise DeviceTimeout("No GRBL status during arm setup")
+    if machine_state(status) != "Idle":
+        raise DeviceAlarm(f"Cannot start unless GRBL is idle: {status}")
+    if board == _PCW_PROFILE:
+        _check_pcw_interlock(query)
+    elif board != _MKS_PROFILE:
+        raise ProtocolError(f"Unrecognized FluidNC board: {board}. Check config.yaml.")

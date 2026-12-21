@@ -20,7 +20,12 @@ import serial as arm_serial
 
 from physiclaw.core.hardware import arm as arm_mod
 from physiclaw.core.hardware.arm import StylusArm
-from physiclaw.core.hardware.device import DeviceNotFound, ProtocolError
+from physiclaw.core.hardware.device import (
+    DeviceAlarm,
+    DeviceNotFound,
+    DeviceTimeout,
+    ProtocolError,
+)
 from physiclaw.core.hardware.solenoid import Solenoid
 
 
@@ -315,22 +320,15 @@ def test_send_raises_on_alarm_response(mocker) -> None:
         arm._send("G0 X0 Y0")
 
 
-def test_send_optional_error_does_not_desync_next_command(mocker) -> None:
-    # FluidNC rejects a read-only setting with `error:162` then a trailing
-    # `[MSG:ERR: ...]` line (LF terminator → no extra ok). After swallowing the
-    # optional error, the stray `[MSG]` is a non-terminator the next command's
-    # read loop skips, so M5 still reads its OWN ok and never sees a stale one.
+def test_rejected_setting_does_not_desync_next_command(mocker) -> None:
     arm, _ = _arm(
         mocker,
-        responses=[
-            b"error:162\n",
-            b"[MSG:ERR: Read-only setting]\n",  # $32=0 reply (no ok)
-            b"ok\n",  # M5's own reply
-        ],
+        responses=[b"error:162\n", b"[MSG:ERR: Read-only setting]\n", b"ok\n"],
     )
 
-    arm._send("$32=0", optional=True)
-    arm._send("M5")  # must not raise — skips the stray [MSG], reads its ok
+    with pytest.raises(ProtocolError, match="error:162"):
+        arm._send("$13=0")
+    arm._send("M5")
 
 
 def test_query_status_returns_status_line(mocker) -> None:
@@ -377,6 +375,17 @@ def test_wait_idle_polls_until_idle(mocker) -> None:
     )
 
     arm.wait_idle()
+
+
+def test_wait_idle_reports_alarm_immediately(mocker) -> None:
+    arm, fake = _arm(mocker, status_replies=[b"<Alarm|WPos:1,2>\n", b"<Idle>\n"])
+
+    with pytest.raises(DeviceAlarm, match="Alarm"):
+        arm.wait_idle()
+    with pytest.raises(ProtocolError, match="unsynchronized"):
+        arm.rapid_to(0, 0)  # Even the rig's cleanup park must wait for reconnect.
+
+    assert fake.writes == [b"?"]
 
 
 def test_wait_idle_raises_on_timeout(mocker) -> None:
@@ -464,64 +473,189 @@ def test_position_raises_when_unparseable(mocker) -> None:
 # ---------- setup / unlock / set_origin / return_to_origin ----------
 
 
-def test_setup_unlocks_when_alarm_present(mocker) -> None:
-    # Clear the startup alarm before setting the origin.
+_GRBL_BUILD = b"[VER:1.1h.20190825:]\r\n[OPT:V,15,128]\r\nok\r\n"
+_FLUIDNC_BUILD = (
+    b"[VER:4.1 FluidNC v4.1.1 (esp32-noradio) :]\r\n"
+    b"[OPT:PHS]\r\n[CLUSTER:16]\r\n[MSG:Machine: PhysiClaw]\r\nok\r\n"
+)
+_MKS_BOARD = b"$/board=MKS-DLC32 V2.1\nok\n"
+_PCW_BOARD = b"$/board=PCW-MC-01 v1.0\r\nok\r\n"
+_PCW_GATE = b"$/user_outputs/digital0_pin=gpio.27\r\nok\r\n"
+_PCW_PINS = b"13 GPIO13 O1\r\n27 GPIO27 O1\r\n32 GPIO32 O0 ledc_hs_sig_out0\r\nok\r\n"
+_FLUIDNC_PROBE = [b"$I\n", b"$/board\n", b"?"]
+_PCW_CHECK = [b"$/user_outputs/digital0_pin\n", b"$GD\n"]
+_FLUIDNC_SETUP = [
+    b"G21\n",
+    b"G90\n",
+    b"G94 F8000\n",
+    b"G92 X0.0 Y0.0 Z0\n",
+    b"$13=0\n",
+    b"$10=0\n",
+    b"M5\n",
+]
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        b"ok\n",
+        b"[MSG:Machine: PhysiClaw]\nok\n",
+        b"[VER:]\nok\n",
+        b"[VER:unknown:]\nok\n",
+        b"[VER:1.garbage:]\nok\n",
+        b"[VER:NotFluidNC:]\nok\n",
+        b"[VER:1.1h:]\n[VER:FluidNC:]\nok\n",
+        b"[VER:4.1 FluidNC v4.1.1:][VER:1.1h:]\nok\n",
+    ],
+)
+def test_setup_does_not_guess_firmware_from_incomplete_build_info(mocker, reply):
+    arm, fake = _arm(mocker, responses=[reply], status_replies=[b"<Alarm>\n"])
+
+    with pytest.raises(ProtocolError, match="firmware version"):
+        arm.setup()
+
+    assert fake.writes == [b"$I\n"]
+
+
+@pytest.mark.parametrize(
+    "statuses, expected_error",
+    [
+        ([b""], DeviceTimeout),
+        ([b"<Run|WPos:0,0>\n"], DeviceAlarm),
+        ([b"<ConfigAlarm>\n"], DeviceAlarm),
+        ([b"<Alarm>\n", b"<Alarm>\n"], DeviceAlarm),
+    ],
+)
+def test_setup_requires_idle_before_setting_origin(mocker, statuses, expected_error):
     arm, fake = _arm(
         mocker,
-        # $I + $X (unlock) + 6 base + $32 + $30 + M5 = 11 ok's
-        responses=[b"ok\n"] * 11,
+        responses=[_FLUIDNC_BUILD, _MKS_BOARD] + [b"ok\n"] * (len(statuses) - 1),
+        status_replies=statuses,
+    )
+
+    with pytest.raises(expected_error):
+        arm.setup()
+
+    expected = _FLUIDNC_PROBE.copy()
+    if len(statuses) == 2:
+        expected.extend([b"$X\n", b"?"])
+    assert fake.writes == expected
+
+
+@pytest.mark.parametrize(
+    "replies, checks",
+    [
+        pytest.param([_PCW_BOARD, _PCW_GATE, _PCW_PINS], _PCW_CHECK, id="pcw"),
+        pytest.param([_MKS_BOARD], [], id="mks"),
+    ],
+)
+def test_setup_checks_fluidnc_board_and_consumes_all_replies(mocker, replies, checks):
+    arm, fake = _arm(
+        mocker,
+        responses=[_FLUIDNC_BUILD, *replies]
+        + [b"ok\n"] * len(_FLUIDNC_SETUP)
+        + [b"error:23\n"],
+        status_replies=[b"<Idle|WPos:0,0,0|FS:0,0>\r\n"],
+    )
+
+    arm.setup()
+
+    assert fake.writes == [*_FLUIDNC_PROBE, *checks, *_FLUIDNC_SETUP]
+    with pytest.raises(ProtocolError, match="error:23"):
+        arm.rapid_to(1, 2)
+
+
+@pytest.mark.parametrize(
+    "replies, error",
+    [
+        ([b"ok\n"], ProtocolError),
+        ([_PCW_BOARD, b"$/user_outputs/digital0_pin=gpio.26\nok\n"], ProtocolError),
+        ([_PCW_BOARD, _PCW_GATE, b"27 GPIO27 O0\nok\n"], DeviceAlarm),
+        ([_PCW_BOARD, _PCW_GATE, b"26 GPIO26 O1\nok\n"], ProtocolError),
+        ([_PCW_BOARD, _PCW_GATE, b"27 GPIO27 O1\n27 GPIO27 O0\nok\n"], ProtocolError),
+    ],
+)
+def test_setup_stops_on_missing_board_or_unverified_pcw_gate(mocker, replies, error):
+    arm, fake = _arm(
+        mocker,
+        responses=[_FLUIDNC_BUILD, *replies],
+        status_replies=[b"<Idle|WPos:0,0>\n"],
+    )
+
+    with pytest.raises(error):
+        arm.setup()
+
+    assert set(fake.writes) <= set(_FLUIDNC_PROBE + _PCW_CHECK)
+
+
+@pytest.mark.parametrize("board", [_PCW_BOARD, b"$/board=Unknown\nok\n"])
+def test_setup_never_auto_unlocks_pcw_or_unknown_actuators(mocker, board):
+    arm, fake = _arm(
+        mocker,
+        responses=[_FLUIDNC_BUILD, board],
         status_replies=[b"<Alarm|WPos:0,0>\n"],
     )
 
-    arm.setup()
+    with pytest.raises(DeviceAlarm):
+        arm.setup()
 
-    written = b"".join(fake.writes)
-    assert b"$X" in written
-    assert b"$I" in written
-    assert b"G92" in written
-    assert b"$10=0" in written
+    assert fake.writes == _FLUIDNC_PROBE
 
 
-def test_setup_configures_solenoid_pwm(mocker) -> None:
+@pytest.mark.parametrize(
+    "label", ["unconfigured", "PCW-MC-01-v1.0", "MKS-DLC32 custom"]
+)
+def test_idle_unknown_fluidnc_profile_cannot_bypass_the_gate(mocker, label):
     arm, fake = _arm(
         mocker,
-        responses=[b"ok\n"] * 10,
-        status_replies=[b"<Idle|WPos:0,0>\n"],
+        responses=[_FLUIDNC_BUILD, f"$/board={label}\nok\n".encode()],
+        status_replies=[b"<Idle>\n"],
     )
-
-    arm.setup()
-
-    written = b"".join(fake.writes)
-    assert b"$32=0" in written  # spindle mode
-    assert b"$30=1000" in written  # S-range ceiling
-    assert fake.writes[-1] == b"M5\n"  # failsafe coil-off last
+    with pytest.raises(ProtocolError, match="Unrecognized FluidNC board"):
+        arm.setup()
+    assert fake.writes == _FLUIDNC_PROBE
 
 
-def test_setup_skips_unlock_when_no_alarm(mocker) -> None:
+def test_known_mks_profile_can_unlock_after_alarm_and_must_recheck_idle(mocker):
     arm, fake = _arm(
         mocker,
-        responses=[b"ok\n"] * 10,  # no $X
-        status_replies=[b"<Idle|WPos:0,0>\n"],
+        responses=[_FLUIDNC_BUILD, _MKS_BOARD, b"ok\n"]
+        + [b"ok\n"] * len(_FLUIDNC_SETUP),
+        status_replies=[b"<Alarm>\n", b"<Idle>\n"],
     )
-
     arm.setup()
+    assert fake.writes == [*_FLUIDNC_PROBE, b"$X\n", b"?", *_FLUIDNC_SETUP]
 
-    assert b"$X\n" not in fake.writes
+
+@pytest.mark.parametrize(
+    "build",
+    [_GRBL_BUILD, b"[VER:1.1h.20190825:FluidNC]\nok\n"],
+    ids=["classic", "user-suffix-mentions-fluidnc"],
+)
+def test_setup_rejects_classic_grbl_before_unlock_or_settings(mocker, build):
+    arm, fake = _arm(mocker, responses=[build], status_replies=[b"<Alarm>\n"])
+
+    with pytest.raises(ProtocolError, match="FluidNC required"):
+        arm.setup()
+
+    assert fake.writes == [b"$I\n"]
 
 
-def test_setup_swallows_optional_pwm_errors(mocker) -> None:
-    # FluidNC rejects live $32/$30 writes (error:162) — setup must not raise.
+@pytest.mark.parametrize(
+    "command, error", [(b"$13=0\n", b"error:162\n"), (b"$10=0\n", b"error:3\n")]
+)
+def test_setup_requires_position_reporting_settings(mocker, command, error):
+    index = _FLUIDNC_SETUP.index(command)
     arm, fake = _arm(
         mocker,
-        # $I, G92, G21, G90, F, $1, $10 ok (7) → $32 error:162 →
-        # $30 error:3 → M5 ok
-        responses=[b"ok\n"] * 7 + [b"error:162\n", b"error:3\n", b"ok\n"],
-        status_replies=[b"<Idle|WPos:0,0>\n"],
+        responses=[_FLUIDNC_BUILD, _MKS_BOARD] + [b"ok\n"] * index + [error],
+        status_replies=[b"<Idle>\n"],
     )
 
-    arm.setup()
+    with pytest.raises(ProtocolError, match="GRBL error"):
+        arm.setup()
 
-    assert fake.writes[-1] == b"M5\n"
+    assert fake.writes == [*_FLUIDNC_PROBE, *_FLUIDNC_SETUP[: index + 1]]
 
 
 def test_unlock_sends_X(mocker) -> None:
@@ -620,15 +754,28 @@ def test_dwell_emits_G4(mocker) -> None:
     assert any(b"G4 P0.5" in w for w in fake.writes)
 
 
+def test_short_dwell_does_not_send_exponent_notation(mocker) -> None:
+    arm, fake = _arm(mocker, responses=[b"ok\n"])
+
+    arm._dwell(1e-5)
+
+    assert fake.writes == [b"G4 P0.00001\n"]
+
+
 def test_rapid_to_emits_G0(mocker) -> None:
+    arm, fake = _arm(mocker, responses=[b"ok\n"])
+
+    arm.rapid_to(1.5, 2.5)
+
+    assert fake.writes == [b"G90G0 X1.500Y2.500\n"]
+
+
+def test_explicit_travel_speed_uses_feed_controlled_motion(mocker) -> None:
     arm, fake = _arm(mocker, responses=[b"ok\n"])
 
     arm.rapid_to(1.5, 2.5, speed=5000)
 
-    cmd = next(w for w in fake.writes if b"G0" in w)
-    assert b"X1.500" in cmd
-    assert b"Y2.500" in cmd
-    assert b"F5000" in cmd
+    assert fake.writes == [b"G90G1 X1.500Y2.500F5000\n"]
 
 
 def test_linear_move_emits_G1(mocker) -> None:
@@ -637,6 +784,17 @@ def test_linear_move_emits_G1(mocker) -> None:
     arm._linear_move(0.0, 1.0)
 
     assert any(b"G1 X0.000Y1.000" in w for w in fake.writes)
+
+
+def test_jog_preserves_alarm_when_absolute_restore_is_blocked(mocker) -> None:
+    arm, fake = _arm(mocker, responses=[b"ALARM:1\nok\n"])
+
+    with pytest.raises(DeviceAlarm, match="ALARM:1"):
+        arm.jog(1, 0)
+    with pytest.raises(ProtocolError, match="unsynchronized"):
+        arm.rapid_to(0, 0)
+
+    assert fake.writes == [b"G91G0 X1.000Y0.000\n"]
 
 
 def test_jog_emits_relative_G0_then_restores_absolute(mocker) -> None:

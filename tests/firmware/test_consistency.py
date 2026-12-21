@@ -13,6 +13,7 @@ from firmware import firmware
 from physiclaw.cli import _flash_layout
 from physiclaw.cli.flash import BOARD_NAMES, FLASH_LAYOUT
 from physiclaw.core.hardware.arm import X_TRAVEL, Y_TRAVEL
+from physiclaw.core.hardware.grbl import prepare_controller
 from physiclaw.core.hardware.solenoid import Solenoid
 from tests.flash_helpers import (
     COREDUMP,
@@ -194,10 +195,28 @@ def test_board_profiles_match_flash_command(profiles):
         assert f"{board}/littlefs.bin" in firmware.ORDER
 
 
+def test_arm_recognizes_both_shipped_board_labels_and_checks_only_the_pcw_gate(
+    profiles,
+):
+    for key, config in profiles.items():
+        replies = {
+            "$I": ["[VER:4.1 FluidNC v4.1.1 (esp32-noradio) :]"],
+            "$/board": [f"$/board={config['board']}"],
+        }
+        if key == "pcw-mc-01":
+            pin = config["user_outputs"]["digital0_pin"]
+            replies["$/user_outputs/digital0_pin"] = [
+                f"$/user_outputs/digital0_pin={pin}"
+            ]
+            replies["$GD"] = ["27 GPIO27 O1"]
+        prepare_controller(replies.pop, lambda: "<Idle>")
+        assert not replies
+
+
 def test_both_profiles_match_the_gantry(profiles):
     for config in profiles.values():
         assert "CoreXY" in config["kinematics"]
-        assert config["stepping"]["idle_ms"] == 250
+        assert config["stepping"]["idle_ms"] == 8000
         assert config["start"]["must_home"] is False
         for axis, travel in (("x", X_TRAVEL), ("y", Y_TRAVEL)):
             settings = config["axes"][axis]

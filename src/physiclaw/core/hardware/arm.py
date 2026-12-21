@@ -24,13 +24,16 @@ from physiclaw.core.hardware.device import (
     ProtocolError,
 )
 from physiclaw.core.hardware.grbl import (
+    GCODE_UNLOCK,
+    GRBL_BAUDRATE,
     NATIVE_SERIAL,
     SerialBackend,
     candidate_ports,
     detect_grbl,
+    prepare_controller,
 )
 from physiclaw.core.hardware.solenoid import Solenoid
-from physiclaw.core.hardware.transport import SerialTransport
+from physiclaw.core.hardware.transport import SerialTransport, is_idle
 
 log = logging.getLogger(__name__)
 
@@ -48,20 +51,33 @@ GCODE_SET_ORIGIN = "G92 X0.0 Y0.0 Z0"
 GCODE_SET_WORK_POS = "G92 X{x:.3f} Y{y:.3f} Z0"  # declare current pos = (x, y)
 GCODE_MM_UNITS = "G21"
 GCODE_ABSOLUTE = "G90"
-GCODE_DEFAULT_F = "F8000"
-GCODE_IDLE_DELAY = "$1=250"
-GCODE_UNLOCK = "$X"
-GCODE_VERSION = "$I"
+GCODE_DEFAULT_F = "G94 F8000"
 # Absolute moves carry their own G90 (symmetric with the G91 relative
 # templates below): the modal invariant lives in the G-code line itself,
 # so a lost ack that leaves the board latched in G91 can't turn a later
 # absolute move into a ~30mm relative one. GRBL accepts combined modal
 # words on one line.
-GCODE_FAST_MOVE = "G90G0 X{x:.3f}Y{y:.3f}F{f}"  # rapid XY (G0)
+GCODE_FAST_MOVE = "G90G0 X{x:.3f}Y{y:.3f}"  # rapid XY at firmware limits
 GCODE_LINEAR_MOVE = "G90G1 X{x:.3f}Y{y:.3f}F{f}"  # controlled XY (G1)
 GCODE_REL_FAST = "G91G0 X{x:.3f}Y{y:.3f}"  # relative rapid
 GCODE_REL_LINEAR = "G91G1 X{x:.3f}Y{y:.3f}F{f}"  # relative linear
 GCODE_DWELL = "G4 P{s}"  # dwell for s seconds (planner-side)
+
+# FluidNC config.yaml owns motor idle time and spindle PWM.
+MOTION_SETUP = (
+    GCODE_MM_UNITS,
+    GCODE_ABSOLUTE,
+    GCODE_DEFAULT_F,
+    GCODE_SET_ORIGIN,
+    "$13=0",  # G21 sets input units. $13 sets reported units.
+    "$10=0",  # report work coordinates
+    Solenoid.GCODE_OFF,
+)
+
+
+def _decimal(value: float) -> str:
+    """Format a GRBL numeric word without exponent notation or trailing zeros."""
+    return f"{float(value):.6f}".rstrip("0").rstrip(".")
 
 
 def _position_field(status: str, field: str) -> tuple[float, float] | None:
@@ -105,24 +121,22 @@ class StylusArm:
     def __init__(
         self,
         port: str | None = None,
-        baudrate: int = 115200,
+        baudrate: int = GRBL_BAUDRATE,
         *,
         backend: SerialBackend = NATIVE_SERIAL,
     ) -> None:
         if port is None:
             port = detect_grbl(backend=backend)
         if port is None:
-            # No ports at all ≠ ports that didn't answer as GRBL: the
-            # first almost always means the board isn't plugged in or
-            # isn't powered, and "specify port manually" would send the
-            # user hunting for a port that doesn't exist.
             if not candidate_ports(backend=backend):
                 raise DeviceNotFound(
-                    "GRBL device not found — no serial ports detected; "
+                    "FluidNC device not found — no serial ports detected; "
                     "is the control board plugged into USB and its 12V "
                     "power on?"
                 )
-            raise DeviceNotFound("GRBL device not found, please specify port manually")
+            raise DeviceNotFound(
+                "FluidNC device not found, please specify port manually"
+            )
 
         try:
             self.ser = backend.open(port, baudrate, timeout=3, write_timeout=3)
@@ -149,8 +163,8 @@ class StylusArm:
     # live in SerialTransport; these thin delegates keep the arm's
     # internal call sites and the solenoid binding unchanged.
 
-    def _send(self, cmd: str, wait_ok: bool = True, optional: bool = False) -> None:
-        self.transport.send(cmd, wait_ok=wait_ok, optional=optional)
+    def _send(self, cmd: str, wait_ok: bool = True) -> None:
+        self.transport.send(cmd, wait_ok=wait_ok)
 
     def _query_status(self) -> str:
         return self.transport.query_status()
@@ -167,8 +181,7 @@ class StylusArm:
         time.sleep(0.01)  # let GRBL transition from Idle→Run after buffering
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            status = self._query_status()
-            if status == "<Idle>" or status.startswith("<Idle|"):
+            if is_idle(self._query_status()):
                 return
             time.sleep(0.1)
         raise DeviceTimeout(f"Arm not idle after {timeout}s")
@@ -209,37 +222,17 @@ class StylusArm:
     # ─── Initialization ──────────────────────────────────────
 
     def setup(self) -> None:
-        """Initialize the controller and set the current position as the origin.
-
-        Check for an alarm before setting units and absolute positioning. Apply
-        optional firmware settings where supported, then configure the solenoid
-        and switch it off.
-        """
-        # Wait and read startup message
+        """Verify FluidNC is ready and set the current position as the origin."""
         time.sleep(0.5)
-        startup = self.transport.read_startup()
-        if startup.strip():
-            log.debug(f"[GRBL] startup banner: {startup.strip()}")
+        startup = self.transport.read_startup().strip()
+        if startup:
+            log.debug("[GRBL] startup banner: %s", startup)
 
-        self._send(GCODE_VERSION)
-
-        status = self._query_status()
-        if "Alarm" in status:
-            log.debug("[GRBL] alarm detected, unlocking...")
-            self.unlock()
-
-        self._send(GCODE_SET_ORIGIN)
-        self._send(GCODE_MM_UNITS)
-        self._send(GCODE_ABSOLUTE)
-        self._send(GCODE_DEFAULT_F)
-        # $-settings are firmware-owned: FluidNC takes them from YAML and
-        # rejects live writes (error:3 "Invalid $ statement" / error:162
-        # "Read-only"), while bare GRBL accepts them. Send best-effort so both
-        # work — same rationale as the solenoid's $32/$30 in configure().
-        self._send(GCODE_IDLE_DELAY, optional=True)  # $1=250 motor idle delay
-        self._send("$10=0", optional=True)  # report WPos in status (not MPos)
-
-        self.solenoid.configure()  # spindle PWM mode + range, coil off
+        prepare_controller(
+            self.transport.query, lambda: self.transport.query_status(startup=True)
+        )
+        for command in MOTION_SETUP:
+            self._send(command)
 
         log.info("Arm setup complete")
 
@@ -283,35 +276,45 @@ class StylusArm:
     # ─── Basic motions ──
 
     def _dwell(self, seconds: float) -> None:
-        """Hold position for duration (GRBL-side timing, 50ms granularity).
+        """Hold position for the requested number of seconds.
         G4 is a sync barrier: drains the planner first, then dwells.
         _send() blocks until the dwell completes.
         """
         validate_dwell(seconds)
-        self._send(GCODE_DWELL.format(s=seconds))
+        self._send(GCODE_DWELL.format(s=_decimal(seconds)))
 
-    def rapid_to(self, x: float, y: float, speed: int = 8000) -> None:
-        """Move to an absolute work position in millimeters. The caller must lift the tip first."""
-        validate_move(x, y, speed)
-        self._send(GCODE_FAST_MOVE.format(x=x, y=y, f=speed))
+    def rapid_to(self, x: float, y: float, speed: int | None = None) -> None:
+        """Move the raised tip to work coordinates in mm, optionally at a specified mm/min.
+
+        G0 uses firmware rapid limits and ignores F. Use G1 for a requested feed.
+        """
+        if speed is not None:
+            self._linear_move(x, y, speed)
+            return
+        require_finite(x=x, y=y)
+        self._send(GCODE_FAST_MOVE.format(x=x, y=y))
 
     def _linear_move(self, x: float, y: float, speed: int = 8000) -> None:
-        """Linear move at controlled speed (G1) — used for a swipe slide while
-        the solenoid holds the tip down."""
+        """Move at the requested feed for a swipe or a speed-limited traverse."""
         validate_move(x, y, speed)
-        self._send(GCODE_LINEAR_MOVE.format(x=x, y=y, f=speed))
+        self._send(GCODE_LINEAR_MOVE.format(x=x, y=y, f=_decimal(speed)))
+
+    def _send_relative(self, command: str) -> None:
+        """Restore absolute mode without hiding the original alarm or lost reply."""
+        try:
+            self._send(command)
+        except BaseException:
+            try:
+                self._send(GCODE_ABSOLUTE)
+            except Exception:
+                log.warning("Could not restore absolute positioning after failed move")
+            raise
+        self._send(GCODE_ABSOLUTE)
 
     def jog(self, dx: float, dy: float) -> None:
-        """Move by (dx, dy) millimeters along the arm axes and wait for motion to finish.
-
-        Attempt to restore absolute positioning even if the move fails. The
-        controller may have accepted relative mode before its reply was lost.
-        """
+        """Move by (dx, dy) millimeters along the arm axes and wait for motion to finish."""
         require_finite(dx=dx, dy=dy)
-        try:
-            self._send(GCODE_REL_FAST.format(x=dx, y=dy))
-        finally:
-            self._send(GCODE_ABSOLUTE)
+        self._send_relative(GCODE_REL_FAST.format(x=dx, y=dy))
         self.wait_idle()
 
     # ─── Public API (for AI agent) ─────────────────────────
@@ -361,12 +364,7 @@ class StylusArm:
         validate_move(dx, dy, f)
         # The hold context attempts to release the tip even if the slide fails.
         with self.solenoid.held():
-            try:
-                self._send(GCODE_REL_LINEAR.format(x=dx, y=dy, f=f))  # XY slide
-            finally:
-                # The controller may have started the relative slide even if its reply
-                # was lost. Restore absolute mode before the next move.
-                self._send(GCODE_ABSOLUTE)
+            self._send_relative(GCODE_REL_LINEAR.format(x=dx, y=dy, f=_decimal(f)))
 
     def swipe_to(
         self,

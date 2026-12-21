@@ -15,10 +15,16 @@ from physiclaw.port.capture import valid_focus_position
 
 _PORT = "dryrun-serial"
 _NUMBER = r"-?\d+(?:\.\d+)?"
-_MOVE = re.compile(rf"G9([01])G[01]X({_NUMBER})Y({_NUMBER})(?:F\d+)?")
+_MOVE = re.compile(rf"G9([01])G[01]X({_NUMBER})Y({_NUMBER})(?:F{_NUMBER})?")
 _ORIGIN = re.compile(rf"G92X({_NUMBER})Y({_NUMBER})Z0")
 _PRESS = re.compile(r"M3S[1-9]\d*")
 _DWELL = re.compile(rf"G4P({_NUMBER})")
+_QUERY_REPLIES = {
+    "$I": "[VER:4.1 FluidNC dryrun:]",
+    "$/board": "$/board=PCW-MC-01 v1.0",
+    "$/user_outputs/digital0_pin": "$/user_outputs/digital0_pin=gpio.27",
+    "$GD": "27 GPIO27 O1",
+}
 
 
 class SerialDevice:
@@ -38,8 +44,8 @@ class SerialDevice:
 
     def list_ports(self) -> list[ListPortInfo]:
         info = ListPortInfo(_PORT)
-        info.description = "Dryrun CH340"
-        info.vid = 0x1A86
+        info.description = "Dryrun CP210x"
+        info.vid, info.pid = 0x10C4, 0xEA60
         return [info]
 
     def open(
@@ -61,7 +67,7 @@ class _SerialPort:
         self.device = device
         self.timeout: float | None = timeout
         self.is_open = True
-        self._reply = bytearray(b"Grbl 1.1h [FluidNC dryrun]\r\n")
+        self._reply = bytearray(b"Grbl 4.1 [FluidNC dryrun]\r\n")
         self._offset = 0j
         self._pending: complex | None = None
         self._contact_start: complex | None = None
@@ -108,12 +114,10 @@ class _SerialPort:
             self.device.position, self._pending = self._pending, None
 
     def _command(self, command: str) -> str:
-        if command == "$I":
-            return "[VER:FluidNC dryrun]\r\nok"
-        if command in {"", "G21", "G90", "F8000", "$X", "$10=0", "$1=250"}:
+        if command in _QUERY_REPLIES:
+            return _QUERY_REPLIES[command] + "\r\nok"
+        if command in {"", "G21", "G90", "G94F8000", "$X", "$10=0", "$13=0"}:
             return "ok"
-        if command in {"$32=0", "$30=1000"}:
-            return "error:162"  # FluidNC settings are owned by its YAML.
         if match := _ORIGIN.fullmatch(command):
             self._finish_move()
             self._offset = self.device.position - _xy(*match.groups())

@@ -623,7 +623,7 @@ def test_doctor_no_grbl_with_candidate_ports(mocker) -> None:
 
     result = runner.invoke(app, [])
 
-    assert "No GRBL controller responded" in result.output
+    assert "No FluidNC controller responded" in result.output
 
 
 def test_doctor_warns_about_bind_all(mocker) -> None:
@@ -1268,7 +1268,12 @@ def _use_camera_frame(doctor_io, frame):
 
 
 @pytest.mark.parametrize(
-    "luma, verdict", [(0, "Too dark"), (127, "Blurry"), (255, "Overexposed")]
+    "luma, verdict",
+    [
+        (0, "Too dark. Check whether the display is awake and text is visible."),
+        (127, "Too little detail to judge focus. Check again on a screen with text."),
+        (255, "Overexposed. Reduce exposure or glare."),
+    ],
 )
 def test_doctor_frame_quality_reports_actionable_cause(doctor_io, luma, verdict):
     import numpy as np
@@ -1278,10 +1283,28 @@ def test_doctor_frame_quality_reports_actionable_cause(doctor_io, luma, verdict)
     result = runner.invoke(app, ["--deep"])
 
     assert result.exit_code == 0, result.exception
-    assert verdict in result.output
+    assert verdict in " ".join(result.output.split())
     assert re.search(r"Camera 0\s+WARN\s", result.output)
     assert "whole frame; no calibration crop" in result.output
     assert capture.released == 1
+
+
+def test_doctor_distinguishes_a_sharp_sparse_screen_from_blur(doctor_io):
+    import cv2
+    import numpy as np
+
+    frame = np.full((960, 480, 3), 145, np.uint8)
+    frame[460:500, 220:260] = 60
+    good, _ = doctor_mod._frame_quality_verdict(frame, 0)
+    assert good
+
+    good, message = doctor_mod._frame_quality_verdict(
+        cv2.GaussianBlur(frame, (0, 0), 1.6), 0
+    )
+    assert not good
+    assert message.startswith(
+        "Blurry. Check whether text stays soft with the phone still."
+    )
 
 
 @pytest.mark.parametrize(
@@ -1348,7 +1371,8 @@ def test_doctor_can_measure_camera_with_unusable_or_unrelated_mapping(
     result = runner.invoke(app, ["--deep"])
 
     assert result.exit_code == 0, result.exception
-    assert "Blurry" in result.output
+    assert "Too little detail" in result.output
+    assert "Blurry" not in result.output
     assert scope in " ".join(result.output.split())
 
 

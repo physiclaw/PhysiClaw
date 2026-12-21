@@ -10,18 +10,60 @@ import threading
 import time
 from typing import TYPE_CHECKING
 
-from physiclaw.core.hardware.device import DeviceAlarm, DeviceTimeout, ProtocolError
+from physiclaw.core.hardware.device import (
+    DeviceAlarm,
+    DeviceTimeout,
+    ProtocolError,
+)
 
 if TYPE_CHECKING:
     from physiclaw.core.hardware.grbl import SerialPort
 
 log = logging.getLogger(__name__)
 
-# Error codes that mean "this firmware doesn't take this setting at
-# runtime" — the value lives in YAML config (FluidNC) or isn't supported.
-# Swallowed only when a command is sent with optional=True. Matches
-# scripts/grbl_solenoid_test.py.
-_OPTIONAL_ERRORS = frozenset({"error:3", "error:162"})
+_ERROR = re.compile(r"error: *[0-9]+")
+
+
+def is_status_report(line: str) -> bool:
+    """A single complete report. Joined or truncated reports have no valid state."""
+    return re.fullmatch(r"<[^<>]+>", line) is not None
+
+
+def machine_state(status: str) -> str:
+    """Read just the state from a complete status report, or '' on timeout."""
+    return status[1:-1].partition("|")[0] if is_status_report(status) else ""
+
+
+def is_idle(status: str) -> bool:
+    """Poll busy states, but fail immediately on a controller alarm."""
+    state = machine_state(status)
+    if state in {"Alarm", "ConfigAlarm", "Critical"}:
+        raise DeviceAlarm(f"GRBL alarm while waiting for idle: {status}")
+    return state == "Idle"
+
+
+def _decode_reply(raw: bytes) -> str:
+    try:
+        return raw.decode("utf-8").strip()
+    except UnicodeError as exc:
+        raise ProtocolError("Invalid UTF-8 in GRBL reply; reconnect") from exc
+
+
+def check_unsolicited_reply(line: str) -> None:
+    """Reject faults or unmatched replies during a command or status read."""
+    if line.startswith("<"):
+        is_idle(line)  # A realtime alarm also invalidates any move in progress.
+        return
+    if line.startswith(("rst:0x", "Grbl ", "[MSG:RST]")):
+        raise ProtocolError(f"GRBL reset: {line}; reconnect")
+    if line == "ok":
+        raise ProtocolError("Unexpected GRBL acknowledgment; reconnect")
+    if line.startswith(("error", "ALARM")):
+        if re.fullmatch(r"ALARM: *[0-9]+", line):
+            raise DeviceAlarm(f"GRBL alarm: {line}; reconnect before unlocking")
+        if _ERROR.fullmatch(line):
+            raise ProtocolError(f"Unexpected GRBL error: {line}; reconnect")
+        raise ProtocolError(f"Malformed GRBL reply: {line}; reconnect")
 
 
 class SerialTransport:
@@ -42,16 +84,28 @@ class SerialTransport:
         self._buffer = bytearray()
         self._synchronized = True
 
-    def send(self, cmd: str, wait_ok: bool = True, optional: bool = False) -> None:
-        """Send a single command, block until 'ok'.
+    def query(self, cmd: str) -> list[str]:
+        """Collect a bounded multiline response through its final acknowledgment."""
+        lines: list[str] = []
+        self._exchange(cmd, lines=lines)
+        return lines
 
-        optional=True swallows the "setting not accepted at runtime" error
-        codes (error:3 / error:162) so PWM-config writes ($32/$30) work on
-        FluidNC (which takes them from YAML) and a bare GRBL board alike.
+    def send(self, cmd: str, wait_ok: bool = True) -> None:
+        """Send a single command and wait for its acknowledgment by default.
+
         A timeout, framing failure, or wait_ok=False leaves acknowledgment
         ownership unknown: reconnect before sending another command. M5
         remains available as an unacknowledged emergency release.
         """
+        self._exchange(cmd, wait_ok=wait_ok)
+
+    def _exchange(
+        self,
+        cmd: str,
+        *,
+        wait_ok: bool = True,
+        lines: list[str] | None = None,
+    ) -> None:
         if (
             not isinstance(cmd, str)
             or not cmd.strip()
@@ -63,66 +117,76 @@ class SerialTransport:
                 "GRBL command must be one ASCII line without realtime controls"
             )
         with self._lock:
-            if not self._synchronized:
-                # An unacknowledged command makes subsequent replies ambiguous.
-                # Still permit an emergency coil-off write, but never claim it
-                # was acknowledged or allow another motion until reconnect.
+            try:
+                if not self._synchronized:
+                    raise ProtocolError(
+                        "GRBL reply stream is unsynchronized; reconnect"
+                    )
+                self._synchronized = False
+                self._drain_pending()
+            except Exception:
+                # A failed preflight must never prevent an emergency coil release.
                 if cmd == "M5":
                     self.ser.write(b"M5\n")
-                raise ProtocolError("GRBL reply stream is unsynchronized; reconnect")
-            self._synchronized = False
+                raise
             log.debug(f"[GRBL] sent {cmd}")
-            # LF only — NOT CRLF. FluidNC v4 treats the trailing `\r` + `\n`
-            # as two line endings (the command + an empty line) and acks BOTH
-            # with `ok`; that extra `ok` lags every reply by one and desyncs
-            # the stream (a later command then reads a stale error). `\n` is
-            # the canonical GRBL terminator and yields exactly one reply per
-            # command.
+            # One LF per command avoids extra acknowledgments for empty lines.
             self.ser.write((cmd + "\n").encode())
 
             if not wait_ok:
                 return
 
-            deadline = time.monotonic() + self.RESPONSE_TIMEOUT_SECONDS
+            reply = self._read_reply(cmd, lines)
+            self._drain_pending()
+            self._synchronized = True
+            if reply != "ok":
+                raise ProtocolError(f"GRBL error: {reply}  command: {cmd}")
+
+    def _read_reply(self, cmd: str, lines: list[str] | None) -> str:
+        """Read through ok or a numeric error, collecting data only for queries."""
+        deadline = time.monotonic() + self.RESPONSE_TIMEOUT_SECONDS
+        empty_reads = 0
+        reply_bytes = 0
+        while time.monotonic() < deadline:
+            raw = self._read_line(deadline)
+            if raw is None:
+                empty_reads += 1
+                if empty_reads > 3:
+                    break
+                continue
             empty_reads = 0
-            while time.monotonic() < deadline:
-                raw = self._read_line(deadline)
-                if raw is None:
-                    empty_reads += 1
-                    if empty_reads > 3:
-                        break
-                    continue
-                empty_reads = 0
-                try:
-                    line = raw.decode("utf-8").strip()
-                except UnicodeError as exc:
+            line = _decode_reply(raw)
+            log.debug(f"[GRBL] got {line}")
+            if line == "ok" or _ERROR.fullmatch(line):
+                return line
+            check_unsolicited_reply(line)
+            if lines is not None:
+                reply_bytes += len(raw)
+                if reply_bytes > self.MAX_REPLY_BYTES:
                     raise ProtocolError(
-                        "Invalid UTF-8 in GRBL reply; reconnect"
-                    ) from exc
-                log.debug(f"[GRBL] got {line}")
-                if line == "ok":
-                    self._synchronized = True
-                    return
-                if re.fullmatch(r"error: *[0-9]+", line):
-                    self._synchronized = True
-                    if optional and line.replace(" ", "") in _OPTIONAL_ERRORS:
-                        # FluidNC follows a rejected setting with a trailing
-                        # `[MSG:ERR: ...]` line (no `ok`). It's a
-                        # non-terminator, so the next command's read loop
-                        # skips it harmlessly — no draining needed now that
-                        # we send LF (single reply each).
-                        log.debug(
-                            f"[GRBL] {cmd}: {line} — not accepted at runtime, skipping"
-                        )
-                        return
-                    raise ProtocolError(f"GRBL error: {line}  command: {cmd}")
-                if re.fullmatch(r"ALARM: *[0-9]+", line):
-                    # ALARM can be unsolicited, so the command's own reply
-                    # may still be queued behind it. Reconnect before unlock.
-                    raise DeviceAlarm(f"GRBL alarm: {line}; reconnect before unlocking")
-                if line.startswith(("error", "ALARM")):
-                    raise ProtocolError(f"Malformed GRBL reply: {line}; reconnect")
-            raise DeviceTimeout(f"GRBL not responding, command: {cmd}")
+                        f"GRBL query reply exceeds {self.MAX_REPLY_BYTES} bytes"
+                    )
+                lines.append(line)
+        raise DeviceTimeout(f"GRBL not responding, command: {cmd}")
+
+    def _drain_pending(self, status: str = "") -> str:
+        """Reject queued faults and keep only reports from the current status query."""
+        if not self._buffer and not self.ser.in_waiting:
+            return status
+        deadline = time.monotonic() + 0.1
+        total = 0
+        while self._buffer or self.ser.in_waiting:
+            raw = self._read_line(deadline)
+            if raw is None:
+                raise ProtocolError("Incomplete pending GRBL reply; reconnect")
+            total += len(raw)
+            if total > self.MAX_REPLY_BYTES:
+                raise ProtocolError("Excess pending GRBL data; reconnect")
+            line = _decode_reply(raw)
+            check_unsolicited_reply(line)
+            if status and is_status_report(line):
+                status = line
+        return status
 
     def _read_line(self, deadline: float) -> bytes | None:
         """Read a complete line under the wire lock, retaining partial bytes.
@@ -162,33 +226,47 @@ class SerialTransport:
                 return None
         return None
 
-    def query_status(self) -> str:
+    def query_status(self, *, startup: bool = False) -> str:
         """Query current status (`?`), return a complete `<...>` line or ''."""
         with self._lock:
-            self.ser.write(b"?")
-            time.sleep(0.1)
-            deadline = time.monotonic() + (
-                self.ser.timeout or self.RESPONSE_TIMEOUT_SECONDS
-            )
-            while time.monotonic() < deadline:
-                raw = self._read_line(deadline)
-                if raw is None:
-                    return ""
-                try:
-                    line = raw.decode("utf-8").strip()
-                except UnicodeError:
-                    continue  # Corrupted coordinates must not become plausible numbers.
-                if line.startswith("<") and line.endswith(">"):
-                    log.debug(f"[GRBL] got {line}")
-                    return line
+            try:
+                self._drain_pending()
+                self.ser.write(b"?")
+                return self._read_status(startup=startup)
+            except Exception:
+                self._synchronized = False
+                raise
+
+    def _read_status(self, *, startup: bool) -> str:
+        time.sleep(0.1)
+        deadline = time.monotonic() + (
+            self.ser.timeout or self.RESPONSE_TIMEOUT_SECONDS
+        )
+        while (raw := self._read_line(deadline)) is not None:
+            try:
+                line = raw.decode("utf-8").strip()
+            except UnicodeError:
+                continue  # Corrupted coordinates must not become plausible numbers.
+            if is_status_report(line):
+                # Only the startup policy may handle an initial alarm itself.
+                if not startup:
+                    check_unsolicited_reply(line)
+                line = self._drain_pending(line)
+                log.debug(f"[GRBL] got {line}")
+                return line
+            check_unsolicited_reply(line)
         return ""
 
     def read_startup(self, max_bytes: int = 256) -> str:
-        """Drain and return whatever the firmware printed at boot."""
+        """Drain the available boot banner without waiting on a quiet port.
+
+        The former blocking-read fallback size, max_bytes, is kept for callers.
+        """
         with self._lock:
-            return self.ser.read(self.ser.in_waiting or max_bytes).decode(
-                "utf-8", errors="ignore"
-            )
+            available = self.ser.in_waiting
+            if not available:
+                return ""
+            return self.ser.read(available).decode("utf-8", errors="ignore")
 
     def reset_input_buffer(self) -> None:
         with self._lock:
