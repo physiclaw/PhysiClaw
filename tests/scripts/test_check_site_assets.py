@@ -17,7 +17,10 @@ from scripts import check_site_assets as assets
 
 
 def test_flash_download_matches_paw_release():
-    entry = next(e for e in assets.INVENTORY.files if e.web_url == FIRMWARE_URL)
+    (entry,) = (
+        e for e in assets.INVENTORY.files if e.file.startswith("downloads/firmware/")
+    )
+    assert entry.web_url == FIRMWARE_URL
     assert entry.check == "release"
     assert entry.release_asset_url == f"{assets.RELEASES}/paw_firmware/paw.zip"
 
