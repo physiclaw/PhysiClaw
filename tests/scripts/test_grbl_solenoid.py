@@ -117,9 +117,13 @@ def test_main_partial_activation_write_still_attempts_m5(diagnostic_run, mocker)
 
 def test_main_keep_on_interruption_attempts_m5_and_closes_port(diagnostic_run, mocker):
     serial = diagnostic_run("--keep-on", "5")
-    mocker.patch(
-        "scripts.grbl_solenoid_test.time.sleep", side_effect=[None, KeyboardInterrupt]
-    )
+
+    def interrupt_hold(seconds):
+        if seconds == 5:
+            raise KeyboardInterrupt
+        serial.clock.sleep(seconds)
+
+    mocker.patch("scripts.grbl_solenoid_test.time.sleep", side_effect=interrupt_hold)
 
     with pytest.raises(KeyboardInterrupt):
         solenoid.main()
@@ -163,6 +167,7 @@ def test_main_keep_on_success_turns_off_before_return(diagnostic_run):
         b"$I\n",
         b"$/board\n",
         b"?",
+        b"$/interlock/arm_pin\n",
         b"M5\n",
         b"M3 S1000\n",
         b"M5\n",

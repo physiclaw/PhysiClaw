@@ -1,4 +1,4 @@
-"""Flash a PhysiClaw FluidNC bundle to an MKS DLC32 or PCW-MC-01.
+"""Flash Paw to an MKS DLC32 or PCW-MC-01.
 
 The command writes the bundle's images at the board's fixed flash offsets using
 esptool in a temporary uv environment. It is intended for boards without secure
@@ -9,9 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import io
-import json
 import os
-import re
 import shlex
 import stat
 import subprocess
@@ -20,7 +18,7 @@ import zipfile
 import zlib
 from collections import deque
 from collections.abc import Callable
-from contextlib import closing, suppress
+from contextlib import ExitStack, closing, suppress
 from http.client import HTTPException
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Annotated
@@ -28,27 +26,37 @@ from urllib.error import HTTPError
 
 import typer
 
-from physiclaw.cli._flash_layout import FLASH_OFFSETS, FLASH_SIZE, validate_images
 from physiclaw.cli._flash_output import FlashOutput
 from physiclaw.cli._format import exit_error, info, next_hint, ok, section
 from physiclaw.cli._http import http_get, stream
+from physiclaw.common import paths
+from physiclaw.common.firmware import (
+    BOARD_NAMES,
+    FLASH_OFFSETS,
+    FLASH_SIZE,
+    MKS,
+    PCW,
+    validate_filesystem,
+    validate_images,
+    validate_profile,
+)
 from physiclaw.common.terminal import plain_text
+from physiclaw.common.text import strict_json
+from physiclaw.port.locks import FileLockBusy, exclusive_file_lock
 
 if TYPE_CHECKING:
     from serial.tools.list_ports_common import ListPortInfo
 
-MKS = "mks-dlc32"
-PCW = "pcw-mc-01"
-BOARD_NAMES = {MKS: "MKS-DLC32 V2.1", PCW: "PCW-MC-01 v1.0"}
-USB_BOARDS = {(0x1A86, 0x7523): MKS, (0x10C4, 0xEA60): PCW}
+    from physiclaw.core.hardware.grbl import USBPort
 
-# Version-stable URL — the served bundle is whichever release the site last
-# published (see firmware/README.md for the build + publish flow).
-FIRMWARE_URL = "https://physiclaw.ai/downloads/firmware/fluidnc.zip"
+FIRMWARE_URL = "https://physiclaw.ai/downloads/firmware/paw.zip"
+_LOCAL_BUILD_HINT = (
+    "Run `make firmware` from the repository root "
+    "and retry with --bundle firmware/esp32/target/paw.zip."
+)
 CHIP = "esp32"
 BAUD = 115200  # matches the firmware guide's install speed
 
-FLASH_LAYOUT = [(hex(offset), name) for name, offset in FLASH_OFFSETS.items()]
 # esptool address, bundle-relative name, verified contents
 type _Image = tuple[str, str, bytes]
 
@@ -74,10 +82,7 @@ def _bundle_root(zf: zipfile.ZipFile) -> str:
         raise ValueError("Duplicate file in the firmware bundle.")
     manifests = [name for name in names if PurePosixPath(name).name == "checksums.json"]
     if not manifests:
-        raise ValueError(
-            "Missing checksums.json. Run `make firmware` from the repository root "
-            "and retry with --bundle firmware/output/fluidnc.zip."
-        )
+        raise ValueError(f"Missing checksums.json. {_LOCAL_BUILD_HINT}")
     if len(manifests) > 1:
         raise ValueError("Multiple firmware bundles in the archive.")
     return manifests[0].removesuffix("checksums.json")
@@ -107,14 +112,14 @@ def _download() -> io.BytesIO:
         if isinstance(e, HTTPError):
             with suppress(OSError):
                 e.close()
-        exit_error(f"Download failed: {e}\n  {FIRMWARE_URL}")
+        exit_error(f"Download failed: {e}\n  {FIRMWARE_URL}\n  {_LOCAL_BUILD_HINT}")
 
     return buf
 
 
 def _read_bundle(zf: zipfile.ZipFile, board: str | None) -> tuple[list[_Image], str]:
     root = _bundle_root(zf)
-    checksums = json.loads(_read_member(zf, root + "checksums.json"))
+    checksums = strict_json(_read_member(zf, root + "checksums.json"))
     if not isinstance(checksums, dict):
         raise ValueError("Invalid checksums.json.")
 
@@ -124,26 +129,18 @@ def _read_bundle(zf: zipfile.ZipFile, board: str | None) -> tuple[list[_Image], 
             raise ValueError(f"{name} failed its SHA-256 check.")
         return data
 
-    version = verified("fluidnc_version.txt").decode().strip()
-    if not version:
-        raise ValueError("Missing FluidNC version.")
-
     layout = FLASH_OFFSETS.copy()
     filesystem_offset = layout.pop("littlefs.bin")
     targets = BOARD_NAMES if board is None else (board,)
     for target in targets:
-        config = f"{target}/config.yaml"
-        labels = [
-            line
-            for line in verified(config).decode().splitlines()
-            if line.partition(":")[0].rstrip().lower() == "board"
-        ]
-        if labels != [f"board: {BOARD_NAMES[target]}"]:
-            raise ValueError(f"{config} does not match {BOARD_NAMES[target]}.")
         layout[f"{target}/littlefs.bin"] = filesystem_offset
 
     images = {name: verified(name) for name in layout}
-    validate_images(images)
+    version = validate_images(images)
+    for target in targets:
+        config = verified(f"{target}/config.yaml")
+        validate_profile(config, target)
+        validate_filesystem(images[f"{target}/littlefs.bin"], config, target)
     plan = [(hex(offset), name, images[name]) for name, offset in layout.items()]
     return plan, version
 
@@ -178,46 +175,31 @@ def _detect_port() -> ListPortInfo:
     return ports[0]
 
 
-def _port_key(port: str) -> str:
-    # COM12 and \\.\COM12 name the same serial device, not filesystem paths.
-    if match := re.fullmatch(r"(?:\\\\[.?]\\)?(COM[0-9]+)", port, re.IGNORECASE):
-        return match[1].upper()
-    # pyserial lists macOS callout ports, while esptool also accepts tty names.
-    path = os.path.normcase(os.path.realpath(port))
-    if path.startswith("/dev/tty."):
-        return "/dev/cu." + path.removeprefix("/dev/tty.")
-    return path
-
-
-def _select_target(port: str | None, board: str | None) -> tuple[str, str]:
+def _flash_port(port: str | None) -> USBPort:
     """Use USB metadata only. A serial probe could reset a running controller."""
-    from physiclaw.core.hardware.grbl import NATIVE_SERIAL
+    from physiclaw.core.hardware.grbl import usb_port_info
 
-    if port is not None:
-        # Also check explicit ports, including Linux by-id symlinks.
-        device = _port_key(port)
-        entry = next(
-            (p for p in NATIVE_SERIAL.list_ports() if _port_key(p.device) == device),
-            None,
-        )
-        if device.startswith("COM"):
-            port = device
-    else:
-        entry = _detect_port()
-        port = entry.device
-    detected = USB_BOARDS.get((entry.vid, entry.pid)) if entry else None
+    try:
+        return usb_port_info(port if port is not None else _detect_port())
+    except OSError as error:
+        exit_error(f"Could not list serial ports: {error}")
+
+
+def _select_target(port: str | None, board: str | None) -> tuple[USBPort, str]:
+    selected = _flash_port(port)
+    detected = selected.board
     if board and detected and board != detected:
         exit_error(
-            f"{port} has the USB bridge used by {BOARD_NAMES[detected]}, "
+            f"{selected.device} has the USB bridge used by {BOARD_NAMES[detected]}, "
             f"which conflicts with --board {board}. Check the port and board."
         )
     target = board or detected
     if target is None:
         exit_error(
-            f"Unrecognized USB bridge on {port}. Check the board and specify "
+            f"Unrecognized USB bridge on {selected.device}. Check the board and specify "
             f"--board {MKS} or --board {PCW}."
         )
-    return port, target
+    return selected, target
 
 
 def _run_esptool(cmd: list[str], on_line: Callable[[str], None]) -> None:
@@ -340,7 +322,7 @@ def flash(
             exists=True,
             dir_okay=False,
             readable=True,
-            help="Use a local fluidnc.zip instead of downloading.",
+            help="Use a local firmware ZIP instead of downloading.",
         ),
     ] = None,
     erase: Annotated[
@@ -359,7 +341,7 @@ def flash(
         typer.Option("--verbose", "-v", help="Show the full uv and esptool output."),
     ] = False,
 ) -> None:
-    """Install FluidNC and replace the MKS DLC32 or PCW-MC-01 filesystem."""
+    """Install Paw and replace the MKS DLC32 or PCW-MC-01 filesystem."""
     if port is not None and not port.strip():
         raise typer.BadParameter(
             "The serial port cannot be blank.", param_hint="--port"
@@ -372,31 +354,28 @@ def flash(
     typer.echo(section("PhysiClaw · Firmware flash"))
     if dry_run:
         typer.echo(info("Dry run — preview only, no board required."))
-        dev = None
+        selected = None
         if port:
             typer.echo(info(f"Preview port: {port} (not checked)"))
             typer.echo()
     else:
         typer.echo(section("[1/3] Finding control board …"))
-        try:
-            dev, board = _select_target(port, board)
-        except OSError as error:
-            exit_error(f"Could not list serial ports: {error}")
+        selected, board = _select_target(port, board)
         if port:
-            typer.echo(info(f"Using port: {dev} (--port)"))
+            typer.echo(info(f"Using port: {selected.device} (--port)"))
         else:
-            typer.echo(ok(f"USB serial port found: {dev}"))
+            typer.echo(ok(f"USB serial port found: {selected.device}"))
         typer.echo()
 
     if board is not None:
-        typer.echo(info(f"{BOARD_NAMES[board]} · FluidNC firmware"))
+        typer.echo(info(f"Board: {BOARD_NAMES[board]}"))
     action = f"Reading firmware from {bundle}" if bundle else "Downloading firmware"
     stage = "[1/2]" if dry_run else "[2/3]"
     typer.echo(section(f"{stage} {action} …"))
     images, version = _prepare_bundle(board, bundle)
-    typer.echo(ok(f"Firmware: FluidNC {version}"))
+    typer.echo(ok(f"Firmware: {version}"))
 
-    if dev is None:
+    if selected is None:
         typer.echo()
         typer.echo(section("[2/2] Preview"))
         if board is None:
@@ -411,11 +390,24 @@ def flash(
         typer.echo(ok("Preview complete. The board was not changed."))
         return
 
-    _flash_images(dev, images, erase=erase, verbose=verbose)
+    # esptool resets the board. Exclude the server and testdrive until it exits.
+    with ExitStack() as resources:
+        try:
+            resources.enter_context(exclusive_file_lock(paths.runtime_lock_file()))
+        except FileLockBusy:
+            exit_error("Another PhysiClaw session is active. Stop it before flashing.")
+        except OSError as error:
+            exit_error(f"Cannot acquire the PhysiClaw runtime lock: {error}")
+        # A hub can reassign a port while the firmware downloads.
+        if _flash_port(selected.device) != selected:
+            exit_error(
+                f"USB device changed on {selected.device}. Check the board and retry."
+            )
+        _flash_images(selected.device, images, erase=erase, verbose=verbose)
     typer.echo()
     typer.echo(ok("Done — firmware and machine configuration installed."))
     typer.echo()
     command = "physiclaw testdrive"
     if port:
-        command += f" --port {shlex.quote(dev)}"
+        command += f" --port {shlex.quote(selected.device)}"
     typer.echo(next_hint(command, description="test movement and tapping."))

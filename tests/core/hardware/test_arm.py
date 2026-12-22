@@ -26,7 +26,13 @@ from physiclaw.core.hardware.device import (
     DeviceTimeout,
     ProtocolError,
 )
+from physiclaw.core.hardware.grbl import BoardProfileMismatch, FirmwareMismatch, USBPort
 from physiclaw.core.hardware.solenoid import Solenoid
+
+
+@pytest.fixture(autouse=True)
+def usb_ports(mocker):
+    return mocker.patch.object(arm_serial.tools.list_ports, "comports", return_value=[])
 
 
 class FakeSerial:
@@ -104,10 +110,9 @@ def _arm(
         responses=list(responses),
         status_replies=list(status_replies),
     )
-    mocker.patch.object(arm_mod, "detect_grbl", return_value="/dev/cu.fake")
     mocker.patch.object(arm_serial, "Serial", return_value=fake)
     mocker.patch.object(time, "sleep")  # collapse the 2s settle
-    return StylusArm(), fake
+    return StylusArm(port="/dev/cu.fake"), fake
 
 
 # ---------- input validation ----------
@@ -177,12 +182,12 @@ def test_invalid_relative_swipe_never_makes_contact(mocker, value):
     assert serial.writes == []
 
 
-def test_init_uses_detect_grbl_when_port_omitted(mocker) -> None:
+def test_init_uses_detected_port_when_port_omitted(mocker) -> None:
     fake = FakeSerial()
     detect_spy = mocker.patch.object(
         arm_mod,
-        "detect_grbl",
-        return_value="/dev/cu.test",
+        "detect_grbl_port",
+        return_value=USBPort("/dev/cu.test", None, None, None),
     )
     serial_spy = mocker.patch.object(
         arm_serial,
@@ -203,10 +208,10 @@ def test_init_uses_detect_grbl_when_port_omitted(mocker) -> None:
 def test_init_raises_when_no_grbl_detected(mocker) -> None:
     # Ports exist but none answered as GRBL — manual port choice is the
     # right hint.
-    mocker.patch.object(arm_mod, "detect_grbl", return_value=None)
+    mocker.patch.object(arm_mod, "detect_grbl_port", return_value=None)
     mocker.patch.object(arm_mod, "candidate_ports", return_value=["/dev/cu.usb-A"])
 
-    with pytest.raises(Exception, match="specify port manually"):
+    with pytest.raises(DeviceNotFound, match="Specify the serial port manually"):
         StylusArm()
 
 
@@ -214,11 +219,29 @@ def test_init_hints_unplugged_board_when_no_ports_at_all(mocker) -> None:
     # No serial ports on the bus almost always means the control board
     # isn't plugged in or isn't powered — say that, not "specify port
     # manually".
-    mocker.patch.object(arm_mod, "detect_grbl", return_value=None)
+    mocker.patch.object(arm_mod, "detect_grbl_port", return_value=None)
     mocker.patch.object(arm_mod, "candidate_ports", return_value=[])
 
-    with pytest.raises(Exception, match="plugged into USB"):
+    with pytest.raises(DeviceNotFound, match="plugged into USB"):
         StylusArm()
+
+
+def test_init_reports_an_unusable_firmware_identity_without_sending_setup(
+    mocker, usb_ports
+):
+    port = Mock(device="/dev/cu.board", description="CP2102N", vid=0x10C4, pid=0xEA60)
+    usb_ports.return_value = [port]
+    peer = FakeSerial(responses=[_GRBL_BUILD])
+    mocker.patch.object(arm_serial, "Serial", return_value=peer)
+    mocker.patch.object(time, "sleep")
+
+    with pytest.raises(FirmwareMismatch, match="Paw") as exc:
+        StylusArm()
+
+    assert isinstance(exc.value, DeviceNotFound)
+    assert "Specify the serial port" not in str(exc.value)
+    assert peer.writes == [b"$I\n"]
+    assert peer.closed
 
 
 def test_init_uses_explicit_port_when_provided(mocker) -> None:
@@ -229,7 +252,7 @@ def test_init_uses_explicit_port_when_provided(mocker) -> None:
         return_value=fake,
     )
     mocker.patch.object(time, "sleep")
-    detect_spy = mocker.patch.object(arm_mod, "detect_grbl")
+    detect_spy = mocker.patch.object(arm_mod, "detect_grbl_port")
 
     arm = StylusArm(port="/dev/cu.explicit", baudrate=9600)
 
@@ -277,8 +300,6 @@ def test_regression_serial_open_uses_device_error_taxonomy(mocker) -> None:
 
 
 def test_send_writes_command_with_lf_not_crlf(mocker) -> None:
-    # LF only: a trailing CR makes FluidNC ack an extra empty line, desyncing
-    # the reply stream. Lock in the single-LF terminator.
     arm, fake = _arm(mocker, responses=[b"ok\n"])
 
     arm._send("G0 X1 Y1")
@@ -474,17 +495,16 @@ def test_position_raises_when_unparseable(mocker) -> None:
 
 
 _GRBL_BUILD = b"[VER:1.1h.20190825:]\r\n[OPT:V,15,128]\r\nok\r\n"
-_FLUIDNC_BUILD = (
-    b"[VER:4.1 FluidNC v4.1.1 (esp32-noradio) :]\r\n"
-    b"[OPT:PHS]\r\n[CLUSTER:16]\r\n[MSG:Machine: PhysiClaw]\r\nok\r\n"
-)
+_PAW_BUILD = b"[VER:Paw 1.0.0:]\r\nok\r\n"
 _MKS_BOARD = b"$/board=MKS-DLC32 V2.1\nok\n"
+_MKS_GATE = b"$/interlock/arm_pin=NO_PIN\r\nok\r\n"
 _PCW_BOARD = b"$/board=PCW-MC-01 v1.0\r\nok\r\n"
-_PCW_GATE = b"$/user_outputs/digital0_pin=gpio.27\r\nok\r\n"
-_PCW_PINS = b"13 GPIO13 O1\r\n27 GPIO27 O1\r\n32 GPIO32 O0 ledc_hs_sig_out0\r\nok\r\n"
-_FLUIDNC_PROBE = [b"$I\n", b"$/board\n", b"?"]
-_PCW_CHECK = [b"$/user_outputs/digital0_pin\n", b"$GD\n"]
-_FLUIDNC_SETUP = [
+_PCW_GATE = b"$/interlock/arm_pin=gpio.27\r\nok\r\n"
+_PCW_PINS = b"27 GPIO27 O1\r\nok\r\n"
+_CONTROLLER_PROBE = [b"$I\n", b"$/board\n", b"?"]
+_GATE_QUERY = b"$/interlock/arm_pin\n"
+_PCW_CHECK = [_GATE_QUERY, b"$GD\n"]
+_MOTION_SETUP = [
     b"G21\n",
     b"G90\n",
     b"G94 F8000\n",
@@ -496,6 +516,37 @@ _FLUIDNC_SETUP = [
 
 
 @pytest.mark.parametrize(
+    "vid, pid, reported, expected",
+    [
+        (0x10C4, 0xEA60, _MKS_BOARD, "PCW-MC-01"),
+        (0x1A86, 0x7523, _PCW_BOARD, "MKS-DLC32"),
+    ],
+)
+@pytest.mark.parametrize("port", [None, r"\\.\com12"])
+def test_setup_rejects_opposite_profile_before_unlock_or_origin(
+    mocker, usb_ports, vid, pid, reported, expected, port
+):
+    backend = Mock()
+    # A hub can briefly stop listing a port that is still openable by name.
+    adapter = Mock(device="COM12", description="USB serial", vid=vid, pid=pid)
+    backend.list_ports.side_effect = [[adapter], []]
+    fake = FakeSerial(responses=[_PAW_BUILD, reported], status_replies=[b"<Alarm>\n"])
+    backend.open.side_effect = (
+        [FakeSerial(responses=[_PAW_BUILD]), fake] if port is None else [fake]
+    )
+    mocker.patch.object(time, "sleep")
+    arm = StylusArm(port=port, backend=backend)
+
+    with pytest.raises(BoardProfileMismatch, match=f"USB bridge matches {expected}"):
+        arm.setup()
+
+    assert arm.port == "COM12"
+    assert fake.writes == [b"$I\n", b"$/board\n"]
+    backend.list_ports.assert_called_once()
+    usb_ports.assert_not_called()
+
+
+@pytest.mark.parametrize(
     "reply",
     [
         b"ok\n",
@@ -503,9 +554,10 @@ _FLUIDNC_SETUP = [
         b"[VER:]\nok\n",
         b"[VER:unknown:]\nok\n",
         b"[VER:1.garbage:]\nok\n",
-        b"[VER:NotFluidNC:]\nok\n",
-        b"[VER:1.1h:]\n[VER:FluidNC:]\nok\n",
-        b"[VER:4.1 FluidNC v4.1.1:][VER:1.1h:]\nok\n",
+        b"[VER:NotPaw 1.0.0:]\nok\n",
+        b"[MSG:Other controller]\n[VER:Paw 1.0.0:]\nok\n",
+        b"[VER:1.1h:]\n[VER:Paw 1.0.0:]\nok\n",
+        b"[VER:Paw 1.0.0:][VER:1.1h:]\nok\n",
     ],
 )
 def test_setup_does_not_guess_firmware_from_incomplete_build_info(mocker, reply):
@@ -527,115 +579,205 @@ def test_setup_does_not_guess_firmware_from_incomplete_build_info(mocker, reply)
     ],
 )
 def test_setup_requires_idle_before_setting_origin(mocker, statuses, expected_error):
+    recovery = [_MKS_GATE, b"ok\n"] if len(statuses) == 2 else []
     arm, fake = _arm(
         mocker,
-        responses=[_FLUIDNC_BUILD, _MKS_BOARD] + [b"ok\n"] * (len(statuses) - 1),
+        responses=[_PAW_BUILD, _MKS_BOARD, *recovery],
         status_replies=statuses,
     )
 
     with pytest.raises(expected_error):
         arm.setup()
 
-    expected = _FLUIDNC_PROBE.copy()
-    if len(statuses) == 2:
-        expected.extend([b"$X\n", b"?"])
+    expected = _CONTROLLER_PROBE.copy()
+    if recovery:
+        expected.extend([_GATE_QUERY, b"$X\n", b"?"])
     assert fake.writes == expected
 
 
 @pytest.mark.parametrize(
-    "replies, checks",
+    "vid, pid, replies, checks",
     [
-        pytest.param([_PCW_BOARD, _PCW_GATE, _PCW_PINS], _PCW_CHECK, id="pcw"),
-        pytest.param([_MKS_BOARD], [], id="mks"),
+        (0x10C4, 0xEA60, [_PCW_BOARD, _PCW_GATE, _PCW_PINS], _PCW_CHECK),
+        (0x1A86, 0x7523, [_MKS_BOARD, _MKS_GATE], [_GATE_QUERY]),
+        (0x0403, 0x6001, [_PCW_BOARD, _PCW_GATE, _PCW_PINS], _PCW_CHECK),
     ],
+    ids=["pcw", "mks", "unknown-bridge"],
 )
-def test_setup_checks_fluidnc_board_and_consumes_all_replies(mocker, replies, checks):
+def test_setup_checks_board_and_consumes_all_replies(
+    mocker, usb_ports, vid, pid, replies, checks
+):
+    usb_ports.return_value = [Mock(device="/dev/cu.fake", vid=vid, pid=pid)]
     arm, fake = _arm(
         mocker,
-        responses=[_FLUIDNC_BUILD, *replies]
-        + [b"ok\n"] * len(_FLUIDNC_SETUP)
+        responses=[_PAW_BUILD, *replies]
+        + [b"ok\n"] * len(_MOTION_SETUP)
         + [b"error:23\n"],
         status_replies=[b"<Idle|WPos:0,0,0|FS:0,0>\r\n"],
     )
 
     arm.setup()
 
-    assert fake.writes == [*_FLUIDNC_PROBE, *checks, *_FLUIDNC_SETUP]
+    assert fake.writes == [*_CONTROLLER_PROBE, *checks, *_MOTION_SETUP]
     with pytest.raises(ProtocolError, match="error:23"):
         arm.rapid_to(1, 2)
+
+
+@pytest.mark.parametrize(
+    "initial",
+    [
+        b"<Idle|MPos:0,0,0>",
+        b"<Idle|FS:0,>",
+        b"<Idle|FS:0,750>",
+        b"<Idle|FS:0,0|FS:0,0>",
+        b"<Idle|FS:0,0| FS:0,750>",
+    ],
+)
+def test_setup_releases_and_rechecks_uncertain_pwm_before_motion(mocker, initial):
+    arm, fake = _arm(
+        mocker,
+        responses=[_PAW_BUILD, _MKS_BOARD, _MKS_GATE]
+        + [b"ok\n"] * (1 + len(_MOTION_SETUP)),
+        status_replies=[initial + b"\n", b"<Idle|MPos:0,0,0|FS:0,0>\n"],
+    )
+    arm.setup()
+    assert fake.writes == [
+        *_CONTROLLER_PROBE,
+        _GATE_QUERY,
+        b"M5\n",
+        b"?",
+        *_MOTION_SETUP,
+    ]
+
+
+@pytest.mark.parametrize(
+    "after_release",
+    [
+        b"<Idle|FS:0,750>",
+        b"<Idle>",
+        b"<Idle|FS:0,0extra>",
+        b"<Idle|FS:0,0|FS:0,0>",
+        b"<Idle|FS:0,0|FS:0,750>",
+        b"<Alarm|FS:0,0>",
+        b"<Run|FS:0,0>",
+    ],
+)
+def test_setup_refuses_unconfirmed_release_before_setting_origin(mocker, after_release):
+    arm, fake = _arm(
+        mocker,
+        responses=[_PAW_BUILD, _PCW_BOARD, _PCW_GATE, _PCW_PINS, b"ok\n"],
+        status_replies=[b"<Idle|MPos:0,0,0|FS:0,750>\n", after_release + b"\n"],
+    )
+    with pytest.raises(DeviceAlarm, match="release"):
+        arm.setup()
+    assert fake.writes == [*_CONTROLLER_PROBE, *_PCW_CHECK, b"M5\n", b"?"]
 
 
 @pytest.mark.parametrize(
     "replies, error",
     [
         ([b"ok\n"], ProtocolError),
-        ([_PCW_BOARD, b"$/user_outputs/digital0_pin=gpio.26\nok\n"], ProtocolError),
+        ([_MKS_BOARD, _PCW_GATE], ProtocolError),
+        ([_PCW_BOARD, b"$/interlock/arm_pin=gpio.26\nok\n"], ProtocolError),
         ([_PCW_BOARD, _PCW_GATE, b"27 GPIO27 O0\nok\n"], DeviceAlarm),
         ([_PCW_BOARD, _PCW_GATE, b"26 GPIO26 O1\nok\n"], ProtocolError),
+        ([_PCW_BOARD, _PCW_GATE, b"26 GPIO26 O1\n27 GPIO27 O1\nok\n"], ProtocolError),
+        ([_PCW_BOARD, _PCW_GATE, b"27  GPIO27 O1\nok\n"], ProtocolError),
         ([_PCW_BOARD, _PCW_GATE, b"27 GPIO27 O1\n27 GPIO27 O0\nok\n"], ProtocolError),
     ],
 )
-def test_setup_stops_on_missing_board_or_unverified_pcw_gate(mocker, replies, error):
+def test_setup_stops_on_missing_board_or_mismatched_gate(mocker, replies, error):
     arm, fake = _arm(
         mocker,
-        responses=[_FLUIDNC_BUILD, *replies],
+        responses=[_PAW_BUILD, *replies],
         status_replies=[b"<Idle|WPos:0,0>\n"],
     )
 
     with pytest.raises(error):
         arm.setup()
 
-    assert set(fake.writes) <= set(_FLUIDNC_PROBE + _PCW_CHECK)
+    assert set(fake.writes) <= set(_CONTROLLER_PROBE + _PCW_CHECK)
 
 
 @pytest.mark.parametrize("board", [_PCW_BOARD, b"$/board=Unknown\nok\n"])
 def test_setup_never_auto_unlocks_pcw_or_unknown_actuators(mocker, board):
     arm, fake = _arm(
         mocker,
-        responses=[_FLUIDNC_BUILD, board],
+        responses=[_PAW_BUILD, board],
         status_replies=[b"<Alarm|WPos:0,0>\n"],
     )
 
     with pytest.raises(DeviceAlarm):
         arm.setup()
 
-    assert fake.writes == _FLUIDNC_PROBE
+    assert fake.writes == _CONTROLLER_PROBE
 
 
 @pytest.mark.parametrize(
     "label", ["unconfigured", "PCW-MC-01-v1.0", "MKS-DLC32 custom"]
 )
-def test_idle_unknown_fluidnc_profile_cannot_bypass_the_gate(mocker, label):
+def test_idle_unknown_profile_cannot_bypass_the_gate(mocker, label):
     arm, fake = _arm(
         mocker,
-        responses=[_FLUIDNC_BUILD, f"$/board={label}\nok\n".encode()],
+        responses=[_PAW_BUILD, f"$/board={label}\nok\n".encode()],
         status_replies=[b"<Idle>\n"],
     )
-    with pytest.raises(ProtocolError, match="Unrecognized FluidNC board"):
+    with pytest.raises(ProtocolError, match="Unrecognized board profile"):
         arm.setup()
-    assert fake.writes == _FLUIDNC_PROBE
+    assert fake.writes == _CONTROLLER_PROBE
 
 
 def test_known_mks_profile_can_unlock_after_alarm_and_must_recheck_idle(mocker):
     arm, fake = _arm(
         mocker,
-        responses=[_FLUIDNC_BUILD, _MKS_BOARD, b"ok\n"]
-        + [b"ok\n"] * len(_FLUIDNC_SETUP),
-        status_replies=[b"<Alarm>\n", b"<Idle>\n"],
+        responses=[_PAW_BUILD, _MKS_BOARD, _MKS_GATE]
+        + [b"ok\n"] * (1 + len(_MOTION_SETUP)),
+        status_replies=[b"<Alarm>\n", b"<Idle|MPos:0,0,0|FS:0,0>\n"],
     )
     arm.setup()
-    assert fake.writes == [*_FLUIDNC_PROBE, b"$X\n", b"?", *_FLUIDNC_SETUP]
+    assert fake.writes == [
+        *_CONTROLLER_PROBE,
+        _GATE_QUERY,
+        b"$X\n",
+        b"?",
+        *_MOTION_SETUP,
+    ]
+
+
+@pytest.mark.parametrize(
+    ("gate_reply", "error"),
+    [
+        (_PCW_GATE, DeviceAlarm),
+        (b"ok\n", ProtocolError),
+        (b"error:3\n", ProtocolError),
+        (b"error:152\n", ProtocolError),
+        (b"$/interlock/arm_pin=\nok\n", ProtocolError),
+        (b"$/interlock/arm_pin=NO_PIN\nerror:3\n", ProtocolError),
+        (b"$/interlock/arm_pin=NO_PIN\n" + _PCW_GATE, ProtocolError),
+    ],
+)
+def test_paw_mks_label_cannot_override_an_interlock_or_query_fault(
+    mocker, gate_reply, error
+):
+    arm, fake = _arm(
+        mocker,
+        responses=[_PAW_BUILD, _MKS_BOARD, gate_reply],
+        status_replies=[b"<Alarm>\n"],
+    )
+    with pytest.raises(error):
+        arm.setup()
+    assert fake.writes == [*_CONTROLLER_PROBE, _GATE_QUERY]
 
 
 @pytest.mark.parametrize(
     "build",
-    [_GRBL_BUILD, b"[VER:1.1h.20190825:FluidNC]\nok\n"],
-    ids=["classic", "user-suffix-mentions-fluidnc"],
+    [_GRBL_BUILD, b"[VER:1.1h.20190825:Paw 1.0.0]\nok\n"],
+    ids=["classic", "user-suffix-mentions-paw"],
 )
 def test_setup_rejects_classic_grbl_before_unlock_or_settings(mocker, build):
     arm, fake = _arm(mocker, responses=[build], status_replies=[b"<Alarm>\n"])
 
-    with pytest.raises(ProtocolError, match="FluidNC required"):
+    with pytest.raises(ProtocolError, match="Unsupported firmware version"):
         arm.setup()
 
     assert fake.writes == [b"$I\n"]
@@ -645,17 +787,17 @@ def test_setup_rejects_classic_grbl_before_unlock_or_settings(mocker, build):
     "command, error", [(b"$13=0\n", b"error:162\n"), (b"$10=0\n", b"error:3\n")]
 )
 def test_setup_requires_position_reporting_settings(mocker, command, error):
-    index = _FLUIDNC_SETUP.index(command)
+    index = _MOTION_SETUP.index(command)
     arm, fake = _arm(
         mocker,
-        responses=[_FLUIDNC_BUILD, _MKS_BOARD] + [b"ok\n"] * index + [error],
-        status_replies=[b"<Idle>\n"],
+        responses=[_PAW_BUILD, _MKS_BOARD, _MKS_GATE] + [b"ok\n"] * index + [error],
+        status_replies=[b"<Idle|MPos:0,0,0|FS:0,0>\n"],
     )
 
     with pytest.raises(ProtocolError, match="GRBL error"):
         arm.setup()
 
-    assert fake.writes == [*_FLUIDNC_PROBE, *_FLUIDNC_SETUP[: index + 1]]
+    assert fake.writes == [*_CONTROLLER_PROBE, _GATE_QUERY, *_MOTION_SETUP[: index + 1]]
 
 
 def test_unlock_sends_X(mocker) -> None:

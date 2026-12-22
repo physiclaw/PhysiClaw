@@ -1,0 +1,39 @@
+[package]
+name = "paw"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.89"
+publish = false
+default-run = "simulator"
+
+[[bin]]
+name = "paw"
+path = "src/bin/esp32/main.rs"
+required-features = ["esp32"]
+test = false
+bench = false
+
+[features]
+# Keep the hardware entry point out of native builds and tests.
+esp32 = []
+
+[dependencies]
+libm = "0.2"
+littlefs2-rust = { version = "0.1.1", default-features = false }
+
+[target.xtensa-esp32-none-elf.dependencies]
+esp-hal = { version = "=1.0.0", features = ["esp32", "unstable"] }
+esp-bootloader-esp-idf = { version = "0.4", features = ["esp32"] }
+embedded-hal = "1.0"
+embedded-storage = "0.3"
+esp-sync = "0.1.1"
+esp-storage = { version = "0.8", features = ["esp32"] }
+esp-alloc = { version = "0.9", features = ["esp32"] }
+
+[build-dependencies]
+# The build script validates the shipped profiles with src/config.
+libm = "0.2"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1

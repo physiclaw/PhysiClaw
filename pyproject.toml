@@ -28,6 +28,8 @@ dependencies = [
     # Stable APIs have a major-version ceiling; pre-1.0 APIs stay on
     # their tested minor line. uv.lock pins the complete development graph.
     "pyserial>=3.5,<4",
+    # Verify the installed machine profile inside each flash image.
+    "littlefs-python>=0.18,<0.19",
     # 4.14 fixes the GaussianBlur race on small images with many threads:
     # https://github.com/opencv/opencv/issues/28370.
     "opencv-python>=4.14,<5",

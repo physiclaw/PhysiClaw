@@ -611,6 +611,20 @@ def test_doctor_no_grbl_detected(mocker) -> None:
     assert "No serial ports detected" in result.output
 
 
+def test_doctor_reports_a_firmware_mismatch_instead_of_no_response(doctor_io) -> None:
+    from physiclaw.core.hardware.grbl import FirmwareMismatch
+
+    doctor_io.api.return_value = None
+    doctor_io.detect.side_effect = FirmwareMismatch("Install Paw firmware.")
+
+    result = runner.invoke(app, [])
+
+    doctor_io.detect.assert_called_once_with(raise_on_unsupported=True)
+    assert "Unsupported firmware" in result.output
+    assert "Install Paw firmware." in result.output
+    assert "No Paw controller responded" not in result.output
+
+
 def test_doctor_no_grbl_with_candidate_ports(mocker) -> None:
     _patch_doctor_environment(mocker, server_status=None)
     fake_grbl = MagicMock()
@@ -623,7 +637,7 @@ def test_doctor_no_grbl_with_candidate_ports(mocker) -> None:
 
     result = runner.invoke(app, [])
 
-    assert "No FluidNC controller responded" in result.output
+    assert "No Paw controller responded" in result.output
 
 
 def test_doctor_warns_about_bind_all(mocker) -> None:
@@ -1496,7 +1510,7 @@ def test_doctor_suppresses_grbl_probe_logging_only_during_detection(doctor_io):
     logger = logging.getLogger("physiclaw.core.hardware.grbl")
     before = logger.level
     observed = []
-    doctor_io.detect.side_effect = lambda: observed.append(logger.level)
+    doctor_io.detect.side_effect = lambda **kwargs: observed.append(logger.level)
 
     result = runner.invoke(app, [])
 

@@ -1,23 +1,27 @@
-# PhysiClaw motion controller PCB
+# PCW-MC-01 v1.0 motion controller
 
-PCW-MC-01 v1.0 is a four-layer, 70 × 50 mm ESP32 board for two stepper
-motors and a 12 V, 0.8 A solenoid. **Factory review and first-article testing
-are pending.**
+PhysiClaw’s motion controller uses an ESP32, two TMC2209 stepper drivers
+and a separate output for a 12 V, 0.8 A solenoid. The four-layer board
+measures 70 × 50 mm.
+
+**Factory review and first-article approval are pending.**
+
+## Connections and firmware
 
 | Connector | Connection |
 | --- | --- |
-| J1 | USB-C data only. Power the board through J3. |
-| J2 | Solenoid output. Pin 1 is switched +12 V and pin 2 is ground. |
-| J3 | 12 V, 3 A supply with short-circuit protection. Use a center-positive plug for a 2.5 mm pin. |
-| J4 (X), J5 (Y) | Stepper motors. See [wiring and driver setup](#motor-drivers-and-interlock). |
+| J1 | USB-C serial connection. The board requires power at J3. |
+| J2 | Solenoid. Pin 1 is switched +12 V and pin 2 is ground. |
+| J3 | 12 V, 3 A supply with short-circuit protection and a center-positive plug for a 2.5 mm pin. |
+| J4 (X), J5 (Y) | Stepper motors. See [motor wiring and interlock checks](#motor-drivers-and-interlock). |
 
 The board targets 2.5 A continuous input current. The MKS kit’s 2 A adapter
 has a 2.1 mm plug that does not fit J3.
 
-**Do not use the [bundled FluidNC configuration](../firmware/config.yaml).**
-It assigns GPIO16, GPIO17 and GPIO21 to the MKS DLC32 V2.1’s I²S bus.
-PCW-MC-01 uses those pins for the driver UART and Y step signal. Use a
-board-specific configuration and verify both drivers before enabling motion.
+[Flash Paw](../firmware/README.md#flash-a-board) with `--board pcw` to select
+[pcw-mc-01.yaml](../firmware/config/pcw-mc-01.yaml). The MKS-DLC32 profile
+would drive I²S signals on the driver UART pins (GPIO16 and GPIO17) and
+the Y STEP pin (GPIO21).
 
 ## Build
 
@@ -27,7 +31,7 @@ Run from the repository root with Make and [uv](https://docs.astral.sh/uv/).
 | --- | --- |
 | `make pcb-check` | Runs the [Python tests for the PCB](../tests/pcb/) without KiCad. |
 | `make test-ui` | Tests the schematic viewer and other web interfaces. Requires Node.js 22 or later. |
-| `make pcb-build` | Runs ERC, DRC and schematic parity checks, then generates order files, review drawings and 3D views. |
+| `make pcb-build` | Runs ERC and DRC, checks the PCB against the schematic, then generates order files, drawings and 3D views. |
 | `make pcb-build ARGS=--no-3d` | Skips 3D rendering and removes previous renders. |
 
 `make pcb-build` requires [KiCad 10 or later](https://www.kicad.org/download/).
@@ -35,16 +39,17 @@ If the build cannot find `kicad-cli`, set `KICAD_CLI` to its full path.
 Each successful build replaces the contents of `pcb/output/jlc/` and
 `pcb/output/review/` and leaves inventory reports unchanged.
 
-For 3D views, install KiCad’s standard 3D model library. The build caches
-models in `pcb/output/models/`. On headless Linux, use `xvfb-run -a make pcb-build`.
+For 3D views, install KiCad’s standard 3D model library. The build downloads
+missing [project models](kicad/libraries/sources.json), verifies their
+checksums and caches them in `pcb/output/models/`. On headless Linux, use
+`xvfb-run -a make pcb-build`.
 
 ## Review the design
 
-Keep the HTML files in `pcb/output/review/` together. Component references
-in `schematic.html` link to `pcb-routing.en.html`. The Simplified Chinese
-viewer, `pcb-routing.zh.html`, links to the Chinese assembly catalog.
-
-In either routing viewer, select U1 to trace its input supply.
+Open `pcb/output/review/schematic.html` and click a component reference to
+locate it in `pcb-routing.en.html`. For Simplified Chinese, open
+`pcb-routing.zh.html`. In either routing viewer, select U1 to trace the
+regulator’s input supply. Keep the three HTML files together so the links work.
 
 | File under `pcb/output/review/` | Contents |
 | --- | --- |
@@ -173,11 +178,11 @@ before drift, trace losses and transients. C2 (220 pF) across R2 sets
 the feedforward zero at 32.9 kHz.
 
 - At U3, measure startup overshoot and settling time. Record the minimum
-  `V3V3` as both motors start during solenoid switching and Wi-Fi transmission.
+  `V3V3` when both motors start while the solenoid switches. Repeat with
+  test firmware that transmits over Wi-Fi during the same sequence.
 - Capture `V3V3` and `ESP_EN` together during slow power ramps, brief
   interruptions and rapid restarts. Check [ESP32 reset timing](https://docs.espressif.com/projects/esp-hardware-design-guidelines/en/latest/esp32/schematic-checklist.html).
-  After each reset, both drivers and J2 must stay off until firmware
-  reasserts `ACTUATOR_ARM`.
+  Both drivers and J2 must stay off through reset and rearming.
 - On power loss, monitor `V3V3` (TP1), `ESP_EN` (TP3), `ACT_OE_N` (TP10),
   `DRIVERS_DISABLE` (TP14) and J2. Both drivers and the solenoid must turn
   off before the logic supply falls below its operating range.
@@ -199,32 +204,42 @@ winding and pins 3–4 to the other. Verify the motor’s rated phase current.
 gives 1.4 A RMS per coil as a design guideline. The 2 A RMS rating applies
 only at limited duty. Verify temperatures under the intended load.
 
-MS2 and MS1 set both the UART address and the initial microstep resolution.
-With the [TMC2209 pin defaults](https://www.analog.com/media/en/technical-documentation/data-sheets/TMC2209_datasheet_rev1.09.pdf#page=9),
-32 STEP pulses command four full steps on U9 and one on U10.
+The [MS2 and MS1 pins](https://www.analog.com/media/en/technical-documentation/data-sheets/TMC2209_datasheet_rev1.09.pdf#page=9)
+set each driver’s UART address and initial microstep resolution.
 
-| Axis | Driver | UART address | MS2 / MS1 | Microsteps per full step |
-| --- | --- | ---: | --- | ---: |
-| X | U9 | 0 | Low / Low | 8 |
-| Y | U10 | 1 | Low / High | 32 |
+| Motor | Driver | MS2 / MS1 | UART address | Microsteps per full step at reset |
+| --- | --- | --- | ---: | ---: |
+| J4 (X) | U9 | Low / Low | 0 | 8 |
+| J5 (Y) | U10 | Low / High | 1 | 32 |
 
-1. Hold `ACTUATOR_ARM` (GPIO27) low. Set `DRV_DISABLE_CMD` (GPIO13) high
-   and `SOL_CMD` (GPIO32) low. Verify that `DRIVERS_DISABLE` is high and
-   J2 is off during reset and startup.
-2. Configure both drivers over UART on GPIO16 (RX) and GPIO17 (TX).
-   Keep TX high when idle. Set `GCONF.pdn_disable = 1` on both drivers
-   so the UART line no longer controls standstill current reduction.
-   Open VREF pins give [about 73% of full scale by default](https://www.analog.com/media/en/technical-documentation/data-sheets/TMC2209_datasheet_rev1.09.pdf#page=53).
-   Set `GCONF.i_scale_analog = 0` for the internal reference and
-   `GCONF.internal_Rsense = 0` for the external 0.100 Ω shunts.
-3. Calculate `IRUN` and `IHOLD` from the motor ratings, shunt resistance and
-   `VSENSE` setting. Program both currents. Set `GCONF.mstep_reg_select = 1`
-   and use the same `CHOPCONF.MRES` on both axes.
-4. Verify `GCONF` and `CHOPCONF` on each driver. The change in `IFCNT` must
-   match the write count modulo 256. Keep `ACTUATOR_ARM` low on failure.
-5. Raise `ACTUATOR_ARM` with both commands still inactive. Verify that
-   the outputs stay off until commanded. Under sustained motion, measure
-   phase current and the temperature of R32, R33, R37 and R38.
+Paw [configures both drivers](../firmware/esp32/src/tmc2209.rs) over UART1
+on GPIO16 (RX) and GPIO17 (TX). The PCW profile specifies 16 microsteps
+per full step, 0.40 A run current and 0.15 A hold current for both motors.
+The drivers use their internal references and external 0.100 Ω shunts.
+
+Paw keeps `ACTUATOR_ARM` (GPIO27) low until it verifies each driver’s pin
+states, configuration registers and write count (`IFCNT`). When Paw raises
+ARM, `DRV_DISABLE_CMD` (GPIO13) must be high and `SOL_CMD` (GPIO32) low.
+
+**Check the interlock with the motors and solenoid disconnected.**
+
+During a cold start, probe `ACT_OE_N` (TP10). It should go low only when
+both `ESP_EN` and `ACTUATOR_ARM` are high. Throughout reset and startup,
+`DRIVERS_DISABLE` (TP14) must stay high, `SOL_ENABLE` (TP7) must stay low
+and J2 must remain off.
+
+Send each query over USB at 115200 baud and wait for its reply.
+
+| Query | Expected reply after a cold start |
+| --- | --- |
+| `$/board` | `$/board=PCW-MC-01 v1.0` |
+| `?` | `Idle` with `FS:0,0` |
+| `$GD` | `27 GPIO27 O1` |
+
+Disconnect power before wiring the motors and solenoid. Complete the
+[hardware checks](../firmware/esp32/README.md#before-running-hardware)
+before moving the gantry. During sustained motion, measure phase current
+and the temperature of R32, R33, R37 and R38.
 
 ### USB-C
 
@@ -250,7 +265,7 @@ With the [TMC2209 pin defaults](https://www.analog.com/media/en/technical-docume
 | Generate assembly files and check drills and stencil apertures | [board_data.py](tools/board_data.py) |
 | Draw the panel and inspection views | [inspection_views.py](tools/inspection_views.py) |
 | Add detail to 3D models | [model_details.py](tools/model_details.py) |
-| Group traces and place labels | [board_routes.py](tools/board_routes.py), [routing_labels.py](tools/routing_labels.py) |
+| Group traces, show signal direction and place labels | [board_routes.py](tools/board_routes.py), [route_flow.py](tools/route_flow.py), [routing_labels.py](tools/routing_labels.py) |
 | Generate the viewers and translate the parts list | [board_explorer.py](tools/board_explorer.py), [routing_zh.py](tools/routing_zh.py) |
 | Style the pages and handle selections | [Viewer template, styles and JavaScript](tools/explorer/) |
 

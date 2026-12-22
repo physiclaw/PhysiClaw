@@ -109,16 +109,11 @@ def main() -> int:
     configure_console("diagnostic", verbose=args.verbose, log_format=args.log_format)
 
     with grbl_protocol.connect(args.port, log) as ser:
-        grbl_protocol.prepare_controller(ser, log)
         send(ser, "M5")  # failsafe — start with coil off
 
         try:
             if args.keep_on > 0:
-                log.info(
-                    "Keep on for %.1fs at S%d (FluidNC PWM)",
-                    args.keep_on,
-                    args.s_hit,
-                )
+                log.info("Keep on for %.1fs at S%d", args.keep_on, args.s_hit)
                 send(ser, f"M3 S{args.s_hit}")
                 time.sleep(args.keep_on)
                 send(ser, "M5")

@@ -21,7 +21,10 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-_ERROR = re.compile(r"error: *[0-9]+")
+
+def is_error_reply(line: str) -> bool:
+    """Match one complete numeric GRBL error."""
+    return re.fullmatch(r"error: *[0-9]+", line) is not None
 
 
 def is_status_report(line: str) -> bool:
@@ -61,7 +64,7 @@ def check_unsolicited_reply(line: str) -> None:
     if line.startswith(("error", "ALARM")):
         if re.fullmatch(r"ALARM: *[0-9]+", line):
             raise DeviceAlarm(f"GRBL alarm: {line}; reconnect before unlocking")
-        if _ERROR.fullmatch(line):
+        if is_error_reply(line):
             raise ProtocolError(f"Unexpected GRBL error: {line}; reconnect")
         raise ProtocolError(f"Malformed GRBL reply: {line}; reconnect")
 
@@ -131,19 +134,24 @@ class SerialTransport:
                 raise
             log.debug(f"[GRBL] sent {cmd}")
             # One LF per command avoids extra acknowledgments for empty lines.
-            self.ser.write((cmd + "\n").encode())
+            request = (cmd + "\n").encode()
+            self.ser.write(request)
 
             if not wait_ok:
                 return
 
             reply = self._read_reply(cmd, lines)
-            self._drain_pending()
+            # A stop mid-line makes Paw reject everything through the next LF.
+            # Only retry a read-only identity query after a bare error:1.
+            if cmd == "$I" and lines == [] and reply == "error:1":
+                self.ser.write(request)
+                reply = self._read_reply(cmd, lines)
             self._synchronized = True
             if reply != "ok":
                 raise ProtocolError(f"GRBL error: {reply}  command: {cmd}")
 
     def _read_reply(self, cmd: str, lines: list[str] | None) -> str:
-        """Read through ok or a numeric error, collecting data only for queries."""
+        """Read through the acknowledgment and check for queued faults before returning."""
         deadline = time.monotonic() + self.RESPONSE_TIMEOUT_SECONDS
         empty_reads = 0
         reply_bytes = 0
@@ -157,7 +165,8 @@ class SerialTransport:
             empty_reads = 0
             line = _decode_reply(raw)
             log.debug(f"[GRBL] got {line}")
-            if line == "ok" or _ERROR.fullmatch(line):
+            if line == "ok" or is_error_reply(line):
+                self._drain_pending()
                 return line
             check_unsolicited_reply(line)
             if lines is not None:

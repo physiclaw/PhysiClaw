@@ -1,0 +1,3 @@
+[target.xtensa-esp32-none-elf]
+# Keep interrupt dispatch and timer scheduling free of flash jump tables.
+rustflags = ["-C", "link-arg=-Tlinkall.x", "-C", "jump-tables=no"]

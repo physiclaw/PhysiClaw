@@ -19,6 +19,7 @@ from physiclaw.core.hardware import grbl
 from physiclaw.core.hardware.transport import (
     SerialTransport,
     check_unsolicited_reply,
+    is_error_reply,
     is_status_report,
 )
 from physiclaw.core.hardware.transport import is_idle as is_idle
@@ -28,12 +29,18 @@ MAX_REPLY_BYTES = SerialTransport.MAX_REPLY_BYTES
 
 
 def connect(port: str | None, log: logging.Logger) -> serial.Serial:
-    """Resolve the FluidNC port, open it, and drain the reset banner."""
+    """Open a Paw controller and verify its profile and interlock before use."""
     if port is None:
-        log.info("Scanning serial ports for a FluidNC board")
-        port = grbl.detect_grbl()
-        if port is None:
-            raise SystemExit("No FluidNC device found. Pass --port explicitly.")
+        log.info("Scanning serial ports for a Paw controller")
+        try:
+            selected = grbl.detect_grbl_port(raise_on_unsupported=True)
+        except grbl.FirmwareMismatch as error:
+            raise SystemExit(str(error)) from error
+        if selected is None:
+            raise SystemExit("No Paw controller responded. Pass --port explicitly.")
+    else:
+        selected = grbl.usb_port_info(port)
+    port = selected.device
     log.info("Opening %s at %d baud", port, grbl.GRBL_BAUDRATE)
     ser = serial.Serial(port, grbl.GRBL_BAUDRATE, timeout=3, write_timeout=3)
     try:
@@ -42,6 +49,12 @@ def connect(port: str | None, log: logging.Logger) -> serial.Serial:
             banner = ser.read(min(available, MAX_REPLY_BYTES))
             log.debug("Reset banner: %r", banner.decode("utf-8", "ignore").strip())
         ser.reset_input_buffer()
+        wire = SerialTransport(ser)
+        grbl.prepare_controller(
+            wire.query,
+            lambda: wire.query_status(startup=True),
+            expected_board=selected.board,
+        )
     except BaseException:
         ser.close()
         raise
@@ -100,7 +113,6 @@ def send(
     *,
     log: logging.Logger,
     timeout: float = RESPONSE_TIMEOUT_SECONDS,
-    lines: list[str] | None = None,
 ) -> None:
     """Send one line, block until 'ok'. Raise on error/alarm."""
     if not math.isfinite(timeout) or timeout <= 0:
@@ -112,24 +124,17 @@ def send(
             ser.write(b"M5\n")
         raise
     log.debug("TX %s", cmd)
-    # LF gives one acknowledgment per command; FluidNC can acknowledge
-    # CRLF twice, leaving a stale 'ok' for the next command.
+    # Match the arm transport's single LF terminator.
     ser.write((cmd + "\n").encode())
     deadline = time.monotonic() + timeout
-    reply_bytes = 0
     while (line := read_line(ser, deadline)) is not None:
         log.debug("RX %s", line)
         if line == "ok":
             _pending(ser)
             return
-        if line.startswith("error"):
+        if is_error_reply(line):
             raise RuntimeError(f"GRBL error on {cmd!r}: {line}")
         check_unsolicited_reply(line)
-        if lines is not None:
-            reply_bytes += len(line.encode()) + 1
-            if reply_bytes > MAX_REPLY_BYTES:
-                raise RuntimeError(f"GRBL query reply exceeds {MAX_REPLY_BYTES} bytes")
-            lines.append(line)
     raise RuntimeError(f"no reply to: {cmd}")
 
 
@@ -147,14 +152,3 @@ def query_status(
             return _pending(ser, line)
         check_unsolicited_reply(line)
     return ""
-
-
-def prepare_controller(ser: serial.Serial, log: logging.Logger) -> None:
-    """Use the arm's startup checks with the diagnostic's bounded serial reads."""
-
-    def query(cmd: str) -> list[str]:
-        lines: list[str] = []
-        send(ser, cmd, log=log, lines=lines)
-        return lines
-
-    grbl.prepare_controller(query, lambda: query_status(ser, startup=True))

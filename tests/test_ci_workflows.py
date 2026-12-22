@@ -111,19 +111,38 @@ def test_required_checks_run_after_test_failures_but_require_setup(native_job):
         assert not step.get("continue-on-error", False)
 
 
-def test_firmware_cache_reuses_only_the_inputs_and_always_rebuilds():
+def test_paw_native_checks_and_firmware_build_run_independently_on_linux():
     steps = YAML(typ="safe").load(WORKFLOWS / "ci.yml")["jobs"]["test"]["steps"]
-    cache = next(s for s in steps if s.get("uses", "").startswith("actions/cache@"))
-    build = next(s for s in steps if s.get("run") == "make firmware")
-    assert steps.index(cache) < steps.index(build)
-    assert cache["if"] == build["if"]
-    assert "matrix.python == '3.12'" in build["if"]
-    assert "cache-hit" not in build["if"]
-    assert cache["with"]["enableCrossOsArchive"] is True
-    assert cache["with"]["path"].splitlines() == [
-        "firmware/output/.cache/*/fluidnc-*-posix.zip",
-        "firmware/output/.cache/*/esp32-noradio-firmware.elf",
+    commands = {s["run"]: s for s in steps if "run" in s}
+    native = commands['make esp32-check PY="uv run --locked --offline"']
+    clients = commands[
+        "uv run --locked --offline pytest -q tests/firmware/host_clients.py"
     ]
+    build = next(s for s in steps if s.get("id") == "firmware")
+    preview = commands[
+        "uv run --locked --offline physiclaw flash "
+        "--bundle firmware/esp32/target/paw.zip --dry-run"
+    ]
+    for step in (native, clients, build):
+        assert steps.index(commands["make test-bootstrap"]) < steps.index(step)
+        assert step["if"] == (
+            "${{ !cancelled() && steps.bootstrap.outcome == 'success' "
+            "&& runner.os == 'Linux' && matrix.python == '3.12' }}"
+        )
+    assert steps.index(build) < steps.index(preview)
+    assert preview["if"] == "${{ !cancelled() && steps.firmware.outcome == 'success' }}"
+    assert all(
+        not step.get("continue-on-error", False)
+        for step in (native, clients, build, preview)
+    )
+
+    script = build["run"].replace("\\\n", "").splitlines()
+    assert script[0] == "cargo install espup --locked --version 0.19.0"
+    assert " ".join(script[1].split()) == (
+        "espup install --targets esp32 --name esp-1.98 --toolchain-version 1.98.1.0 "
+        '--export-file "$RUNNER_TEMP/export-esp-198.sh"'
+    )
+    assert script[2:] == ['. "$RUNNER_TEMP/export-esp-198.sh"', "make firmware"]
 
 
 def test_each_pytest_suite_keeps_its_own_report_and_temporary_logs():

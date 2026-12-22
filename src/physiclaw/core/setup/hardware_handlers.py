@@ -20,6 +20,7 @@ from physiclaw.core.bridge import PageState
 from physiclaw.core.bridge.handler import json_or_none
 from physiclaw.core.calibration.state import Calibration
 from physiclaw.core.hardware.device import DeviceNotFound
+from physiclaw.core.hardware.grbl import BoardProfileMismatch, FirmwareMismatch
 from physiclaw.core.setup.camera_selection import camera_preview, resolve_auto_index
 from physiclaw.core.setup.run_log import record_rejection, run_setup_step
 
@@ -67,9 +68,12 @@ async def handle_connect_arm(request: Request, rig: "HardwareRig") -> JSONRespon
         await asyncio.to_thread(run_setup_step, rig, "arm.connect", _do)
         return JSONResponse({"status": "ok", "message": "Arm connected"})
     except DeviceNotFound as e:
-        # Client state (plug it in / power it), not a server fault — the
-        # same 409 convention the calibration preconditions use.
-        return JSONResponse({"status": "error", "message": str(e)}, status_code=409)
+        body = {"status": "error", "message": str(e)}
+        if isinstance(e, BoardProfileMismatch):
+            body["code"] = "profile_mismatch"
+        elif isinstance(e, FirmwareMismatch):
+            body["code"] = "firmware_mismatch"
+        return JSONResponse(body, status_code=409)
     except Exception as e:
         return JSONResponse({"status": "error", "message": str(e)}, status_code=500)
 

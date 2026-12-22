@@ -3598,7 +3598,7 @@
     )
     (uuid "cf9392c0-a1c9-57b6-8ec6-18013d30f103")
   )
-  (text "FluidNC turns both outputs off before raising ARM. When ARM and ESP_EN are high, ACT_OE_N goes low."
+  (text "Paw keeps both outputs off while raising ARM. When ARM and ESP_EN are high, ACT_OE_N goes low."
     (at 20.32 175.26 0)
     (effects
       (font (size 1.48 1.48) (color 38 62 81 1))

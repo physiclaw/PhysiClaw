@@ -32,10 +32,11 @@ def test_main_runs_balanced_motion_phases_and_closes_port(
         b"G91G1 X2.000Y-2.000F1000\n",
         b"G91G1 X-2.000Y2.000F1000\n",
     ]
-    assert serial.writes[:10] == [
+    assert serial.writes[:11] == [
         b"$I\n",
         b"$/board\n",
         b"?",
+        b"$/interlock/arm_pin\n",
         b"G21\n",
         b"G90\n",
         b"G94 F8000\n",
@@ -73,7 +74,7 @@ def test_slow_requested_feed_gets_enough_time_to_finish(
     diagnostic_device, monkeypatch, mocker, mks_reply
 ):
     serial = diagnostic_device(jog, responder=mks_reply)
-    mocker.patch.object(grbl_protocol, "connect", return_value=serial)
+    mocker.patch.object(grbl_jog_serial, "Serial", return_value=serial)
     mocker.patch.object(jog, "configure_console")
     idle = mocker.patch.object(jog, "wait_idle")
     monkeypatch.setattr(
@@ -96,9 +97,9 @@ def test_failed_coil_release_blocks_every_jog(
         return [b"error:23\n"] if command == b"M5\n" else mks_reply(command)
 
     serial = diagnostic_device(jog, responder=respond)
-    mocker.patch.object(grbl_protocol, "connect", return_value=serial)
+    mocker.patch.object(grbl_jog_serial, "Serial", return_value=serial)
     mocker.patch.object(jog, "configure_console")
-    monkeypatch.setattr(sys, "argv", ["diagnostic"])
+    monkeypatch.setattr(sys, "argv", ["diagnostic", "--port", "FAKE"])
     with pytest.raises(RuntimeError, match="M5"):
         jog.main()
     assert not any(cmd.startswith(b"G91") for cmd in serial.writes)

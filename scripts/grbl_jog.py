@@ -106,7 +106,6 @@ def main() -> int:
     configure_console("diagnostic", verbose=args.verbose, log_format=args.log_format)
 
     with grbl_protocol.connect(args.port, log) as ser:
-        grbl_protocol.prepare_controller(ser, log)
         for command in MOTION_SETUP:
             send(ser, command)
 

@@ -1172,11 +1172,27 @@ def test_setup_interactive_happy_path_uses_verified_steps(
     hw_mod.platform.quit_camera_aim_app.assert_called_once()
 
 
+@pytest.mark.parametrize("code", ["firmware_mismatch", "profile_mismatch"])
+def test_setup_prompts_to_flash_again_on_arm_mismatch(code, wizard_server):
+    wizard_server.overrides["/api/connect-arm"] = {
+        "status": "error",
+        "code": code,
+        "message": "Controller diagnostic",
+    }
+
+    result = runner.invoke(app, ["--auto"])
+
+    assert result.exit_code == 1
+    assert "Run physiclaw flash again." in result.output
+    assert "Controller diagnostic" not in result.output
+    assert "/api/connect-camera" not in wizard_server.paths()
+
+
 @pytest.mark.parametrize(
     "path,message",
     [
         ("/api/bridge/switch", ("Couldn't show the center circle",)),
-        ("/api/connect-arm", ("Couldn't connect",)),
+        ("/api/connect-arm", ("Couldn't connect", "failed")),
         ("/api/calibrate/arm", ("Couldn't calibrate: failed",)),
         ("/api/calibrate/camera", ("Camera alignment check failed — failed",)),
         ("/api/calibrate/camera-mapping", ("Couldn't map the dots: failed",)),
@@ -1199,6 +1215,7 @@ def test_setup_calibration_failure_stops_before_readiness(path, message, wizard_
     assert result.exit_code == 1
     assert isinstance(result.exception, SystemExit)
     assert all(fragment in result.output for fragment in message)
+    assert "physiclaw flash" not in result.output
     assert "/api/ready" not in wizard_server.paths()
     assert "PhysiClaw is ready" not in result.output
 

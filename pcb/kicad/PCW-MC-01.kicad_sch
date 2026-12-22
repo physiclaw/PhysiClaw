@@ -557,7 +557,7 @@
     )
     (uuid "24d6bc21-9561-5717-98aa-c5884b22e341")
   )
-  (text "External antenna and FluidNC GPIO"
+  (text "External antenna and GPIO assignments"
     (at 118.11 82.55 0)
     (effects
       (font (size 1.57 1.57) (color 38 62 81 1))

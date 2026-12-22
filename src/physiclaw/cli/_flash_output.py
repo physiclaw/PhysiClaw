@@ -5,14 +5,13 @@ import sys
 
 import typer
 
-from physiclaw.cli._flash_layout import FLASH_OFFSETS
 from physiclaw.cli._format import info, section, step_ok, warn
+from physiclaw.common.firmware import FLASH_OFFSETS
 from physiclaw.common.terminal import color_enabled, stdout_text, terminal_width
 
 _IMAGES = {
     FLASH_OFFSETS["bootloader.bin"]: "Bootloader",
     FLASH_OFFSETS["partitions.bin"]: "Partition table",
-    FLASH_OFFSETS["boot_app0.bin"]: "Boot settings",
     FLASH_OFFSETS["firmware.bin"]: "Firmware",
     FLASH_OFFSETS["littlefs.bin"]: "Machine configuration",
 }

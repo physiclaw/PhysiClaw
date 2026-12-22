@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from physiclaw.core.hardware import transport
 from scripts import grbl_jog, grbl_solenoid_test
 
 
@@ -87,9 +88,12 @@ class DiagnosticSerial:
 
 @pytest.fixture
 def diagnostic_device(monkeypatch):
+    monkeypatch.setattr("serial.tools.list_ports.comports", list)
+
     def make(module, replies=(), **kwargs):
         clock = DiagnosticClock()
         timing = SimpleNamespace(monotonic=clock.monotonic, sleep=clock.sleep)
+        monkeypatch.setattr(transport, "time", timing)
         monkeypatch.setattr(module, "time", timing)
         monkeypatch.setattr(module.grbl_protocol, "time", timing)
         monkeypatch.setattr(module.grbl_protocol.grbl, "time", timing)
@@ -101,9 +105,10 @@ def diagnostic_device(monkeypatch):
 @pytest.fixture
 def mks_reply():
     replies = {
-        b"$I\n": b"[VER:4.1 FluidNC v4.1.1 :]\nok\n",
+        b"$I\n": b"[VER:Paw 1.0.0:]\r\nok\r\n",
         b"$/board\n": b"$/board=MKS-DLC32 V2.1\nok\n",
-        b"?": b"<Idle|WPos:0,0>\n",
+        b"$/interlock/arm_pin\n": b"$/interlock/arm_pin=NO_PIN\nok\n",
+        b"?": b"<Idle|WPos:0,0,0|FS:0,0>\n",
     }
 
     def respond(command):

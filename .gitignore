@@ -59,6 +59,7 @@ htmlcov/
 
 # Generated firmware bundles
 firmware/output/
+/firmware/esp32/target/
 
 # FreeCAD generated artifacts (sources live under hardware/parts/)
 hardware/output/

@@ -1,93 +1,81 @@
-# FluidNC firmware
+# Paw firmware
 
-`make firmware` builds one bundle for both boards at `firmware/output/fluidnc.zip`.
-Each board has its own pin assignments and motor driver settings.
+Paw controls XY motion and the solenoid. Both PhysiClaw boards run the
+same ESP32 application. Each board has its own `/config.yaml` in LittleFS.
+At boot, Paw reads that file to configure the motor drivers, pins and timing.
 
-| Controller | `--board` | Machine configuration |
+| Controller | Flash option | Profile |
 | --- | --- | --- |
-| PCW-MC-01 v1.0 | `pcw-mc-01` | [pcw-mc-01/config.yaml](pcw-mc-01/config.yaml) |
-| MKS DLC32 V2.1 | `mks-dlc32` | [mks-dlc32/config.yaml](mks-dlc32/config.yaml) |
+| MKS-DLC32 V2.1 | `--board mks` | [mks-dlc32.yaml](config/mks-dlc32.yaml) |
+| PCW-MC-01 v1.0 | `--board pcw` | [pcw-mc-01.yaml](config/pcw-mc-01.yaml) |
+
+To try Paw without a board, [run the simulator](esp32/README.md#run-the-simulator).
+To change a setting, edit the [board profile](esp32/README.md#configuration),
+rebuild the bundle and flash it with `--bundle`. Keep the `board` label intact.
 
 ## Build and preview
 
-Run the commands from the repository root with Make, [uv](https://docs.astral.sh/uv/)
-and Python 3.12 or later. Each build clears `firmware/output/` except for
-`.cache/`.
+Run these commands from the repository root. You need Make, uv, Python 3.12+
+and stable Rust 1.89+ managed by rustup. Install the pinned Xtensa toolchain
+once.
 
-```bash
-make firmware
-uv run physiclaw flash --bundle firmware/output/fluidnc.zip --dry-run
+```sh
+cargo install espup --locked --version 0.19.0
+espup install --targets esp32 --name esp-1.98 --toolchain-version 1.98.1.0 \
+  --export-file "$HOME/export-esp-198.sh"
 ```
 
-The preview checks both profiles, image sizes, partition boundaries and
-SHA-256 checksums without opening a serial port.
+Load the environment in each new shell, build `paw.zip` and preview it.
+
+```sh
+. "$HOME/export-esp-198.sh"
+make firmware
+uv run physiclaw flash --bundle firmware/esp32/target/paw.zip --dry-run
+```
+
+The [builder](esp32/bundle.py) downloads the pinned bootloader on first use,
+verifies its SHA-256 checksum and caches it. It checks both filesystem
+images with the same configuration loader Paw uses at boot.
+
+The dry run checks the application identity, partition table, profile labels
+and checksums without opening or verifying a serial port. It previews both
+profiles unless you specify `--board`.
 
 ## Flash a board
 
-Back up any custom files on the controller. Flashing replaces its filesystem.
-Connect the board over USB and turn on its 12 V supply.
+**Flashing replaces the entire filesystem, including `/config.yaml`.** Back up
+any files you need. This procedure assumes secure boot and flash encryption
+are disabled.
 
-```bash
-uv run physiclaw flash --bundle firmware/output/fluidnc.zip
+Check the model printed on the board. The CLI infers the profile from the
+USB adapter ID. Paw cannot detect a profile installed on the wrong board.
+Connect USB and the 12 V supply, then close PhysiClaw and any serial monitor
+using the port.
+
+```sh
+uv run physiclaw flash --bundle firmware/esp32/target/paw.zip
 ```
 
-The CLI identifies the board by its USB serial adapter. Use `--port` to
-select among multiple adapters and `--board` if the adapter is unrecognized.
-Without `--bundle`, the CLI downloads the published firmware.
+- If multiple ports appear, add `--port` followed by the board's serial port.
+- If the adapter is unknown, add `--board mks` or `--board pcw`. The CLI
+  rejects a choice that conflicts with a recognized adapter.
+- Omit `--bundle` only if you want to download the published firmware.
+
+Complete the [hardware checks](esp32/README.md#before-running-hardware)
+before moving the gantry or energizing the solenoid.
 
 ## Flash layout
 
-The CLI writes four shared images and one board-specific LittleFS image.
-The ESP32 application targets 4 MiB of flash in DIO mode at 80 MHz.
+Each flash writes three shared images and **one** filesystem using the
+[4 MiB layout](esp32/bundle.py). Both filesystem choices appear at the
+same address in the default preview.
 
-| Offset | Bundle file | Source |
-| --- | --- | --- |
-| `0x1000` | `bootloader.bin` | `wifi/bootloader.bin` from the FluidNC POSIX ZIP |
-| `0x8000` | `partitions.bin` | Adapted from `wifi/partitions.bin` |
-| `0xe000` | `boot_app0.bin` | `common/boot_app0.bin` from the POSIX ZIP |
-| `0x10000` | `firmware.bin` | Converted from `esp32-noradio-firmware.elf` |
-| `0x3d0000` | `<board>/littlefs.bin` | 128 KiB filesystem containing `/config.yaml` |
+| Offset | Image |
+| --- | --- |
+| `0x1000` | `bootloader.bin` |
+| `0x8000` | `partitions.bin` |
+| `0x10000` | `firmware.bin` |
+| `0x3d0000` | `<board>/littlefs.bin` (128 KiB) |
 
-The ZIP also includes both source configurations, the FluidNC release tag
-in `fluidnc_version.txt` and the SHA-256 hashes in `checksums.json`.
-
-The CLI requires 128 KiB for LittleFS and reserves the last 64 KiB at
-`0x3f0000` for [ESP32 core dumps](https://docs.espressif.com/projects/esp-idf/en/v4.4.7/esp32/api-guides/core_dump.html).
-Flashing preserves saved dumps unless you use `--erase` to clear the entire chip.
-
-## Build options
-
-The default release is **v4.1.1**. The builder checks the size and SHA-256
-of both downloads against `PINNED_ASSETS` in [firmware.py](firmware.py).
-Use `make firmware ARGS="--help"` for release and output options.
-
-To use local files, supply the POSIX ZIP and ELF from the same release.
-Keep them outside `firmware/output/` or in its `.cache/` directory.
-
-```bash
-uv run firmware/firmware.py --tag v4.1.1 \
-  --posix-zip /path/to/fluidnc-v4.1.1-posix.zip \
-  --elf /path/to/esp32-noradio-firmware.elf
-```
-
-## Test changes
-
-Put YAML comments on their own lines. FluidNC does not support inline
-comments. When changing the partition layout, update both the builder and
-the [CLI validator](../src/physiclaw/cli/_flash_layout.py).
-
-```bash
-uv run pytest tests/firmware tests/cli/test_flash.py
-```
-
-## Publish
-
-After verifying the bundle, replace the firmware release asset.
-
-```bash
-gh release upload firmware_fluidNC firmware/output/fluidnc.zip \
-  --clobber -R physiclaw/PhysiClaw
-```
-
-Redeploy `PhysiClaw-site` to refresh the [firmware download](https://physiclaw.ai/downloads/firmware/fluidnc.zip)
-used by `physiclaw flash`.
+The last 64 KiB are reserved for core dumps. A normal flash preserves this
+region. `--erase` erases the entire chip before writing the images.

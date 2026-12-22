@@ -1638,7 +1638,7 @@
     )
     (uuid "e7720280-1942-5cbf-930c-badb64efb045")
   )
-  (text "FluidNC controls the idle and alarm LEDs through status_outputs. ${6ea02120-aad1-5a01-8bf8-d99f8b96d8f6:REFERENCE} follows the switched output directly."
+  (text "Paw drives the idle and alarm LEDs. ${6ea02120-aad1-5a01-8bf8-d99f8b96d8f6:REFERENCE} follows the switched solenoid output directly."
     (at 20.32 175.26 0)
     (effects
       (font (size 1.48 1.48) (color 38 62 81 1))

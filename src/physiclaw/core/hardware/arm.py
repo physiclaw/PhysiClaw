@@ -29,8 +29,9 @@ from physiclaw.core.hardware.grbl import (
     NATIVE_SERIAL,
     SerialBackend,
     candidate_ports,
-    detect_grbl,
+    detect_grbl_port,
     prepare_controller,
+    usb_port_info,
 )
 from physiclaw.core.hardware.solenoid import Solenoid
 from physiclaw.core.hardware.transport import SerialTransport, is_idle
@@ -63,7 +64,7 @@ GCODE_REL_FAST = "G91G0 X{x:.3f}Y{y:.3f}"  # relative rapid
 GCODE_REL_LINEAR = "G91G1 X{x:.3f}Y{y:.3f}F{f}"  # relative linear
 GCODE_DWELL = "G4 P{s}"  # dwell for s seconds (planner-side)
 
-# FluidNC config.yaml owns motor idle time and spindle PWM.
+# The controller reads motor idle time and spindle PWM settings from config.yaml.
 MOTION_SETUP = (
     GCODE_MM_UNITS,
     GCODE_ABSOLUTE,
@@ -125,19 +126,26 @@ class StylusArm:
         *,
         backend: SerialBackend = NATIVE_SERIAL,
     ) -> None:
-        if port is None:
-            port = detect_grbl(backend=backend)
-        if port is None:
+        try:
+            selected = (
+                usb_port_info(port, backend=backend)
+                if port is not None
+                else detect_grbl_port(backend=backend, raise_on_unsupported=True)
+            )
+        except OSError as exc:
+            raise DeviceNotFound(f"Cannot list serial ports: {exc}") from exc
+        if selected is None:
             if not candidate_ports(backend=backend):
                 raise DeviceNotFound(
-                    "FluidNC device not found — no serial ports detected; "
-                    "is the control board plugged into USB and its 12V "
-                    "power on?"
+                    "No serial ports detected. Check that the control board is "
+                    "plugged into USB and its 12 V power is on."
                 )
             raise DeviceNotFound(
-                "FluidNC device not found, please specify port manually"
+                "No Paw controller responded. Specify the serial port manually."
             )
 
+        port = selected.device
+        self._expected_board = selected.board
         try:
             self.ser = backend.open(port, baudrate, timeout=3, write_timeout=3)
         except (serial.SerialException, OSError) as exc:
@@ -222,14 +230,16 @@ class StylusArm:
     # ─── Initialization ──────────────────────────────────────
 
     def setup(self) -> None:
-        """Verify FluidNC is ready and set the current position as the origin."""
+        """Verify the controller is ready and set the current position as the origin."""
         time.sleep(0.5)
         startup = self.transport.read_startup().strip()
         if startup:
             log.debug("[GRBL] startup banner: %s", startup)
 
         prepare_controller(
-            self.transport.query, lambda: self.transport.query_status(startup=True)
+            self.transport.query,
+            lambda: self.transport.query_status(startup=True),
+            expected_board=self._expected_board,
         )
         for command in MOTION_SETUP:
             self._send(command)

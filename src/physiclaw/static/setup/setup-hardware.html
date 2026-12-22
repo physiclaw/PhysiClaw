@@ -368,7 +368,7 @@ const STR = {
   s_position_li4: { en: `<b>Keep the phone unlocked and the screen on.</b> Leave the bridge page open without switching to another app.`, zh: `<b>保持手机解锁，屏幕常亮。</b>停留在 bridge 页面，不要切换到其他应用。` },
   s_position_btn: { en: "Everything is in place", zh: "已摆放到位" },
   s_arm_title: { en: "Connect the arm", zh: "连接机械臂" },
-  s_arm_lede: { en: "The arm connects over USB. Make sure its control board has FluidNC firmware installed.", zh: "机械臂通过 USB 连接电脑。请先确认控制板已刷入 FluidNC 固件。" },
+  s_arm_lede: { en: "The arm connects over USB. Make sure its control board runs Paw.", zh: "机械臂通过 USB 连接电脑。请确认控制板已刷入 Paw 固件。" },
   s_arm_card: {
     en: `Check the USB cable and 12 V power supply, and make sure the power is on. Then click <b>Connect arm</b>. PhysiClaw will find and connect the arm automatically.`,
     zh: `确认 USB 线和 12 V 电源都已接好，电源开关已打开。然后点击<b>「连接机械臂」</b>，PhysiClaw 会自动查找并连接。`,
@@ -376,6 +376,10 @@ const STR = {
   s_arm_btn: { en: "Connect arm", zh: "连接机械臂" },
   s_arm_busy: { en: "Connecting…", zh: "连接中…" },
   s_arm_ok: { en: "Arm connected.", zh: "机械臂已连接。" },
+  s_arm_reflash: {
+    en: "Run <code>physiclaw flash</code> again.",
+    zh: "请重新运行 <code>physiclaw flash</code>。",
+  },
   s_arm_err: {
     en: (r) => `Couldn't connect the arm: ${msg(r)}. Check the USB cable and 12 V power supply, then try again.`,
     zh: (r) => `机械臂连接失败：${msg(r)}。请检查 USB 线和 12 V 电源，然后重试。`,
@@ -788,7 +792,13 @@ function footer(ctx, { back, primary } = {}) {
 }
 
 const ADVANCE_DELAY = 700;  // ms — let the success note linger before advancing
-const msg = (r, fallback = t("noResponse")) => String((r.body && (r.body.message || r.body.error)) || fallback).trim().replace(/[.。]+$/, "");
+// Notes use HTML for formatting. Keep device text such as <Alarm|...> literal.
+function escapeHtml(text) {
+  return String(text).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+function msg(r, fallback = t("noResponse")) {
+  return escapeHtml(r.body?.message || r.body?.error || fallback).trim().replace(/[.。]+$/, "");
+}
 
 /* Some endpoints report failure in the response body despite an OK status.
    Use a custom success check for them. Set hold to wait for Continue. */
@@ -925,7 +935,8 @@ function connectArm(ctx) {
     busy: t("s_arm_busy"),
     call: () => api("POST", "/api/connect-arm", null, 40000),
     onOk: () => st.appendChild(note("ok", t("s_arm_ok"))),
-    err: r => t("s_arm_err", r),
+    err: r => ["firmware_mismatch", "profile_mismatch"].includes(r.body?.code)
+      ? t("s_arm_reflash") : t("s_arm_err", r),
     delay: 1500,
   });
   return wrap;
@@ -1018,7 +1029,7 @@ function calibrateCamera(ctx) {
       const chk = await api("POST", "/api/calibrate/camera", null, 20000);
       if (!isOk(chk) || !ctx.active()) return chk;
       st.appendChild($(`<div class="kv"><span>${t("s_camcal_kvRot")} <b>${chk.body.rotation_name}</b></span><span>${t("s_camcal_kvCov")} <b>${Math.round((chk.body.coverage || 0) * 100)}%</b></span></div>`));
-      (chk.body.issues || []).forEach(i => st.appendChild(note("warn", i)));
+      (chk.body.issues || []).forEach(i => st.appendChild(note("warn", escapeHtml(i))));
       busy(go, true, t("s_camcal_busyDots"));
       errorKey = "s_camcal_errMap";
       return api("POST", "/api/calibrate/camera-mapping", null, 150000);
@@ -1067,7 +1078,7 @@ function assistiveTouch(ctx) {
     ok: r => r.ok && r.body && r.body.passed,
     onOk: r => {
       const clip = r.body.clipboard || {};
-      st.appendChild(note("ok", t("s_at_ok", clip.fetched ? (clip.text || "") : null)));
+      st.appendChild(note("ok", t("s_at_ok", clip.fetched ? escapeHtml(clip.text || "") : null)));
     },
     err: () => t("s_at_err"),
   });

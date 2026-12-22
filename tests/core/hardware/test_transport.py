@@ -170,6 +170,31 @@ def test_regression_split_ack_is_reassembled() -> None:
     assert ser.writes == [b"G90\n"]
 
 
+@pytest.mark.parametrize(
+    ("command", "reply", "writes"),
+    [
+        ("$I", b"error:1\n", 2),
+        ("$I", b"error:11\n", 1),
+        ("$I", b"[VER:Paw 1.0.0:]\nerror:1\n", 1),
+        ("$X", b"error:1\n", 1),
+        ("M3 S500", b"error:1\n", 1),
+        ("G0 X1", b"error:1\n", 1),
+    ],
+)
+def test_only_a_bare_identity_line_error_gets_one_retry(command, reply, writes):
+    ser = _FakeSerial([reply, b"error:1\n"])
+    with pytest.raises(ProtocolError, match="GRBL error"):
+        SerialTransport(ser).query(command)
+    assert ser.writes == [(command + "\n").encode()] * writes
+
+
+def test_pending_alarm_prevents_identity_retry():
+    ser = _FakeSerial([b"error:1\nALARM:3\n"])
+    with pytest.raises(DeviceAlarm, match="ALARM:3"):
+        SerialTransport(ser).query("$I")
+    assert ser.writes == [b"$I\n"]
+
+
 def test_query_returns_complete_lines_and_consumes_its_acknowledgment():
     ser = _FakeSerial(
         [b"13 GPIO13 O1\r\n27 G", b"PIO27 O1\r\no", b"k\n", b"error:23\n"]
@@ -353,7 +378,7 @@ def test_query_status_accepts_report_after_diagnostic(diagnostic, mocker) -> Non
         (b"ok", ProtocolError),
         (b"rst:0x1 (POWERON_RESET),boot:0x13 (SPI_FAST_FLASH_BOOT)", ProtocolError),
         (b"[MSG:RST]", ProtocolError),
-        (b"Grbl 4.1 [FluidNC v4.1.1 (esp32-noradio) '$' for help]", ProtocolError),
+        (b"Grbl 1.1 [Paw]", ProtocolError),
     ],
 )
 def test_fault_in_same_read_as_success_blocks_next_move(
@@ -486,7 +511,7 @@ def test_fragmented_error_diagnostic_is_completed_before_next_write():
 @pytest.mark.parametrize("cmd", ["G0 X1", "M5"])
 def test_queued_reset_prevents_a_move_but_never_prevents_release(cmd):
     ser = _FakeSerial()
-    ser.pending.extend(b"Grbl 4.1 [FluidNC]\n")
+    ser.pending.extend(b"Grbl 1.1 [Paw]\n")
     transport = SerialTransport(ser)
     with pytest.raises(ProtocolError, match="GRBL reset"):
         transport.send(cmd)

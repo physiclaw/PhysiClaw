@@ -4841,7 +4841,7 @@
     )
     (uuid "200ad9a3-ff67-5fa6-98f5-bbd27564095a")
   )
-  (text "GPIO27 starts low. The interlock on sheet 9 holds the actuators off until FluidNC asserts ARM."
+  (text "GPIO27 starts low. The interlock on sheet 9 keeps the actuators off until Paw raises ARM."
     (at 20.32 175.26 0)
     (effects
       (font (size 1.48 1.48) (color 38 62 81 1))

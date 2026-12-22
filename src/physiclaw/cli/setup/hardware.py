@@ -216,11 +216,15 @@ def _step_position_rig(auto: bool) -> None:
 
 def _step_connect_arm(auto: bool) -> None:
     print("\n── 3. Connect the arm ──")
-    print("  Control board connected over USB with its 12 V power on — PhysiClaw")
-    print("  scans the computer's serial ports to find it (FluidNC firmware).")
+    print("  Connect the control board over USB and turn on its 12 V power.")
+    print("  PhysiClaw scans the serial ports for a board running Paw.")
     ask("Ready?", auto)
-    if not ok(api("POST", "/api/connect-arm")):
-        _fail("Couldn't connect — check the USB cable and 12 V power")
+    response = api("POST", "/api/connect-arm")
+    if not ok(response):
+        if (response or {}).get("code") in ("firmware_mismatch", "profile_mismatch"):
+            _fail("Run physiclaw flash again.")
+        else:
+            _fail(f"Couldn't connect the arm — {_msg(response)}")
         sys.exit(1)
     _done("Arm connected")
 

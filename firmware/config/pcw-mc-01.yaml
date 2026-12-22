@@ -1,33 +1,29 @@
 name: PhysiClaw
 board: PCW-MC-01 v1.0
 
+# Strike counts time above S750. Contact includes all time above S0.
+solenoid:
+  max_strike_ms: 6000
+  max_contact_ms: 30000
+
+pwm:
+  pwm_hz: 1000
+  output_pin: gpio.32
+
+interlock:
+  arm_pin: gpio.27
+  idle_pin: gpio.18
+  alarm_pin: gpio.19
+
 kinematics:
   CoreXY:
     x_scaler: 1.0
 
 stepping:
   engine: RMT
-  idle_ms: 8000
+  idle_ms: 600000
   pulse_us: 4
   dir_delay_us: 1
-  disable_delay_us: 0
-
-start:
-  must_home: false
-  check_limits: false
-
-user_outputs:
-  digital0_pin: gpio.27
-
-# A reset during motion clears GPIO27 and enters Alarm, skipping after_reset.
-macros:
-  after_reset: "M5&$MD&M64 P0"
-  after_unlock: "M5&$MD&M64 P0"
-
-status_outputs:
-  report_interval_ms: 250
-  idle_pin: gpio.18
-  alarm_pin: gpio.19
 
 uart1:
   txd_pin: gpio.17
@@ -73,14 +69,3 @@ axes:
         use_enable: false
         step_pin: gpio.21
         direction_pin: gpio.22:low
-
-PWM:
-  pwm_hz: 1000
-  output_pin: gpio.32
-  enable_pin: NO_PIN
-  direction_pin: NO_PIN
-  tool_num: 0
-  speed_map: 0=0% 1000=100%
-  s0_with_disable: true
-  disable_with_s0: true
-  off_on_alarm: true

@@ -43,6 +43,7 @@ VIDEO_HD = [*VIDEO, "--resolution", "1080p"]
 DOC = ["--locked", "python", "-m", "hardware"]
 PYTEST = ["--locked", "--group", "dev", "--group", "cad", "pytest"]
 COVERAGE = ["--cov", "--cov-report=term-missing", "--cov-report=html", "--cov-branch"]
+ESP32 = ["--manifest-path", "firmware/esp32/Cargo.toml"]
 ROUTES = [
     ("test-bootstrap", [], [[*PYTEST, "--version"]]),
     ("test", [], [PYTEST]),
@@ -80,10 +81,16 @@ ROUTES = [
     ),
     ("loc", [], [["scripts/loc.py"]]),
     (
-        "firmware",
-        ['ARGS=--tag test --out "bundle path.zip"'],
-        [["firmware/firmware.py", "--tag", "test", "--out", "bundle path.zip"]],
+        "esp32-check",
+        [],
+        [
+            ["fmt", *ESP32, "--check"],
+            ["clippy", "--locked", *ESP32, "--all-targets", "--", "-D", "warnings"],
+            ["test", "--locked", *ESP32],
+            ["-m", "pytest", "-q", "firmware/esp32/tests"],
+        ],
     ),
+    ("firmware", [], [["--script", "firmware/esp32/bundle.py"]]),
     (
         "pcb-check",
         [],
@@ -169,6 +176,7 @@ def make_project(tmp_path, request):
             "-j4",
             f"PY={runner}",
             f"PYTHON={runner}",
+            f"CARGO={runner}",
             *arguments,
         ]
         if os.name == "nt":

@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 import serial as pyserial
 
+from physiclaw.core.hardware.grbl import FirmwareMismatch
 from scripts import grbl_jog, grbl_protocol
 
 
@@ -14,9 +15,9 @@ def _mock_port(mocker, description="USB CP210"):
     mocker.patch.object(pyserial.tools.list_ports, "comports", return_value=[port])
 
 
-def test_connect_probes_fluidnc_and_drains_banner(diagnostic_device, mocker, mks_reply):
+def test_connect_probes_paw_and_drains_banner(diagnostic_device, mocker, mks_reply):
     probe = diagnostic_device(grbl_jog, responder=mks_reply)
-    banner = b"Grbl ready\n"
+    banner = b"Grbl 1.1 [Paw]\r\n"
     port = diagnostic_device(grbl_jog, [banner], responder=mks_reply)
     _mock_port(mocker)
     open_port = mocker.patch.object(pyserial, "Serial", side_effect=[probe, port])
@@ -25,7 +26,7 @@ def test_connect_probes_fluidnc_and_drains_banner(diagnostic_device, mocker, mks
 
     assert probe.writes == [b"$I\n"]
     assert probe.closed
-    assert port.read_sizes == [len(banner)]
+    assert port.read_sizes[0] == len(banner)
     assert not port.replies
     assert connected is port
     assert open_port.call_args_list == [
@@ -34,15 +35,21 @@ def test_connect_probes_fluidnc_and_drains_banner(diagnostic_device, mocker, mks
     ]
 
 
-@pytest.mark.parametrize("description", ["Bluetooth", "Unknown USB device"])
-def test_connect_auto_detection_without_fluidnc_fails_cleanly(
-    diagnostic_device, mocker, description
+@pytest.mark.parametrize(
+    ("description", "reason"),
+    [
+        ("Bluetooth", "No Paw controller responded"),
+        ("Unknown USB device", "unsupported firmware"),
+    ],
+)
+def test_connect_auto_detection_without_supported_controller_fails_cleanly(
+    diagnostic_device, mocker, description, reason
 ):
     probe = diagnostic_device(grbl_jog, responder=lambda _: [b"[VER:1.1h:]\nok\n"])
     _mock_port(mocker, description)
     mocker.patch.object(pyserial, "Serial", return_value=probe)
 
-    with pytest.raises(SystemExit, match="No FluidNC device found"):
+    with pytest.raises(SystemExit, match=reason):
         grbl_protocol.connect(None, grbl_jog.log)
     assert probe.writes == ([] if description == "Bluetooth" else [b"$I\n"])
 
@@ -52,17 +59,44 @@ def test_connect_skips_unopenable_candidate(diagnostic_device, mocker):
     _mock_port(mocker)
     mocker.patch.object(pyserial, "Serial", side_effect=OSError("port busy"))
 
-    with pytest.raises(SystemExit, match="No FluidNC device found"):
+    with pytest.raises(SystemExit, match="No Paw controller responded"):
         grbl_protocol.connect(None, grbl_jog.log)
 
 
-def test_connect_does_not_block_for_a_missing_banner(diagnostic_device, mocker):
-    port = diagnostic_device(grbl_jog)
+def test_connect_does_not_block_for_a_missing_banner(
+    diagnostic_device, mocker, mks_reply
+):
+    def respond(command):
+        if command == b"$I\n":
+            assert not port.read_sizes
+        return mks_reply(command)
+
+    port = diagnostic_device(grbl_jog, responder=respond)
     mocker.patch.object(pyserial, "Serial", return_value=port)
 
-    with grbl_protocol.connect("FAKE", grbl_jog.log):
-        assert not port.read_sizes
+    grbl_protocol.connect("FAKE", grbl_jog.log).close()
     assert port.closed
+
+
+def test_connect_retries_only_identity_after_discarded_line(
+    diagnostic_device, mocker, mks_reply
+):
+    def respond(command):
+        if len(port.writes) == 1:
+            return [b"error:1\n"]
+        return mks_reply(command)
+
+    port = diagnostic_device(grbl_jog, responder=respond)
+    mocker.patch.object(pyserial, "Serial", return_value=port)
+
+    grbl_protocol.connect("FAKE", grbl_jog.log).close()
+    assert port.writes == [
+        b"$I\n",
+        b"$I\n",
+        b"$/board\n",
+        b"?",
+        b"$/interlock/arm_pin\n",
+    ]
 
 
 @pytest.mark.parametrize("stage", ["read", "reset_input_buffer"])
@@ -93,30 +127,49 @@ def test_connect_interrupted_settle_closes_open_handle(diagnostic_device, mocker
 def test_legacy_firmware_is_rejected_before_unlock_or_actuation(
     diagnostic_script, diagnostic_device, monkeypatch, mocker
 ):
-    serial = diagnostic_device(diagnostic_script, [b"[VER:1.1h:]\nok\n", b"<Alarm>\n"])
-    mocker.patch.object(grbl_protocol, "connect", return_value=serial)
+    serial = diagnostic_device(
+        diagnostic_script, responder=lambda _: [b"[VER:1.1h:]\nok\n"]
+    )
+    mocker.patch.object(pyserial, "Serial", return_value=serial)
     mocker.patch.object(diagnostic_script, "configure_console")
     monkeypatch.setattr(sys, "argv", ["diagnostic", "--port", "FAKE"])
 
-    with pytest.raises(RuntimeError, match="FluidNC"):
+    with pytest.raises(RuntimeError, match="Paw firmware required"):
         diagnostic_script.main()
     assert serial.writes == [b"$I\n"]
     assert serial.closed
 
 
-def test_mks_unlock_requires_a_fresh_idle_status(diagnostic_device):
-    serial = diagnostic_device(
-        grbl_jog,
+def test_diagnostic_wrong_board_cannot_unlock(diagnostic_device, mocker, mks_reply):
+    probe = diagnostic_device(grbl_jog, responder=mks_reply)
+    serial = diagnostic_device(grbl_jog, responder=mks_reply)
+    pcw = SimpleNamespace(device="COM12", vid=0x10C4, pid=0xEA60, description="CP2102N")
+    mocker.patch.object(pyserial.tools.list_ports, "comports", side_effect=[[pcw], []])
+    mocker.patch.object(pyserial, "Serial", side_effect=[probe, serial])
+
+    with pytest.raises(FirmwareMismatch, match="PCW-MC-01"):
+        grbl_protocol.connect(None, grbl_jog.log)
+
+    assert serial.closed
+    assert serial.writes == [b"$I\n", b"$/board\n"]
+
+
+def test_mks_unlock_requires_a_fresh_idle_status(diagnostic_device, mocker):
+    replies = iter(
         [
-            b"[VER:4.1 FluidNC v4.1.1 :]\nok\n",
+            b"[VER:Paw 1.0.0:]\r\nok\r\n",
             b"$/board=MKS-DLC32 V2.1\nok\n",
             b"<Alarm>\n",
+            b"$/interlock/arm_pin=NO_PIN\nok\n",
             b"ok\n",
-            b"<Idle>\n",
+            b"<Idle|MPos:0,0,0|FS:0,0>\n",
         ],
     )
-    grbl_protocol.prepare_controller(serial, grbl_jog.log)
-    assert serial.writes == [b"$I\n", b"$/board\n", b"?", b"$X\n", b"?"]
+    serial = diagnostic_device(grbl_jog, responder=lambda _: [next(replies)])
+    mocker.patch.object(pyserial, "Serial", return_value=serial)
+    grbl_protocol.connect("FAKE", grbl_jog.log).close()
+    probe = [b"$I\n", b"$/board\n", b"?", b"$/interlock/arm_pin\n"]
+    assert serial.writes == [*probe, b"$X\n", b"?"]
 
 
 @pytest.mark.parametrize(
@@ -130,25 +183,25 @@ def test_mks_unlock_requires_a_fresh_idle_status(diagnostic_device):
         (b"rst:0x1\n<Idle>", b"O1", "GRBL reset"),
         (b"ok\n<Idle>", b"O1", "Unexpected GRBL acknowledgment"),
         (b"<Idle>", b"O0", "gate is disabled"),
-        (b"<Idle>", b"O1", None),
+        (b"<Idle|MPos:0,0,0|FS:0,0>", b"O1", None),
     ],
 )
 def test_pcw_diagnostics_obey_arm_interlock_and_profile(
     diagnostic_script, diagnostic_device, monkeypatch, mocker, status, gate, error
 ):
     replies = {
-        b"$I\n": b"[VER:4.1 FluidNC v4.1.1 :]\nok\n",
+        b"$I\n": b"[VER:Paw 1.0.0:]\r\nok\r\n",
         b"$/board\n": b"$/board=PCW-MC-01 v1.0\nok\n",
         b"?": status + b"\n",
-        b"$/user_outputs/digital0_pin\n": b"$/user_outputs/digital0_pin=gpio.27\nok\n",
+        b"$/interlock/arm_pin\n": b"$/interlock/arm_pin=gpio.27\nok\n",
         b"$GD\n": b"27 GPIO27 " + gate + b"\nok\n",
     }
     serial = diagnostic_device(
         diagnostic_script, responder=lambda cmd: [replies.get(cmd, b"ok\n")]
     )
-    mocker.patch.object(grbl_protocol, "connect", return_value=serial)
+    mocker.patch.object(pyserial, "Serial", return_value=serial)
     mocker.patch.object(diagnostic_script, "configure_console")
-    monkeypatch.setattr(sys, "argv", ["diagnostic"])
+    monkeypatch.setattr(sys, "argv", ["diagnostic", "--port", "FAKE"])
     if error:
         with pytest.raises(RuntimeError, match=error):
             diagnostic_script.main()
@@ -230,11 +283,16 @@ def test_send_controller_failure_is_not_swallowed(
         diagnostic_script.send(serial, "$13=0")
 
 
-def test_setup_rejects_excessive_query_reply_before_board_selection(diagnostic_device):
-    serial = diagnostic_device(grbl_jog, [b"[MSG:waiting]\n" * 320 + b"ok\n"])
+def test_setup_rejects_excessive_query_reply_before_board_selection(
+    diagnostic_device, mocker
+):
+    serial = diagnostic_device(
+        grbl_jog, responder=lambda _: [b"[MSG:waiting]\n" * 320 + b"ok\n"]
+    )
+    mocker.patch.object(pyserial, "Serial", return_value=serial)
 
     with pytest.raises(RuntimeError, match="query reply exceeds"):
-        grbl_protocol.prepare_controller(serial, grbl_jog.log)
+        grbl_protocol.connect("FAKE", grbl_jog.log)
 
     assert serial.timeout == 3
     assert serial.writes == [b"$I\n"]

@@ -242,6 +242,36 @@ for (const language of ['en', 'zh']) {
   });
 }
 
+for (const [language, guidance] of [
+  ['en', /Run physiclaw flash again\./],
+  ['zh', /请重新运行 physiclaw flash。/],
+]) {
+  test(`arm connection errors preserve Paw status reports (${language})`, async () => {
+    const ui = await createSetup({language});
+    ui.overrides.set('/api/connect-arm', () => ({
+      status: 'error', message: 'GRBL alarm: <Alarm|MPos:0,0,0|FS:0,0>',
+    }));
+    await ui.startAuto();
+
+    const error = ui.el('panel').querySelector('.note.err').textContent;
+    assert.match(error, /Alarm\|MPos:0,0,0\|FS:0,0/);
+    assert.doesNotMatch(error, /physiclaw flash/);
+  });
+
+  for (const code of ['firmware_mismatch', 'profile_mismatch']) {
+    test(`${code} prompts the user to flash again (${language})`, async () => {
+      const ui = await createSetup({language});
+      ui.overrides.set('/api/connect-arm', () => ({status: 'error', code, message: 'Controller diagnostic'}));
+      await ui.startAuto();
+
+      const error = ui.el('panel').querySelector('.note.err').textContent;
+      assert.match(error, guidance);
+      assert.doesNotMatch(error, /Controller diagnostic|12 V/);
+      assert.equal(calls(ui, '/api/connect-camera').length, 0);
+    });
+  }
+}
+
 for (const [url, step] of [
   ['/api/connect-arm', 2], ['/api/connect-camera', 3], ['/api/calibrate/viewport-shift', 4],
   ['/api/calibrate/arm', 5], ['/api/calibrate/camera', 6], ['/api/calibrate/camera-mapping', 6],
@@ -258,6 +288,11 @@ for (const [url, step] of [
     assert.equal(ui.state().working, false);
     assert.equal(calls(ui, url).length, 1);
     assert.equal(ui.el('panel').querySelectorAll('.note.err').length, 1);
+    if (url === '/api/connect-arm') {
+      const error = ui.el('panel').querySelector('.note.err').textContent;
+      assert.match(error, /Fixture failure.*USB.*12 V/);
+      assert.doesNotMatch(error, /physiclaw flash/);
+    }
     assert.equal(calls(ui, '/api/ready').length, 0);
 
     ui.overrides.delete(url);

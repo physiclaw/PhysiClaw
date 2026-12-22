@@ -51,7 +51,7 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
         python: ["3.12", "3.13", "3.14"]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 45 || 30 }}
+    timeout-minutes: ${{ (matrix.os == 'windows-latest' || (matrix.os == 'ubuntu-latest' && matrix.python == '3.12')) && 45 || 30 }}
     env:
       PYTHONUTF8: "1"
     steps:
@@ -90,25 +90,28 @@ jobs:
         id: bootstrap
         run: make test-bootstrap
 
-      - name: Cache FluidNC release inputs
-        if: &python312_ready ${{ !cancelled() && steps.bootstrap.outcome == 'success' && matrix.python == '3.12' }}
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          key: fluidnc-inputs-${{ hashFiles('firmware/firmware.py') }}
-          enableCrossOsArchive: true
-          path: |
-            firmware/output/.cache/*/fluidnc-*-posix.zip
-            firmware/output/.cache/*/esp32-noradio-firmware.elf
+      - name: Check Paw ESP32 firmware
+        if: &esp32_ready ${{ !cancelled() && steps.bootstrap.outcome == 'success' && runner.os == 'Linux' && matrix.python == '3.12' }}
+        run: make esp32-check PY="uv run --locked --offline"
 
-      - name: Build the FluidNC bundle
+      - name: Test PhysiClaw clients against the Paw simulator
+        if: *esp32_ready
+        run: uv run --locked --offline pytest -q tests/firmware/host_clients.py
+
+      - name: Build Paw from the checkout
         id: firmware
-        if: *python312_ready
-        timeout-minutes: 5
-        run: make firmware
+        if: *esp32_ready
+        timeout-minutes: 15
+        run: |
+          cargo install espup --locked --version 0.19.0
+          espup install --targets esp32 --name esp-1.98 --toolchain-version 1.98.1.0 \
+            --export-file "$RUNNER_TEMP/export-esp-198.sh"
+          . "$RUNNER_TEMP/export-esp-198.sh"
+          make firmware
 
       - name: Check MKS and PCW flash images without USB
         if: ${{ !cancelled() && steps.firmware.outcome == 'success' }}
-        run: uv run --locked --offline physiclaw flash --bundle firmware/output/fluidnc.zip --dry-run
+        run: uv run --locked --offline physiclaw flash --bundle firmware/esp32/target/paw.zip --dry-run
 
       # Explicit readiness guards let independent checks finish after a failure.
       # A failing check still fails the job; setup failures stop dependent checks.
@@ -151,7 +154,7 @@ jobs:
       # packages or Node runtime are needed by the Python application.
       - id: node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: *python312_ready
+        if: &python312_ready ${{ !cancelled() && steps.bootstrap.outcome == 'success' && matrix.python == '3.12' }}
         with:
           node-version: "22"
           package-manager-cache: false

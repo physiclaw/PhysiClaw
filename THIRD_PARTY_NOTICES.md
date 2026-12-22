@@ -1,17 +1,25 @@
 # Third-Party Notices
 
-PhysiClaw is [MIT](LICENSE)-licensed. It redistributes two components under
-their own copyleft terms (full texts in [`licenses/`](licenses/)):
+PhysiClaw is [MIT](LICENSE)-licensed. The following components have their
+own licenses.
 
-| Component | Version | License | Copyright | Source |
-|---|---|---|---|---|
-| **FluidNC** firmware (arm controller) | Recorded in the bundle's `fluidnc_version.txt` (`noradio`) | [GPL-3.0](licenses/GPL-3.0.txt) | © the FluidNC project | <https://github.com/bdring/FluidNC> |
-| **OmniParser `icon_detect`** model (icon detection) | v2.0 | [AGPL-3.0](licenses/AGPL-3.0.txt) | © Microsoft; YOLOv8 © Ultralytics | <https://huggingface.co/microsoft/OmniParser-v2.0> |
+## Paw firmware
 
-Both are redistributed **unmodified**: FluidNC as the upstream flash images
-(`physiclaw flash`), `icon_detect` as the same weights converted `.pt`→`.onnx`
-(`physiclaw setup local-vision-model`). Corresponding source is the upstream
-release above — for FluidNC, use the tag recorded in `fluidnc_version.txt`;
-our build recipe is in `firmware/firmware.py` and our flash recipe is in
-`src/physiclaw/cli/flash.py`; PhysiClaw's own source is public, satisfying
-AGPL-3.0 §13. We do **not** use OmniParser's separate (MIT) `icon_caption` model.
+The [Paw builder](firmware/esp32/bundle.py) uses the
+[ESP-IDF bootloader distributed with espflash 4.3.0](https://github.com/esp-rs/espflash/tree/117be8448ca9b55bfaefc45383158f7c4162446e/espflash/resources/bootloaders).
+It sets the flash parameters to DIO, 80 MHz and 4 MiB and updates the image
+digest. See the [Apache License 2.0](licenses/Apache-2.0.txt) and
+[Espressif's copyright and license notices](https://docs.espressif.com/projects/esp-idf/en/v5.5.1/esp32/COPYRIGHT.html).
+
+The [Cargo lockfile](firmware/esp32/Cargo.lock) records the Rust dependencies
+used to build Paw.
+
+## Local vision
+
+[OmniParser `icon_detect` v2.0](https://huggingface.co/microsoft/OmniParser-v2.0)
+is distributed under [AGPL-3.0](licenses/AGPL-3.0.txt).
+Copyright © Microsoft. YOLOv8 copyright © Ultralytics.
+
+`physiclaw setup local-vision-model` installs the same weights converted
+from `.pt` to `.onnx`. The corresponding source is the upstream release linked
+above. PhysiClaw does not use the separate `icon_caption` model.

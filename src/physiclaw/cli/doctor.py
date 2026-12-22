@@ -86,7 +86,11 @@ def _offline_hardware_lines(deep: bool) -> Iterator[Check]:
     camera failures so one unavailable device does not hide later checks.
     """
     from physiclaw import port as os_platform
-    from physiclaw.core.hardware.grbl import candidate_ports, detect_grbl
+    from physiclaw.core.hardware.grbl import (
+        FirmwareMismatch,
+        candidate_ports,
+        detect_grbl,
+    )
 
     yield _fmt_info("Server", "Not running", "Checking connected hardware directly.")
     yield _fmt_info("USB scan", "Checking for the arm; about 2 seconds per port.")
@@ -95,7 +99,7 @@ def _offline_hardware_lines(deep: bool) -> Iterator[Check]:
     grbl_logger.setLevel(logging.CRITICAL)
     try:
         try:
-            grbl_port = detect_grbl()
+            grbl_port = detect_grbl(raise_on_unsupported=True)
         finally:
             grbl_logger.setLevel(prev_level)
         if grbl_port:
@@ -105,7 +109,7 @@ def _offline_hardware_lines(deep: bool) -> Iterator[Check]:
             if relevant:
                 yield _fmt_warn(
                     "Arm",
-                    "No FluidNC controller responded",
+                    "No Paw controller responded",
                     f"Ports checked: {', '.join(relevant)}",
                     "Check the USB connection and the control board's 12V power.",
                 )
@@ -115,6 +119,8 @@ def _offline_hardware_lines(deep: bool) -> Iterator[Check]:
                     "No serial ports detected",
                     "Connect the control board by USB and turn on its 12V power.",
                 )
+    except FirmwareMismatch as e:
+        yield _fmt_warn("Arm", "Unsupported firmware", str(e))
     except Exception as e:
         yield _fmt_error("Arm", "Connection check failed", f"{type(e).__name__}: {e}")
 

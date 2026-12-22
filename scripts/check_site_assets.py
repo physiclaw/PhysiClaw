@@ -116,10 +116,10 @@ INVENTORY = Inventory(
             for name in ("arm-phone.svg", "crab.svg", "favicon.ico", "favicon.svg")
         ),
         Asset(
-            file="downloads/firmware/fluidnc.zip",
-            web_url="https://physiclaw.ai/downloads/firmware/fluidnc.zip",
-            github_source_url="https://github.com/physiclaw/PhysiClaw/blob/main/firmware/firmware.py",
-            release_asset_url=f"{RELEASES}/firmware_fluidNC/fluidnc.zip",
+            file="downloads/firmware/paw.zip",
+            web_url="https://physiclaw.ai/downloads/firmware/paw.zip",
+            github_source_url="https://github.com/physiclaw/PhysiClaw/blob/main/firmware/esp32/bundle.py",
+            release_asset_url=f"{RELEASES}/firmware_paw/paw.zip",
             check="release",
         ),
         *(

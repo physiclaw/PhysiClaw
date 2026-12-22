@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 
 from physiclaw.core.calibration.state import Calibration
+from physiclaw.core.hardware.grbl import BoardProfileMismatch, FirmwareMismatch
 from physiclaw.core.setup import hardware_handlers as handler
 from physiclaw.core.setup.hardware_handlers import (
     handle_camera_preview,
@@ -39,6 +40,31 @@ async def test_handle_connect_arm_happy_path() -> None:
     assert "Arm connected" in body["message"]
     rig.acquire.assert_called_once()
     rig.connect_arm.assert_called_once()
+    rig.release.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (FirmwareMismatch("The controller requires Paw."), "firmware_mismatch"),
+        (BoardProfileMismatch("Check the port and board profile."), "profile_mismatch"),
+    ],
+)
+async def test_handle_connect_arm_reports_incompatible_firmware(
+    error: FirmwareMismatch, code: str
+) -> None:
+    rig = _rig_mock()
+    rig.connect_arm.side_effect = error
+
+    resp = await handle_connect_arm(_fake_request(), rig)
+
+    assert resp.status_code == 409
+    assert _read_json(resp) == {
+        "status": "error",
+        "code": code,
+        "message": str(error),
+    }
     rig.release.assert_called_once()
 
 

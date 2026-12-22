@@ -1,8 +1,9 @@
-.PHONY: test-bootstrap test test-cov test-all-cov test-fast test-encoding test-encoding-0 test-encoding-1 test-slow test-integration test-all testall test-ui mutate lint fmt typecheck loc help firmware pcb-build pcb-check bump build publish release release-check release-start release-status release-approve release-watch docs-deploy check-site-assets \
+.PHONY: test-bootstrap test test-cov test-all-cov test-fast test-encoding test-encoding-0 test-encoding-1 test-slow test-integration test-all testall test-ui mutate lint fmt typecheck loc help firmware esp32-check pcb-build pcb-check bump build publish release release-check release-start release-status release-approve release-watch docs-deploy check-site-assets \
         manual video video-hd hw-help hw-parts hw-build hw-blender hw-video hw-check hw-step hw-print hw-manual hw-manual-pdf hw-sourcing hw-url hw-drawing hw-rebuild hw-preflight hw-prepare hw-verify hw-publish hw-release
 
 PY ?= uv run
 PYTHON ?= $(PY) python
+CARGO ?= cargo
 
 # Collecting tests imports CAD modules, so sync both dependency groups.
 PYTEST = $(PY) --locked --group dev --group cad pytest
@@ -47,7 +48,8 @@ help:
 	@echo "  loc                   - Total = Code + Test + PCB + Text (NO_COLOR=1 for plain output)"
 	@echo "  pcb-check             - run the PCB Python tests without KiCad"
 	@echo "  pcb-build             - check PCB and generate JLC files and 3D views (ARGS=--no-3d to skip rendering)"
-	@echo "  firmware [ARGS=...]    - rebuild fluidnc.zip, preserve output/.cache; ARGS=--help for options"
+	@echo "  firmware              - build Paw for both boards at firmware/esp32/target/paw.zip"
+	@echo "  esp32-check           - format checks, Clippy, Rust tests and serial protocol tests"
 	@echo "  bump [VERSION=X.Y.Z]   - increment a stable version's patch number by default."
 	@echo "                          Set VERSION explicitly for major/minor/prereleases."
 	@echo "                          Commits version + lockfile locally; push main before release."
@@ -127,7 +129,14 @@ loc:
 
 # Standalone PEP 723 script; uv supplies the image build dependencies.
 firmware:
-	@$(PY) firmware/firmware.py $(ARGS)
+	@$(PY) --script firmware/esp32/bundle.py
+
+# Run with the host compiler. Only device builds need the Xtensa toolchain.
+esp32-check:
+	$(CARGO) fmt --manifest-path firmware/esp32/Cargo.toml --check
+	$(CARGO) clippy --locked --manifest-path firmware/esp32/Cargo.toml --all-targets -- -D warnings
+	$(CARGO) test --locked --manifest-path firmware/esp32/Cargo.toml
+	$(PYTHON) -m pytest -q firmware/esp32/tests
 
 pcb-check:
 	$(PY) --locked --group dev pytest -m "" tests/pcb
