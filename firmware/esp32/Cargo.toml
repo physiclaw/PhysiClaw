@@ -34,6 +34,9 @@ esp-alloc = { version = "0.9", features = ["esp32"] }
 # The build script validates the shipped profiles with src/config.
 libm = "0.2"
 
+[dev-dependencies]
+const-str = "1"
+
 [profile.release]
 lto = "fat"
 codegen-units = 1

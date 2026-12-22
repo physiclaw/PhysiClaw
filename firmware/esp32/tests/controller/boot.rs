@@ -3,6 +3,16 @@ use super::{Controller, MKS, PCW, Rig, STARTUP_PINS, boot_image, config, profile
 use std::error::Error;
 
 #[test]
+fn littlefs_boot_accepts_lf_and_crlf_profiles() {
+    for yaml in [MKS, PCW] {
+        let expected = profile(yaml);
+        let crlf = yaml.replace('\n', "\r\n");
+        assert_eq!(boot_image(Some(yaml.as_bytes())).unwrap(), expected);
+        assert_eq!(boot_image(Some(crlf.as_bytes())).unwrap(), expected);
+    }
+}
+
+#[test]
 fn boot_errors_preserve_the_invalid_setting_for_both_engines() {
     for yaml in [MKS, PCW] {
         let invalid = yaml.replace("pwm_hz: 1000", "pwm_hz: 0");
