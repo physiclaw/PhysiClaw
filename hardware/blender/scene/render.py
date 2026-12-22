@@ -21,8 +21,9 @@ class Settings:
         return int(os.environ.get("PHYSICLAW_SAMPLES", 64 if self.high or card else 6))
 
 
-def select_device(context: Any, cycles: Any, *, high: bool) -> None:
+def select_device(context: Any, *, high: bool) -> None:
     """Choose a usable GPU in the render process, leaving baked scenes portable."""
+    cycles = context.scene.cycles
     prefs = context.preferences.addons["cycles"].preferences
     available = {entry[0] for entry in prefs.get_device_types(context)}
     for backend in ("OPTIX", "METAL"):
@@ -39,6 +40,8 @@ def select_device(context: Any, cycles: Any, *, high: bool) -> None:
         if not names:
             continue
         cycles.device = "GPU"
+        # Reusing data in long OptiX renders can turn the PA12 finish black.
+        context.scene.render.use_persistent_data = not (backend == "OPTIX" and high)
         if backend == "OPTIX" and not high:
             cycles.denoiser = "OPTIX"
             cycles.denoising_use_gpu = True
@@ -85,14 +88,13 @@ def configure(scene: Any, settings: Settings = SCENE_DEFAULTS) -> None:
 
 def run(mode: str, folder: Path, settings: Settings) -> None:
     """Render the current scene in the format requested by the host pipeline."""
-    from hardware.blender.scene import studio
     from hardware.blender.scene.api import bpy
 
     scene = bpy.context.scene
     if mode == "display":
         settings = Settings(1080)
     configure(scene, settings)
-    select_device(bpy.context, scene.cycles, high=settings.high)
+    select_device(bpy.context, high=settings.high)
     render = scene.render
     if mode == "movie":
         # FFmpeg holds this one picture for the duration of the end card.
@@ -114,6 +116,8 @@ def run(mode: str, folder: Path, settings: Settings) -> None:
         render.filepath = str(folder / "rails.exr")
         bpy.ops.render.render(write_still=True)
     elif mode == "pictures":
+        from hardware.blender.scene import studio
+
         scene.frame_set(scene.frame_end)
         render.use_motion_blur = False
         render.image_settings.file_format = "PNG"

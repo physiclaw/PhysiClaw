@@ -19,6 +19,7 @@ from PIL import Image
 from hardware.blender import artwork, parts, pipeline, progress, video
 from hardware.blender.__main__ import chapter_id, main
 from hardware.blender.animation import camera, handset, opener, timeline, timing
+from hardware.blender.animation.motion.tracks import Motion
 from hardware.blender.chapters import (
     ASSEMBLY,
     ASSEMBLY_CHAPTERS,
@@ -98,6 +99,23 @@ def test_part_visibility_matches_across_assembly_cuts(part_bounds):
     pairs = np.column_stack((cuts - 1, cuts)).ravel()
     opacity = timeline.poses(time[pairs], part_bounds)[:, :, 4]
     np.testing.assert_array_equal(opacity[::2], opacity[1::2])
+
+
+def test_contact_shadows_follow_staged_parts_only_during_fades(part_bounds):
+    states = Motion(np.arange(4, dtype=float), part_bounds).state
+    # The loose beam starts in front of its installed position.
+    states[:3, 133, 1:4] = timing.BEAM_STAGE
+    states[:, 133, 4] = [0, 0.1, 0.8, 1]
+    # All four parts of the USB plug must share one footprint.
+    states[:, 379:383, 1] = [10, 20, 30, 40]
+    states[:, 379:383, 4] = [[0.0], [0.0], [0.25], [1.0]]
+    beam, plug = timeline.contact_fades(states, part_bounds)
+    center = np.array(timing.BEAM_STAGE[:2]) * 0.001
+    np.testing.assert_allclose(beam[0], [center - 0.031, center + 0.031])
+    np.testing.assert_allclose(beam[1], [1, 0.1, 0.8, 1])
+    np.testing.assert_allclose(plug[0], [[0.009, -0.001], [0.041, 0.001]])
+    np.testing.assert_allclose(plug[1], [1, 1, 0.25, 1])
+    assert not timeline.contact_fades(states[[0, 3]], part_bounds)
 
 
 def test_overviews_look_down_from_the_front_left(camera_track):
@@ -446,7 +464,9 @@ def test_cached_scene_path_on_legacy_output_stream(scene_output, tmp_path, monke
     assert b"Scenes" not in output
 
 
-def _cycles_device(backend, *, settings=DEFAULT_SETTINGS, driver=True, oidn=True):
+def _cycles_device(
+    backend, *, settings=DEFAULT_SETTINGS, driver=True, oidn=True, persistent=True
+):
     bpy = MagicMock()
     prefs = bpy.context.preferences.addons["cycles"].preferences
     gpu = SimpleNamespace(type=backend, name="GPU", meets_driver_requirement=driver)
@@ -458,17 +478,16 @@ def _cycles_device(backend, *, settings=DEFAULT_SETTINGS, driver=True, oidn=True
     scene.get.return_value = False
     render.configure(scene)
     assert scene.cycles.device == "CPU"
-    modules = {
-        "hardware.blender.scene.api": SimpleNamespace(bpy=bpy),
-        "hardware.blender.scene.studio": MagicMock(),
-    }
-    with patch.dict(sys.modules, modules):
+    with patch.dict(
+        sys.modules, {"hardware.blender.scene.api": SimpleNamespace(bpy=bpy)}
+    ):
         render.run("movie", Path("frames"), settings)
     bpy.ops.render.render.assert_called_once_with(animation=True)
     assert scene.render.resolution_y == settings.height
     assert scene.render.resolution_x == settings.height * 16 // 9
     assert scene.render.use_motion_blur is settings.high
     assert scene.cycles.use_adaptive_sampling is settings.high
+    assert scene.render.use_persistent_data is persistent
     if scene.cycles.device == "GPU":
         prefs.get_devices_for_type.assert_called_once_with(backend)
         assert prefs.compute_device_type == backend
@@ -492,13 +511,29 @@ def test_quality_is_independent_of_resolution(height, monkeypatch):
     assert low.samples(card=False) == 6
     assert high.samples(card=False) == low.samples(card=True) == 64
     assert _cycles_device("OPTIX", settings=low, oidn=False) == ("GPU", "OPTIX", True)
-    assert _cycles_device("OPTIX", settings=high) == ("GPU", "OPENIMAGEDENOISE", True)
+    device = _cycles_device("OPTIX", settings=high, persistent=False)
+    assert device == ("GPU", "OPENIMAGEDENOISE", True)
 
 
 def test_cycles_without_a_usable_gpu():
     expected = ("CPU", "OPENIMAGEDENOISE", False)
     assert _cycles_device("NONE") == expected
     assert _cycles_device("METAL", driver=False) == expected
+    assert _cycles_device("OPTIX", driver=False) == expected
+
+
+@pytest.mark.parametrize(
+    ("label", "degrees"), [("Motor pulley", 60), ("Pulley2GT20T", 32)]
+)
+def test_pulley_bevel_preserves_the_set_screw_chamfers(label, degrees):
+    with patch.dict(sys.modules, {"hardware.blender.scene.api": MagicMock()}):
+        from hardware.blender.scene.solids import _bevel
+
+        obj = MagicMock()
+        _bevel(obj, label)
+    assert obj.modifiers.new.return_value.angle_limit == pytest.approx(
+        np.radians(degrees)
+    )
 
 
 def test_shared_scene_cache_excludes_artwork_music_and_video(monkeypatch, tmp_path):

@@ -14,7 +14,23 @@ from hardware.blender.animation.motion.tracks import (
     group,
 )
 
-__all__ = ["PART_COUNT", "Values", "gantry", "poses"]
+__all__ = ["PART_COUNT", "ContactFades", "Values", "contact_fades", "gantry", "poses"]
+
+ContactFades = list[tuple[timing.Array, Values]]
+
+# One footprint per reveal. Allow 30 mm of soft shadow in open space.
+_BENCH_REVEALS = (
+    ([12], 0),  # Frame screws
+    ([14], 0),
+    ([16], 0),
+    ([18], 0),
+    ([133], 30),  # Loose crossbeam
+    ([134], 0),  # Beam nuts
+    ([135], 0),
+    ([272], 30),  # Camera bracket
+    ([282], 30),  # Controller holder
+    (group((379, 382)), 0),  # USB plug
+)
 
 
 def poses(time: NDArray[np.float64], bounds: NDArray[np.float64]) -> Values:
@@ -49,6 +65,22 @@ def poses(time: NDArray[np.float64], bounds: NDArray[np.float64]) -> Values:
     if np.any(time >= 18.97):
         timing.adjust(time, motion.state)
     return motion.state
+
+
+def contact_fades(states: Values, bounds: timing.Array) -> ContactFades:
+    """Pair each stationary reveal's footprint in metres with its shadow opacity."""
+    fades: ContactFades = []
+    for ids, margin in _BENCH_REVEALS:
+        alpha = states[:, ids[0], 4]
+        fading = (alpha > 0) & (alpha < 1)
+        if not fading.any():
+            continue
+        offset = states[np.argmax(fading), ids, 1:3]
+        low = (bounds[ids, 0, :2] + offset).min(axis=0) - margin
+        high = (bounds[ids, 1, :2] + offset).max(axis=0) + margin
+        # Hidden geometry casts no shadow. Leave the bench unchanged then.
+        fades.append((np.array([low, high]) * 0.001, np.where(fading, alpha, 1.0)))
+    return fades
 
 
 def _travel_checks(motion: Motion) -> None:

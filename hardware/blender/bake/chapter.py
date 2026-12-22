@@ -7,6 +7,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from hardware.blender import chapters, parts
+from hardware.blender.animation import timeline
 from hardware.blender.animation.timing import ease
 from hardware.blender.bake import details, display, routing
 from hardware.blender.scene import motion_details, render, studio, threads, tools
@@ -111,7 +112,10 @@ def animate_parts(
 
 
 def animate_studio(
-    scene: Any, views: NDArray[np.float32], times: NDArray[np.float64]
+    scene: Any,
+    views: NDArray[np.float32],
+    times: NDArray[np.float64],
+    fades: timeline.ContactFades,
 ) -> None:
     cam = tools.object_for("Assembly view", bpy.data.cameras.new("Assembly view"))
     cam.data.type = "ORTHO"
@@ -119,7 +123,7 @@ def animate_studio(
     cam.data.clip_start, cam.data.clip_end = 0.001, 5
     cam.rotation_mode = "QUATERNION"
     scene.camera = cam
-    floor = studio.high_key_studio(scene, cam)
+    floor = studio.high_key_studio(scene, cam, fades)
 
     for j in tools.keyframes(views):
         view = views[j]
@@ -155,8 +159,10 @@ def _assembly(scene: Any, folder: Path) -> None:
     with np.load(folder / "poses.npz") as data:
         times = data["times"]
         scene.frame_start, scene.frame_end = 1, len(times)
-        animate_parts(scene, data["states"], data["bounds"], times)
-        animate_studio(scene, data["views"], times)
+        states, bounds = data["states"], data["bounds"]
+        animate_parts(scene, states, bounds, times)
+        fades = timeline.contact_fades(states, bounds)
+        animate_studio(scene, data["views"], times, fades)
     scene.frame_set(1)
     if folder.name == chapters.OPENER.id:
         display.build(scene, folder)

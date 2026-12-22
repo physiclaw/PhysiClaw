@@ -347,7 +347,9 @@ def _bevel(obj: Any, label: str) -> None:
     mod.width = 0.00011 if large else 0.000047
     mod.segments = 3
     mod.harden_normals = True
-    mod.angle_limit = math.radians(32)
+    # The set-screw holes already have CAD chamfers. Beveling their rims
+    # pinches the smooth hub, so round only the steeper edges on this part.
+    mod.angle_limit = math.radians(60 if label == "Motor pulley" else 32)
 
 
 def _collection(parent: Any, name: str) -> Any:

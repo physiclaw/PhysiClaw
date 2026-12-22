@@ -3,6 +3,7 @@
 from math import pi
 from typing import Any
 
+from hardware.blender.animation.timeline import ContactFades
 from hardware.blender.scene import tools
 from hardware.blender.scene.api import Vector, bpy
 
@@ -28,7 +29,39 @@ VIEWS: dict[str, tuple[Point, Point, float]] = {
 }
 
 
-def high_key_studio(scene: Any, cam: Any) -> Any:
+def _fade_shadows(tree: Any, color: Any, fades: ContactFades) -> Any:
+    """Fade the bench AO locally. Cycles' AO rays ignore material opacity."""
+    if not fades:
+        return color
+    new, link = tree.nodes.new, tree.links.new
+    position = new("ShaderNodeTexCoord").outputs["Object"]
+    for footprint, alpha in fades:
+        # Clamp to the footprint, then soften its boundary over 16 mm.
+        nearest = position
+        for operation, corner in zip(("MAXIMUM", "MINIMUM"), footprint, strict=True):
+            clamp = new("ShaderNodeVectorMath")
+            clamp.operation = operation
+            link(nearest, clamp.inputs[0])
+            clamp.inputs[1].default_value = (*corner, 0)
+            nearest = clamp.outputs[0]
+        distance = new("ShaderNodeVectorMath")
+        distance.operation = "DISTANCE"
+        link(position, distance.inputs[0])
+        link(nearest, distance.inputs[1])
+        fade = new("ShaderNodeMapRange")
+        fade.interpolation_type = "SMOOTHSTEP"
+        link(distance.outputs["Value"], fade.inputs["Value"])
+        fade.inputs["From Max"].default_value = 0.016
+        tools.animate(fade.inputs["To Min"], "default_value", alpha)
+        mix = new("ShaderNodeMixRGB")
+        link(fade.outputs["Result"], mix.inputs[0])
+        mix.inputs[1].default_value = (1, 1, 1, 1)
+        link(color, mix.inputs[2])
+        color = mix.outputs[0]
+    return color
+
+
+def high_key_studio(scene: Any, cam: Any, fades: ContactFades) -> Any:
     """Attach the softboxes and backdrop to the camera and return the work surface."""
     background = scene.world.node_tree.nodes["Background"]
     background.inputs["Color"].default_value = (0.969, 0.985, 1, 1)
@@ -77,7 +110,8 @@ def high_key_studio(scene: Any, cam: Any) -> Any:
     link(ao.outputs["Color"], shadow.inputs["Color"])
     emission = nodes.new("ShaderNodeEmission")
     emission.inputs["Strength"].default_value = 3.35
-    link(shadow.outputs["Color"], emission.inputs["Color"])
+    color = _fade_shadows(mat.node_tree, shadow.outputs["Color"], fades)
+    link(color, emission.inputs["Color"])
     link(emission.outputs[0], nodes["Material Output"].inputs["Surface"])
 
     def plane(name: str) -> Any:
