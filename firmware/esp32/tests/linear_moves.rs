@@ -53,7 +53,7 @@ fn run_line(
 ) -> u64 {
     let case = format_args!("{context}: {line}");
     let before = controller.device().reply.len();
-    for byte in line.bytes().chain([b'\n']) {
+    for byte in line.bytes().chain(std::iter::once(b'\n')) {
         controller.receive(byte, now);
     }
     controller.tick(now);

@@ -406,7 +406,7 @@ fn repeated_interrupt_delays_never_compress_steps_or_change_position() {
                     let late = (b.interrupts * 37 % 75) as u64;
                     b.interrupt(due.wrapping_add(late));
                     let pins = b.ctrl.device_mut();
-                    if pins.busy() && pins.pulses.len() % 3 == 0 {
+                    if pins.busy() && pins.pulses.len().is_multiple_of(3) {
                         // A foreground snapshot can confirm the trailing edge
                         // before the timer gets to its completion check.
                         pins.now = pins.now.wrapping_add(width_us);

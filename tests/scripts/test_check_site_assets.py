@@ -16,13 +16,16 @@ from physiclaw.cli.flash import FIRMWARE_URL
 from scripts import check_site_assets as assets
 
 
-def test_flash_download_matches_paw_release():
-    (entry,) = (
-        e for e in assets.INVENTORY.files if e.file.startswith("downloads/firmware/")
+def test_paw_is_the_only_firmware_download():
+    (paw,) = (
+        asset
+        for asset in assets.INVENTORY.files
+        if asset.file.startswith("downloads/firmware/")
     )
-    assert entry.web_url == FIRMWARE_URL
-    assert entry.check == "release"
-    assert entry.release_asset_url == f"{assets.RELEASES}/paw_firmware/paw.zip"
+    assert paw.file == "downloads/firmware/paw.zip"
+    assert paw.web_url == FIRMWARE_URL == f"https://physiclaw.ai/{paw.file}"
+    assert paw.check == "release"
+    assert paw.release_asset_url == f"{assets.RELEASES}/paw_firmware/paw.zip"
 
 
 class Downloads(assets.Downloads):

@@ -2,7 +2,9 @@
 
 import os
 import subprocess
+import sys
 from collections.abc import Iterator
+from contextlib import ExitStack
 from pathlib import Path
 
 import pytest
@@ -15,31 +17,30 @@ from firmware.esp32.bundle import BOARD_NAMES, config_path
 def port(
     simulator_binary: Path, request: pytest.FixtureRequest
 ) -> Iterator[serial.Serial]:
-    if os.name != "posix":
+    if sys.platform == "win32":
         pytest.skip("requires a pseudo-terminal")
+
     board = request.param
-    master, slave = os.openpty()
-    try:
-        with (
-            serial.Serial(
-                os.ttyname(slave), 115200, timeout=3, write_timeout=3
-            ) as peer,
+    with ExitStack() as stack:
+        master, slave = os.openpty()
+        stack.callback(os.close, master)
+        stack.callback(os.close, slave)
+        peer = stack.enter_context(
+            serial.Serial(os.ttyname(slave), 115200, timeout=3, write_timeout=3)
+        )
+        simulator = stack.enter_context(
             subprocess.Popen(
                 [simulator_binary, config_path(board)], stdin=master, stdout=master
-            ) as simulator,
-        ):
-            try:
-                assert peer.readline() == b"Grbl 1.1 [Paw]\r\n"
-                peer.write(b" \t$/BoArD  \r\n")
-                assert peer.readline() == f"$/board={BOARD_NAMES[board]}\r\n".encode()
-                assert peer.readline() == b"ok\r\n"
-                yield peer
-                assert simulator.poll() is None
-            finally:
-                simulator.terminate()
-    finally:
-        os.close(slave)
-        os.close(master)
+            )
+        )
+        stack.callback(simulator.terminate)
+
+        assert peer.readline() == b"Grbl 1.1 [Paw]\r\n"
+        peer.write(b" \t$/BoArD  \r\n")
+        assert peer.readline() == f"$/board={BOARD_NAMES[board]}\r\n".encode()
+        assert peer.readline() == b"ok\r\n"
+        yield peer
+        assert simulator.poll() is None
 
 
 def test_fragmented_motion_and_status(port: serial.Serial) -> None:
