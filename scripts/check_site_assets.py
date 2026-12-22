@@ -119,7 +119,15 @@ INVENTORY = Inventory(
             file="downloads/firmware/paw.zip",
             web_url="https://physiclaw.ai/downloads/firmware/paw.zip",
             github_source_url="https://github.com/physiclaw/PhysiClaw/blob/main/firmware/esp32/bundle.py",
-            release_asset_url=f"{RELEASES}/firmware_paw/paw.zip",
+            release_asset_url=f"{RELEASES}/paw_firmware/paw.zip",
+            check="release",
+        ),
+        # Published CLI versions through v0.12.0 still download this archive.
+        Asset(
+            file="downloads/firmware/fluidnc.zip",
+            web_url="https://physiclaw.ai/downloads/firmware/fluidnc.zip",
+            github_source_url="https://github.com/physiclaw/PhysiClaw/blob/v0.12.0/firmware/firmware.py",
+            release_asset_url=f"{RELEASES}/firmware_fluidNC/fluidnc.zip",
             check="release",
         ),
         *(
