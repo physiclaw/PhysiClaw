@@ -344,9 +344,9 @@ def prepare_controller(
     query_status: Callable[[], str],
     *,
     expected_board: str | None = None,
-) -> None:
-    """Verify that Paw is idle and armed."""
-    _firmware_version(query(GCODE_VERSION))
+) -> str:
+    """Verify that Paw is idle and armed, then return its firmware identity."""
+    firmware = _firmware_version(query(GCODE_VERSION))
     label = _read_setting(query, "board")
     board = label.upper()
     if expected_board is not None and board != BOARD_NAMES[expected_board].upper():
@@ -383,3 +383,4 @@ def prepare_controller(
         query(Solenoid.GCODE_OFF)
         if not _idle_and_released(query_status()):
             raise DeviceAlarm("Cannot confirm solenoid release during arm setup.")
+    return firmware

@@ -439,6 +439,19 @@ def test_engaged_swallows_park_exception(rig, wire_rig) -> None:
 # ---------- connect_arm / connect_camera ----------
 
 
+def test_connect_arm_logs_reported_firmware(mocker, rig, arm_double, caplog) -> None:
+    firmware = "Paw 1.2.3-rc.1+build.2"
+    arm = arm_double()
+    arm.setup.return_value = firmware
+    mocker.patch.object(rig_mod, "StylusArm", return_value=arm)
+
+    with caplog.at_level("INFO", logger=rig_mod.__name__):
+        rig.connect_arm()
+
+    (ready,) = [r for r in caplog.records if getattr(r, "console", False)]
+    assert ready.console_message == f"Arm ready — {firmware}"
+
+
 def test_connect_arm_closes_existing(mocker, rig, arm_double) -> None:
     old = arm_double()
     rig._arm = old

@@ -616,8 +616,7 @@ def test_setup_checks_board_and_consumes_all_replies(
         status_replies=[b"<Idle|WPos:0,0,0|FS:0,0>\r\n"],
     )
 
-    arm.setup()
-
+    assert arm.setup() == "Paw 1.0.0"
     assert fake.writes == [*_CONTROLLER_PROBE, *checks, *_MOTION_SETUP]
     with pytest.raises(ProtocolError, match="error:23"):
         arm.rapid_to(1, 2)

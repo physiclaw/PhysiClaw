@@ -280,7 +280,7 @@ class HardwareRig:
         arm = StylusArm(backend=self._serial_backend)
         try:
             self._require_open()
-            arm.setup()
+            firmware = arm.setup()
             self._apply_bundle_to_arm(arm)
             # Shutdown can time out on the hardware lock while USB setup is
             # blocked. Publish only if it has not started; otherwise close
@@ -297,12 +297,13 @@ class HardwareRig:
                 log.exception("connect_arm: close after failed setup also failed")
             raise
         log.info(
-            "Arm attached to rig",
+            "Arm attached to rig — %s",
+            firmware,
             extra={
                 "event": "hardware.connected",
                 "device_id": "arm",
                 "console": True,
-                "console_message": "Arm ready",
+                "console_message": f"Arm ready — {firmware}",
             },
         )
 

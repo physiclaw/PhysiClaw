@@ -229,14 +229,14 @@ class StylusArm:
 
     # ─── Initialization ──────────────────────────────────────
 
-    def setup(self) -> None:
-        """Verify the controller is ready and set the current position as the origin."""
+    def setup(self) -> str:
+        """Verify readiness, set the work origin and return the firmware identity."""
         time.sleep(0.5)
         startup = self.transport.read_startup().strip()
         if startup:
             log.debug("[GRBL] startup banner: %s", startup)
 
-        prepare_controller(
+        firmware = prepare_controller(
             self.transport.query,
             lambda: self.transport.query_status(startup=True),
             expected_board=self._expected_board,
@@ -245,6 +245,7 @@ class StylusArm:
             self._send(command)
 
         log.info("Arm setup complete")
+        return firmware
 
     def set_direction_mapping(
         self, right_vec: tuple[float, float], down_vec: tuple[float, float]
