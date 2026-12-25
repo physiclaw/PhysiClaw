@@ -12,7 +12,13 @@ from xml.etree import ElementTree as ET
 
 from PIL import Image, ImageDraw, ImageFont
 
-from pcb.tools.board_data import CappedDrill, drill_hit, read_drill, require
+from pcb.tools.board_data import (
+    THERMAL_DRILL_MM,
+    CappedDrill,
+    drill_hit,
+    read_drill,
+    require,
+)
 from pcb.tools.kicad_board import (
     Board,
     Footprint,
@@ -565,69 +571,70 @@ def mounting_pads(board: Board) -> Iterator[Pad]:
 def panel_drawing(path: Path, board: Board, bounds: Box) -> None:
     """Draw the proposed one-board SMT panel for JLC CAM."""
     x0, y0, width, height = bounds
-    scale, rail = 16, 10
+    rail = 10
+    side_rail = max(0, (70 - width) / 2)
+    scale, font_size, label_gap = (24, 36, 26) if side_rail else (16, 26, 19)
     left, top = 128, 120
     panel_height = height + 2 * rail
-    # A square board needs side rails too. Leave connector relief for CAM.
-    side = max(0, (70 - width) / 2)
-    panel_width = width + 2 * side
+    panel_width = width + 2 * side_rail
     right = left + round(panel_width * scale)
-    board_left, board_right = left + side * scale, right - side * scale
     bottom = top + round(panel_height * scale)
+    board_left, board_right = left + side_rail * scale, right - side_rail * scale
+    board_top, board_bottom = top + rail * scale, bottom - rail * scale
+    outline = board_left, board_top, board_right, board_bottom
     image = Image.new("RGB", (right + 135, bottom + 96), "white")
     pen = ImageDraw.Draw(image)
-    font = ImageFont.load_default(size=26)
+    font = ImageFont.load_default(size=font_size)
     ink = "#263840"
     score = "#4b6979"
     copper = "#9b571b"
-    board_top = top + rail * scale
-    board_bottom = bottom - rail * scale
-    pen.rectangle((left, top, right, bottom), fill="#dce4e9")
-    if side:
-        pen.text(
-            (left, 24),
-            f"{board.name}   /   {width:g} x {height:g} mm board   /   {panel_width:g} x {panel_height:g} mm carrier",
-            font=font,
-            fill=ink,
-        )
-        pen.text(
-            (left, 65),
-            "CAM proposal   /   Route clear of J1-J5   /   Factory to position tabs",
-            font=font,
-            fill=ink,
-        )
-        relief = 3 * scale
-        pen.rectangle(
-            (
-                board_left - relief,
-                board_top - relief,
-                board_right + relief,
-                board_bottom + relief,
-            ),
-            fill="white",
-        )
-    pen.rectangle((board_left, board_top, board_right, board_bottom), fill="#f4f8f7")
-    for footprint in board.footprints:
-        for pad in footprint.pads:
-            if not pad.on_layer("F.Cu"):
-                continue
-            x = board_left + (pad.xy[0] - x0) * scale
-            y = board_top + (pad.xy[1] - y0) * scale
+    land = "#91a49d"
+
+    def board_point(x: float, y: float) -> Point:
+        return board_left + (x - x0) * scale, board_top + (y - y0) * scale
+
+    def pad_box(pad: Pad, size: Point) -> Box:
+        x1, y1, x2, y2 = pad.bounds(size)
+        return (*board_point(x1, y1), *board_point(x2, y2))
+
+    top_pads = (
+        pad
+        for footprint in board.footprints
+        for pad in footprint.pads
+        if pad.on_layer("F.Cu")
+    )
+    pen.rectangle(
+        (left, top, right, bottom), fill="#ccdbe6" if side_rail else "#dce4e9"
+    )
+    if side_rail:
+        pen.rectangle(outline, fill="#e8f5f0", outline="#146b5a", width=5)
+        for pad in top_pads:
+            pen.rounded_rectangle(
+                pad_box(pad, pad.size), radius=pad.radius * scale, fill=land
+            )
+            drill = min(pad.drill)
+            if drill > THERMAL_DRILL_MM:
+                pen.rounded_rectangle(
+                    pad_box(pad, pad.drill),
+                    radius=drill * scale / 2,
+                    fill="white",
+                    outline=ink,
+                    width=2,
+                )
+    else:
+        pen.rectangle(outline, fill="#f4f8f7")
+        for pad in top_pads:
+            x, y = board_point(*pad.xy)
             w, h = (v * scale / 2 for v in pad.size)
             if pad.shape == "circle":
-                pen.ellipse((x - w, y - h, x + w, y + h), fill="#91a49d")
+                pen.ellipse((x - w, y - h, x + w, y + h), fill=land)
             else:
                 corners = [
                     rotate(u, v, pad.angle)
                     for u, v in ((-w, -h), (w, -h), (w, h), (-w, h))
                 ]
-                pen.polygon([(x + u, y + v) for u, v in corners], fill="#91a49d")
+                pen.polygon([(x + u, y + v) for u, v in corners], fill=land)
 
-    if side:
-        pen.rectangle(
-            (board_left, board_top, board_right, board_bottom), outline=ink, width=3
-        )
-    else:
         for y in (board_top, board_bottom):
             for x in range(left, right, 22):
                 pen.line((x, y, min(x + 13, right), y), fill=score, width=3)
@@ -685,49 +692,46 @@ def panel_drawing(path: Path, board: Board, bounds: Box) -> None:
     def tick(x: float, y: float) -> None:
         pen.line((x - 5, y + 5, x + 5, y - 5), fill=score, width=2)
 
-    width_y = bottom + 56
-    pen.line((left, width_y, right, width_y), fill=score, width=2)
-    for x in (left, right):
-        pen.line((x, bottom + 8, x, width_y + 8), fill=score, width=2)
-        tick(x, width_y)
-    pen.text(
-        ((left + right) / 2, width_y - 19),
-        f"{panel_width:g}",
-        anchor="mm",
-        fill=ink,
-        font=font,
-    )
+    def horizontal_dimensions(y: int, stops: tuple[float, ...], unit: str = "") -> None:
+        y1, y2 = (y - 8, top - 8) if y < top else (bottom + 8, y + 8)
+        pen.line((left, y, right, y), fill=score, width=2)
+        for x in stops:
+            pen.line((x, y1, x, y2), fill=score, width=2)
+            tick(x, y)
+        for start, end in pairwise(stops):
+            pen.text(
+                ((start + end) / 2, y - label_gap),
+                f"{(end - start) / scale:g}{unit}",
+                anchor="mm",
+                fill=ink,
+                font=font,
+            )
 
-    overall_x = left - 44
-    pen.line((overall_x, top, overall_x, bottom), fill=score, width=2)
-    for y in (top, bottom):
-        pen.line((overall_x - 8, y, left - 8, y), fill=score, width=2)
-        tick(overall_x, y)
-    pen.text(
-        (overall_x - 13, (top + bottom) / 2),
-        f"{panel_height:g}",
-        anchor="rm",
-        fill=ink,
-        font=font,
-    )
+    def vertical_dimensions(x: int, stops: tuple[float, ...]) -> None:
+        if x < left:
+            x1, x2 = x - 8, left - 8
+            label_x, anchor = x - 13, "rm"
+        else:
+            x1, x2 = right + 8, x + 8
+            label_x, anchor = x + 13, "lm"
+        pen.line((x, top, x, bottom), fill=score, width=2)
+        for y in stops:
+            pen.line((x1, y, x2, y), fill=score, width=2)
+            tick(x, y)
+        for start, end in pairwise(stops):
+            pen.text(
+                (label_x, (start + end) / 2),
+                f"{(end - start) / scale:g}",
+                anchor=anchor,
+                fill=ink,
+                font=font,
+            )
 
-    chain_x = right + 44
-    pen.line((chain_x, top, chain_x, bottom), fill=score, width=2)
-    edges = (top, board_top, board_bottom, bottom)
-    for y in edges:
-        pen.line((right + 8, y, chain_x + 8, y), fill=score, width=2)
-        tick(chain_x, y)
-    for start, end, dimension in zip(
-        edges[:-1], edges[1:], (rail, height, rail), strict=True
-    ):
-        pen.text(
-            (chain_x + 13, (start + end) / 2),
-            f"{dimension:g}",
-            anchor="lm",
-            fill=ink,
-            font=font,
-        )
-
+    horizontal_dimensions(bottom + 56, (left, right), " mm" if side_rail else "")
+    vertical_dimensions(left - 44, (top, bottom))
+    if side_rail:
+        horizontal_dimensions(top - 44, (left, board_left, board_right, right))
+    vertical_dimensions(right + 44, (top, board_top, board_bottom, bottom))
     image.save(path, quality=94, subsampling=0)
 
 

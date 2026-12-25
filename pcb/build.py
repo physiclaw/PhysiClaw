@@ -23,11 +23,11 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from pcb.tools.board_data import (
-    DIST_PREFIX,
     GERBERS,
     assembly,
     check_paste,
     geometry,
+    jlc_prefix,
     require,
 )
 from pcb.tools.board_views import write_views
@@ -184,7 +184,7 @@ def export_fabrication(
         "--excellon-zeros-format",
         "decimal",
     )
-    run.export(pcb, "ipcd356", fabrication / f"{DIST_PREFIX}.d356")
+    run.export(pcb, "ipcd356", fabrication / f"{jlc_prefix(pcb)}.d356")
 
 
 def build_manifest(
@@ -283,8 +283,9 @@ def build(
     if check_only:
         return ()
 
+    prefix = jlc_prefix(pcb)
     fabrication = dist / "fabrication"
-    fill_and_cap = fabrication / f"{DIST_PREFIX}-fill-and-cap.csv"
+    fill_and_cap = fabrication / f"{prefix}-fill-and-cap.csv"
     assy = review / "assembly"
     for directory in (cam, assy, fabrication):
         directory.mkdir(parents=True)
@@ -311,8 +312,8 @@ def build(
         positions,
         root / "jlc-parts.csv",
         assy,
-        bom_path=dist / f"{DIST_PREFIX}-BOM.csv",
-        cpl_path=dist / f"{DIST_PREFIX}-CPL-mm.csv",
+        bom_path=dist / f"{prefix}-BOM.csv",
+        cpl_path=dist / f"{prefix}-CPL-mm.csv",
     )
     drill_counts, capped = geometry(
         board, cam, fill_and_cap, assy, thermal_counts=thermal_counts
@@ -330,7 +331,7 @@ def build(
     write_views(board, root, work, run, capped, render_3d=render_3d)
 
     stage(4, "Verify the Gerber archive and record build details")
-    gerbers = dist / f"{DIST_PREFIX}-Gerbers.zip"
+    gerbers = dist / f"{prefix}-Gerbers.zip"
     archive(cam, gerbers)
     with ZipFile(gerbers) as check:
         require(check.testzip() is None, "Gerber archive integrity check failed")

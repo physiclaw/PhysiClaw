@@ -10,7 +10,6 @@ from pathlib import Path
 from shapely import box, union_all
 
 from pcb.tools.board_data import (
-    DIST_PREFIX,
     GERBERS,
     THERMAL_DRILL_MM,
     fitted_parts,
@@ -179,13 +178,12 @@ def check_order(board: Board, cam: Path, root: Path) -> None:
     catalog = read_catalog(root / "jlc-parts.csv")
     order = root / "output/jlc"
     fabrication = order / "fabrication"
-    with (fabrication / f"{DIST_PREFIX}.d356").open(encoding="ascii") as stream:
+    prefix = f"PHYSICLAW-{board.name}"
+    with (fabrication / f"{prefix}.d356").open(encoding="ascii") as stream:
         require(
             stream.readline().split() == ["P", "JOB", board.name], "Wrong IPC-D-356 job"
         )
-    with (order / f"{DIST_PREFIX}-BOM.csv").open(
-        newline="", encoding="utf-8"
-    ) as stream:
+    with (order / f"{prefix}-BOM.csv").open(newline="", encoding="utf-8") as stream:
         header, *rows = csv.reader(stream)
     require(header[-1] == "嘉立创元件编号", "Unexpected part number column")
 
@@ -203,9 +201,7 @@ def check_order(board: Board, cam: Path, root: Path) -> None:
                 (fields["MPN"], fields["LCSC"]) == (mpn, code), f"BOM mismatch at {ref}"
             )
         references.extend(refs)
-    with (order / f"{DIST_PREFIX}-CPL-mm.csv").open(
-        newline="", encoding="utf-8"
-    ) as stream:
+    with (order / f"{prefix}-CPL-mm.csv").open(newline="", encoding="utf-8") as stream:
         placements = list(csv.DictReader(stream))
     require(
         Counter(references)
@@ -260,7 +256,7 @@ def check_order(board: Board, cam: Path, root: Path) -> None:
         "Unexpected JLCPCB manufacturing layer set",
     )
     fill = (cam / "sk.gbr").read_text(encoding="ascii")
-    fill_and_cap = fabrication / f"{DIST_PREFIX}-fill-and-cap.csv"
+    fill_and_cap = fabrication / f"{prefix}-fill-and-cap.csv"
     with fill_and_cap.open(newline="", encoding="utf-8") as stream:
         expected = Counter(
             (round(float(r["Gerber_X_mm"]) * 1e6), round(float(r["Gerber_Y_mm"]) * 1e6))

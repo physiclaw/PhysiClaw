@@ -7,7 +7,6 @@ from zipfile import ZipFile
 import pytest
 
 from pcb import build
-from pcb.tools.board_data import DIST_PREFIX
 from pcb.tools.kicad_cli import KiCad, digest
 
 pytestmark = pytest.mark.skipif(
@@ -16,20 +15,16 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def test_order_paths():
+def test_review_paths():
     paths = {}
     for name in build.BOARDS:
         output = build.ROOT / name / "output"
-        paths[name] = {
-            p.relative_to(output)
-            for folder in ("jlc", "review")
-            for p in (output / folder).rglob("*")
-            if p.is_file()
-        }
+        review = output / "review"
+        paths[name] = {p.relative_to(review) for p in review.rglob("*") if p.is_file()}
         assert not (output / "erc.json").exists()
         assert not (output / "drc.json").exists()
     assert paths["PCW-MC-01"] == paths["PCW-MC-R5"]
-    assert len(paths["PCW-MC-01"]) == 34
+    assert len(paths["PCW-MC-01"]) == 28
 
 
 @pytest.mark.parametrize("name", build.BOARDS)
@@ -72,9 +67,14 @@ def test_order(name, tmp_path, load_board):
     files = build.file_list(review)
     del files["manifest.json"]
     assert files == manifest["review_sha256"]
-    assert build.file_list(order) == manifest["files_sha256"]
 
-    archive = order / f"{DIST_PREFIX}-Gerbers.zip"
+    prefix = f"PHYSICLAW-{name}"
+    order_files = build.file_list(order)
+    assert order_files == manifest["files_sha256"]
+    assert len(order_files) == 6
+    assert f"{prefix}-panel.jpg" in order_files
+
+    archive = order / f"{prefix}-Gerbers.zip"
     cam = tmp_path / "cam"
     with ZipFile(archive) as z:
         assert sorted(z.namelist()) == sorted(manifest["fabrication_sha256"])

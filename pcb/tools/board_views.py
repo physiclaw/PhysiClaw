@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.request import urlopen
 from xml.etree import ElementTree as ET
 
-from pcb.tools.board_data import DIST_PREFIX, CappedDrill, require
+from pcb.tools.board_data import CappedDrill, jlc_prefix, require
 from pcb.tools.board_explorer import write_board_pages
 from pcb.tools.inspection_views import (
     COPPER_COLOURS,
@@ -348,7 +348,7 @@ def pcb_views(
             outlines=fab if source == routing else None,
         )
 
-    panel_drawing(work / "jlc" / f"{DIST_PREFIX}-panel.jpg", board, bounds)
+    panel_drawing(work / "jlc" / f"{jlc_prefix(pcb)}-panel.jpg", board, bounds)
     component_reference(out, board, bounds, fab)
     drill_map(out, work / "cam", capped_drills, edges, bounds, board)
     mask_and_paste(

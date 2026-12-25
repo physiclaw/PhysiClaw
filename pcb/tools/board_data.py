@@ -16,7 +16,6 @@ type _PlacementAudit = tuple[
     str, str, str, str, float, float, str, str, str, str, str, str
 ]
 
-DIST_PREFIX = "PHYSICLAW-JLC"
 THERMAL_DRILL_MM = 0.32
 
 GERBERS = {
@@ -31,6 +30,10 @@ GERBERS = {
     "gbo": "Legend,Bot",
     "gm1": "Profile,NP",
 }
+
+
+def jlc_prefix(pcb: Path) -> str:
+    return f"PHYSICLAW-{pcb.stem}"
 
 
 def require(condition: object, message: str) -> None:

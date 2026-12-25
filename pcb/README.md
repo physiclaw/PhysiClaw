@@ -27,12 +27,12 @@ Set `KICAD_CLI` to the executable path if [build.py](build.py) cannot find
 
 ## Outputs
 
-Each board writes to `pcb/<board>/output/`. Open `review/schematic.html`
-and select a reference to locate the part on the PCB. Keep the English
-and Chinese routing pages beside the schematic.
+Each board writes to `pcb/<board>/output/`. Use `jlc/` for [orders](#order-at-jlcpcb)
+and `review/` for design checks.
 
 | Path under `review/` | Contents |
 | --- | --- |
+| `schematic.html` | Select a reference to locate the part on the PCB |
 | `schematic.pdf` | All nine schematic sheets |
 | `pcb-routing.en.html`, `pcb-routing.zh.html` | Interactive routing and parts list |
 | `view/` | Layer plots, routing, component and probe maps, drills, mask, paste and 3D views |
@@ -40,33 +40,36 @@ and Chinese routing pages beside the schematic.
 | `checks/` | KiCad ERC and DRC reports |
 | `manifest.json` | Board, revision, KiCad version, part counts and checksums |
 
+Keep both routing pages beside `schematic.html`.
+
 ## Verify both orders
 
-After a full `make pcb-build`, run `make pcb-check EXPECTED_KICAD=10.0.8`.
-Use the exact KiCad version printed by the build. This enables the
-[manufacturing tests](../tests/pcb/test_orders.py) used in [CI](../.github/workflows/pcb.yml)
-for both boards. They check placement, copper connectivity and ground returns
-and estimate DC voltage drops.
+After `make pcb-build`, run `make pcb-check EXPECTED_KICAD=10.0.8`
+using the KiCad version printed by the build. The [manufacturing tests](../tests/pcb/test_orders.py)
+used in [CI](../.github/workflows/pcb.yml) check filenames, checksums, placement,
+copper connectivity and ground returns. They also estimate DC voltage drops.
 
 ## Order at JLCPCB
 
-**Both boards use the same filenames.** Verify the board and revision in
-`review/manifest.json`. Upload these three files from the same `jlc/` directory.
+Verify the board and revision in `review/manifest.json`. Upload the three
+`jlc/` files for your board as a single-board design.
 
-| File | Contents |
-| --- | --- |
-| `PHYSICLAW-JLC-Gerbers.zip` | Gerbers, drills and selective via-fill layer (`sk.gbr`) |
-| `PHYSICLAW-JLC-BOM.csv` | LCSC codes, designators and quantities per board |
-| `PHYSICLAW-JLC-CPL-mm.csv` | Single-board placements in mm and rotations in degrees |
+| Upload | PCW-MC-01 | PCW-MC-R5 |
+| --- | --- | --- |
+| Gerbers and drills | `PHYSICLAW-PCW-MC-01-Gerbers.zip` | `PHYSICLAW-PCW-MC-R5-Gerbers.zip` |
+| Bill of materials | `PHYSICLAW-PCW-MC-01-BOM.csv` | `PHYSICLAW-PCW-MC-R5-BOM.csv` |
+| Placement (mm, degrees) | `PHYSICLAW-PCW-MC-01-CPL-mm.csv` | `PHYSICLAW-PCW-MC-R5-CPL-mm.csv` |
 
-`PHYSICLAW-JLC-panel.jpg` shows a proposed 70 × 70 mm panel. The via-fill
-list and IPC-D-356 netlist are in `jlc/fabrication/`.
+`*-panel.jpg` shows the proposed 70 × 70 mm panel. The via-fill coordinates
+and IPC-D-356 netlist are in `jlc/fabrication/`.
 
-1. Check stock and allow for assembly losses. Follow the order settings for
-   [MC-01](PCW-MC-01/README.md#order-at-jlcpcb) or [R5](PCW-MC-R5/README.md#order-at-jlcpcb).
-2. Specify IPC-4761 Type VII epoxy fill, planarization and copper caps on
-   both faces for the Ø0.32 mm vias in `sk.gbr`. Request wave soldering
-   for the seven through-hole parts.
+1. Use the [MC-01](PCW-MC-01/README.md#order-at-jlcpcb)
+   or [R5](PCW-MC-R5/README.md#order-at-jlcpcb) stackup and impedance settings.
+   Specify IPC-4761 Type VII epoxy fill, planarization and copper caps on
+   both faces for the Ø0.32 mm vias in `sk.gbr`.
+2. Check stock by LCSC code and allow for assembly losses. Select top-side
+   SMT and wave soldering for the seven through-hole parts. Specify how to
+   solder all four J1 shell tabs.
 3. Compare [JLC’s DFM drawing](https://www.jlc.com/portal/server_guide_53182.html)
    with `review/assembly/top-assembly.pdf` and the top silkscreen. Check
    centers, pin 1 and polarity. JLC and the catalog can use different 0° orientations.

@@ -107,6 +107,7 @@ Use the [shared order instructions](../README.md#order-at-jlcpcb) with
 | --- | --- |
 | Stackup | 1.6 mm JLC04161H-7628 with ENIG finish. L2 is ground. L3 carries 12 V and 3.3 V and provides the ground return for L4 signals. |
 | USB impedance | 90 Ω ±10% differential. The coupled L1 traces are 0.28 mm wide with a 0.22 mm gap over L2. |
+| Panel | 10 mm on each side. Ask JLC to keep breakaway tabs clear of J1–J5. |
 | J1 shell | Arrange stencil openings or separate soldering for all four tabs. |
 
 Check the top view with J4 and J5 at the bottom. U3 pin 1 is at the upper
