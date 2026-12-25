@@ -129,9 +129,9 @@ h1,h2,p,figure{margin:0}
 .land{fill:var(--pad-fill);stroke:var(--via-ring);stroke-width:.038}
 .component-center{fill:none;stroke:var(--component-color);pointer-events:none}
 .net-active .component-center{opacity:.25}
-.uart-pin{display:none;pointer-events:none;dominant-baseline:central;text-anchor:end;font-family:var(--mono)}
+.uart-pin{display:none;pointer-events:none;dominant-baseline:central;font-family:var(--mono)}
 .board:has(.trace.on-net[data-net="TMC_TX"]) .uart-pin{display:inline}
-.board:has(.trace.on-net[data-net="TMC_TX"]) #fill-R34 .component-center{opacity:1}
+.board:has(.trace.on-net[data-net="TMC_TX"]) .uart-series{opacity:1}
 .thermal-cap{fill:var(--via-ring);pointer-events:none}
 .body-art{stroke:var(--drawing-outline);stroke-width:.09;fill:none;pointer-events:none}
 .package-body{display:none;pointer-events:none;stroke:none;fill:var(--package-body)}
@@ -140,7 +140,8 @@ h1,h2,p,figure{margin:0}
 .caption .board-name,.caption.selected,.caption.net-label,.route-node.on-net{visibility:visible}
 .caption text{font-family:Arial,Helvetica,sans-serif;text-anchor:middle}
 .board-name{font-size:.95px;fill:var(--drawing-secondary);pointer-events:visible;cursor:pointer}
-.ref-label{font-size:1px;font-weight:600;fill:var(--selection-ink);paint-order:stroke;stroke:var(--board-surface);stroke-width:.16;stroke-linejoin:round}
+.ref-label{font-size:1px;font-weight:600;fill:var(--selection-ink)}
+.board-name,.ref-label{paint-order:stroke;stroke:var(--board-surface);stroke-width:.16;stroke-linejoin:round}
 .part-hit{cursor:pointer;scroll-margin:12px 20px}
 .part-hit rect{fill:transparent;pointer-events:fill;stroke-width:0}
 .board.tab-navigation .part-hit:focus-visible rect{stroke:var(--selection-ink);stroke-width:.16}

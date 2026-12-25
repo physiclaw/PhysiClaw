@@ -47,7 +47,7 @@ help:
 	@echo "  typecheck             - mypy on all Python sources and tests"
 	@echo "  loc                   - Total = Code + Test + PCB + Text (NO_COLOR=1 for plain output)"
 	@echo "  pcb-check             - run the PCB Python tests without KiCad"
-	@echo "  pcb-build             - check PCB and generate JLC files and 3D views (ARGS=--no-3d to skip rendering)"
+	@echo "  pcb-build             - build PCW-MC-01 and PCW-MC-R5 (use --board in ARGS to select one)"
 	@echo "  firmware              - build Paw for both boards at firmware/esp32/target/paw.zip"
 	@echo "  esp32-check           - format checks, Clippy, Rust tests and serial protocol tests"
 	@echo "  bump [VERSION=X.Y.Z]   - increment a stable version's patch number by default."
@@ -139,7 +139,7 @@ esp32-check:
 	$(PYTHON) -m pytest -q firmware/esp32/tests
 
 pcb-check:
-	$(PY) --locked --group dev pytest -m "" tests/pcb
+	$(PYTEST) -m "" tests/pcb
 
 pcb-build:
 	@$(PY) pcb/build.py $(ARGS)

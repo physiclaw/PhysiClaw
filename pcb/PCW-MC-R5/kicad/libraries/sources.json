@@ -1,0 +1,241 @@
+{
+  "KiCad": "10.0.8",
+  "symbols": [
+    {
+      "local_symbol": "CUSTOM_AO4407A",
+      "source": "CUSTOM:AO4407A",
+      "note": "AO4407A uses generic PMOS drawing with manufacturer SOIC-8 pin mapping"
+    },
+    {
+      "local_symbol": "Connector_Barrel_Jack_MountingPin",
+      "source": "Connector:Barrel_Jack_MountingPin",
+      "note": "KiCad 10.0.8 mounting pin numbered 3 to match the four HRO housing tabs."
+    },
+    {
+      "local_symbol": "Connector_USB_C_Receptacle_USB2.0_16P",
+      "source": "Connector:USB_C_Receptacle_USB2.0_16P",
+      "note": "Flattened installed KiCad 10.0.8 symbol; grouped pins expanded without changing connectivity"
+    },
+    {
+      "local_symbol": "Connector_Generic_Conn_01x02",
+      "source": "Connector_Generic:Conn_01x02",
+      "note": "Flattened installed KiCad 10.0.8 symbol; grouped pins expanded without changing connectivity"
+    },
+    {
+      "local_symbol": "Connector_Generic_Conn_01x04",
+      "source": "Connector_Generic:Conn_01x04",
+      "note": "Flattened installed KiCad 10.0.8 symbol; grouped pins expanded without changing connectivity"
+    },
+    {
+      "local_symbol": "Device_C",
+      "source": "Device:C",
+      "note": "Flattened installed KiCad 10.0.8 symbol; grouped pins expanded without changing connectivity"
+    },
+    {
+      "local_symbol": "Device_C_Polarized",
+      "source": "Device:C_Polarized",
+      "note": "Flattened installed KiCad 10.0.8 symbol; grouped pins expanded without changing connectivity"
+    },
+    {
+      "local_symbol": "Device_D_Schottky",
+      "source": "Device:D_Schottky",
+      "note": "Flattened installed KiCad 10.0.8 symbol; grouped pins expanded without changing connectivity"
+    },
+    {
+      "local_symbol": "Device_D_Zener",
+      "source": "Device:D_Zener",
+      "note": "Flattened installed KiCad 10.0.8 symbol; grouped pins expanded without changing connectivity"
+    },
+    {
+      "local_symbol": "Device_Fuse",
+      "source": "Device:Fuse",
+      "note": "Flattened installed KiCad 10.0.8 symbol; grouped pins expanded without changing connectivity"
+    },
+    {
+      "local_symbol": "Device_L",
+      "source": "Device:L",
+      "note": "KiCad 10.0.8 symbol with the local power, 0603 and 0402 inductors in its footprint filter."
+    },
+    {
+      "local_symbol": "Device_LED",
+      "source": "Device:LED",
+      "note": "Flattened installed KiCad 10.0.8 symbol; grouped pins expanded without changing connectivity"
+    },
+    {
+      "local_symbol": "Device_R",
+      "source": "Device:R",
+      "note": "Flattened installed KiCad 10.0.8 symbol; grouped pins expanded without changing connectivity"
+    },
+    {
+      "local_symbol": "Driver_Motor_TMC2209_LA",
+      "source": "Driver_Motor:TMC2209-LA",
+      "note": "Flattened KiCad 10.0.8 symbol with grouped pins expanded. Ratings follow TMC2209 Rev. 1.09 §20.1 for the internal regulator."
+    },
+    {
+      "local_symbol": "Regulator_Switching_TPS54302",
+      "source": "Regulator_Switching:TPS54302",
+      "note": "KiCad 10.0.8 symbol with the local TI DDC0006A footprint assigned"
+    },
+    {
+      "local_symbol": "Switch_SW_Push",
+      "source": "Switch:SW_Push",
+      "note": "Flattened installed KiCad 10.0.8 symbol; grouped pins expanded without changing connectivity"
+    },
+    {
+      "local_symbol": "Transistor_BJT_MMBT3904",
+      "source": "Transistor_BJT:MMBT3904",
+      "note": "Flattened installed KiCad 10.0.8 symbol; grouped pins expanded without changing connectivity"
+    },
+    {
+      "local_symbol": "power_PWR_FLAG",
+      "source": "power:PWR_FLAG",
+      "note": "Flattened installed KiCad 10.0.8 symbol; grouped pins expanded without changing connectivity"
+    },
+    {
+      "local_symbol": "Protected_SN74LVC1G132",
+      "source": "TI SCES546E DBV pin table",
+      "note": "Project functional block; original pin positions retained. Explicit NAND/Schmitt labels and hysteresis glyph. Same DBV/SOT-23-5 footprint."
+    },
+    {
+      "local_symbol": "Power_Protection_TPD4E05U06DQA",
+      "source": "Power_Protection:TPD4E05U06DQA",
+      "note": "KiCad 10.0.8 symbol with the inherited TPD4EUSB30 definition expanded. Pin numbers verified against TI SLVSBO7O, Table 4-2."
+    },
+    {
+      "local_symbol": "Logic_74LVC1G125",
+      "source": "74xGxx:74LVC1G125",
+      "note": "KiCad 10.0.8 single tri-state buffer with the project SOT-23-5 footprint. DBV pins verified against TI SCES223U, section 4."
+    },
+    {
+      "local_symbol": "MCU_Espressif_ESP32_C3FH4X",
+      "source": "MCU_Espressif:ESP32-C3",
+      "note": "ESP32-C3FH4X variant, Espressif datasheet v2.5, Fig. 2-2. Pads 19–24 have no internal connection. CHIP_EN set to input. https://documentation.espressif.com/esp32-c3_datasheet_en.pdf#page=15"
+    },
+    {
+      "local_symbol": "Device_Crystal_GND24",
+      "source": "Device:Crystal_GND24",
+      "note": "Assigned the local 3225 footprint. Pins 2 and 4 are stacked ground connections."
+    }
+  ],
+  "footprints": {
+    "Physiclaw:Littelfuse_466_1206": "Littelfuse 466 series recommended reflow layout, https://datasheet.lcsc.com/datasheet/pdf/0bcfbc78ab5946639ddffe2b4625af7e.pdf?productCode=C57525",
+    "Physiclaw:Package_SO_SOIC-8_3.9x4.9mm_P1.27mm": "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm",
+    "Physiclaw:Resistor_SMD_R_0603_1608Metric": "Resistor_SMD:R_0603_1608Metric",
+    "Physiclaw:Diode_SMD_D_SOD-123": "Diode_SMD:D_SOD-123",
+    "Physiclaw:Diode_SMD_D_SMB": "Diode_SMD:D_SMB",
+    "Physiclaw:Capacitor_THT_CP_Radial_D8.0mm_P3.50mm": "Capacitor_THT:CP_Radial_D8.0mm_P3.50mm",
+    "Physiclaw:Capacitor_SMD_C_1206_3216Metric": "Capacitor_SMD:C_1206_3216Metric",
+    "Physiclaw:Capacitor_SMD_C_0603_1608Metric": "Capacitor_SMD:C_0603_1608Metric",
+    "Physiclaw:Capacitor_SMD_C_0805_2012Metric": "Capacitor_SMD:C_0805_2012Metric",
+    "Physiclaw:LED_SMD_LED_0603_1608Metric": "LED_SMD:LED_0603_1608Metric",
+    "Physiclaw:Button_Switch_SMD_SW_SPST_TS1187A": "Button_Switch_SMD:SW_SPST_TL3342",
+    "Physiclaw:Package_TO_SOT_SMD_SOT-23": "Package_TO_SOT_SMD:SOT-23",
+    "Physiclaw:Connector_USB_USB_C_Receptacle_HRO_TYPE-C-31-M-12": "Connector_USB:USB_C_Receptacle_HRO_TYPE-C-31-M-12",
+    "Physiclaw:Package_DFN_QFN_VQFN-28-1EP_5x5mm_P0.5mm_EP3.7x3.7mm_ThermalVias": "Package_DFN_QFN:VQFN-28-1EP_5x5mm_P0.5mm_EP3.7x3.7mm_ThermalVias",
+    "Physiclaw:Connector_JST_JST_XH_B4B-XH-A_1x04_P2.50mm_Vertical": "Connector_JST:JST_XH_B4B-XH-A_1x04_P2.50mm_Vertical",
+    "Physiclaw:Resistor_SMD_R_1206_3216Metric": "Resistor_SMD:R_1206_3216Metric",
+    "Physiclaw:FOJAN_FRM_1206_3216Metric": "Resistor_SMD:R_1206_3216Metric",
+    "Physiclaw:Diode_SMD_D_SMA": "Diode_SMD:D_SMA",
+    "Physiclaw:MountingHole_3.2mm_M3_Pad": "MountingHole:MountingHole_3.2mm_M3_Pad",
+    "Physiclaw:TestPoint_Pad_D1.0mm": "TestPoint:TestPoint_Pad_D1.0mm",
+    "Physiclaw:Resistor_SMD_R_0402_1005Metric": "Resistor_SMD:R_0402_1005Metric",
+    "Physiclaw:Package_TO_SOT_SMD_SOT-23-5": "Package_TO_SOT_SMD:SOT-23-5",
+    "Physiclaw:Capacitor_SMD_C_1210_3225Metric": "Capacitor_SMD:C_1210_3225Metric",
+    "Physiclaw:Cjiang_FXL0630": "Cjiang FXL0630 recommended layout, https://datasheet.lcsc.com/datasheet/pdf/cdeaf11c37761d852f97ebb5746bffdf.pdf?productCode=C167221",
+    "Physiclaw:Texas_DQA0010_USON-10": "TI SLVSBO7O, DQA0010A land and stencil examples, pages 29–30. Body and outlines from KiCad Package_SON:USON-10_2.5x1.0mm_P0.5mm. https://www.ti.com/lit/ds/symlink/tpd4e05u06.pdf",
+    "Physiclaw:BarrelJack_HRO_DC-053D-25A": "HRO DC-053D drawing and C2686352 catalog pad identification. https://www.lcsc.com/datasheet/C2686352.pdf",
+    "Physiclaw:TerminalBlock_KEFA_KF301-5.0-2P": "KEFA KF301-5.0 drawing, rev A. Two 1.20 mm finished holes on a 5 mm pitch. Housing 10 × 7.6 × 10 mm with a 0.67 mm side key. https://datasheet.lcsc.com/datasheet/pdf/dbe48a1bef5e997cc12dba31bc0ac67e.pdf",
+    "Physiclaw:Espressif_ESP32-C3FH4X_QFN32": "Package_DFN_QFN:QFN-32-1EP_5x5mm_P0.5mm_EP3.7x3.7mm_ThermalVias",
+    "Physiclaw:Crystal_SMD_3225-4Pin_3.2x2.5mm": "Crystal:Crystal_SMD_3225-4Pin_3.2x2.5mm",
+    "Physiclaw:Inductor_SMD_L_0402_1005Metric": "Inductor_SMD:L_0402_1005Metric",
+    "Physiclaw:Inductor_SMD_L_0603_1608Metric": "Inductor_SMD:L_0603_1608Metric",
+    "Physiclaw:Capacitor_SMD_C_0402_1005Metric": "Capacitor_SMD:C_0402_1005Metric"
+  },
+  "modifications": {
+    "Physiclaw:TestPoint_Pad_D0.5mm": "Local TP4 fine-probe contact. Exposed circular 0.50 mm copper and mask opening without paste.",
+    "Physiclaw:Texas_DQA0010_USON-10": "TI DQA0010A geometry with eight 0.565 × 0.25 mm copper lands and mask openings. Retain separate 0.565 × 0.20 mm stencil apertures as in TI SLVSBO7O. Ground lands and apertures are unchanged.",
+    "Physiclaw:FOJAN_FRM_1206_3216Metric": "FOJAN FRM series FJ-JS-3004-V1.0, page 2, adapted 1206. Retain the 1.60 mm gap, 1.80 mm width and 0.25 mm corner radii. Shorten each 1.70 mm land to 1.425 mm at the outer end for JLCPCB spacing to the QFN. Confirm the modified lands and stencil before assembly. https://datasheet.lcsc.com/datasheet/pdf/2fd0a7bce5a0a321d1630fcddc447cb3.pdf?productCode=C7467250",
+    "Physiclaw:Connector_USB_USB_C_Receptacle_HRO_TYPE-C-31-M-12": "HRO TYPE-C-31-M-12 drawing dated 2020-12-08, component side. The 0.60 mm locating holes are 5.78 mm apart and 5.79 mm from the board edge. Signal lands extend 0.50–1.64 mm behind the hole centreline. Shared VBUS and GND lands extend 0.54–1.64 mm to maintain 0.25 mm hole-to-copper clearance within the drawing's ±0.05 mm tolerance. Copper, mask and paste use a 0.25 roundrect ratio. Shield slots have 0.20 mm copper rings on 8.65 × 4.18 mm centres. https://datasheet.lcsc.com/datasheet/pdf/9e56b777c022540fcce7c7f67825f55e.pdf",
+    "Physiclaw:TestPoint_Pad_D1.0mm_Compact": "Derived from the vendored KiCad TestPoint:TestPoint_Pad_D1.0mm. The courtyard diameter is reduced to 1.5 mm. The 1.0 mm copper and mask pad is retained.",
+    "Physiclaw:Package_DFN_QFN_VQFN-28-1EP_5x5mm_P0.5mm_EP3.7x3.7mm_ThermalVias": "The 16 exposed-pad holes use 0.32 mm drills and 0.62 mm lands.",
+    "Physiclaw:Texas_DDC0006A": "TI TPS54302 datasheet, DDC0006A drawing 4214841/E. 1.10 × 0.60 mm lands, 0.95 mm pitch, 2.70 mm row spacing. The solder mask opening extends 0.05 mm beyond each copper edge. Body graphics and 3D envelope adapted from the local KiCad TSOT-23-6 footprint.",
+    "Physiclaw:Button_Switch_SMD_SW_SPST_TS1187A": "XKB TS-1187A-B-A-B. Dedicated 1.00 × 0.75 mm rounded paste windows follow drawing SP-A0162-41 Rev 01. The TL3342 STEP file is a body envelope.",
+    "Physiclaw:Connector_JST_JST_XH_B4B-XH-A_1x04_P2.50mm_Vertical": "JST XH, four circuits and 2.50 mm pitch. Finished drill target 1.00 mm with 1.70 × 1.95 mm copper lands.",
+    "Physiclaw:BarrelJack_HRO_DC-053D-25A": "The local metalwork model adds the nickel finish across the top, both sides and the front bezel, following the shell folds and retaining windows visible in the C2686352 photos. The center contact corrects the catalog model to 2.5 mm. https://item.szlcsc.com/2789321.html and https://www.lcsc.com/datasheet/C2686352.pdf",
+    "Physiclaw:Espressif_ESP32-C3FH4X_QFN32": "KiCad 10.0.8 land pattern for the Espressif QFN32 package in Fig. 7-1, 5 × 5 mm, 0.50 mm pitch, 3.70 × 3.70 mm ground pad. Nine 0.32 mm holes on 0.62 mm lands require filling and capping. Four 1.49 mm square rounded stencil openings cover approximately 63% of the exposed pad. https://documentation.espressif.com/esp32-c3_datasheet_en.pdf#page=67"
+  },
+  "models": {
+    "TMC2209-envelope.wrl": {
+      "url": "https://raw.githubusercontent.com/physiclaw/PhysiClaw-MC/16f81de927e8b9bbbb11daad7947c36dfdb795ad/pcb/kicad/libraries/3d/TMC2209-envelope.wrl",
+      "note": "Project-authored envelope. A 90 degree Z rotation of the model in the footprint places the dot at pad 1. This rotation is independent of the assembly file.",
+      "sha256": "e49a4f0f9ad239b52c571b42f241f6a248832bf2dd6352512d1e9cadbd1b8805"
+    },
+    "FXL0630.step": {
+      "url": "https://modules.easyeda.com/qAxj6KHrDKw4blvCG8QJPs7Y/d792f813c1054fc4ac994ff75db25e02",
+      "note": "Cjiang FXL0630 model from EasyEDA, C167221.",
+      "sha256": "a8df4ece50cce033d413c49b3133a1a9b80cfe2cb409f4a71361845abaca6db5"
+    },
+    "HRO-DC-053D-25A.step": {
+      "url": "https://modules.easyeda.com/qAxj6KHrDKw4blvCG8QJPs7Y/ab7ed01d3c1e4550a5f08a2bda27e8fd",
+      "note": "Supplier-specific STEP from the EasyEDA parts library.",
+      "sha256": "f2056603b4b969431606be60f0279130f68d61ca27eae569130aa976099b0218"
+    },
+    "JST-B4B-XH-A-BK.step": {
+      "url": "https://modules.easyeda.com/qAxj6KHrDKw4blvCG8QJPs7Y/ee369ec301ed4360ab6bee4b32b27f1d",
+      "note": "Supplier-specific STEP from the EasyEDA parts library.",
+      "sha256": "fa61debedda7a2997e04e4f06d097fcad756b90547c812bb2ee78afc1ca8a281"
+    },
+    "KEFA-KF301-5.0-2P.step": {
+      "url": "https://modules.easyeda.com/qAxj6KHrDKw4blvCG8QJPs7Y/ccfba28652874fb7a69eea8ba34eb61b",
+      "note": "Blue terminal block model associated with C474881 in EasyEDA. Used for assembly visualization. The footprint dimensions follow the KEFA drawing.",
+      "sha256": "f91801401dc23d5f6a1726eacdbf2591c952c18885e8364532d16ffe4c99467b"
+    },
+    "HRO-TYPE-C-31-M-12.step": {
+      "url": "https://modules.easyeda.com/qAxj6KHrDKw4blvCG8QJPs7Y/617b05f9bba7410b96c001093d8189e4",
+      "note": "C165948 catalog STEP with the USB-C shell, tongue, contacts and mounting stakes. Aligned to the two locating pegs and four shield slots.",
+      "sha256": "b083e67ce4d06850a2c3835a6366f4012b2def64f8f2781636381ebcaa33e9a0"
+    }
+  },
+  "placement_sources": {
+    "C23345": {
+      "url": "https://easyeda.com/api/products/C23345/components?version=6.4.19.5",
+      "note": "EasyEDA package 398691f1f785460098bbe5ee6590333c has pad 1 directly left of pad 2 at zero rotation, with the placement origin midway between the pads."
+    },
+    "C39731285": {
+      "url": "https://easyeda.com/api/products/C39731285/components?version=6.4.19.5",
+      "note": "Package c27b5ae7e8bf4a918da56c255dfa7c1b. Pads 1 to 8 point at 270° CCW. The catalog and KiCad placement origins coincide."
+    },
+    "C5444549": {
+      "url": "https://easyeda.com/api/products/C5444549/components?version=6.4.19.5",
+      "note": "Package 9e297fbdb6c24ee39419d7ac96617dbf. Pads 1 to 2 point at 0° CCW. The catalog and KiCad placement origins coincide."
+    },
+    "C395081": {
+      "url": "https://easyeda.com/api/products/C395081/components?version=6.4.19.5",
+      "note": "Package 1f261cf72cb1479ca32177c31156ede3. Pads 1 to 2 point at 0° CCW. The catalog and KiCad placement origins coincide."
+    },
+    "C516790": {
+      "url": "https://easyeda.com/api/products/C516790/components?version=6.4.19.5",
+      "note": "Package 8da96988a9164ab09ca115e01caf2944. Pads 1 to 2 point at 0° CCW. The catalog and KiCad placement origins coincide."
+    },
+    "C541363": {
+      "url": "https://easyeda.com/api/products/C541363/components?version=6.4.19.5",
+      "note": "Package 0821ed6ea50c44f4909e4be7610e4198. Pads 1 to 2 point at 0° CCW. The catalog and KiCad placement origins coincide."
+    },
+    "C57112": {
+      "url": "https://easyeda.com/api/products/C57112/components?version=6.4.19.5",
+      "note": "Package f8151fdc728a41ebbc304e11d39e5437. Pads 1 to 2 point at 0° CCW. The catalog and KiCad placement origins coincide."
+    },
+    "C106210": {
+      "url": "https://easyeda.com/api/products/C106210/components?version=6.4.19.5",
+      "note": "Same C0603 footprint and placement origin as C57112."
+    },
+    "C19702": {
+      "url": "https://easyeda.com/api/products/C19702/components?version=6.4.19.5",
+      "note": "Same C0603 footprint and placement origin as C57112."
+    },
+    "C916074": {
+      "url": "https://easyeda.com/api/products/C916074/components?version=6.4.19.5",
+      "note": "EasyEDA LED0603-RD places the cathode (pin 1) on the left at 0°. The manufacturer's tape drawing shows the cathode toward the sprocket holes. Check the cathode against the PCB silkscreen in the JLC placement review. https://datasheet.lcsc.com/datasheet/pdf/5ecd81be6ed42936c34f45287edf97ba.pdf?productCode=C916074"
+    }
+  }
+}

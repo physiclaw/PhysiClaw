@@ -119,8 +119,8 @@ for (const runs of connections.values()) {
   first.setAttribute('aria-label', [net, ...names].join(', '));
   if (isDriverUart(net)) {
     first.setAttribute('aria-description', zh
-      ? 'U3 向两个驱动器发送数据，随后 U9 和 U10 依次回复 U3。'
-      : 'U3 transmits to both drivers. U9 replies to U3, then U10 replies to U3.');
+      ? 'U3 向两个驱动器发送数据，随后 X 轴和 Y 轴驱动器依次回复 U3。'
+      : 'U3 transmits to both drivers. The X and Y drivers reply in turn.');
   }
 }
 
@@ -152,24 +152,43 @@ function drawRoute(runs, delay = 0) {
   return duration;
 }
 
-// TX and the shared bus are separate copper nets on either side of R34.
+// Trace each UART path through the actual junctions, including inline test pads.
+// Bus contacts are ordered away from the series resistor.
 const tx = driverUart.find(run => run.trace.dataset.net === 'TMC_TX');
 const bus = driverUart.filter(run => run !== tx);
-const branchTo = ref => bus.find(run => run.contacts.some(el => refOf(el) === ref));
-const rx = branchTo('U3'), xDriver = branchTo('U9'), yDriver = branchTo('U10');
-const trunk = bus.find(run => ![rx, xDriver, yDriver].includes(run));
-const resistor = /** @type {SVGGeometryElement} */ (board.querySelector('#fill-R34 .component-center'));
+const series = tx.contacts.map(refOf).find(ref => ref?.startsWith('R'));
+const resistor = /** @type {SVGGeometryElement} */ (board.querySelector(`#fill-${series} .component-center`));
+resistor.classList.add('uart-series');
+const drivers = bus.flatMap(run => run.contacts.map(refOf))
+  .filter(ref => ref?.startsWith('U') && ref !== 'U3')
+  .sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
+
+function busPath(from, to) {
+  const start = bus.flatMap(run => run.contacts).find(el => refOf(el) === from);
+  const pending = [{at: start, path: [], offset: 0}];
+  const seen = new Set();
+  while (pending.length) {
+    const {at, path, offset} = pending.shift();
+    if (refOf(at) === to) return path;
+    if (seen.has(at)) continue;
+    seen.add(at);
+    for (const run of bus) {
+      const [a, b] = run.contacts;
+      if (at !== a && at !== b) continue;
+      pending.push({at: at === a ? b : a, offset: offset + run.length,
+        path: [...path, {...run, offset, reverse: at === b}]});
+    }
+  }
+  throw new Error(`No UART route from ${from} to ${to}`);
+}
 const split = tx.length + resistor.getTotalLength();
-const command = [
-  {...tx, offset: 0}, {...xDriver, offset: split}, {...trunk, offset: split},
-  {...yDriver, offset: split + trunk.length},
-];
-// Each reply reverses its own branch. Only U9 crosses the trunk to reach RX.
-const xReply = [
-  {...xDriver, offset: 0, reverse: true}, {...trunk, offset: xDriver.length},
-  {...rx, offset: xDriver.length + trunk.length},
-];
-const yReply = [{...yDriver, offset: 0, reverse: true}, {...rx, offset: yDriver.length}];
+const command = [{...tx, offset: 0}];
+for (const driver of drivers) {
+  for (const run of busPath(series, driver)) {
+    if (!command.some(item => item.trace === run.trace)) command.push({...run, offset: split + run.offset});
+  }
+}
+const [xReply, yReply] = drivers.map(driver => busPath(driver, 'U3'));
 
 function setSelection(target) {
   for (const el of board.querySelectorAll('.flow')) el.remove();

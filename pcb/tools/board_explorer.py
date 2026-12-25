@@ -41,7 +41,7 @@ UI = Path(__file__).resolve().parent / "explorer"
 COMPONENT_KINDS = ("Resistor", "Capacitor", "LED")
 BOM_PRIORITY = {
     prefix: rank
-    for rank, prefix in enumerate(("U", "Q", "J", "L", "D", "SW", "F", "R", "C"))
+    for rank, prefix in enumerate(("U", "Q", "J", "L", "D", "SW", "F", "Y", "R", "C"))
 }
 VIA_RAILS = {"V3V3": "3.3 V", "V12": "12 V"}
 
@@ -269,7 +269,11 @@ def routing_art(
             "g",
             data_net=route.net,
             data_connection=connection,
-            data_ends=" ".join(route.ends),
+            data_ends=" ".join(
+                reversed(route.ends)
+                if flow.reverse and route.net == "TMC_BUS"
+                else route.ends
+            ),
             data_offset=fmt(flow.offset),
             **({"role": "button", "tabindex": "0"} if i == connection else {}),
             **{"class": "trace " + side},
@@ -358,6 +362,7 @@ def routing_art(
         physical_contacts,
         (x - 3, y - 3, x + w + 3, y + h + 3),
         branch_refs.values(),
+        show_module_name=board.name == "PCW-MC-01",
     )
     captions = ET.Element(SVG + "g", {"aria-hidden": "true"})
     # Draw smaller hit areas last when neighbours share a touch margin.
@@ -388,15 +393,19 @@ def routing_art(
             ).text = label
     # Mark the controller pins only while the shared driver UART is selected.
     controller = next(fp for fp in board.footprints if fp.ref == "U3")
-    for pad in controller.pads:
-        if pad.net in {"TMC_TX", "TMC_BUS"}:
-            draw(
-                captions,
-                "text",
-                x=fmt(pad.xy[0] - 3.1),
-                y=fmt(pad.xy[1]),
-                **{"class": "uart-pin ref-label"},
-            ).text = "TX" if pad.net == "TMC_TX" else "RX"
+    uart = [p for p in controller.pads if p.net in {"TMC_TX", "TMC_BUS"}]
+    same_row = len({p.xy[1] for p in uart}) == 1
+    for pad in uart:
+        px, py = pad.xy
+        # Adjacent QFN pins need labels above the row, facing away from each other.
+        draw(
+            captions,
+            "text",
+            x=fmt(px if same_row else px - 3.1),
+            y=fmt(py - 1.1 if same_row else py),
+            text_anchor="start" if same_row and px > controller.xy[0] else "end",
+            **{"class": "uart-pin ref-label"},
+        ).text = "TX" if pad.net == "TMC_TX" else "RX"
     art.append(captions)
     label_boxes = [box for labels in positions.values() for _, box in labels]
     a, b, c, d = bounds([(x, y, x + w, y + h), *hits.values(), *label_boxes])
@@ -562,7 +571,7 @@ def bom_html(
         process = row["Process"]
         package = row["Package"].replace("Plugin", through_hole)
         if zh:
-            component = routing_zh.COMPONENTS.get(component, component)
+            component = routing_zh.component(component, row["MPN"])
             spec = routing_zh.specification(spec)
             process = routing_zh.PROCESSES.get(process, process)
         package = ", ".join(field.strip() for field in package.split(","))
@@ -601,12 +610,15 @@ def write_board_pages(
         encoding="utf-8", newline=""
     ) as stream:
         rows = sorted(csv.DictReader(stream), key=bom_sort_key)
-    parts = {
-        ref: row["Component"] for row in rows for ref in row["Designators"].split(",")
-    }
+    parts, zh_parts = {}, {}
+    for row in rows:
+        name = row["Component"]
+        translated = routing_zh.component(name, row["MPN"])
+        for ref in row["Designators"].split(","):
+            parts[ref] = name
+            zh_parts[ref] = translated
     template = (UI / "page.html").read_text(encoding="utf-8")
-    title_block = children(board.tree, "title_block")[0]
-    board_name = escape(values(title_block, "title")[0])
+    board_name = escape(board.name)
     revision = escape(board.revision.removeprefix("v"))
     css = (UI / "explorer.css").read_text(encoding="utf-8")
     fullscreen = (UI / "fullscreen.js").read_text(encoding="utf-8")
@@ -664,8 +676,8 @@ def write_board_pages(
                 via.set("aria-label", f"{VIA_RAILS.get(net, net)} 过孔")
             for hit in art.findall('.//*[@class="part-hit"]'):
                 ref = hit.attrib["id"]
-                name = parts.get(ref, "Test point")
-                hit.set("aria-label", f"{ref}，{routing_zh.COMPONENTS.get(name, name)}")
+                name = zh_parts.get(ref, routing_zh.COMPONENTS["Test point"])
+                hit.set("aria-label", f"{ref}，{name}")
         component_keys = "".join(
             f'<span><i class="chip-key" data-kind="{kind.lower()}"></i>{routing_zh.COMPONENTS[kind] if zh else kind}</span>'
             for kind in COMPONENT_KINDS

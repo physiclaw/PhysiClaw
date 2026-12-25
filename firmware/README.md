@@ -1,13 +1,15 @@
 # Paw firmware
 
-Paw controls XY motion and the solenoid. Both PhysiClaw boards run the
-same ESP32 application. Each board has its own `/config.yaml` in LittleFS.
-At boot, Paw reads that file to configure the motor drivers, pins and timing.
+Paw controls XY motion and the solenoid. The MKS-DLC32 V2.1 and PCW-MC-01
+run the same ESP32 application. At boot, Paw reads the board’s `/config.yaml`
+from LittleFS to configure the motor drivers, pins and timing.
 
 | Controller | Flash option | Profile |
 | --- | --- | --- |
 | MKS-DLC32 V2.1 | `--board mks` | [mks-dlc32.yaml](config/mks-dlc32.yaml) |
-| PCW-MC-01 v1.0 | `--board pcw` | [pcw-mc-01.yaml](config/pcw-mc-01.yaml) |
+| [PCW-MC-01 v1.0](../pcb/PCW-MC-01/README.md) | `--board pcw` | [pcw-mc-01.yaml](config/pcw-mc-01.yaml) |
+
+[PCW-MC-R5](../pcb/PCW-MC-R5/README.md#firmware) requires an ESP32-C3 port.
 
 To try Paw without a board, [run the simulator](esp32/README.md#run-the-simulator).
 To change a setting, edit the [board profile](esp32/README.md#configuration),

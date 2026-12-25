@@ -1,4 +1,4 @@
-"""Illustrate one operating direction on each PCW-MC-01 copper branch."""
+"""Illustrate one operating direction on each visible copper branch."""
 
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
@@ -14,8 +14,9 @@ type _Node = tuple[str, Point]  # Net and position distinguish crossing traces.
 
 # Schematic reference and pin, never a KiCad pad index. Follow commands on
 # bidirectional links, switch turn-on for gate controls and drive toward motors.
-# U3.28 transmits through R34. U3.27 on the far side is the RX tap.
 REFERENCE_PINS = {
+    "V12": "Q5.3",
+    "V3V3": "L1.2",
     "VIN_RAW": "J3.1",
     "VIN_FUSED": "F1.2",
     "REV_GATE": "R30.1",
@@ -64,7 +65,47 @@ REFERENCE_PINS = {
     "X_CPI": "C27.2",
     "Y_CPI": "C34.2",
 }
-for axis, driver in (("X", "U9"), ("Y", "U10")):
+
+# R5 overrides the pins that differ and adds the native USB and crystal nets.
+R5_PINS = {
+    **REFERENCE_PINS,
+    "V12": "Q4.3",
+    "POWER_LED_A": "R3.2",
+    "ESP_EN": "U3.7",
+    "BOOT_N": "R7.2",
+    "USB_DM_CONN": "R15.1",
+    "USB_DP": "R14.2",
+    "USB_DM": "U3.25",
+    "VBUS_BASE": "R10.1",
+    "VBUS_N": "Q1.3",
+    "USB_PRESENT_N": "R12.2",
+    "TMC_TX": "U3.13",
+    "TMC_BUS": "R6.2",
+    "X_STEP": "U3.4",
+    "X_DIR": "U3.9",
+    "Y_STEP": "U3.16",
+    "Y_DIR": "U3.10",
+    "ACTUATOR_ARM": "U3.5",
+    "ACT_OE_N": "U5.4",
+    "DRV_DISABLE_CMD": "U3.6",
+    "DRIVERS_DISABLE": "U7.4",
+    "SOL_ENABLE": "R19.1",
+    "SOL_GATE_SINK": "Q2.3",
+    "SOL_GATE": "R20.2",
+    "SOL_POS": "Q3.8",
+    "STATUS_ALARM_N": "U3.14",
+    "STATUS_IDLE_N": "U3.27",
+    "ALARM_LED_A": "R28.2",
+    "IDLE_LED_A": "R9.2",
+    "X_CPI": "C32.2",
+    "Y_CPI": "C38.2",
+    "VDD_RF": "L2.2",
+    "VDD_SPI": "U3.18",
+    "XTAL_N": "Y1.3",
+    "XTAL_P": "U3.30",
+    "XTAL_P_LOAD": "L3.2",
+}
+for axis, driver, r5_driver in (("X", "U9", "U8"), ("Y", "U10", "U9")):
     for signal, pin in (
         ("A1", 24),
         ("A2", 21),
@@ -77,6 +118,7 @@ for axis, driver in (("X", "U9"), ("Y", "U10")):
         ("SENSE_B", 27),
     ):
         REFERENCE_PINS[f"{axis}_{signal}"] = f"{driver}.{pin}"
+        R5_PINS[f"{axis}_{signal}"] = f"{r5_driver}.{pin}"
 
 # Local ground links stop at the edge of the visible copper. Prefer exposed
 # ground pads and lands tied to return vias. With two returns, illustrate one.
@@ -93,6 +135,10 @@ GROUND_RETURNS = (
     "C3.2",
     "C12.2",
     "C10.2",
+    "U8.29",
+    "U8.10",
+    "U4.3",
+    "C6.2",
 )
 
 
@@ -103,7 +149,7 @@ class Flow:
 
 
 def _reference(
-    net: str, pins: Mapping[str, str], vias: tuple[str, ...]
+    net: str, pins: Mapping[str, str], vias: tuple[str, ...], sources: Mapping[str, str]
 ) -> tuple[tuple[str, ...], bool]:
     """Choose the contacts to measure from and whether pulses travel toward them."""
 
@@ -118,10 +164,23 @@ def _reference(
             return tuple(pins), "R17.2" in pins.values()
         target = next((pin for pin in GROUND_RETURNS if pin in pins.values()), "")
         return contacts(target), True
-    if net in {"V12", "V3V3"}:
-        supply = "Q5.3" if net == "V12" else "L1.2"
-        return contacts(supply) or vias, False
-    return contacts(REFERENCE_PINS[net]), net in {"USB_DM_CONN", "ESP_EN"}
+
+    roots = contacts(sources[net])
+    if net not in {"V12", "V3V3"}:
+        return roots, net in {"USB_DM_CONN", "ESP_EN"}
+    if roots or vias or net == "V3V3":
+        return roots or vias, False
+
+    # Short 12 V branches on a pour run from a feed or toward the load.
+    for pin, returning in (
+        ("C6.1", False),
+        ("D6.1", False),
+        ("Q3.3", True),
+        ("Q3.2", True),
+    ):
+        if roots := contacts(pin):
+            return roots, returning
+    return (), False
 
 
 def _distances(
@@ -145,6 +204,7 @@ def _distances(
 def route_flows(
     board: Board, routes: Sequence[Route], connections: Mapping[int, int]
 ) -> dict[int, Flow]:
+    sources = R5_PINS if board.name == "PCW-MC-R5" else REFERENCE_PINS
     pads = {
         pad_id(fp.ref, i): (f"{fp.ref}.{pad.number}", pad.xy)
         for fp in board.footprints
@@ -175,7 +235,7 @@ def route_flows(
 
         pins = {key: pads[key][0] for key in tips if key in pads}
         vias = tuple(key for key in tips if key.startswith("via-"))
-        roots, returning = _reference(net, pins, vias)
+        roots, returning = _reference(net, pins, vias, sources)
         if not roots:
             raise ValueError(f"No direction for {net} at {pins}")
 
@@ -195,7 +255,8 @@ def route_flows(
             # Reset sources converge on U3. The probe and interlock are
             # receivers, so follow those branches away from the reset line.
             if net == "ESP_EN" and any(
-                pins.get(key) in {"TP3.1", "U7.1"} for key in routes[i].ends
+                pins.get(key, "").startswith("TP") or pins.get(key) in {"U7.1", "U5.1"}
+                for key in routes[i].ends
             ):
                 reverse = not reverse
             offset = distances[b if reverse else a]

@@ -1,13 +1,27 @@
 """Standalone schematic and routing pages share controls and board references."""
 
+import re
 from xml.etree import ElementTree as ET
 
-from pcb.tools import board_explorer
+import pytest
+
+from pcb import build
+from pcb.tools import board_explorer, routing_zh
+from pcb.tools.board_data import read_catalog
+
+
+@pytest.mark.parametrize("board", build.BOARDS)
+def test_chinese_component_names_cover_catalog(board):
+    catalog = read_catalog(build.ROOT / board / "jlc-parts.csv")
+    for code, row in catalog.items():
+        name = routing_zh.component(row["Component"], row["MPN"])
+        assert re.search(r"[\u4e00-\u9fff]", name), (code, name)
 
 
 def test_bom_order():
-    order = ["U1", "U2,U12", "U10", "Q1", "J4", "L1", "D6", "SW1", "F1", "R1", "C1"]
-    order += ["BT2", "BT10", "Y1"]  # Unlisted prefixes follow all ranked types.
+    order = ["U1", "U2,U12", "U10", "Q1", "J4", "L1", "D6", "SW1", "F1"]
+    order += ["Y1", "R1", "C1"]
+    order += ["BT2", "BT10"]  # Unlisted prefixes follow all ranked types.
     rows = [{"Designators": ref} for ref in reversed(order)]
     rows.sort(key=board_explorer.bom_sort_key)
     assert [row["Designators"] for row in rows] == order
@@ -17,11 +31,14 @@ def test_routing_pages(tmp_path, monkeypatch, pcb_board):
     (tmp_path / "assembly").mkdir()
     (tmp_path / "assembly/purchase.csv").write_text(
         "MPN,LCSC,Quantity,Designators,Package,Process,Component,Specification\n"
-        'B4B-XH-A-BK(LF)(SN),C566013,2,"J4,J5","Plugin,P=2.5mm",Wave,JST XH pin header,4 pins\n',
+        'B4B-XH-A-BK(LF)(SN),C566013,2,"J4,J5","Plugin,P=2.5mm",Wave,JST XH pin header,4 pins\n'
+        "FRM121WFR100TM,C7467250,1,R32,1206,SMT,Resistor,0.100 Ω\n",
         encoding="utf-8",
     )
     art = ET.fromstring(
         '<svg viewBox="0 0 70 50"><a class="part-hit" id="J4" aria-label="J4, JST XH pin header"/>'
+        '<text class="board-name">X motor</text>'
+        '<a class="part-hit" id="R32" aria-label="R32, Resistor"/>'
         '<a class="part-hit" id="TP1" aria-label="TP1, Test point"/></svg>'
     )
     monkeypatch.setattr(board_explorer, "schematic_html", lambda *_: "")
@@ -44,17 +61,22 @@ def test_routing_pages(tmp_path, monkeypatch, pcb_board):
 
     for page in (en, zh):
         assert '<main class="pcb-routing">' in page
+        assert ">X motor</text>" in page
         assert 'id="bom-J4" href="#J4"' in page
         assert 'id="bom-TP1"' not in page
         assert 'id="bom-J5" href="#J5"' in page
         assert "B4B-XH-A-BK(LF)(SN)" in page
     assert '<html lang="en">' in en
     assert "J4, JST XH pin header" in en
+    assert "R32, Resistor" in en
     assert "Through-hole, P=2.5mm · Wave" in en
     assert 'href="https://jlcpcb.com/partdetail/C566013"' in en
     assert '<html lang="zh-CN">' in zh
     assert "物料清单" in zh
     assert "J4，JST XH 针座" in zh
+    assert '<strong id="board-view">顶层俯视图</strong>' in zh
+    assert "R32，电流采样电阻" in zh
+    assert 'class="component">电流采样电阻<' in zh
     assert "TP1，测试点" in zh
     assert "4 针" in zh
     assert "插件, P=2.5mm · 波峰焊" in zh

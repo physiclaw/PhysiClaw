@@ -24,55 +24,77 @@ concurrency:
 
 jobs:
   versions:
-    name: Select KiCad releases
+    name: Select baseline and latest KiCad releases
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       linux: ${{ steps.releases.outputs.linux }}
       desktop: ${{ steps.releases.outputs.desktop }}
     steps:
-      - id: releases
+      - name: Find Linux images and desktop installer checksums
+        id: releases
+        shell: python3 {0}
         env:
           KICAD_BASELINE: "10.0.8"
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-          repo=KiCad/kicad-source-mirror
-          releases=$(gh api "repos/$repo/releases/latest")
-          latest=$(jq -er '.tag_name' <<< "$releases")
-          [[ "$latest" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          import json
+          import os
+          import re
+          import subprocess
 
-          linux_versions=("$KICAD_BASELINE")
-          if [[ "$latest" != "$KICAD_BASELINE" ]]; then
-            baseline=$(gh api "repos/$repo/releases/tags/$KICAD_BASELINE")
-            releases="$baseline"$'\n'"$releases"
+          def release(ref):
+              path = f"repos/KiCad/kicad-source-mirror/releases/{ref}"
+              return json.loads(subprocess.check_output(["gh", "api", path]))
 
-            # Linux images can be published after the desktop installers.
-            image="ghcr.io/kicad/kicad:${latest}-full"
-            if error=$(docker manifest inspect "$image" 2>&1 >/dev/null); then
-              linux_versions+=("$latest")
-            elif [[ "$error" == *"manifest unknown"* || "$error" == *"no such manifest"* ]]; then
-              echo "::notice::The KiCad $latest Linux image is unavailable."
-            else
-              echo "$error" >&2
-              exit 1
-            fi
-          fi
-          linux=$(jq -cn --args '$ARGS.positional' "${linux_versions[@]}")
+          baseline = os.environ["KICAD_BASELINE"]
+          latest_release = release("latest")
+          latest = latest_release["tag_name"]
+          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", latest):
+              raise SystemExit(f"Unexpected KiCad release tag: {latest!r}")
 
-          desktop=$(jq -cs '
-            map(.tag_name as $version | .assets[]
-              | select((.digest // "") | test("^sha256:[a-f0-9]{64}$"))
-              | (if .name == "kicad-\($version)-x86_64.exe" then "windows-latest"
-                elif .name == "kicad-unified-universal-\($version).dmg" then "macos-latest"
-                else empty end) as $os
-              | {os: $os, kicad: $version, url: .browser_download_url,
-                 sha256: (.digest | ltrimstr("sha256:"))})
-          ' <<< "$releases")
-          jq -e --arg baseline "$KICAD_BASELINE" '
-            [.[] | select(.kicad == $baseline) | .os] | sort == ["macos-latest", "windows-latest"]
-          ' <<< "$desktop" >/dev/null
-          printf 'linux=%s\ndesktop=%s\n' "$linux" "$desktop" >> "$GITHUB_OUTPUT"
+          linux = [baseline]
+          releases = [latest_release]
+          if latest != baseline:
+              releases.insert(0, release(f"tags/{baseline}"))
+
+              # The latest Linux image can lag behind the desktop release.
+              image = f"ghcr.io/kicad/kicad:{latest}-full"
+              result = subprocess.run(
+                  ["docker", "manifest", "inspect", image], capture_output=True, text=True
+              )
+              if result.returncode == 0:
+                  linux.append(latest)
+              elif "manifest unknown" in result.stderr or "no such manifest" in result.stderr:
+                  print(f"::notice::The KiCad {latest} Linux image is unavailable.")
+              else:
+                  raise SystemExit(f"Cannot inspect {image}: {result.stderr}")
+
+          desktop = []
+          for item in releases:
+              version = item["tag_name"]
+              installers = {
+                  f"kicad-{version}-x86_64.exe": "windows-latest",
+                  f"kicad-unified-universal-{version}.dmg": "macos-latest",
+              }
+              for asset in item["assets"]:
+                  runner = installers.get(asset["name"])
+                  digest = re.fullmatch(r"sha256:([a-f0-9]{64})", asset.get("digest") or "")
+                  if runner and digest:
+                      desktop.append({
+                          "os": runner,
+                          "kicad": version,
+                          "url": asset["browser_download_url"],
+                          "sha256": digest[1],
+                      })
+
+          baseline_runners = [row["os"] for row in desktop if row["kicad"] == baseline]
+          if sorted(baseline_runners) != ["macos-latest", "windows-latest"]:
+              raise SystemExit(f"KiCad {baseline} requires Windows and macOS installers with SHA-256")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print(f"linux={json.dumps(linux)}", file=output)
+              print(f"desktop={json.dumps(desktop)}", file=output)
 
   linux:
     name: Linux / KiCad ${{ matrix.kicad }}
@@ -100,32 +122,23 @@ jobs:
           python-version: "3.12"
           enable-cache: true
 
-      - name: Install build tools
+      - name: Install Make and headless rendering tools
         run: |
           apt-get update
           apt-get install --yes --no-install-recommends make xvfb xauth libgl1-mesa-dri
 
       - &pcb_tests
-        name: Run PCB unit tests
+        name: Test both PCB designs
         run: make pcb-check
 
-      - name: Build manufacturing files and review views
+      - name: Build both boards
         run: xvfb-run -a make pcb-build
 
-      - &verify_kicad
-        name: Verify KiCad build version
-        shell: uv run --no-project python {0}
+      - &verify_orders
+        name: Verify manufacturing files for both boards
         env:
           EXPECTED_KICAD: ${{ matrix.kicad }}
-        run: |
-          import json
-          import os
-          from pathlib import Path
-
-          actual = json.loads(Path("pcb/output/review/manifest.json").read_text(encoding="utf-8"))["kicad"]
-          expected = os.environ["EXPECTED_KICAD"]
-          if actual != expected:
-              raise SystemExit(f"Built with KiCad {actual}, expected {expected}")
+        run: uv run --locked --group dev --group cad pytest -s tests/pcb/test_orders.py
 
   desktop:
     name: ${{ matrix.os }} / KiCad ${{ matrix.kicad }}
@@ -145,7 +158,7 @@ jobs:
       - *checkout
       - *setup_uv
 
-      - name: Download and verify KiCad
+      - name: Download KiCad and verify its SHA-256 checksum
         shell: pwsh
         run: |
           $installer = Join-Path $env:RUNNER_TEMP ([IO.Path]::GetFileName($env:KICAD_URL))
@@ -171,7 +184,7 @@ jobs:
           if (-not (Test-Path -LiteralPath $cli -PathType Leaf)) { throw "KiCad CLI not found at $cli" }
           "KICAD_CLI=$cli" >> $env:GITHUB_ENV
 
-      - name: Install KiCad on macOS
+      - name: Mount KiCad on macOS
         if: runner.os == 'macOS'
         run: |
           mount="$RUNNER_TEMP/kicad"
@@ -181,7 +194,7 @@ jobs:
 
       - *pcb_tests
 
-      - name: Build manufacturing files and review views
+      - name: Build both boards
         run: make pcb-build
 
-      - *verify_kicad
+      - *verify_orders

@@ -195,6 +195,9 @@ def generate(models: Path, output: Path) -> None:
         ("ESP32-WROOM-32UE", "appearance", esp32_appearance),
         ("HRO-DC-053D-25A", "metalwork", jack_metalwork),
     ):
+        # The bare-chip board has no WROOM model in its library.
+        if name == "ESP32-WROOM-32UE" and not (models / f"{name}.step").is_file():
+            continue
         target = output / f"{name}-{suffix}.step"
         source = import_step(models / f"{name}.step")
         if not export_step(build(source), target):

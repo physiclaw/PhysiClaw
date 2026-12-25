@@ -3,34 +3,54 @@
 PROCESSES = {"Wave": "波峰焊", "SMT": "贴片"}
 
 COMPONENTS = {
+    "MCU": "微控制器",
+    "Inductor": "电感",
+    "Crystal": "石英晶体谐振器",
     "Test point": "测试点",
     "Resistor": "电阻",
     "Capacitor": "电容",
-    "LED": "LED",
+    "LED": "发光二极管（LED）",
     "P-channel MOSFET": "P 沟道 MOSFET",
     "USB-to-UART bridge": "USB 转串口芯片",
     "NPN transistor": "NPN 三极管",
-    "Transient suppressor": "瞬态抑制二极管",
+    "Transient suppressor": "瞬态电压抑制二极管（TVS）",
     "Reset supervisor": "复位监控芯片",
     "Two-phase stepper motor driver": "两相步进电机驱动芯片",
-    "Buck regulator": "降压稳压器",
+    "Buck regulator": "降压型开关稳压器",
     "Fuse": "保险丝",
     "JST XH pin header": "JST XH 针座",
     "Zener diode": "稳压二极管",
     "ESP32 Wi-Fi/Bluetooth module": "ESP32 Wi-Fi / 蓝牙模组",
     "Power inductor": "功率电感",
     "Screw terminal block": "螺钉接线端子",
-    "DC barrel jack": "直流圆孔电源座",
+    "DC barrel jack": "直流圆孔电源插座",
     "2-input NAND gate": "双输入与非门",
     "Bus buffer": "总线缓冲器",
     "Schottky diode": "肖特基二极管",
-    "ESD protection diode array": "静电保护二极管阵列",
+    "ESD protection diode array": "静电保护二极管阵列（ESD）",
     "Tactile switch": "轻触开关",
     "USB-C receptacle": "USB-C 母座",
 }
 
+# Keep the same name in the BOM and on the board, even after reannotation.
+PART_NAMES = {
+    "ESP32-C3FH4X": "ESP32-C3 微控制器",
+    "FRM121WFR100TM": "电流采样电阻",
+    "35ZLH220MEFC8X11.5": "铝电解电容",
+}
+
+
+def component(name: str, mpn: str) -> str:
+    return PART_NAMES.get(mpn, COMPONENTS.get(name, name))
+
+
 # Translate descriptive fields while retaining numeric ratings from the BOM.
 SPEC_FIELDS = {
+    "4 MB in-package flash": "封装内置 4 MB 闪存",
+    "15 pF load": "负载电容 15 pF",
+    "40 Ω ESR": "等效串联电阻 40 Ω",
+    "100 mΩ DCR": "直流电阻 100 mΩ",
+    "±10 ppm initial tolerance": "初始频差 ±10 ppm",
     "Fast-acting": "快断型",
     "−30 V drain–source": "漏源电压 −30 V",
     "≤18.5 mΩ at −4.5 V and 25 °C": "导通电阻 ≤18.5 mΩ（−4.5 V，25 °C）",

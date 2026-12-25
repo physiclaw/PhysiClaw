@@ -1,21 +1,30 @@
 """Shared PCB test data."""
 
-from pathlib import Path
+from functools import cache
 
 import pytest
 
+from pcb import build
 from pcb.tools.board_data import read_catalog
 from pcb.tools.kicad_board import Board
-
-PCB = Path(__file__).resolve().parents[2] / "pcb"
 
 
 @pytest.fixture(scope="session")
 def pcb_catalog():
-    return read_catalog(PCB / "jlc-parts.csv")
+    return read_catalog(build.ROOT / "PCW-MC-01/jlc-parts.csv")
 
 
 @pytest.fixture(scope="session")
-def pcb_board():
-    """Parse the board once for read-only geometry and rendering tests."""
-    return Board(PCB / "kicad/PCW-MC-01.kicad_pcb")
+def load_board():
+    """Parse only the requested projects, once each for read-only checks."""
+
+    @cache
+    def load(name: str) -> Board:
+        return Board(build.ROOT / name / "kicad" / f"{name}.kicad_pcb")
+
+    return load
+
+
+@pytest.fixture(scope="session")
+def pcb_board(load_board):
+    return load_board("PCW-MC-01")

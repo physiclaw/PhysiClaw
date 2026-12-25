@@ -58,15 +58,18 @@ def expected_counts(*, code=0, test=0, pcb=0, text=0):
         ("src/physiclaw/static/assistive-touch/test-assistive-touch.html", "Code"),
         ("src/physiclaw/cli/testdrive.py", "Code"),
         ("pcb/tools/kicad_board.py", "Code"),
-        ("pcb/jlc-parts.csv", "Text"),
+        ("pcb/PCW-MC-01/jlc-parts.csv", "Text"),
         ("tests/fixtures/board.KICAD_PCB", "PCB"),
-        ("pcb/kicad/schematics/power.kicad_sch", "PCB"),
-        ("pcb/kicad/parts.pretty/diode.kicad_mod", "PCB"),
-        ("pcb/kicad/parts.kicad_sym", "PCB"),
-        ("pcb/kicad/board.kicad_dru", "PCB"),
-        ("pcb/kicad/board.kicad_pro", "PCB"),
-        ("pcb/kicad/fp-lib-table", "PCB"),
-        ("pcb/kicad/sym-lib-table", "PCB"),
+        ("pcb/PCW-MC-R5/kicad/schematics/01-power.kicad_sch", "PCB"),
+        (
+            "pcb/PCW-MC-R5/kicad/libraries/Physiclaw.pretty/Diode_SMD_D_SMA.kicad_mod",
+            "PCB",
+        ),
+        ("pcb/PCW-MC-01/kicad/libraries/Physiclaw.kicad_sym", "PCB"),
+        ("pcb/PCW-MC-01/kicad/PCW-MC-01.kicad_dru", "PCB"),
+        ("pcb/PCW-MC-R5/kicad/PCW-MC-R5.kicad_pro", "PCB"),
+        ("pcb/PCW-MC-01/kicad/fp-lib-table", "PCB"),
+        ("pcb/PCW-MC-R5/kicad/sym-lib-table", "PCB"),
         ("tests/conftest.py", "Test"),
         ("tests/ui_fixture.cjs", "Test"),
         ("src/__tests__/view.tsx", "Test"),
@@ -151,7 +154,7 @@ def test_working_tree_scope_and_category_totals(repo):
     write(repo, "ignored/generated.py", "x\n" * 100)
     write(repo, "src/space name.js", "const value = 1;")
     write(repo, "tests/helper.py", "assert True\n")
-    write(repo, "pcb/board.kicad_pcb", "(kicad_pcb\n)\n")
+    write(repo, "pcb/PCW-MC-01/kicad/PCW-MC-01.kicad_pcb", "(kicad_pcb\n)\n")
     write(repo, "tests/fixture.json", "{}\n\n".encode("utf-16"))
     write(repo, "README.md", "docs\n\n")
     for name in (

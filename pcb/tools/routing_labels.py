@@ -82,12 +82,14 @@ def routing_labels(
     lands: list[Box],
     frame: Box,
     branches: Iterable[Collection[str]],
+    *,
+    show_module_name: bool,
 ) -> dict[str, list[tuple[str, Box]]]:
     result = {}
     fixed: list[Box] = []
-    # Only the six landmark names occupy space while the board is at rest.
+    # Reserve space only for names visible before selection.
     for ref, (name, dx, dy) in BOARD_NAMES.items():
-        if ref not in anchors:
+        if ref not in anchors or (ref == "U3" and not show_module_name):
             continue
         name_w, ref_w = text_width(name), text_width(ref)
         other = [box for key, box in bodies.items() if key != ref]
@@ -104,7 +106,7 @@ def routing_labels(
         else:
             size = max(name_w, ref_w), LABEL_HEIGHT + LINE_SPACING
             x, y = anchors[ref]
-            box = place_label((x + dx, y + dy), size, frame, obstacles)
+            box = place_label((x + dx, y + dy), size, frame, obstacles, other + fixed)
             a, b, c, d = box
             name_box, ref_box = (a, b, c, b + LABEL_HEIGHT), (a, b + LINE_SPACING, c, d)
         result[ref] = [(name, name_box), (ref, ref_box)]

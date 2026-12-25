@@ -1,4 +1,5 @@
 /output/
+/PCW-MC-*/output/
 
 # KiCad local state and backups
 *.kicad_prl

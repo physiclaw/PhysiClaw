@@ -19,9 +19,12 @@ from pcb.tools.inspection_views import (
     boxes_overlap,
     component_boxes,
     component_reference,
+    line_intersects_box,
+    lines_intersect,
     place_labels,
 )
-from pcb.tools.kicad_board import Board, Footprint, Pad, Point, children, point_value
+from pcb.tools.kicad_board import Footprint, Pad, Point, children, point_value
+from pcb.tools.route_flow import R5_PINS, REFERENCE_PINS
 from tests.support.assertions import present
 
 
@@ -42,7 +45,11 @@ def trace_lines(trace: ET.Element) -> Iterator[Line]:
         )
 
 
-def test_flow_runs_follow_copper_in_contact_order(pcb_board: Board) -> None:
+@pytest.mark.parametrize(
+    ("name", "references"), [("PCW-MC-01", REFERENCE_PINS), ("PCW-MC-R5", R5_PINS)]
+)
+def test_flow_runs_follow_copper_in_contact_order(name, references, load_board):
+    pcb_board = load_board(name)
     routes, markers = board_routes(pcb_board)
     vias = {
         f"via-{i}": point_value(via, "at")
@@ -53,6 +60,13 @@ def test_flow_runs_follow_copper_in_contact_order(pcb_board: Board) -> None:
         for fp in pcb_board.footprints
         for i, pad in enumerate(fp.pads)
     }
+    pin_nets = {
+        f"{fp.ref}.{pad.number}": pad.net
+        for fp in pcb_board.footprints
+        for pad in fp.pads
+    }
+    for net in {route.net for route in routes} - {"GND"}:
+        assert pin_nets[references[net]] == net
     for route in routes:
         for first, second in pairwise(route.segments):
             assert first[1] == second[0]
@@ -104,13 +118,27 @@ def test_reference_labels_respect_package_bodies_and_offset_connector(pcb_board)
 
 
 @pytest.mark.slow
-def test_component_map_labels_and_usb_bank(pcb_board, tmp_path):
+@pytest.mark.parametrize(
+    ("name", "usb", "motor_caps"),
+    [
+        (
+            "PCW-MC-01",
+            ("C10", "C11", "C12"),
+            ("C26", "C27", "C28", "C33", "C34", "C35"),
+        ),
+        (
+            "PCW-MC-R5",
+            ("R14", "R15", "C17", "C18"),
+            ("C31", "C32", "C33", "C37", "C38", "C39"),
+        ),
+    ],
+)
+def test_component_map_labels(load_board, tmp_path, name, usb, motor_caps):
+    pcb_board = load_board(name)
     fab = tmp_path / "outline.svg"
     fab.write_text('<svg xmlns="http://www.w3.org/2000/svg"/>', encoding="utf-8")
     bounds = board_bounds(board_edges(pcb_board))
-    component_reference(
-        tmp_path, pcb_board, bounds, fab, "PCW-MC-01", pcb_board.revision
-    )
+    component_reference(tmp_path, pcb_board, bounds, fab)
     svg = ET.parse(tmp_path / "component-reference.svg")
     groups = svg.findall(".//*[@data-label]")
     labels = {g.attrib["data-label"]: g for g in groups}
@@ -127,10 +155,22 @@ def test_component_map_labels_and_usb_bank(pcb_board, tmp_path):
         box = label_box(group)
         assert not any(boxes_overlap(box, other) for other in boxes), ref
         boxes.append(box)
-    bank = [labels[ref].find(SVG + "text") for ref in ("C10", "C11", "C12")]
-    assert len({present(t).get("x") for t in bank}) == 1
-    top, middle, bottom = (float(present(present(t).get("y"))) for t in bank)
-    assert top < middle < bottom
+    leaders: list[Line] = []
+    for ref, group in labels.items():
+        for line in trace_lines(group):
+            assert not any(line_intersects_box(line, box) for box in boxes), ref
+            assert not any(lines_intersect(line, other) for other in leaders), ref
+            leaders.append(line)
+
+    def positions(refs, axis):
+        return [
+            float(present(labels[ref].find(SVG + "text")).attrib[axis]) for ref in refs
+        ]
+
+    assert len(set(positions(usb, "x"))) == 1
+    assert all(a < b for a, b in pairwise(positions(usb, "y")))
+    assert len(set(positions(motor_caps, "y"))) == 1
+    assert all(a < b for a, b in pairwise(positions(motor_caps, "x")))
 
 
 @pytest.mark.parametrize("axis", ["x", "y"])

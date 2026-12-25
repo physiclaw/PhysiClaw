@@ -45,6 +45,23 @@ def test_ci_uv_versions_cannot_drift():
     assert len(versions) == 1
 
 
+@pytest.mark.parametrize(
+    ("platform", "build"),
+    [("linux", "xvfb-run -a make pcb-build"), ("desktop", "make pcb-build")],
+)
+def test_pcb_jobs_build_both_boards_once_before_verifying_orders(platform, build):
+    job = YAML(typ="safe").load(WORKFLOWS / "pcb.yml")["jobs"][platform]
+    steps = [step for step in job["steps"] if "pcb" in step.get("run", "")]
+    assert [step["run"] for step in steps] == [
+        "make pcb-check",
+        build,
+        "uv run --locked --group dev --group cad pytest -s tests/pcb/test_orders.py",
+    ]
+    assert "EXPECTED_KICAD" not in job.get("env", {})
+    assert "EXPECTED_KICAD" not in steps[0].get("env", {})
+    assert steps[-1]["env"]["EXPECTED_KICAD"] == "${{ matrix.kicad }}"
+
+
 @pytest.fixture(
     params=[("ci.yml", "test", "bootstrap"), ("package.yml", "install", "bundle")]
 )

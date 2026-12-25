@@ -1,0 +1,1833 @@
+(kicad_sch
+  (version 20260306)
+  (generator eeschema)
+  (uuid "5b1e5947-4b8b-537b-bd35-b8847d661642")
+  (paper "A4")
+  (lib_symbols
+    (symbol "Physiclaw:Device_LED"
+      (pin_numbers
+        (hide yes)
+      )
+      (pin_names
+        (offset 1.016)
+        (hide yes)
+      )
+      (exclude_from_sim no)
+      (in_bom yes)
+      (on_board yes)
+      (in_pos_files yes)
+      (duplicate_pin_numbers_are_jumpers no)
+      (property "Reference" "D"
+        (at 0 2.54 0)
+        (show_name no)
+        (do_not_autoplace no)
+        (effects
+          (font
+            (size 1.27 1.27)
+          )
+        )
+      )
+      (property "Value" "LED"
+        (at 0 -2.54 0)
+        (show_name no)
+        (do_not_autoplace no)
+        (effects
+          (font
+            (size 1.27 1.27)
+          )
+        )
+      )
+      (property "Footprint" ""
+        (at 0 0 0)
+        (show_name no)
+        (do_not_autoplace no)
+        (hide yes)
+        (effects
+          (font
+            (size 1.27 1.27)
+          )
+        )
+      )
+      (property "Datasheet" ""
+        (at 0 0 0)
+        (show_name no)
+        (do_not_autoplace no)
+        (hide yes)
+        (effects
+          (font
+            (size 1.27 1.27)
+          )
+        )
+      )
+      (property "Description" "Light emitting diode"
+        (at 0 0 0)
+        (show_name no)
+        (do_not_autoplace no)
+        (hide yes)
+        (effects
+          (font
+            (size 1.27 1.27)
+          )
+        )
+      )
+      (property "Sim.Pins" "1=K 2=A"
+        (at 0 0 0)
+        (show_name no)
+        (do_not_autoplace no)
+        (hide yes)
+        (effects
+          (font
+            (size 1.27 1.27)
+          )
+        )
+      )
+      (property "ki_keywords" "LED diode"
+        (at 0 0 0)
+        (show_name no)
+        (do_not_autoplace no)
+        (hide yes)
+        (effects
+          (font
+            (size 1.27 1.27)
+          )
+        )
+      )
+      (property "ki_fp_filters" "LED* LED_SMD:* LED_THT:*"
+        (at 0 0 0)
+        (show_name no)
+        (do_not_autoplace no)
+        (hide yes)
+        (effects
+          (font
+            (size 1.27 1.27)
+          )
+        )
+      )
+      (symbol "Device_LED_0_1"
+        (polyline
+          (pts
+            (xy -3.048 -0.762)
+            (xy -4.572 -2.286)
+            (xy -3.81 -2.286)
+            (xy -4.572 -2.286)
+            (xy -4.572 -1.524)
+          )
+          (stroke
+            (width 0)
+            (type default)
+          )
+          (fill
+            (type none)
+          )
+        )
+        (polyline
+          (pts
+            (xy -1.778 -0.762)
+            (xy -3.302 -2.286)
+            (xy -2.54 -2.286)
+            (xy -3.302 -2.286)
+            (xy -3.302 -1.524)
+          )
+          (stroke
+            (width 0)
+            (type default)
+          )
+          (fill
+            (type none)
+          )
+        )
+        (polyline
+          (pts
+            (xy -1.27 0)
+            (xy 1.27 0)
+          )
+          (stroke
+            (width 0)
+            (type default)
+          )
+          (fill
+            (type none)
+          )
+        )
+        (polyline
+          (pts
+            (xy -1.27 -1.27)
+            (xy -1.27 1.27)
+          )
+          (stroke
+            (width 0.254)
+            (type default)
+          )
+          (fill
+            (type none)
+          )
+        )
+        (polyline
+          (pts
+            (xy 1.27 -1.27)
+            (xy 1.27 1.27)
+            (xy -1.27 0)
+            (xy 1.27 -1.27)
+          )
+          (stroke
+            (width 0.254)
+            (type default)
+          )
+          (fill
+            (type none)
+          )
+        )
+      )
+      (symbol "Device_LED_1_1"
+        (pin passive line
+          (at -3.81 0 0)
+          (length 2.54)
+          (name "K"
+            (effects
+              (font
+                (size 1.27 1.27)
+              )
+            )
+          )
+          (number "1"
+            (effects
+              (font
+                (size 1.27 1.27)
+              )
+            )
+          )
+        )
+        (pin passive line
+          (at 3.81 0 180)
+          (length 2.54)
+          (name "A"
+            (effects
+              (font
+                (size 1.27 1.27)
+              )
+            )
+          )
+          (number "2"
+            (effects
+              (font
+                (size 1.27 1.27)
+              )
+            )
+          )
+        )
+      )
+      (embedded_fonts no)
+    )
+    (symbol "Physiclaw:Device_R"
+      (pin_numbers
+        (hide yes)
+      )
+      (pin_names
+        (offset 0)
+      )
+      (exclude_from_sim no)
+      (in_bom yes)
+      (on_board yes)
+      (in_pos_files yes)
+      (duplicate_pin_numbers_are_jumpers no)
+      (property "Reference" "R"
+        (at 2.032 0 90)
+        (show_name no)
+        (do_not_autoplace no)
+        (effects
+          (font
+            (size 1.27 1.27)
+          )
+        )
+      )
+      (property "Value" "R"
+        (at 0 0 90)
+        (show_name no)
+        (do_not_autoplace no)
+        (effects
+          (font
+            (size 1.27 1.27)
+          )
+        )
+      )
+      (property "Footprint" ""
+        (at -1.778 0 90)
+        (show_name no)
+        (do_not_autoplace no)
+        (hide yes)
+        (effects
+          (font
+            (size 1.27 1.27)
+          )
+        )
+      )
+      (property "Datasheet" ""
+        (at 0 0 0)
+        (show_name no)
+        (do_not_autoplace no)
+        (hide yes)
+        (effects
+          (font
+            (size 1.27 1.27)
+          )
+        )
+      )
+      (property "Description" "Resistor"
+        (at 0 0 0)
+        (show_name no)
+        (do_not_autoplace no)
+        (hide yes)
+        (effects
+          (font
+            (size 1.27 1.27)
+          )
+        )
+      )
+      (property "ki_keywords" "R res resistor"
+        (at 0 0 0)
+        (show_name no)
+        (do_not_autoplace no)
+        (hide yes)
+        (effects
+          (font
+            (size 1.27 1.27)
+          )
+        )
+      )
+      (property "ki_fp_filters" "Resistor_SMD_R_*Metric FOJAN_FRM_1206_3216Metric"
+        (at 0 0 0)
+        (show_name no)
+        (do_not_autoplace no)
+        (hide yes)
+        (effects
+          (font
+            (size 1.27 1.27)
+          )
+        )
+      )
+      (symbol "Device_R_0_1"
+        (rectangle
+          (start -1.016 -2.54)
+          (end 1.016 2.54)
+          (stroke
+            (width 0.254)
+            (type default)
+          )
+          (fill
+            (type none)
+          )
+        )
+      )
+      (symbol "Device_R_1_1"
+        (pin passive line
+          (at 0 3.81 270)
+          (length 1.27)
+          (name ""
+            (effects
+              (font
+                (size 1.27 1.27)
+              )
+            )
+          )
+          (number "1"
+            (effects
+              (font
+                (size 1.27 1.27)
+              )
+            )
+          )
+        )
+        (pin passive line
+          (at 0 -3.81 90)
+          (length 1.27)
+          (name ""
+            (effects
+              (font
+                (size 1.27 1.27)
+              )
+            )
+          )
+          (number "2"
+            (effects
+              (font
+                (size 1.27 1.27)
+              )
+            )
+          )
+        )
+      )
+      (embedded_fonts no)
+    )
+    (symbol "Physiclaw:DrawingPower_GND"
+      (power global)
+      (pin_numbers
+        (hide yes)
+      )
+      (pin_names
+        (offset 0)
+        (hide yes)
+      )
+      (exclude_from_sim no)
+      (in_bom yes)
+      (on_board yes)
+      (in_pos_files yes)
+      (duplicate_pin_numbers_are_jumpers no)
+      (property "Reference" "#PWR"
+        (at 0 -6.35 0)
+        (show_name no)
+        (do_not_autoplace no)
+        (hide yes)
+        (effects
+          (font
+            (size 1.27 1.27)
+          )
+        )
+      )
+      (property "Value" "GND"
+        (at 0 -3.81 0)
+        (show_name no)
+        (do_not_autoplace no)
+        (effects
+          (font
+            (size 1.27 1.27)
+          )
+        )
+      )
+      (property "Footprint" ""
+        (at 0 0 0)
+        (show_name no)
+        (do_not_autoplace no)
+        (hide yes)
+        (effects
+          (font
+            (size 1.27 1.27)
+          )
+        )
+      )
+      (property "Datasheet" ""
+        (at 0 0 0)
+        (show_name no)
+        (do_not_autoplace no)
+        (hide yes)
+        (effects
+          (font
+            (size 1.27 1.27)
+          )
+        )
+      )
+      (property "Description" "Power symbol creates a global label with name \"GND\" , ground"
+        (at 0 0 0)
+        (show_name no)
+        (do_not_autoplace no)
+        (hide yes)
+        (effects
+          (font
+            (size 1.27 1.27)
+          )
+        )
+      )
+      (property "ki_keywords" "global power"
+        (at 0 0 0)
+        (show_name no)
+        (do_not_autoplace no)
+        (hide yes)
+        (effects
+          (font
+            (size 1.27 1.27)
+          )
+        )
+      )
+      (symbol "DrawingPower_GND_0_1"
+        (polyline
+          (pts
+            (xy 0 0)
+            (xy 0 -1.27)
+            (xy 1.27 -1.27)
+            (xy 0 -2.54)
+            (xy -1.27 -1.27)
+            (xy 0 -1.27)
+          )
+          (stroke
+            (width 0)
+            (type default)
+          )
+          (fill
+            (type none)
+          )
+        )
+      )
+      (symbol "DrawingPower_GND_1_1"
+        (pin power_in line
+          (at 0 0 270)
+          (length 0)
+          (name ""
+            (effects
+              (font
+                (size 1.27 1.27)
+              )
+            )
+          )
+          (number "1"
+            (effects
+              (font
+                (size 1.27 1.27)
+              )
+            )
+          )
+        )
+      )
+      (embedded_fonts no)
+    )
+    (symbol "Physiclaw:DrawingPower_V3V3"
+      (power global)
+      (pin_numbers
+        (hide yes)
+      )
+      (pin_names
+        (offset 0)
+        (hide yes)
+      )
+      (exclude_from_sim no)
+      (in_bom yes)
+      (on_board yes)
+      (in_pos_files yes)
+      (duplicate_pin_numbers_are_jumpers no)
+      (property "Reference" "#PWR"
+        (at 0 -3.81 0)
+        (show_name no)
+        (do_not_autoplace no)
+        (hide yes)
+        (effects
+          (font
+            (size 1.27 1.27)
+          )
+        )
+      )
+      (property "Value" "V3V3"
+        (at 0 3.556 0)
+        (show_name no)
+        (do_not_autoplace no)
+        (effects
+          (font
+            (size 1.27 1.27)
+          )
+        )
+      )
+      (property "Footprint" ""
+        (at 0 0 0)
+        (show_name no)
+        (do_not_autoplace no)
+        (hide yes)
+        (effects
+          (font
+            (size 1.27 1.27)
+          )
+        )
+      )
+      (property "Datasheet" ""
+        (at 0 0 0)
+        (show_name no)
+        (do_not_autoplace no)
+        (hide yes)
+        (effects
+          (font
+            (size 1.27 1.27)
+          )
+        )
+      )
+      (property "Description" "Power symbol creates a global label with name \"VCC\""
+        (at 0 0 0)
+        (show_name no)
+        (do_not_autoplace no)
+        (hide yes)
+        (effects
+          (font
+            (size 1.27 1.27)
+          )
+        )
+      )
+      (property "ki_keywords" "global power"
+        (at 0 0 0)
+        (show_name no)
+        (do_not_autoplace no)
+        (hide yes)
+        (effects
+          (font
+            (size 1.27 1.27)
+          )
+        )
+      )
+      (symbol "DrawingPower_V3V3_0_1"
+        (polyline
+          (pts
+            (xy -0.762 1.27)
+            (xy 0 2.54)
+          )
+          (stroke
+            (width 0)
+            (type default)
+          )
+          (fill
+            (type none)
+          )
+        )
+        (polyline
+          (pts
+            (xy 0 2.54)
+            (xy 0.762 1.27)
+          )
+          (stroke
+            (width 0)
+            (type default)
+          )
+          (fill
+            (type none)
+          )
+        )
+        (polyline
+          (pts
+            (xy 0 0)
+            (xy 0 2.54)
+          )
+          (stroke
+            (width 0)
+            (type default)
+          )
+          (fill
+            (type none)
+          )
+        )
+      )
+      (symbol "DrawingPower_V3V3_1_1"
+        (pin power_in line
+          (at 0 0 90)
+          (length 0)
+          (name ""
+            (effects
+              (font
+                (size 1.27 1.27)
+              )
+            )
+          )
+          (number "1"
+            (effects
+              (font
+                (size 1.27 1.27)
+              )
+            )
+          )
+        )
+      )
+      (embedded_fonts no)
+    )
+  )
+  (embedded_fonts no)
+  (title_block
+    (title "PCW-MC-R5")
+    (date "2026-12-23")
+    (rev "v1.0")
+    (company "PhysiClaw")
+    (comment 2 "Machine state and solenoid indicators")
+    (comment 3 "Board PCW-MC-R5 | Assembly PCW-MC-R5-ASM")
+    (comment 1 "12 V / 3 A adapter | 2.5 A steady target | ENGINEERING DRAFT")
+  )
+  (symbol
+    (lib_id "Physiclaw:Device_R")
+    (at 63.5 71.12 0)
+    (unit 1)
+    (in_bom yes)
+    (on_board yes)
+    (dnp no)
+    (uuid "1b423b54-c21b-5abd-82e2-29f4770aa754")
+    (property "Reference" "R9"
+      (at 67.31 69.85000000000001 0)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+        (justify left)
+      )
+    )
+    (property "Value" "2.2k"
+      (at 67.31 72.39 0)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+        (justify left)
+      )
+    )
+    (property "Footprint" "Physiclaw:Resistor_SMD_R_0603_1608Metric"
+      (at 63.5 71.12 0)
+      (effects
+        (font
+          (size 1.0 1.0)
+        )
+        (hide yes)
+      )
+    )
+    (property "MPN" "0603WAF2201T5E"
+      (at 63.5 71.12 0)
+      (effects
+        (font
+          (size 1.0 1.0)
+        )
+        (hide yes)
+      )
+    )
+    (property "LCSC" "C4190"
+      (at 63.5 71.12 0)
+      (effects
+        (font
+          (size 1.0 1.0)
+        )
+        (hide yes)
+      )
+    )
+    (property "Datasheet" "https://uploadcdn.oneyac.com/attachments/files/brand_pdf/uni-ohm/B0/F7/Chip_Series.pdf"
+      (at 63.5 71.12 0)
+      (effects
+        (font
+          (size 1.0 1.0)
+        )
+        (hide yes)
+      )
+    )
+    (pin "1"
+      (uuid "c91f945a-0278-5b71-8f0d-303e65c540b1")
+    )
+    (pin "2"
+      (uuid "5051b4e4-6082-599b-a0c3-db7a5891c8e9")
+    )
+    (instances
+      (project "PCW-MC-R5"
+        (path "/43c422d9-74ff-5880-b391-e1338c3eef6c/325a3462-3fa7-5cdb-bc23-26f0c495b53c"
+          (reference "R9")
+          (unit 1)
+        )
+      )
+    )
+  )
+  (symbol
+    (lib_id "Physiclaw:Device_LED")
+    (at 63.5 96.52 90)
+    (unit 1)
+    (in_bom yes)
+    (on_board yes)
+    (dnp no)
+    (uuid "71d45d7a-0d4f-516b-ba3d-1b5f71dc0189")
+    (property "Reference" "D2"
+      (at 76.2 95.25 90)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+      )
+    )
+    (property "Value" "GREEN / IDLE"
+      (at 76.2 97.78999999999999 90)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+      )
+    )
+    (property "Footprint" "Physiclaw:LED_SMD_LED_0603_1608Metric"
+      (at 63.5 96.52 0)
+      (effects
+        (font
+          (size 1.0 1.0)
+        )
+        (hide yes)
+      )
+    )
+    (property "MPN" "TZ-P2-0603YGTCS1-0.6T"
+      (at 63.5 96.52 0)
+      (effects
+        (font
+          (size 1.0 1.0)
+        )
+        (hide yes)
+      )
+    )
+    (property "LCSC" "C916074"
+      (at 63.5 96.52 0)
+      (effects
+        (font
+          (size 1.0 1.0)
+        )
+        (hide yes)
+      )
+    )
+    (property "Datasheet" "https://datasheet.lcsc.com/datasheet/pdf/5ecd81be6ed42936c34f45287edf97ba.pdf?productCode=C916074"
+      (at 63.5 96.52 0)
+      (effects
+        (font
+          (size 1.0 1.0)
+        )
+        (hide yes)
+      )
+    )
+    (pin "1"
+      (uuid "f27bdb6f-5c81-5abb-984e-0928912d09fb")
+    )
+    (pin "2"
+      (uuid "f226efe3-309b-5e04-a9d0-a9501082824b")
+    )
+    (instances
+      (project "PCW-MC-R5"
+        (path "/43c422d9-74ff-5880-b391-e1338c3eef6c/325a3462-3fa7-5cdb-bc23-26f0c495b53c"
+          (reference "D2")
+          (unit 1)
+        )
+      )
+    )
+  )
+  (global_label "STATUS_IDLE_N"
+    (shape bidirectional)
+    (at 63.5 120.65 0)
+    (effects
+      (font
+        (size 1.15 1.15)
+      )
+      (justify left)
+    )
+    (uuid "fec4115e-64cb-59c2-b772-842d26234334")
+  )
+  (symbol
+    (lib_id "Physiclaw:Device_R")
+    (at 43.18 96.52 0)
+    (unit 1)
+    (in_bom yes)
+    (on_board yes)
+    (dnp no)
+    (uuid "39b236e3-8813-5083-aa63-c44be7774b4a")
+    (property "Reference" "R8"
+      (at 46.99 95.25 0)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+        (justify left)
+      )
+    )
+    (property "Value" "10k"
+      (at 46.99 97.78999999999999 0)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+        (justify left)
+      )
+    )
+    (property "Footprint" "Physiclaw:Resistor_SMD_R_0603_1608Metric"
+      (at 43.18 96.52 0)
+      (effects
+        (font
+          (size 1.0 1.0)
+        )
+        (hide yes)
+      )
+    )
+    (property "MPN" "0603WAF1002T5E"
+      (at 43.18 96.52 0)
+      (effects
+        (font
+          (size 1.0 1.0)
+        )
+        (hide yes)
+      )
+    )
+    (property "LCSC" "C25804"
+      (at 43.18 96.52 0)
+      (effects
+        (font
+          (size 1.0 1.0)
+        )
+        (hide yes)
+      )
+    )
+    (property "Datasheet" "https://uploadcdn.oneyac.com/attachments/files/brand_pdf/uni-ohm/B0/F7/Chip_Series.pdf"
+      (at 43.18 96.52 0)
+      (effects
+        (font
+          (size 1.0 1.0)
+        )
+        (hide yes)
+      )
+    )
+    (pin "1"
+      (uuid "15ffb2bd-58ce-5f8a-97c5-d9c1c896518f")
+    )
+    (pin "2"
+      (uuid "f8061d1b-d86a-5215-959f-e3ca41d83cf4")
+    )
+    (instances
+      (project "PCW-MC-R5"
+        (path "/43c422d9-74ff-5880-b391-e1338c3eef6c/325a3462-3fa7-5cdb-bc23-26f0c495b53c"
+          (reference "R8")
+          (unit 1)
+        )
+      )
+    )
+  )
+  (symbol
+    (lib_id "Physiclaw:Device_R")
+    (at 151.13 71.12 0)
+    (unit 1)
+    (in_bom yes)
+    (on_board yes)
+    (dnp no)
+    (uuid "51bc88fc-91ed-5ab2-bfe3-17d10684949a")
+    (property "Reference" "R28"
+      (at 154.94 69.85000000000001 0)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+        (justify left)
+      )
+    )
+    (property "Value" "2.2k"
+      (at 154.94 72.39 0)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+        (justify left)
+      )
+    )
+    (property "Footprint" "Physiclaw:Resistor_SMD_R_0603_1608Metric"
+      (at 151.13 71.12 0)
+      (effects
+        (font
+          (size 1.0 1.0)
+        )
+        (hide yes)
+      )
+    )
+    (property "MPN" "0603WAF2201T5E"
+      (at 151.13 71.12 0)
+      (effects
+        (font
+          (size 1.0 1.0)
+        )
+        (hide yes)
+      )
+    )
+    (property "LCSC" "C4190"
+      (at 151.13 71.12 0)
+      (effects
+        (font
+          (size 1.0 1.0)
+        )
+        (hide yes)
+      )
+    )
+    (property "Datasheet" "https://uploadcdn.oneyac.com/attachments/files/brand_pdf/uni-ohm/B0/F7/Chip_Series.pdf"
+      (at 151.13 71.12 0)
+      (effects
+        (font
+          (size 1.0 1.0)
+        )
+        (hide yes)
+      )
+    )
+    (pin "1"
+      (uuid "81554dad-2f43-5f28-8dbd-be75207c2c28")
+    )
+    (pin "2"
+      (uuid "b9117525-9c99-5dfe-9056-4247653b7a80")
+    )
+    (instances
+      (project "PCW-MC-R5"
+        (path "/43c422d9-74ff-5880-b391-e1338c3eef6c/325a3462-3fa7-5cdb-bc23-26f0c495b53c"
+          (reference "R28")
+          (unit 1)
+        )
+      )
+    )
+  )
+  (symbol
+    (lib_id "Physiclaw:Device_LED")
+    (at 151.13 96.52 90)
+    (unit 1)
+    (in_bom yes)
+    (on_board yes)
+    (dnp no)
+    (uuid "4186f6c4-83ea-5889-9ff7-e05d1f819ee4")
+    (property "Reference" "D5"
+      (at 163.83 95.25 90)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+      )
+    )
+    (property "Value" "RED / ALARM"
+      (at 163.83 97.78999999999999 90)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+      )
+    )
+    (property "Footprint" "Physiclaw:LED_SMD_LED_0603_1608Metric"
+      (at 151.13 96.52 0)
+      (effects
+        (font
+          (size 1.0 1.0)
+        )
+        (hide yes)
+      )
+    )
+    (property "MPN" "LTST-C190KRKT"
+      (at 151.13 96.52 0)
+      (effects
+        (font
+          (size 1.0 1.0)
+        )
+        (hide yes)
+      )
+    )
+    (property "LCSC" "C94869"
+      (at 151.13 96.52 0)
+      (effects
+        (font
+          (size 1.0 1.0)
+        )
+        (hide yes)
+      )
+    )
+    (property "Datasheet" "https://optoelectronics.liteon.com/upload/download/DS-22-99-0151/LTST-C190KRKT.PDF"
+      (at 151.13 96.52 0)
+      (effects
+        (font
+          (size 1.0 1.0)
+        )
+        (hide yes)
+      )
+    )
+    (pin "1"
+      (uuid "047b7908-c131-590b-a1a6-dfd33db62ed1")
+    )
+    (pin "2"
+      (uuid "f4a5c0af-de21-569a-9851-3872bf113009")
+    )
+    (instances
+      (project "PCW-MC-R5"
+        (path "/43c422d9-74ff-5880-b391-e1338c3eef6c/325a3462-3fa7-5cdb-bc23-26f0c495b53c"
+          (reference "D5")
+          (unit 1)
+        )
+      )
+    )
+  )
+  (global_label "STATUS_ALARM_N"
+    (shape bidirectional)
+    (at 151.13 120.65 0)
+    (effects
+      (font
+        (size 1.15 1.15)
+      )
+      (justify left)
+    )
+    (uuid "02e1eaec-2d13-5f01-868a-4c7681c05fca")
+  )
+  (symbol
+    (lib_id "Physiclaw:Device_R")
+    (at 130.81 96.52 0)
+    (unit 1)
+    (in_bom yes)
+    (on_board yes)
+    (dnp no)
+    (uuid "428f960f-557e-5ad4-a301-e5991eaa3854")
+    (property "Reference" "R29"
+      (at 134.62 95.25 0)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+        (justify left)
+      )
+    )
+    (property "Value" "10k"
+      (at 134.62 97.78999999999999 0)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+        (justify left)
+      )
+    )
+    (property "Footprint" "Physiclaw:Resistor_SMD_R_0603_1608Metric"
+      (at 130.81 96.52 0)
+      (effects
+        (font
+          (size 1.0 1.0)
+        )
+        (hide yes)
+      )
+    )
+    (property "MPN" "0603WAF1002T5E"
+      (at 130.81 96.52 0)
+      (effects
+        (font
+          (size 1.0 1.0)
+        )
+        (hide yes)
+      )
+    )
+    (property "LCSC" "C25804"
+      (at 130.81 96.52 0)
+      (effects
+        (font
+          (size 1.0 1.0)
+        )
+        (hide yes)
+      )
+    )
+    (property "Datasheet" "https://uploadcdn.oneyac.com/attachments/files/brand_pdf/uni-ohm/B0/F7/Chip_Series.pdf"
+      (at 130.81 96.52 0)
+      (effects
+        (font
+          (size 1.0 1.0)
+        )
+        (hide yes)
+      )
+    )
+    (pin "1"
+      (uuid "83d48a51-c3ef-5da1-bc67-7cf8f9e7c22c")
+    )
+    (pin "2"
+      (uuid "dc15fe0f-7054-519c-aa62-528a4793cd8f")
+    )
+    (instances
+      (project "PCW-MC-R5"
+        (path "/43c422d9-74ff-5880-b391-e1338c3eef6c/325a3462-3fa7-5cdb-bc23-26f0c495b53c"
+          (reference "R29")
+          (unit 1)
+        )
+      )
+    )
+  )
+  (global_label "IDLE_LED_A"
+    (at 63.5 83.82 0)
+    (effects
+      (font
+        (size 1.27 1.27)
+      )
+      (justify left)
+    )
+    (uuid "8c8c90ba-dfab-5d08-8ef1-80d6f83665cf")
+  )
+  (global_label "ALARM_LED_A"
+    (at 151.13 83.82 0)
+    (effects
+      (font
+        (size 1.27 1.27)
+      )
+      (justify left)
+    )
+    (uuid "ac53e2d4-7eec-52c6-9666-2f44d76b23ff")
+  )
+  (symbol
+    (lib_id "Physiclaw:Device_R")
+    (at 233.68 71.12 0)
+    (unit 1)
+    (in_bom yes)
+    (on_board yes)
+    (dnp no)
+    (uuid "0795ed43-2816-5a5f-adb4-414ff393efc4")
+    (property "Reference" "R18"
+      (at 237.49 69.85000000000001 0)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+        (justify left)
+      )
+    )
+    (property "Value" "5.1k"
+      (at 237.49 72.39 0)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+        (justify left)
+      )
+    )
+    (property "Footprint" "Physiclaw:Resistor_SMD_R_0603_1608Metric"
+      (at 233.68 71.12 0)
+      (effects
+        (font
+          (size 1.0 1.0)
+        )
+        (hide yes)
+      )
+    )
+    (property "MPN" "0603WAF5101T5E"
+      (at 233.68 71.12 0)
+      (effects
+        (font
+          (size 1.0 1.0)
+        )
+        (hide yes)
+      )
+    )
+    (property "LCSC" "C23186"
+      (at 233.68 71.12 0)
+      (effects
+        (font
+          (size 1.0 1.0)
+        )
+        (hide yes)
+      )
+    )
+    (property "Datasheet" "https://uploadcdn.oneyac.com/attachments/files/brand_pdf/uni-ohm/B0/F7/Chip_Series.pdf"
+      (at 233.68 71.12 0)
+      (effects
+        (font
+          (size 1.0 1.0)
+        )
+        (hide yes)
+      )
+    )
+    (pin "1"
+      (uuid "a110c2d5-4bd0-5fb3-ba2e-d46e0fdc1df0")
+    )
+    (pin "2"
+      (uuid "a884de84-cfdd-533b-b810-a22f52b48fc8")
+    )
+    (instances
+      (project "PCW-MC-R5"
+        (path "/43c422d9-74ff-5880-b391-e1338c3eef6c/325a3462-3fa7-5cdb-bc23-26f0c495b53c"
+          (reference "R18")
+          (unit 1)
+        )
+      )
+    )
+  )
+  (symbol
+    (lib_id "Physiclaw:Device_LED")
+    (at 233.68 96.52 90)
+    (unit 1)
+    (in_bom yes)
+    (on_board yes)
+    (dnp no)
+    (uuid "6ea02120-aad1-5a01-8bf8-d99f8b96d8f6")
+    (property "Reference" "D4"
+      (at 246.38 95.25 90)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+      )
+    )
+    (property "Value" "BLUE / SOL"
+      (at 246.38 97.78999999999999 90)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+      )
+    )
+    (property "Footprint" "Physiclaw:LED_SMD_LED_0603_1608Metric"
+      (at 233.68 96.52 0)
+      (effects
+        (font
+          (size 1.0 1.0)
+        )
+        (hide yes)
+      )
+    )
+    (property "MPN" "LTST-C190TBKT"
+      (at 233.68 96.52 0)
+      (effects
+        (font
+          (size 1.0 1.0)
+        )
+        (hide yes)
+      )
+    )
+    (property "LCSC" "C125096"
+      (at 233.68 96.52 0)
+      (effects
+        (font
+          (size 1.0 1.0)
+        )
+        (hide yes)
+      )
+    )
+    (property "Datasheet" "https://optoelectronics.liteon.com/upload/download/DS-22-99-0224/LTST-C190TBKT.PDF"
+      (at 233.68 96.52 0)
+      (effects
+        (font
+          (size 1.0 1.0)
+        )
+        (hide yes)
+      )
+    )
+    (pin "1"
+      (uuid "d86c9314-4ec9-5886-9fbb-9976abd94a72")
+    )
+    (pin "2"
+      (uuid "f8986340-56f2-5338-b59c-6b99eaebfbdd")
+    )
+    (instances
+      (project "PCW-MC-R5"
+        (path "/43c422d9-74ff-5880-b391-e1338c3eef6c/325a3462-3fa7-5cdb-bc23-26f0c495b53c"
+          (reference "D4")
+          (unit 1)
+        )
+      )
+    )
+  )
+  (wire
+    (pts
+      (xy 233.68 67.31)
+      (xy 233.68 55.88)
+    )
+    (stroke
+      (width 0)
+      (type default)
+    )
+    (uuid "df537683-3c9c-56ca-84cb-a77d097ac5cd")
+  )
+  (global_label "SOL_POS"
+    (shape bidirectional)
+    (at 233.68 55.88 0)
+    (effects
+      (font
+        (size 1.27 1.27)
+      )
+      (justify left)
+    )
+    (uuid "bf1cacbd-a774-5675-906e-b126e331b2ab")
+    (property "Intersheetrefs" "${INTERSHEET_REFS}"
+      (at 233.68 55.88 0)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+        (hide yes)
+      )
+    )
+  )
+  (wire
+    (pts
+      (xy 233.68 74.93)
+      (xy 233.68 92.71)
+    )
+    (stroke
+      (width 0)
+      (type default)
+    )
+    (uuid "102061e3-8e49-55b4-850a-809b7ad0b6d0")
+  )
+  (wire
+    (pts
+      (xy 233.68 100.33)
+      (xy 233.68 120.65)
+    )
+    (stroke
+      (width 0)
+      (type default)
+    )
+    (uuid "a1c72e37-b8aa-5b39-9ac7-fb71bdf437c3")
+  )
+  (symbol
+    (lib_id "Physiclaw:DrawingPower_GND")
+    (at 233.68 120.65 0)
+    (unit 1)
+    (in_bom no)
+    (on_board no)
+    (dnp no)
+    (uuid "f8691653-e8ec-5766-b23a-256c995e616c")
+    (property "Reference" "#PWR1706"
+      (at 233.68 120.65 0)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+        (hide yes)
+      )
+    )
+    (property "Value" "GND"
+      (at 233.68 124.46 0)
+      (effects
+        (font
+          (size 1.15 1.15)
+        )
+      )
+    )
+    (pin "1"
+      (uuid "fda154c0-1a02-5d59-be69-a29ba18b98b4")
+    )
+    (instances
+      (project "PCW-MC-R5"
+        (path "/43c422d9-74ff-5880-b391-e1338c3eef6c/325a3462-3fa7-5cdb-bc23-26f0c495b53c"
+          (reference "#PWR1706")
+          (unit 1)
+        )
+      )
+    )
+  )
+  (global_label "SOL_OUT_LED_A"
+    (at 233.68 83.82 0)
+    (effects
+      (font
+        (size 1.27 1.27)
+      )
+      (justify left)
+    )
+    (uuid "04abe138-50b4-5f87-8ee5-b476e8d0e352")
+  )
+  (text "Status and output indicators"
+    (at 20.32 20.32 0)
+    (effects
+      (font
+        (size 2.65 2.65)
+        (bold yes)
+        (color 22 55 85 1)
+      )
+      (justify left)
+    )
+    (uuid "13de881c-d21e-5b48-ad43-2f13b641523f")
+  )
+  (text "PCW-MC-R5     /     08 of 09"
+    (at 226.06 20.32 0)
+    (effects
+      (font
+        (size 1.65 1.65)
+        (bold yes)
+        (color 22 55 85 1)
+      )
+      (justify left)
+    )
+    (uuid "acb433ba-8094-532b-a410-14b331ce3d46")
+  )
+  (text "Idle  /  Green"
+    (at 59.69 39.37 0)
+    (effects
+      (font
+        (size 1.95 1.95)
+        (bold yes)
+        (color 6 92 109 1)
+      )
+    )
+    (uuid "69544b7f-df7c-5a6f-8fc7-d53d88b9240a")
+  )
+  (text "GPIO20 on sheet 3 sinks current through ${71d45d7a-0d4f-516b-ba3d-1b5f71dc0189:REFERENCE}."
+    (at 59.69 135.89 0)
+    (effects
+      (font
+        (size 1.48 1.48)
+        (color 38 62 81 1)
+      )
+    )
+    (uuid "613a2b47-2bdb-55cb-bed7-13cbdd06570c")
+  )
+  (text "${39b236e3-8813-5083-aa63-c44be7774b4a:REFERENCE} holds GPIO20 high during reset."
+    (at 59.69 143.51 0)
+    (effects
+      (font
+        (size 1.48 1.48)
+        (color 38 62 81 1)
+      )
+    )
+    (uuid "79ca1b48-2fbd-55b3-ba06-10ecaf5cc2dc")
+  )
+  (text "Alarm  /  Red"
+    (at 147.32 39.37 0)
+    (effects
+      (font
+        (size 1.95 1.95)
+        (bold yes)
+        (color 6 92 109 1)
+      )
+    )
+    (uuid "4a980839-25ce-51c5-90be-f1a4056b3d07")
+  )
+  (text "GPIO8 on sheet 3 sinks current through ${4186f6c4-83ea-5889-9ff7-e05d1f819ee4:REFERENCE}."
+    (at 147.32 135.89 0)
+    (effects
+      (font
+        (size 1.48 1.48)
+        (color 38 62 81 1)
+      )
+    )
+    (uuid "65621d55-c3dd-5214-a8a6-707c4bd22b98")
+  )
+  (text "${428f960f-557e-5ad4-a301-e5991eaa3854:REFERENCE} holds GPIO8 high for download."
+    (at 147.32 143.51 0)
+    (effects
+      (font
+        (size 1.48 1.48)
+        (color 38 62 81 1)
+      )
+    )
+    (uuid "6fa94481-b86e-5b7e-a653-4981f80fefc2")
+  )
+  (text "Solenoid output  /  Blue"
+    (at 234.95 39.37 0)
+    (effects
+      (font
+        (size 1.95 1.95)
+        (bold yes)
+        (color 6 92 109 1)
+      )
+    )
+    (uuid "9824c70c-cd6b-589b-adbb-5502635ec3a0")
+  )
+  (text "${6ea02120-aad1-5a01-8bf8-d99f8b96d8f6:REFERENCE} lights when ${fa0834da-bc02-5b9e-8e81-b2503b6a0191:REFERENCE} has voltage across it."
+    (at 234.95 135.89 0)
+    (effects
+      (font
+        (size 1.48 1.48)
+        (color 38 62 81 1)
+      )
+    )
+    (uuid "50dabe7e-4676-53b5-bd18-ea7db1120b67")
+  )
+  (text "See the high-side switch on sheet 7."
+    (at 234.95 143.51 0)
+    (effects
+      (font
+        (size 1.48 1.48)
+        (color 38 62 81 1)
+      )
+    )
+    (uuid "8eeedaea-45c8-55ba-85d8-309bddc7aab4")
+  )
+  (text "Indicator sources"
+    (at 20.32 168.91 0)
+    (effects
+      (font
+        (size 1.75 1.75)
+        (bold yes)
+        (color 6 92 109 1)
+      )
+      (justify left)
+    )
+    (uuid "e7720280-1942-5cbf-930c-badb64efb045")
+  )
+  (text "Drive GPIO20 low for idle and GPIO8 low for alarm. ${6ea02120-aad1-5a01-8bf8-d99f8b96d8f6:REFERENCE} follows the switched solenoid output directly."
+    (at 20.32 175.26 0)
+    (effects
+      (font
+        (size 1.48 1.48)
+        (color 38 62 81 1)
+      )
+      (justify left)
+    )
+    (uuid "c79db169-ebe9-5ff6-9242-676cfa722cbd")
+  )
+  (text "The separate green power LED ${373ee7bd-b661-55e4-baa7-00196bc02492:REFERENCE} shows the 3.3 V supply on sheet 2."
+    (at 20.32 180.975 0)
+    (effects
+      (font
+        (size 1.48 1.48)
+        (color 38 62 81 1)
+      )
+      (justify left)
+    )
+    (uuid "dabe37a4-ea79-501a-a0af-9405500b5d39")
+  )
+  (symbol
+    (lib_id "Physiclaw:DrawingPower_V3V3")
+    (at 63.5 55.88 0)
+    (unit 1)
+    (in_bom no)
+    (on_board no)
+    (dnp no)
+    (uuid "5a37f3c3-809c-5484-8fe1-1f0aef99bac3")
+    (property "Reference" "#PWR1701"
+      (at 63.5 55.88 0)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+        (hide yes)
+      )
+    )
+    (property "Value" "V3V3"
+      (at 63.5 52.07 0)
+      (effects
+        (font
+          (size 1.15 1.15)
+        )
+      )
+    )
+    (pin "1"
+      (uuid "62475689-7bbf-53d5-a328-f4d2a9028ab4")
+    )
+    (instances
+      (project "PCW-MC-R5"
+        (path "/43c422d9-74ff-5880-b391-e1338c3eef6c/325a3462-3fa7-5cdb-bc23-26f0c495b53c"
+          (reference "#PWR1701")
+          (unit 1)
+        )
+      )
+    )
+  )
+  (wire
+    (pts
+      (xy 63.5 55.88)
+      (xy 63.5 60.96)
+    )
+    (stroke
+      (width 0)
+      (type default)
+    )
+    (uuid "563e2463-0b97-5177-b183-b1f0a72807ad")
+  )
+  (wire
+    (pts
+      (xy 63.5 60.96)
+      (xy 63.5 67.31)
+    )
+    (stroke
+      (width 0)
+      (type default)
+    )
+    (uuid "4d7b344e-a5cf-555c-a700-ac25a934ba4e")
+  )
+  (junction
+    (at 63.5 60.96)
+    (diameter 0)
+    (color 0 0 0 0)
+    (uuid "b0fd4574-a395-5a5b-8324-603af4a33bf3")
+  )
+  (wire
+    (pts
+      (xy 63.5 60.96)
+      (xy 43.18 60.96)
+    )
+    (stroke
+      (width 0)
+      (type default)
+    )
+    (uuid "f38101c3-1462-5ba3-bc95-157c793f1823")
+  )
+  (wire
+    (pts
+      (xy 43.18 60.96)
+      (xy 43.18 92.71)
+    )
+    (stroke
+      (width 0)
+      (type default)
+    )
+    (uuid "49768694-6099-5431-a124-983ae2f108b4")
+  )
+  (wire
+    (pts
+      (xy 63.5 74.93)
+      (xy 63.5 92.71)
+    )
+    (stroke
+      (width 0)
+      (type default)
+    )
+    (uuid "dc69e759-dc19-5c2f-b4ab-3b6f594c6cdf")
+  )
+  (wire
+    (pts
+      (xy 63.5 100.33)
+      (xy 63.5 114.3)
+    )
+    (stroke
+      (width 0)
+      (type default)
+    )
+    (uuid "555c86fd-8a0e-5d85-abb5-19e6082c3a6f")
+  )
+  (wire
+    (pts
+      (xy 63.5 114.3)
+      (xy 63.5 120.65)
+    )
+    (stroke
+      (width 0)
+      (type default)
+    )
+    (uuid "f2ae7097-7b2e-54d6-8911-31a416467566")
+  )
+  (junction
+    (at 63.5 114.3)
+    (diameter 0)
+    (color 0 0 0 0)
+    (uuid "e3e5e167-f378-5a32-8cf7-b1fc632faad6")
+  )
+  (wire
+    (pts
+      (xy 43.18 100.33)
+      (xy 43.18 114.3)
+    )
+    (stroke
+      (width 0)
+      (type default)
+    )
+    (uuid "8a1fdccb-0ba4-5ab0-94d5-1ab552fd85b9")
+  )
+  (wire
+    (pts
+      (xy 43.18 114.3)
+      (xy 63.5 114.3)
+    )
+    (stroke
+      (width 0)
+      (type default)
+    )
+    (uuid "cb2890d8-2dae-5936-8b32-7b88524ca364")
+  )
+  (symbol
+    (lib_id "Physiclaw:DrawingPower_V3V3")
+    (at 151.13 55.88 0)
+    (unit 1)
+    (in_bom no)
+    (on_board no)
+    (dnp no)
+    (uuid "71669727-825f-5739-8212-b678c9cff6bd")
+    (property "Reference" "#PWR1703"
+      (at 151.13 55.88 0)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+        (hide yes)
+      )
+    )
+    (property "Value" "V3V3"
+      (at 151.13 52.07 0)
+      (effects
+        (font
+          (size 1.15 1.15)
+        )
+      )
+    )
+    (pin "1"
+      (uuid "4c84e2b8-d2ae-59f6-894b-d9115c23690f")
+    )
+    (instances
+      (project "PCW-MC-R5"
+        (path "/43c422d9-74ff-5880-b391-e1338c3eef6c/325a3462-3fa7-5cdb-bc23-26f0c495b53c"
+          (reference "#PWR1703")
+          (unit 1)
+        )
+      )
+    )
+  )
+  (wire
+    (pts
+      (xy 151.13 55.88)
+      (xy 151.13 60.96)
+    )
+    (stroke
+      (width 0)
+      (type default)
+    )
+    (uuid "c450040f-30d7-5092-8dba-a082770da08d")
+  )
+  (wire
+    (pts
+      (xy 151.13 60.96)
+      (xy 151.13 67.31)
+    )
+    (stroke
+      (width 0)
+      (type default)
+    )
+    (uuid "4be50a51-ee4d-5514-b466-8460e0f8176d")
+  )
+  (junction
+    (at 151.13 60.96)
+    (diameter 0)
+    (color 0 0 0 0)
+    (uuid "3702ea1b-246b-5793-b864-20f5fa1264d5")
+  )
+  (wire
+    (pts
+      (xy 151.13 60.96)
+      (xy 130.81 60.96)
+    )
+    (stroke
+      (width 0)
+      (type default)
+    )
+    (uuid "6e8969dd-8c8b-56fa-a839-f2a3d5017032")
+  )
+  (wire
+    (pts
+      (xy 130.81 60.96)
+      (xy 130.81 92.71)
+    )
+    (stroke
+      (width 0)
+      (type default)
+    )
+    (uuid "75e27438-f43f-536f-ab84-2544575f8da0")
+  )
+  (wire
+    (pts
+      (xy 151.13 74.93)
+      (xy 151.13 92.71)
+    )
+    (stroke
+      (width 0)
+      (type default)
+    )
+    (uuid "a7ff35e3-cd50-5163-a65d-d2bf4ad66c60")
+  )
+  (wire
+    (pts
+      (xy 151.13 100.33)
+      (xy 151.13 114.3)
+    )
+    (stroke
+      (width 0)
+      (type default)
+    )
+    (uuid "17636288-a100-54db-9fbe-8a46c18965d6")
+  )
+  (wire
+    (pts
+      (xy 151.13 114.3)
+      (xy 151.13 120.65)
+    )
+    (stroke
+      (width 0)
+      (type default)
+    )
+    (uuid "7bc89b6a-83ff-53b4-af68-0cba3c7c6f23")
+  )
+  (junction
+    (at 151.13 114.3)
+    (diameter 0)
+    (color 0 0 0 0)
+    (uuid "626d583e-2fd5-543e-8d49-ec6c02c905cd")
+  )
+  (wire
+    (pts
+      (xy 130.81 100.33)
+      (xy 130.81 114.3)
+    )
+    (stroke
+      (width 0)
+      (type default)
+    )
+    (uuid "3d22b3b1-12f3-5edd-9789-509fb97e980e")
+  )
+  (wire
+    (pts
+      (xy 130.81 114.3)
+      (xy 151.13 114.3)
+    )
+    (stroke
+      (width 0)
+      (type default)
+    )
+    (uuid "db2cd5df-37e0-528d-b5b3-5e36c20667cd")
+  )
+)

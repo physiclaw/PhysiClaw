@@ -2,10 +2,9 @@
 # requires-python = ">=3.12"
 # dependencies = ["pillow==13.0.0", "sexpdata==1.0.2"]
 # ///
-"""Generate v1.0 JLC order files and first-article review outputs."""
+"""Check PhysiClaw boards and build their JLCPCB order and review files."""
 
 import argparse
-import hashlib
 import json
 import os
 import re
@@ -13,74 +12,36 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Iterable, Mapping
-from collections.abc import Set as AbstractSet
+from collections.abc import Iterable, Iterator
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from platform import python_version
 from time import perf_counter
-from typing import Protocol
-from urllib.request import urlopen
-from xml.etree import ElementTree as ET
 from zipfile import ZIP_DEFLATED, ZipFile
 
-# Locate the pcb package when this file runs as a standalone script.
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from pcb.tools.board_data import (
-    CappedDrill,
+    DIST_PREFIX,
+    GERBERS,
     assembly,
     check_paste,
     geometry,
-    read_capped_drills,
     require,
 )
-from pcb.tools.board_explorer import write_board_pages
-from pcb.tools.inspection_views import (
-    COPPER_COLOURS,
-    PAPER,
-    SVG,
-    append_artwork,
-    board_bounds,
-    board_edges,
-    component_reference,
-    draw,
-    drill_map,
-    mask_and_paste,
-    panel_drawing,
-    probe_map,
-    save,
-    shapes,
-    text,
-    usb_review,
-)
+from pcb.tools.board_views import write_views
 from pcb.tools.kicad_board import Board
-from pcb.tools.kicad_cli import find_cli, kicad_environment
-
-
-class Run(Protocol):
-    def __call__(self, *args: str | Path, capture: bool = False) -> str | None: ...
-
+from pcb.tools.kicad_cli import KiCad, digest
 
 ROOT = Path(__file__).resolve().parent
-OUTPUT = ROOT / "output"
-BOARD = "PCW-MC-01"
-DIST_PREFIX = "PHYSICLAW-JLC"
+BOARDS = {
+    "PCW-MC-01": (70, {"U3": 12, "U9": 16, "U10": 16}),
+    "PCW-MC-R5": (50, {"U3": 9, "U8": 16, "U9": 16}),
+}
 LAYERS = (
     "F.Cu,In1.Cu,In2.Cu,B.Cu,F.Mask,B.Mask,F.Paste,F.Silkscreen,B.Silkscreen,Edge.Cuts"
 )
-GERBERS = {
-    "gtl": "Copper,L1,Top",
-    "g1": "Copper,L2,Inr",
-    "g2": "Copper,L3,Inr",
-    "gbl": "Copper,L4,Bot",
-    "gts": "Soldermask,Top",
-    "gbs": "Soldermask,Bot",
-    "gtp": "Paste,Top",
-    "gto": "Legend,Top",
-    "gbo": "Legend,Bot",
-    "gm1": "Profile,NP",
-}
 
 
 def styled(label: str, colour: str) -> str:
@@ -98,7 +59,7 @@ def stage(number: int, description: str) -> None:
 
 
 def check_design(
-    run: Run, editor: str, check: str, report: Path, source: Path, *options: str
+    run: KiCad, editor: str, check: str, report: Path, source: Path, *options: str
 ) -> None:
     try:
         run(
@@ -135,82 +96,6 @@ def check_design(
         raise
 
 
-def digest(path: Path) -> str:
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
-
-
-def prepare_render_models(cad_source: Path, work: Path) -> None:
-    """Cache verified models for the KiCad editor and the temporary board copy."""
-    library = json.loads(
-        (cad_source / "libraries/sources.json").read_text(encoding="utf-8")
-    )
-    cache = OUTPUT / "models"
-    cache.mkdir(exist_ok=True)
-    # Both boards use ${KIPRJMOD}/../output/models.
-    render_models = work / "output/models"
-    render_models.mkdir(parents=True)
-    incoming = work / "new-models"
-    incoming.mkdir()
-
-    def install_model(model: Path) -> None:
-        shutil.copyfile(model, render_models / model.name)
-        # Publish each complete model atomically for the KiCad editor.
-        model.replace(cache / model.name)
-
-    for name, model in library["models"].items():
-        require(Path(name).name == name, f"Expected a model filename, got {name}")
-        cached = cache / name
-        render_file = render_models / name
-        if cached.is_file():
-            shutil.copyfile(cached, render_file)
-            if digest(render_file) == model["sha256"]:
-                continue
-        print(f"      Downloading {name}", flush=True)
-        download = incoming / name
-        try:
-            with (
-                urlopen(model["url"], timeout=60) as response,
-                download.open("wb") as stream,
-            ):
-                shutil.copyfileobj(response, stream)
-        except OSError as error:
-            raise RuntimeError(
-                f"Could not download 3D model {name}: {error}"
-            ) from error
-        require(
-            digest(download) == model["sha256"],
-            f"Downloaded model checksum mismatch: {name}",
-        )
-        install_model(download)
-
-    # Use the project's locked CAD tools only for the populated 3D views.
-    subprocess.run(
-        [
-            "uv",
-            "run",
-            "--no-active",
-            "--locked",
-            "--only-group",
-            "cad",
-            "python",
-            ROOT / "tools/model_details.py",
-            render_models,
-            incoming,
-        ],
-        cwd=ROOT.parent,
-        check=True,
-    )
-    for detail in incoming.iterdir():
-        install_model(detail)
-
-
-def write_json(path: Path, data: object) -> None:
-    path.write_text(
-        json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
-    )
-
-
 def archive(folder: Path, target: Path) -> None:
     with ZipFile(target, "w", ZIP_DEFLATED) as output:
         for path in sorted(folder.rglob("*")):
@@ -226,26 +111,30 @@ def file_list(folder: Path) -> dict[str, str]:
     }
 
 
-def verify_gerbers(cam: Path) -> None:
+def verify_gerbers(cam: Path, width: int) -> None:
+    files = list(cam.iterdir())
+    layers = {p.suffix[1:]: p for p in files}
     require(
-        sorted(p.suffix[1:] for p in cam.iterdir()) == sorted(GERBERS),
+        len(files) == len(GERBERS) and layers.keys() == GERBERS.keys(),
         "Unexpected Gerber layer set",
     )
     for layer, function in GERBERS.items():
-        plot = next(cam.glob("*." + layer)).read_text(encoding="utf-8")
+        plot = layers[layer].read_text(encoding="utf-8")
+        records = (
+            "%TF.SameCoordinates,Original*%",
+            "%MOMM*%",
+            "%FSLAX46Y46*%",
+            f"%TF.FileFunction,{function}*%",
+        )
         require(
-            all(
-                record in plot
-                for record in (
-                    "%TF.SameCoordinates,Original*%",
-                    "%MOMM*%",
-                    "%FSLAX46Y46*%",
-                    f"%TF.FileFunction,{function}*%",
-                )
-            ),
+            all(record in plot for record in records),
             "Incorrect Gerber layer or origin: " + layer,
         )
-    outline = next(cam.glob("*.gm1")).read_text(encoding="utf-8")
+        if layer == "gm1":
+            verify_outline(plot, width)
+
+
+def verify_outline(outline: str, width: int) -> None:
     edges = []
     previous = None
     for x, y, mode in re.findall(r"^X(-?\d+)Y(-?\d+)D0([12])\*$", outline, re.M):
@@ -254,38 +143,37 @@ def verify_gerbers(cam: Path) -> None:
             require(previous is not None, "Outline starts without a move")
             edges.append(frozenset((previous, point)))
         previous = point
-    corners = [(100, -50), (170, -50), (170, -100), (100, -100)]
+    corners = [(100, -50), (100 + width, -50), (100 + width, -100), (100, -100)]
     require(
         len(edges) == 4
         and set(edges)
         == {frozenset((corners[i - 1], corner)) for i, corner in enumerate(corners)},
-        "Incorrect v1.0 outline or plot origin",
+        "Incorrect board outline or plot origin",
     )
 
 
-def export_fabrication(pcb: Path, cam: Path, fabrication: Path, run: Run) -> None:
+def export_fabrication(
+    pcb: Path, cam: Path, fabrication: Path, run: KiCad, *, width: int
+) -> None:
     """Export and check the copper plots, drill files and electrical test netlist."""
-    run(
-        "pcb",
-        "export",
+    run.export(
+        pcb,
         "gerbers",
+        cam,
         "--subtract-soldermask",
         "--layers",
         LAYERS,
         "--precision",
         "6",
-        "-o",
-        cam,
-        pcb,
     )
     # The CAM order uses the stackup specified in the README.
     for job in cam.glob("*.gbrjob"):
         job.unlink()
-    verify_gerbers(cam)
-    run(
-        "pcb",
-        "export",
+    verify_gerbers(cam, width)
+    run.export(
+        pcb,
         "drill",
+        cam,
         "--excellon-separate-th",
         "--excellon-units",
         "mm",
@@ -295,374 +183,61 @@ def export_fabrication(pcb: Path, cam: Path, fabrication: Path, run: Run) -> Non
         "absolute",
         "--excellon-zeros-format",
         "decimal",
-        "-o",
-        cam,
-        pcb,
     )
-    run("pcb", "export", "ipcd356", "-o", fabrication / f"{DIST_PREFIX}.d356", pcb)
+    run.export(pcb, "ipcd356", fabrication / f"{DIST_PREFIX}.d356")
 
 
-def assembly_drawing(board: Board, work: Path, out: Path, run: Run) -> None:
-    drawing = work / "assembly-drawing.kicad_pcb"
-    board.write_assembly_view(drawing, BOARD, board.revision)
-    run(
-        "pcb",
-        "export",
-        "pdf",
-        "--mode-single",
-        "--layers",
-        "F.Fab,Edge.Cuts",
-        "--black-and-white",
-        "--exclude-value",
-        "--scale",
-        "2",
-        "--include-border-title",
-        "-o",
-        out,
-        drawing,
-    )
-
-
-L3_REGIONS = {
-    "V12": ("12 V", COPPER_COLOURS["In2.Cu"]),
-    "V3V3": ("3.3 V", "#74479b"),
-    "GND": ("GND", "#477484"),
-}
-
-
-def overlay_routes(svg: ET.Element, bottom: ET.Element) -> None:
-    require(svg.get("viewBox") == bottom.get("viewBox"), "Routing plots are misaligned")
-    x, y, width, height = svg.attrib["viewBox"].split()
-    bounds = {"x": x, "y": y, "width": width, "height": height}
-    top_shapes = shapes(svg)
-    for node in top_shapes:
-        svg.remove(node)
-
-    defs = draw(svg, "defs")
-    for name, colour, artwork in (
-        ("l4", COPPER_COLOURS["B.Cu"], shapes(bottom)),
-        ("l1", COPPER_COLOURS["F.Cu"], top_shapes),
-    ):
-        mask = draw(defs, "mask", id=name, maskUnits="userSpaceOnUse", **bounds)
-        mask.extend(artwork)
-        for node in mask.iter():
-            if style := node.get("style"):
-                # Clearances and drill marks are black in the luminance mask.
-                node.set(
-                    "style",
-                    style.replace("#000000", "#ffffff").replace("#FFFFFF", "#000000"),
-                )
-        draw(svg, "rect", **bounds, fill=colour, mask=f"url(#{name})")
-
-
-def style_copper_plot(
-    path: Path,
-    label: str,
-    colour: str,
-    show_pours: bool,
-    revision: str,
-    *,
-    bottom: Path | None = None,
-    zone_colours: Mapping[str, str] | None = None,
-    outlines: Path | None = None,
-) -> None:
-    svg = ET.parse(path).getroot()
-    ET.register_namespace("", SVG[1:-1])
-    if bottom is not None:
-        overlay_routes(svg, ET.parse(bottom).getroot())
-
-    x, y, width, height = map(float, svg.attrib["viewBox"].split())
-    left, top = x - 4, y - 12
-    page_width, page_height = width + 8, height + 16
-    svg.set("width", f"{page_width:g}mm")
-    svg.set("height", f"{page_height:g}mm")
-    svg.set("viewBox", f"{left:g} {top:g} {page_width:g} {page_height:g}")
-
-    if bottom is None:
-        zones = zone_colours or {}
-        for element in svg.iter():
-            path_data = element.get("d")
-            ink = zones.get(path_data, colour) if path_data is not None else colour
-            if style := element.get("style"):
-                element.set(
-                    "style", style.replace("#000000", ink).replace("#FFFFFF", PAPER)
-                )
-            elif path_data in zones:
-                # KiCad's trace paths inherit their stroke from a group.
-                element.set("stroke", ink)
-
-    title = svg.find(SVG + "title")
-    if title is None:
-        title = ET.SubElement(svg, SVG + "title")
-    title.text = f"{BOARD} · {label}"
-    svg.insert(
-        0,
-        ET.Element(
-            SVG + "rect",
-            {
-                "x": str(left),
-                "y": str(top),
-                "width": str(page_width),
-                "height": str(page_height),
-                "fill": PAPER,
-            },
-        ),
-    )
-    if outlines is not None:
-        group = ET.Element(SVG + "g", {"opacity": "0.48"})
-        svg.insert(1, group)
-        append_artwork(group, ET.parse(outlines).getroot(), "#34465b")
-
-    header = draw(svg, "g", font_family="sans-serif")
-    text(header, x, y - 7, label, size=2.8, font_weight="bold")
-    mode = "Filled copper" if show_pours else "Board pours hidden"
-    text(
-        header,
-        x,
-        y - 3.6,
-        f"{BOARD} · {revision} · Top view · {mode}",
-        size=1.55,
-        colour="#475569",
-    )
-    offsets: tuple[int, ...]
-    if zone_colours is not None:
-        offsets = (30, 22, 14, 6)
-        legend = (*L3_REGIONS.values(), ("Other", colour))
-    elif bottom is not None:
-        offsets, legend = (
-            (23, 11),
-            (("L1 Top", COPPER_COLOURS["F.Cu"]), ("L4 Bottom", COPPER_COLOURS["B.Cu"])),
-        )
-    else:
-        offsets, legend = (), ()
-        draw(
-            header,
-            "rect",
-            x=x + width - 3,
-            y=y - 9,
-            width=3,
-            height=3,
-            rx=0.5,
-            fill=colour,
-        )
-    for offset, (caption, hue) in zip(offsets, legend, strict=True):
-        text(
-            header,
-            x + width - offset,
-            y - 7,
-            caption,
-            size=1.65,
-            colour=hue,
-            font_weight="bold",
-        )
-    save(svg, path)
-
-
-def plot_board_svg(
-    source: Path, layer: str, plot: Path, run: Run, *, drills: str = "2"
-) -> None:
-    run(
-        "pcb",
-        "export",
-        "svg",
-        "--mode-single",
-        "--layers",
-        f"{layer},Edge.Cuts",
-        "--fit-page-to-board",
-        "--exclude-drawing-sheet",
-        "--black-and-white",
-        "--drill-shape-opt",
-        drills,
-        "-o",
-        plot,
-        source,
-    )
-
-
-def l3_copper_colours(
-    board: Board, work: Path, complete: Path, run: Run
-) -> dict[str, str]:
-    def paths(file: Path) -> set[str]:
-        return {p.attrib["d"] for p in ET.parse(file).iter(SVG + "path")}
-
-    layer = "In2.Cu"
-    baseline = work / "l3-lands.svg"
-    region = work / "l3-region.kicad_pcb"
-    board.write_layer_net_view(region, layer, None)
-    plot_board_svg(region, layer, baseline, run)
-    common = paths(baseline)
-    zones = {}
-    plotted = work / "l3-region.svg"
-    for net, (_, colour) in L3_REGIONS.items():
-        board.write_layer_net_view(region, layer, net)
-        plot_board_svg(region, layer, plotted, run)
-        for path in paths(plotted) - common:
-            require(path not in zones, f"Ambiguous L3 copper on {net}")
-            zones[path] = colour
-    require(
-        zones.keys() == paths(complete) - common,
-        "L3 net colours do not cover the plotted pours and traces",
-    )
-    return zones
-
-
-def pcb_views(
-    board: Board,
-    pcb: Path,
+def build_manifest(
+    root: Path,
     work: Path,
-    out: Path,
-    cam: Path,
-    capped_drills: AbstractSet[CappedDrill],
-    assy: Path,
-    panel_path: Path,
-    run: Run,
-) -> None:
-    routing = work / "routing-view.kicad_pcb"
-    board.write_routing_view(routing)
-
-    outline_pcb = work / "component-outlines.kicad_pcb"
-    board.write_outline_view(outline_pcb)
-    fab = work / "component-outlines.svg"
-    plot_board_svg(outline_pcb, "F.Fab,B.Fab", fab, run, drills="0")
-    edges = board_edges(board)
-    bounds = board_bounds(edges)
-
-    plots = (
-        (pcb, "F.Cu", "L1-top-copper.svg", "L1 · Top copper"),
-        (pcb, "In1.Cu", "L2-ground.svg", "L2 · Ground"),
-        (pcb, "In2.Cu", "L3-power.svg", "L3 · Power regions"),
-        (pcb, "B.Cu", "L4-bottom-copper.svg", "L4 · Bottom copper"),
-        (routing, "F.Cu", "top-routing.svg", "L1 · Top routing"),
-        (routing, "B.Cu", "bottom-routing.svg", "L4 · Bottom routing"),
-    )
-    for source, layer, filename, _ in plots:
-        plot_board_svg(source, layer, out / filename, run)
-    overlay = out / "top-bottom-routing.svg"
-    shutil.copyfile(out / "top-routing.svg", overlay)
-    style_copper_plot(
-        overlay,
-        "Top and bottom routing",
-        COPPER_COLOURS["F.Cu"],
-        False,
-        board.revision,
-        bottom=out / "bottom-routing.svg",
-        outlines=fab,
-    )
-    for source, layer, filename, label in plots:
-        plot = out / filename
-        if layer == "In2.Cu":
-            zones = l3_copper_colours(board, work, plot, run)
-            style_copper_plot(
-                plot, label, "#526071", True, board.revision, zone_colours=zones
-            )
-        else:
-            style_copper_plot(
-                plot,
-                label,
-                COPPER_COLOURS[layer],
-                source == pcb,
-                board.revision,
-                outlines=fab if source == routing else None,
-            )
-
-    panel_drawing(panel_path, board, bounds)
-    component_reference(out, board, bounds, fab, BOARD, board.revision)
-    drill_map(out, cam, capped_drills, edges, bounds, board)
-    mask_and_paste(
-        out,
-        pcb,
-        work,
-        board,
-        bounds,
-        lambda source, layer, path: plot_board_svg(
-            source, layer, path, run, drills="0"
-        ),
-    )
-    usb_review(out, board, bounds, fab)
-    probe_map(out, assy / "probe-points.csv", bounds, fab, board)
-
-
-def render_assembly(pcb: Path, out: Path, run: Run) -> None:
-    print("      Rendering assembly, top and underside views…", flush=True)
-    lighting = (
-        "--background",
-        "opaque",
-        "--floor",
-        "--light-top",
-        "0.66",
-        "--light-side",
-        "0.48",
-        "--light-camera",
-        "0.40",
-    )
-    transparent = ("--background", "transparent")
-    for name, side, rotation, zoom, quality, options in (
-        ("assembly", "top", "-34,-24,-27", "1.08", "high", lighting),
-        ("top", "top", "0,0,0", "1.1", "basic", transparent),
-        ("underside", "bottom", "0,0,0", "1.1", "basic", transparent),
+    board: Board,
+    version: str,
+    counts: dict[str, int],
+    source_cad: dict[str, str],
+) -> dict[str, object]:
+    sources = {f"kicad/{name}": sha for name, sha in source_cad.items()}
+    tools = ROOT / "tools"
+    for path in (
+        ROOT / "build.py",
+        root / "jlc-parts.csv",
+        root / "README.md",
+        *sorted(tools.glob("*.py")),
+        *sorted((tools / "explorer").glob("*")),
     ):
-        run(
-            "pcb",
-            "render",
-            "--side",
-            side,
-            "--rotate",
-            rotation,
-            "--zoom",
-            zoom,
-            "--width",
-            "1600",
-            "--height",
-            "1200",
-            "--quality",
-            quality,
-            *options,
-            "-o",
-            out / f"3d-{name}.png",
-            pcb,
-        )
+        if path.is_file():
+            sources[path.relative_to(root, walk_up=True).as_posix()] = digest(path)
+    return {
+        "board": root.name,
+        "version": board.revision,
+        "python": python_version(),
+        "status": "first article pending factory and bench approval",
+        "kicad": version,
+        "counts": counts,
+        "source_sha256": sources,
+        "fabrication_sha256": file_list(work / "cam"),
+        "files_sha256": file_list(work / "jlc"),
+        "review_sha256": file_list(work / "review"),
+    }
 
 
 def build(
-    work: Path, *, render_3d: bool = True, verbose: bool = False
-) -> tuple[Path, Path]:
-    cli = find_cli()
-    env = kicad_environment(cli, work)
-
-    def run(*args: str | Path, capture: bool = False) -> str | None:
-        result = subprocess.run(
-            [cli, *map(str, args)],
-            env=env,
-            text=True,
-            errors="replace",
-            stdout=subprocess.PIPE if capture or not verbose else None,
-        )
-        if result.stdout and (
-            result.returncode
-            or re.search(
-                r"\b(?:warning|error|fatal)\s*:|^\s*(?:warning|error|fatal)\b",
-                result.stdout,
-                re.IGNORECASE | re.MULTILINE,
-            )
-        ):
-            print(result.stdout.rstrip(), file=sys.stderr)
-        result.check_returncode()
-        return result.stdout
-
+    work: Path, *, project: str, check_only: bool, render_3d: bool, verbose: bool
+) -> tuple[Path, ...]:
+    root = ROOT / project
+    width, thermal_counts = BOARDS[project]
+    run = KiCad(work, verbose=verbose)
     output = run("version", capture=True)
     assert output is not None
     version = output.strip()
     major = re.match(r"(\d+)\.", version)
     require(major and int(major[1]) >= 10, "Use KiCad CLI 10 or newer for this board")
-    print(f"{styled(BOARD, '1')}  |  KiCad {version}\n", flush=True)
+    print(f"{styled(project, '1')}  |  KiCad {version}\n", flush=True)
 
     stage(1, "Check the schematic and PCB")
     # Refill a private copy so every export uses the same checked copper.
-    cad_source = ROOT / "kicad"
-    cad = work / "kicad"
-    shutil.copytree(
-        cad_source,
-        cad,
+    cad = shutil.copytree(
+        root / "kicad",
+        work / "kicad",
         ignore=shutil.ignore_patterns(
             "*.kicad_prl",
             "*.lck",
@@ -677,22 +252,17 @@ def build(
             "_autosave-*",
         ),
     )
-    source_cad = file_list(cad)
-    pcb = cad / (BOARD + ".kicad_pcb")
-    sch = cad / (BOARD + ".kicad_sch")
+    source_cad = {} if check_only else file_list(cad)
+    pcb = cad / f"{project}.kicad_pcb"
+    sch = cad / f"{project}.kicad_sch"
     dist, review, cam = work / "jlc", work / "review", work / "cam"
-    assy, checks, fabrication = (
-        review / "assembly",
-        review / "checks",
-        dist / "fabrication",
-    )
-    view = review / "view"
-    fill_and_cap = fabrication / f"{DIST_PREFIX}-fill-and-cap.csv"
-    for directory in (cam, assy, checks, fabrication, view):
-        directory.mkdir(parents=True)
-
+    checks = review / "checks"
+    checks.mkdir(parents=True)
     check_design(run, "sch", "erc", checks / "erc.json", sch)
-    print(f"      {styled('PASS', '32')}  Schematic electrical rules (ERC)", flush=True)
+    print(
+        f"      {styled('PASS', '32')}  Schematic electrical rules (ERC)",
+        flush=True,
+    )
     check_design(
         run,
         "pcb",
@@ -709,13 +279,24 @@ def build(
         flush=True,
     )
 
+    board = Board(pcb)
+    if check_only:
+        return ()
+
+    fabrication = dist / "fabrication"
+    fill_and_cap = fabrication / f"{DIST_PREFIX}-fill-and-cap.csv"
+    assy = review / "assembly"
+    for directory in (cam, assy, fabrication):
+        directory.mkdir(parents=True)
     stage(2, "Export fabrication and assembly files")
-    run("sch", "export", "netlist", "--format", "kicadxml", "-o", work / "net.xml", sch)
-    export_fabrication(pcb, cam, fabrication, run)
-    run(
-        "pcb",
-        "export",
+    netlist = work / "net.xml"
+    positions = work / "native-pos.csv"
+    run.export(sch, "netlist", netlist, "--format", "kicadxml")
+    export_fabrication(pcb, cam, fabrication, run, width=width)
+    run.export(
+        pcb,
         "pos",
+        positions,
         "--exclude-dnp",
         "--side",
         "front",
@@ -723,22 +304,21 @@ def build(
         "mm",
         "--format",
         "csv",
-        "-o",
-        work / "native-pos.csv",
-        pcb,
     )
-    board = Board(pcb)
     counts = assembly(
         board,
-        work / "net.xml",
-        work / "native-pos.csv",
-        ROOT / "jlc-parts.csv",
+        netlist,
+        positions,
+        root / "jlc-parts.csv",
         assy,
         bom_path=dist / f"{DIST_PREFIX}-BOM.csv",
         cpl_path=dist / f"{DIST_PREFIX}-CPL-mm.csv",
     )
-    counts.update(geometry(board, cam, fill_and_cap, assy))
-    counts["stencil_apertures"] = check_paste(board, next(cam.glob("*.gtp")))
+    drill_counts, capped = geometry(
+        board, cam, fill_and_cap, assy, thermal_counts=thermal_counts
+    )
+    counts.update(drill_counts)
+    counts.update(check_paste(board, next(cam.glob("*.gtp"))))
     print(
         f"      {counts['SMT']} surface-mount parts, {counts['THT']} through-hole parts, "
         f"{counts['filled_and_capped']} filled and capped vias",
@@ -746,64 +326,27 @@ def build(
     )
 
     stage(3, "Generate design review files")
-    plots = work / "schematic-svg"
-    for kind, dest in (("pdf", review / "schematic.pdf"), ("svg", plots)):
-        run("sch", "export", kind, "--theme", "_builtin_default", "-o", dest, sch)
-    assembly_drawing(board, work, assy / "top-assembly.pdf", run)
-    capped_drills = read_capped_drills(fill_and_cap)
-    pcb_views(
-        board,
-        pcb,
-        work,
-        view,
-        cam,
-        capped_drills,
-        assy,
-        dist / f"{DIST_PREFIX}-panel.jpg",
-        run,
-    )
-    write_board_pages(review, board, sch, plots, capped_drills)
-    if render_3d:
-        prepare_render_models(cad_source, work)
-        render_assembly(pcb, view, run)
+    run.export(sch, "pdf", review / "schematic.pdf", "--theme", "_builtin_default")
+    write_views(board, root, work, run, capped, render_3d=render_3d)
 
-    stage(4, "Verify the Gerber archive and record file checksums")
+    stage(4, "Verify the Gerber archive and record build details")
     gerbers = dist / f"{DIST_PREFIX}-Gerbers.zip"
     archive(cam, gerbers)
     with ZipFile(gerbers) as check:
         require(check.testzip() is None, "Gerber archive integrity check failed")
-
-    sources = {
-        (cad_source / k).relative_to(ROOT).as_posix(): v for k, v in source_cad.items()
-    }
-    for path in (
-        ROOT / "build.py",
-        ROOT / "jlc-parts.csv",
-        ROOT / "README.md",
-        *sorted((ROOT / "tools").glob("*.py")),
-        *sorted((ROOT / "tools/explorer").glob("*")),
-    ):
-        if path.is_file():
-            sources[path.relative_to(ROOT).as_posix()] = digest(path)
-    manifest = {
-        "board": BOARD,
-        "version": board.revision,
-        "python": python_version(),
-        "status": "first article pending factory and bench approval",
-        "kicad": version,
-        "counts": counts,
-        "source_sha256": sources,
-        "fabrication_sha256": file_list(cam),
-        "files_sha256": file_list(dist),
-        "review_sha256": file_list(review),
-    }
-    write_json(review / "manifest.json", manifest)
+    manifest = build_manifest(root, work, board, version, counts, source_cad)
+    (review / "manifest.json").write_text(
+        json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
     return dist, review
 
 
-def publish(work: Path, outputs: Iterable[Path]) -> None:
+@contextmanager
+def publish(work: Path, outputs: Iterable[Path]) -> Iterator[None]:
+    """Keep the lock and recovery copies until all selected boards are published."""
     # Replace files in place so open output directories need not be renamed.
-    lock = OUTPUT / ".publish-lock"
+    output_root = work.parent
+    lock = output_root / ".publish-lock"
     try:
         lock.mkdir()
     except FileExistsError as error:
@@ -818,7 +361,7 @@ def publish(work: Path, outputs: Iterable[Path]) -> None:
         incoming: dict[Path, Path] = {}
         existing: set[Path] = set()
         for output in outputs:
-            destination = OUTPUT / output.name
+            destination = output_root / output.name
             incoming.update(
                 (destination / path.relative_to(output), path)
                 for path in output.rglob("*")
@@ -827,12 +370,12 @@ def publish(work: Path, outputs: Iterable[Path]) -> None:
             existing.update(path for path in destination.rglob("*") if path.is_file())
 
         # The manifest describes both trees; publish it only after their contents.
-        manifest = OUTPUT / "review/manifest.json"
+        manifest = output_root / "review/manifest.json"
         for destination in sorted(
             incoming.keys() | existing, key=lambda path: (path == manifest, path)
         ):
             if destination in existing:
-                backup = previous / destination.relative_to(OUTPUT)
+                backup = previous / destination.relative_to(output_root)
                 backup.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(destination, backup)
             if destination in incoming:
@@ -841,10 +384,11 @@ def publish(work: Path, outputs: Iterable[Path]) -> None:
             else:
                 destination.unlink()  # Remove stale outputs, including old 3D renders.
             changed.append(destination)
+        yield
     except BaseException as error:
         for destination in reversed(changed):
             assert previous is not None
-            backup = previous / destination.relative_to(OUTPUT)
+            backup = previous / destination.relative_to(output_root)
             try:
                 if backup.exists():
                     backup.replace(destination)
@@ -873,6 +417,12 @@ def publish(work: Path, outputs: Iterable[Path]) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--board", choices=BOARDS, help="build only this board (default: both)"
+    )
+    parser.add_argument(
+        "--check", action="store_true", help="check without exporting fabrication files"
+    )
     parser.add_argument("--verbose", action="store_true", help="show all KiCad output")
     parser.add_argument(
         "--3d",
@@ -882,24 +432,41 @@ def main() -> None:
         help="render the populated board by default, downloading missing models as needed",
     )
     args = parser.parse_args()
+    projects = (args.board,) if args.board else tuple(BOARDS)
     start = perf_counter()
+    project = "PCB"
     try:
-        OUTPUT.mkdir(exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix=".build-", dir=OUTPUT) as temp:
-            work = Path(temp)
-            outputs = build(work, render_3d=args.render_3d, verbose=args.verbose)
+        with ExitStack() as stack:
+            pending = {}
+            for project in projects:
+                output = ROOT / project / "output"
+                output.mkdir(exist_ok=True)
+                temp = tempfile.TemporaryDirectory(prefix=".build-", dir=output)
+                work = Path(stack.enter_context(temp))
+                outputs = build(
+                    work,
+                    project=project,
+                    check_only=args.check,
+                    render_3d=args.render_3d,
+                    verbose=args.verbose,
+                )
+                pending[project] = work, outputs
+
+            if args.check:
+                return
             stage(5, "Publish the build outputs")
-            publish(work, outputs)
+            for project in projects:
+                stack.enter_context(publish(*pending[project]))
     except subprocess.CalledProcessError as error:
         operation = " ".join(arg for arg in error.cmd[1:4] if not arg.startswith("-"))
         raise SystemExit(
-            f"Build failed. {Path(error.cmd[0]).stem} {operation} exited with status {error.returncode}."
+            f"{project} build failed. {Path(error.cmd[0]).stem} {operation} exited with status {error.returncode}."
         ) from None
-    except (OSError, RuntimeError, ValueError) as error:
-        raise SystemExit(f"Build failed. {error}") from None
-
+    except (OSError, RuntimeError, ValueError, KeyError) as error:
+        raise SystemExit(f"{project} build failed. {error}") from None
     print(f"\n{styled('BUILD COMPLETE', '1;32')}  {perf_counter() - start:.1f} s")
-    print(f"Files in {OUTPUT}")
+    for project in projects:
+        print(f"Files in {ROOT / project / 'output'}")
     for path, description in (
         ("jlc/", "JLCPCB order files"),
         ("review/", "Schematic, assembly drawings and inspection views"),

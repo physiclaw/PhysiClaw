@@ -1,0 +1,175 @@
+(footprint "BarrelJack_HRO_DC-053D-25A"
+  (version 20260206)
+  (generator "pcbnew")
+  (generator_version "10.0")
+  (layer "F.Cu")
+  (descr "HRO DC-053D-25A horizontal barrel jack, 2.5 mm center pin, 16 V DC / 10 A")
+  (property "Reference" "REF**"
+    (at 0 -3 0)
+    (layer "F.Fab")
+    (uuid "74e9aca7-3eea-495e-863c-b005c3284da9")
+    (effects
+      (font
+        (size 1 1)
+        (thickness 0.15)
+      )
+    )
+  )
+  (property "Value" "BarrelJack_HRO_DC-053D-25A"
+    (at 0 6 0)
+    (layer "F.Fab")
+    (hide yes)
+    (uuid "13c76011-a79e-4829-9212-258b4c463a72")
+    (effects
+      (font
+        (size 1 1)
+        (thickness 0.15)
+      )
+    )
+  )
+  (property "Datasheet" ""
+    (at 0 0 0)
+    (layer "F.Fab")
+    (hide yes)
+    (uuid "d3a9674c-d438-4179-ad38-2c64bf3a6cca")
+    (effects
+      (font
+        (size 1.27 1.27)
+      )
+    )
+  )
+  (property "Description" ""
+    (at 0 0 0)
+    (layer "F.Fab")
+    (hide yes)
+    (uuid "8a84a0b3-c13a-459c-b439-3847fcd4d127")
+    (effects
+      (font
+        (size 1.27 1.27)
+      )
+    )
+  )
+  (attr through_hole)
+  (duplicate_pad_numbers_are_jumpers yes)
+  (fp_rect
+    (start -5.8 -1.5)
+    (end 5.8 12.5)
+    (stroke
+      (width 0.05)
+      (type solid)
+    )
+    (fill no)
+    (layer "F.CrtYd")
+    (uuid "6d5e74ef-6858-4fbe-8247-2fed3b627d11")
+  )
+  (fp_line
+    (start -5.25 10.5)
+    (end 5.25 10.5)
+    (stroke
+      (width 0.1)
+      (type solid)
+    )
+    (layer "F.Fab")
+    (uuid "6600a6da-f090-4778-8250-f8d6728e5501")
+  )
+  (fp_rect
+    (start -5.25 -1.2)
+    (end 5.25 12)
+    (stroke
+      (width 0.1)
+      (type solid)
+    )
+    (fill no)
+    (layer "F.Fab")
+    (uuid "82c9450b-2c33-4821-93b1-6c4dfd3c5810")
+  )
+  (fp_text user "${REFERENCE}"
+    (at 0 4 0)
+    (layer "F.Fab")
+    (uuid "e7078298-fce4-46b7-bc06-1f3111e3e565")
+    (effects
+      (font
+        (size 1 1)
+        (thickness 0.15)
+      )
+    )
+  )
+  (pad "" np_thru_hole circle
+    (at 0 9.25)
+    (size 1.6 1.6)
+    (drill 1.6)
+    (layers "*.Cu" "*.Mask")
+    (uuid "c42e31ed-7e16-4e73-ae49-9f41780bc705")
+  )
+  (pad "1" thru_hole rect
+    (at 0 0)
+    (size 2.4 2.4)
+    (drill 1.4)
+    (layers "*.Cu" "*.Mask")
+    (remove_unused_layers no)
+    (uuid "71605c39-3011-4480-b571-ec55853c5dc0")
+  )
+  (pad "2" thru_hole oval
+    (at 0 5.9)
+    (size 3.8 1.6)
+    (drill oval 3 0.8)
+    (layers "*.Cu" "*.Mask")
+    (remove_unused_layers no)
+    (uuid "97d242d3-b635-49d0-b46e-55618c15c038")
+  )
+  (pad "3" thru_hole oval
+    (at -4.8 1.75)
+    (size 1.5 2.7)
+    (drill oval 0.8 2)
+    (layers "*.Cu" "*.Mask")
+    (remove_unused_layers no)
+    (uuid "becb724f-7f5e-415a-8019-e0ce4f861416")
+  )
+  (pad "3" thru_hole oval
+    (at -4.8 6.5)
+    (size 1.5 2.7)
+    (drill oval 0.8 2)
+    (layers "*.Cu" "*.Mask")
+    (remove_unused_layers no)
+    (uuid "c091945e-7c2e-4172-9bf5-75f835269afa")
+  )
+  (pad "3" thru_hole oval
+    (at 4.8 1.75)
+    (size 1.5 2.7)
+    (drill oval 0.8 2)
+    (layers "*.Cu" "*.Mask")
+    (remove_unused_layers no)
+    (uuid "3c9a40da-90d9-43e8-a983-a790896ea860")
+  )
+  (pad "3" thru_hole oval
+    (at 4.8 6.5)
+    (size 1.5 2.7)
+    (drill oval 0.8 2)
+    (layers "*.Cu" "*.Mask")
+    (remove_unused_layers no)
+    (uuid "5d3c7fde-fcad-4d19-a9dc-fa8cf9a9bd7a")
+  )
+  (embedded_fonts no)
+  (model "${KIPRJMOD}/../output/models/HRO-DC-053D-25A.step"
+    (offset
+      (xyz 0 -5.4 5)
+    )
+    (scale
+      (xyz 1 1 1)
+    )
+    (rotate
+      (xyz 0 0 -90)
+    )
+  )
+  (model "${KIPRJMOD}/../output/models/HRO-DC-053D-25A-metalwork.step"
+    (offset
+      (xyz 0 -5.4 5)
+    )
+    (scale
+      (xyz 1 1 1)
+    )
+    (rotate
+      (xyz 0 0 -90)
+    )
+  )
+)

@@ -1,0 +1,88 @@
+(footprint "TestPoint_Pad_0.7x0.5mm"
+  (version 20260206)
+  (generator "pcbnew")
+  (generator_version "10.0")
+  (layer "F.Cu")
+  (descr "Fine probe contact, exposed 0.7 x 0.5 mm oval, no paste or component body")
+  (tags "test point SMD pad")
+  (property "Reference" "REF**"
+    (at 0.452381 1.454819 180)
+    (layer "F.SilkS")
+    (uuid "d0a7715d-1bf0-4824-9af5-c39650f4cf47")
+    (effects
+      (font
+        (size 1 1)
+        (thickness 0.15)
+      )
+    )
+  )
+  (property "Value" "TestPoint_Pad_0.7x0.5mm"
+    (at 0 1.55 0)
+    (layer "F.Fab")
+    (hide yes)
+    (uuid "e039737b-05c9-431f-85e4-2a19082e10b6")
+    (effects
+      (font
+        (size 1 1)
+        (thickness 0.15)
+      )
+    )
+  )
+  (property "Datasheet" ""
+    (at 0 0 0)
+    (unlocked yes)
+    (layer "F.Fab")
+    (hide yes)
+    (uuid "5861737e-d5ae-43a1-808f-66c9c4d0fa88")
+    (effects
+      (font
+        (size 1.27 1.27)
+        (thickness 0.15)
+      )
+    )
+  )
+  (property "Description" ""
+    (at 0 0 0)
+    (unlocked yes)
+    (layer "F.Fab")
+    (hide yes)
+    (uuid "545d8e78-8982-4f2b-b2a0-84d38ad4944a")
+    (effects
+      (font
+        (size 1.27 1.27)
+        (thickness 0.15)
+      )
+    )
+  )
+  (attr board_only exclude_from_pos_files exclude_from_bom)
+  (duplicate_pad_numbers_are_jumpers no)
+  (fp_rect
+    (start -0.4 -0.275)
+    (end 0.4 0.275)
+    (stroke
+      (width 0.05)
+      (type solid)
+    )
+    (fill no)
+    (layer "F.CrtYd")
+    (uuid "cc3fa939-3e57-4751-a33c-9872cff9d556")
+  )
+  (fp_text user "${REFERENCE}"
+    (at 0 0 0)
+    (layer "F.Fab")
+    (uuid "5fb2ae55-8abd-4a4e-b0f7-13543e5c2f1f")
+    (effects
+      (font
+        (size 0.38 0.25)
+        (thickness 0.06)
+      )
+    )
+  )
+  (pad "1" smd oval
+    (at 0 0)
+    (size 0.7 0.5)
+    (layers "F.Cu" "F.Mask")
+    (uuid "c8de7339-94ec-4809-9f8e-c221525ae6ae")
+  )
+  (embedded_fonts no)
+)

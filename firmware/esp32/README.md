@@ -262,6 +262,6 @@ timing on the board.
 - Verify motor direction, enable polarity, step timing and PWM release
   before attaching loads. An MKS shift register can retain its last output
   across an MCU reset. For PCW, follow the
-  [interlock checks](../../pcb/README.md#motor-drivers-and-interlock).
+  [interlock checks](../../pcb/PCW-MC-01/README.md#motor-drivers-and-interlock).
 - Check the [solenoid limits](#solenoid-limits) against the installed coil.
   Timeouts alone cannot establish a safe thermal rating.

@@ -1,4 +1,4 @@
-"""Build the assembly tables and verify v1.0's plotted manufacturing geometry."""
+"""Build the assembly tables and verify plotted manufacturing geometry."""
 
 import csv
 import math
@@ -16,7 +16,21 @@ type _PlacementAudit = tuple[
     str, str, str, str, float, float, str, str, str, str, str, str
 ]
 
+DIST_PREFIX = "PHYSICLAW-JLC"
 THERMAL_DRILL_MM = 0.32
+
+GERBERS = {
+    "gtl": "Copper,L1,Top",
+    "g1": "Copper,L2,Inr",
+    "g2": "Copper,L3,Inr",
+    "gbl": "Copper,L4,Bot",
+    "gts": "Soldermask,Top",
+    "gbs": "Soldermask,Bot",
+    "gtp": "Paste,Top",
+    "gto": "Legend,Top",
+    "gbo": "Legend,Bot",
+    "gm1": "Profile,NP",
+}
 
 
 def require(condition: object, message: str) -> None:
@@ -107,6 +121,14 @@ def read_catalog(package_table: Path) -> dict[str, dict[str, str]]:
     return catalog
 
 
+def fitted_parts(board: Board) -> dict[str, Footprint]:
+    return {
+        f.ref: f
+        for f in board.footprints
+        if not f.attributes.intersection({"board_only", "dnp"})
+    }
+
+
 def assembly(
     board: Board,
     netlist: Path,
@@ -117,11 +139,7 @@ def assembly(
     bom_path: Path,
     cpl_path: Path,
 ) -> dict[str, int]:
-    parts = {
-        f.ref: f
-        for f in board.footprints
-        if not f.attributes.intersection({"board_only", "dnp"})
-    }
+    parts = fitted_parts(board)
     schematic = {
         c.attrib["ref"]: c
         for c in ET.parse(netlist).findall("./components/comp")
@@ -303,19 +321,6 @@ def read_drill(path: Path) -> list[_DrillHit]:
     return result
 
 
-def read_capped_drills(path: Path) -> set[CappedDrill]:
-    """Return the treated drill centres and diameters in board coordinates (mm)."""
-    with path.open(encoding="utf-8", newline="") as stream:
-        return {
-            (
-                float(row["Gerber_X_mm"]),
-                -float(row["Gerber_Y_mm"]),
-                float(row["Drill_mm"]),
-            )
-            for row in csv.DictReader(stream)
-        }
-
-
 def write_via_fill_layer(
     path: Path, holes: Iterable[tuple[str, str, float, float, float]]
 ) -> None:
@@ -350,12 +355,21 @@ def rounded_geometry(rows: Iterable[Iterable[float]]) -> Counter[tuple[float, ..
     return Counter(tuple(round(value, 3) for value in row) for row in rows)
 
 
-def geometry(board: Board, cam: Path, fill_and_cap: Path, out: Path) -> dict[str, int]:
-    expected = {
-        "PTH": [drill_hit((x, y), (x, y), drill) for x, y, drill in board.vias],
-        "NPTH": [],
-    }
-    thermal_counts = {"U3": 12, "U9": 16, "U10": 16}
+def geometry(
+    board: Board,
+    cam: Path,
+    fill_and_cap: Path,
+    out: Path,
+    *,
+    thermal_counts: Mapping[str, int],
+) -> tuple[dict[str, int], set[CappedDrill]]:
+    """Verify plated and unplated drills and return the fill map in board coordinates."""
+    # Match KiCad's conversion from integer nanometres at half-micron boundaries.
+    plated = []
+    for x, y, drill in board.vias:
+        at = round(x * 1e6) * 1e-6, round(y * 1e6) * 1e-6
+        plated.append(drill_hit(at, at, drill))
+    expected = {"PTH": plated, "NPTH": []}
     require(
         not board.capped_vias,
         "Only the footprint thermal holes may be filled and capped",
@@ -393,7 +407,7 @@ def geometry(board: Board, cam: Path, fill_and_cap: Path, out: Path) -> dict[str
                 thermals.append((ref, pad.number, x, -y, w))
     require(
         Counter(row[0] for row in thermals) == thermal_counts,
-        "Thermal-hole counts differ from the v1.0 process specification",
+        "Thermal-hole counts differ from the board process specification",
     )
     observed = {kind: read_drill(next(cam.glob(f"*-{kind}.drl"))) for kind in expected}
     require(
@@ -410,10 +424,11 @@ def geometry(board: Board, cam: Path, fill_and_cap: Path, out: Path) -> dict[str
             kind + " drill geometry differs from CAD",
         )
     holes = sorted(thermals)
-    fill_drills = Counter(drill_hit((x, -y), (x, -y), d) for _, _, x, y, d in holes)
+    capped = {(x, -y, d) for _, _, x, y, d in holes}
     plated_drills = Counter(observed["PTH"])
     require(
-        all(count == plated_drills[drill] == 1 for drill, count in fill_drills.items()),
+        len(capped) == len(holes)
+        and all(plated_drills[drill_hit((x, y), (x, y), d)] == 1 for x, y, d in capped),
         "Via-fill locations must match unique plated drills",
     )
     write_csv(
@@ -428,16 +443,17 @@ def geometry(board: Board, cam: Path, fill_and_cap: Path, out: Path) -> dict[str
         ["Reference", "Net", "Side", "CAD_X_mm", "CAD_Y_down_mm"],
         probes,
     )
-    return {
+    counts = {
         "PTH_including_slots": len(expected["PTH"]),
         "NPTH": len(expected["NPTH"]),
         "plated_slots": sum(start != end for start, end, _ in expected["PTH"]),
         "filled_and_capped": len(holes),
         "test_pads": len(probes),
     }
+    return counts, capped
 
 
-def check_paste(board: Board, path: Path) -> int:
+def check_paste(board: Board, path: Path) -> dict[str, int]:
     """Compare KiCad's plotted flashes with native paste land shapes at 1 µm."""
     text = path.read_text(encoding="utf-8")
     require(
@@ -468,11 +484,14 @@ def check_paste(board: Board, path: Path) -> int:
             if tool is None:
                 raise ValueError(f"Paste flash before aperture selection: {line}")
             observed.append((int(m[1]) / 1e6, -int(m[2]) / 1e6, *apertures[tool]))
+    # Mirrored USB connector pins can share a single stencil opening.
+    openings = set()
     for f in board.footprints:
         for pad in f.pads:
             if not pad.on_layer("F.Paste"):
                 continue
             angle = pad.angle % 180
+            openings.add((pad.xy, pad.size, angle, pad.radius))
             require(
                 min(abs(angle - n) for n in (0, 90, 180)) < 0.00001,
                 "Non-orthogonal paste aperture",
@@ -491,4 +510,7 @@ def check_paste(board: Board, path: Path) -> int:
         rounded_geometry(observed) == rounded_geometry(expected),
         "Stencil apertures differ from native CAD",
     )
-    return len(observed)
+    counts = {"stencil_apertures": len(openings)}
+    if len(openings) != len(observed):
+        counts["stencil_flashes"] = len(observed)
+    return counts

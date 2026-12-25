@@ -38,7 +38,7 @@ from pcb.tools.kicad_board import (
 )
 from pcb.tools.routing_labels import bounds
 
-PCB = Path(__file__).resolve().parents[2] / "pcb"
+PCB = Path(__file__).resolve().parents[2] / "pcb" / "PCW-MC-01"
 
 USB_C_CONTACTS = (
     ("USB_DP_CONN", "A6", "B6"),
@@ -581,41 +581,6 @@ class TestPlacementGeometry:
         assert math.dist(pad_center(switch, "1"), (115.45, 55.0)) == pytest.approx(
             0, abs=5e-08
         )
-
-    def test_schematic_references(self):
-        def reference(node):
-            return next(p[2] for p in children(node, "property") if p[1] == "Reference")
-
-        # The last path segment identifies the symbol, even after reannotation.
-        footprints = {}
-        for node in children(self.board.tree, "footprint"):
-            if path := values(node, "path", []):
-                ref = reference(node)
-                assert ref not in footprints, ref
-                footprints[ref] = path[0].rsplit("/", 1)[-1]
-
-        symbols = {}
-        for sheet in (PCB / "kicad").rglob("*.kicad_sch"):
-            tree = read_kicad(sheet)
-            for symbol in children(tree, "symbol"):
-                if values(symbol, "on_board") == [Symbol("yes")]:
-                    ref = reference(symbol)
-                    assert ref not in symbols, (sheet, ref)
-                    symbols[ref] = values(symbol, "uuid")[0]
-                    # KiCad also stores the annotated name in each project instance.
-                    instance_refs = [
-                        values(path, "reference")[0]
-                        for project in children(values(symbol, "instances"), "project")
-                        for path in children(project, "path")
-                    ]
-                    assert set(instance_refs) == {ref}, (sheet, ref, instance_refs)
-            for note in children(tree, "text"):
-                for target in re.findall(r"\$\{([^}]+):REFERENCE\}", note[1]):
-                    assert target in footprints.values(), (sheet, note[1])
-                # Test points are PCB-only and have no schematic symbol to link.
-                for ref in re.findall(r"\b(?:[CDFJLQRU]|SW|TP)\d+\b", note[1]):
-                    assert ref.startswith("TP") and ref in self.footprints, (sheet, ref)
-        assert symbols == footprints
 
     def test_front_recovery_probes(self):
         io, ground = (self.footprints[ref].pads[0] for ref in ("TP5", "TP6"))

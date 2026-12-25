@@ -209,7 +209,9 @@ class Board:
         self.tree = read_kicad(path)
         if self.tree[0] != Symbol("kicad_pcb"):
             raise ValueError(f"Expected KiCad PCB in {path}")
-        self.revision = values(children(self.tree, "title_block")[0], "rev")[0]
+        title = children(self.tree, "title_block")[0]
+        self.name = values(title, "title")[0]
+        self.revision = values(title, "rev")[0]
         self.footprints = [Footprint.read(f) for f in children(self.tree, "footprint")]
         self.vias = []
         self.capped_vias = []
@@ -226,15 +228,19 @@ class Board:
 
     def write_assembly_view(self, path: Path, board_name: str, version: str) -> None:
         # Move labels in the drawing copy to clear switches, slots and polarity marks.
-        label_offsets = {
-            "J3": (5, -2.4),
-            "J4": (-3.75, -1.8),
-            "J5": (-3.75, -1.8),
-            "SW1": (0, 0),
-            "D2": (-4, 0),
-            "D6": (0, -2.6),
-            "D7": (0, -4),
-        }
+        label_offsets: dict[str, Point]
+        if board_name == "PCW-MC-R5":
+            label_offsets = {"J3": (5, 2.8)}
+        else:
+            label_offsets = {
+                "J3": (5, -2.4),
+                "J4": (-3.75, -1.8),
+                "J5": (-3.75, -1.8),
+                "SW1": (0, 0),
+                "D2": (-4, 0),
+                "D6": (0, -2.6),
+                "D7": (0, -4),
+            }
         drawing = deepcopy(self.tree)
         for node, footprint in zip(
             children(drawing, "footprint"), self.footprints, strict=True

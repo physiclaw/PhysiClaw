@@ -1,0 +1,99 @@
+(footprint "Cjiang_FXL0630"
+  (version 20260206)
+  (generator "pcbnew")
+  (layer "F.Cu")
+  (descr "Cjiang FXL0630 shielded power inductor, 7 x 6.6 x 3 mm, https://datasheet.lcsc.com/datasheet/pdf/cdeaf11c37761d852f97ebb5746bffdf.pdf?productCode=C167221")
+  (tags "Cjiang FXL0630 shielded inductor")
+  (property "Reference" "REF**"
+    (at 0 -4.9 0)
+    (layer "F.SilkS")
+    (effects
+      (font
+        (size 1 1)
+        (thickness 0.15)
+      )
+    )
+  )
+  (property "Value" "Cjiang_FXL0630"
+    (at 0 4.9 0)
+    (layer "F.Fab")
+    (effects
+      (font
+        (size 1 1)
+        (thickness 0.15)
+      )
+    )
+  )
+  (attr smd)
+  (duplicate_pad_numbers_are_jumpers no)
+  (fp_text user "${REFERENCE}"
+    (at 0 0 0)
+    (layer "F.Fab")
+    (effects
+      (font
+        (size 1 1)
+        (thickness 0.15)
+      )
+    )
+  )
+  (embedded_fonts no)
+  (model "${KIPRJMOD}/../output/models/FXL0630.step"
+    (offset
+      (xyz 0 0 0)
+    )
+    (scale
+      (xyz 1 1 1)
+    )
+    (rotate
+      (xyz 0 0 90)
+    )
+  )
+  (fp_rect
+    (start -3.3 -3.5)
+    (end 3.3 3.5)
+    (stroke
+      (width 0.1)
+      (type solid)
+    )
+    (fill no)
+    (layer "F.Fab")
+  )
+  (fp_rect
+    (start -3.65 -4.45)
+    (end 3.65 4.45)
+    (stroke
+      (width 0.05)
+      (type solid)
+    )
+    (fill no)
+    (layer "F.CrtYd")
+  )
+  (fp_line
+    (start -3.45 -3.3)
+    (end -3.45 3.3)
+    (stroke
+      (width 0.15)
+      (type solid)
+    )
+    (layer "F.SilkS")
+  )
+  (fp_line
+    (start 3.45 -3.3)
+    (end 3.45 3.3)
+    (stroke
+      (width 0.15)
+      (type solid)
+    )
+    (layer "F.SilkS")
+  )
+  (pad "1" smd rect
+    (at 0 3.025)
+    (size 3.5 2.35)
+    (layers "F.Cu" "F.Mask" "F.Paste")
+  )
+  (pad "2" smd rect
+    (at 0 -3.025)
+    (size 3.5 2.35)
+    (layers "F.Cu" "F.Mask" "F.Paste")
+  )
+)

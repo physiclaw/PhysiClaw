@@ -26,11 +26,10 @@ def read_files(root):
 
 
 @pytest.fixture
-def publication(tmp_path, monkeypatch):
+def publication(tmp_path):
     output = tmp_path / "output"
     work = output / ".build-test"
     work.mkdir(parents=True)
-    monkeypatch.setattr(build, "OUTPUT", output)
     old = {
         "jlc/gerbers.zip": b"old copper",
         "review/manifest.json": b"old manifest",
@@ -96,38 +95,112 @@ def assert_published(output, expected):
 
 
 @pytest.mark.parametrize(
-    "args, expected", [([], True), (["--3d"], True), (["--no-3d"], False)]
+    "args, boards, render",
+    [
+        ([], ["PCW-MC-01", "PCW-MC-R5"], True),
+        (["--no-3d"], ["PCW-MC-01", "PCW-MC-R5"], False),
+        (["--board", "PCW-MC-01", "--3d"], ["PCW-MC-01"], True),
+        (["--board", "PCW-MC-R5"], ["PCW-MC-R5"], True),
+    ],
 )
-def test_build_render_options(tmp_path, monkeypatch, args, expected):
-    def fake_build(work, *, render_3d, verbose):
-        assert render_3d is expected
-        return ()
+def test_build_selects_and_publishes_boards(
+    tmp_path, monkeypatch, args, boards, render
+):
+    calls = []
+
+    def fake_build(work, *, project, check_only, render_3d, verbose):
+        calls.append(project)
+        assert work.parent == tmp_path / project / "output"
+        assert not check_only
+        assert render_3d is render
+        write_files(work, {"jlc/order.zip": project.encode()})
+        return (work / "jlc",)
 
     monkeypatch.setattr(sys, "argv", ["build.py", *args])
-    monkeypatch.setattr(build, "OUTPUT", tmp_path)
+    for board in build.BOARDS:
+        (tmp_path / board).mkdir()
+    monkeypatch.setattr(build, "ROOT", tmp_path)
     monkeypatch.setattr(build, "build", fake_build)
     build.main()
+    assert calls == boards
+    assert read_files(tmp_path) == {
+        f"{board}/output/jlc/order.zip": board.encode() for board in boards
+    }
+
+
+@pytest.mark.parametrize("failure", ["build", "lock", "write"])
+def test_second_board_failure_preserves_both_orders(tmp_path, monkeypatch, failure):
+    first, second = build.BOARDS
+    for board in build.BOARDS:
+        write_files(
+            tmp_path / board / "output",
+            {
+                "jlc/order.zip": board.encode(),
+                "review/manifest.json": b"old manifest",
+                "review/view/3d-top.png": b"old render",
+            },
+        )
+    other_lock = tmp_path / second / "output/.publish-lock"
+    if failure == "lock":
+        other_lock.mkdir()
+    previous = read_files(tmp_path)
+
+    def fake_build(work, *, project, **options):
+        if project == second:
+            assert read_files(tmp_path / first / "output/jlc") == {
+                "order.zip": first.encode()
+            }
+            if failure == "build":
+                raise ValueError("R5 export failed")
+        write_files(work, {"jlc/order.zip": b"new", "review/manifest.json": b"new"})
+        return work / "jlc", work / "review"
+
+    replace = Path.replace
+
+    def fail_last_write(source, target):
+        if (
+            failure == "write"
+            and target == tmp_path / second / "output/review/manifest.json"
+        ):
+            assert (tmp_path / first / "output/jlc/order.zip").read_bytes() == b"new"
+            raise OSError("R5 write failed")
+        return replace(source, target)
+
+    monkeypatch.setattr(build, "ROOT", tmp_path)
+    monkeypatch.setattr(build, "build", fake_build)
+    monkeypatch.setattr(sys, "argv", ["build.py"])
+    monkeypatch.setattr(Path, "replace", fail_last_write)
+    with pytest.raises(SystemExit, match=second):
+        build.main()
+    assert read_files(tmp_path) == previous
+    assert list(tmp_path.glob("*/output/.*")) == (
+        [other_lock] if failure == "lock" else []
+    )
+
+
+def publish(work):
+    with build.publish(work, (work / "jlc", work / "review")):
+        pass
 
 
 def test_publish_updates_existing_directories_and_removes_stale_files(publication):
     output, work, _, new = publication
     original_directory = (output / "review").stat().st_ino
 
-    build.publish(work, (work / "jlc", work / "review"))
+    publish(work)
 
     assert_published(output, new)
     assert (output / "review").stat().st_ino == original_directory
     assert {path.name for path in output.iterdir()} == {work.name, "jlc", "review"}
 
 
-def test_publish_creates_missing_output_directories(tmp_path, monkeypatch):
+def test_publish_creates_missing_output_directories(tmp_path):
     output = tmp_path / "output"
     work = output / ".build-test"
     new = {"jlc/gerbers.zip": b"copper", "review/manifest.json": b"manifest"}
     write_files(work, new)
-    monkeypatch.setattr(build, "OUTPUT", output)
 
-    build.publish(work, (work / "jlc", work / "review"))
+    publish(work)
 
     assert_published(output, new)
 
@@ -138,7 +211,7 @@ def test_publish_succeeds_with_a_windows_directory_open(publication, windows_han
         # This is the operation that failed in the original publisher.
         with pytest.raises(PermissionError):
             (output / "review").rename(work / "blocked-review")
-        build.publish(work, (work / "jlc", work / "review"))
+        publish(work)
         assert_published(output, new)
 
 
@@ -146,7 +219,7 @@ def test_locked_file_restores_both_output_trees(publication, windows_handle):
     output, work, old, _ = publication
     with windows_handle(output / "review/view/routing.svg"):
         with pytest.raises(RuntimeError, match="Close.*routing.svg") as error:
-            build.publish(work, (work / "jlc", work / "review"))
+            publish(work)
         assert str(output / "review/view/routing.svg") in str(error.value)
         assert_published(output, old)
 
@@ -162,7 +235,7 @@ def test_publish_rolls_back_removed_and_replaced_files(publication, monkeypatch)
 
     monkeypatch.setattr(Path, "replace", fail_manifest)
     with pytest.raises(OSError, match="disk write failed"):
-        build.publish(work, (work / "jlc", work / "review"))
+        publish(work)
     assert_published(output, old)
 
 
@@ -179,7 +252,7 @@ def test_manifest_is_published_after_all_other_changes(publication, monkeypatch)
         return original_replace(source, target)
 
     monkeypatch.setattr(Path, "replace", observe_manifest)
-    build.publish(work, (work / "jlc", work / "review"))
+    publish(work)
     assert_published(output, new)
 
 
@@ -198,7 +271,7 @@ def test_failed_rollback_retains_recovery_copies_outside_build_work(
 
     monkeypatch.setattr(Path, "replace", fail_publish_and_one_restore)
     with pytest.raises(RuntimeError, match="Recovery copies are in"):
-        build.publish(work, (work / "jlc", work / "review"))
+        publish(work)
 
     (previous,) = output.glob(".previous-*")
     assert not previous.is_relative_to(work)
@@ -217,7 +290,7 @@ def test_another_publisher_is_rejected_without_changing_outputs(publication):
     lock = output / ".publish-lock"
     lock.mkdir()
     with pytest.raises(RuntimeError, match="Another build"):
-        build.publish(work, (work / "jlc", work / "review"))
+        publish(work)
     assert lock.is_dir()
     lock.rmdir()
     assert_published(output, old)

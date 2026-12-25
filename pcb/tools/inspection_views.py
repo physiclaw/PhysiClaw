@@ -3,6 +3,7 @@
 import csv
 import math
 import re
+from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from itertools import chain, pairwise
@@ -144,18 +145,18 @@ def place_labels(
     leader_obstacles = leader_obstacles or {}
     left, top, width, height = bounds
     frame = left, top, left + width, top + height
-    leaders = draw(panel, "g", stroke="#64748b", stroke_width=size * 0.1)
-    labels = draw(panel, "g", font_weight="bold")
     if footprint_boxes is not None:
+        leaders = None
         grid = REFERENCE_OFFSETS
-        labels.set("font-family", "Arial, Helvetica, sans-serif")
         occupied = footprint_boxes
     else:
+        leaders = draw(panel, "g", stroke="#64748b", stroke_width=size * 0.1)
         grid = LABEL_OFFSETS
         occupied = {
             label: (x - clearance, y - clearance, x + clearance, y + clearance)
             for x, y, label in anchors
         }
+    labels = draw(panel, "g", font_weight="bold")
     centers = {label: (x, y) for x, y, label in anchors}
     layouts: dict[str, list[_LabelPosition]] = {}
     priorities = {}
@@ -166,15 +167,16 @@ def place_labels(
             w = size * (0.70 * len(label) + 0.26 + 0.2 * label.count("W"))
             h = size * 1.24
         else:
-            # Reference designators use narrower tabular digits than capitals.
+            # Reserve the cap height and tabular digits, without a descender
+            # row. The gap to the next label is accounted for separately.
             digits = sum(char.isdigit() for char in label)
             w = size * (
                 0.14
-                + 0.60 * digits
-                + 0.80 * (len(label) - digits)
+                + 0.57 * digits
+                + 0.76 * (len(label) - digits)
                 + 0.2 * label.count("W")
             )
-            h = size * 1.02
+            h = size * 0.82
         if caption := captions.get(label):
             w = max(CAPTION_SIZE * w / size, 0.78 * len(caption))
             h = 2.9
@@ -193,6 +195,7 @@ def place_labels(
             if boxes_overlap(extent, box, spacing) and not box_inside((x, y, x, y), box)
         ]
         choices: list[_LabelPosition] = []
+        tight: list[_LabelPosition] = []
         free = close = 0
         preferred = preferred_offsets.get(label)
         offsets = chain((preferred,), grid) if preferred else grid
@@ -221,8 +224,12 @@ def place_labels(
             line = start, end
             if any(line_intersects_box(line, obstacle) for obstacle in leader_boxes):
                 continue
-            choices.append((box, line))
-        layouts[label] = choices
+            # Leave enough leader to see which part the label belongs to.
+            if body is not None and (dx, dy) != preferred and math.dist(*line) < 0.30:
+                tight.append((box, line))
+            else:
+                choices.append((box, line))
+        layouts[label] = choices + tight
         priorities[label] = free, close
 
     # Reserve scarce positions first. In the component map an occupied position
@@ -267,11 +274,25 @@ def place_labels(
         if leader is None:
             continue
         (sx, sy), (ex, ey) = leader
-        callout = draw(leaders, "line", x1=sx, y1=sy, x2=ex, y2=ey)
-        if footprint_boxes is None:
+        if leaders is not None:
+            draw(leaders, "line", x1=sx, y1=sy, x2=ex, y2=ey)
             draw(leaders, "circle", cx=x, cy=y, r=size * 0.12, fill="#64748b")
         else:
-            callout.set("data-for", label)
+            # Stop short of the glyph and include the leader in the hover target.
+            gap = min(0.5, 0.09 / math.dist(*leader))
+            colour = REFERENCE_COLOURS.get(label[0], "#475569")
+            draw(
+                item,
+                "line",
+                data_for=label,
+                x1=sx,
+                y1=sy,
+                x2=ex + gap * (sx - ex),
+                y2=ey + gap * (sy - ey),
+                stroke=colour,
+                stroke_width=size * 0.1,
+            )
+            draw(item, "circle", cx=sx, cy=sy, r=0.09, fill=colour)
         extent = min(a, sx), min(b, sy), max(c, sx), max(d, sy)
         for ref, options in remaining.items():
             if not boxes_overlap(extent, extents[ref], spacing):
@@ -316,7 +337,9 @@ def component_boxes(board: Board, bounds: Box) -> dict[str, Box]:
     return boxes
 
 
-def sheet(title: str, detail: str, width: float, height: float) -> ET.Element:
+def sheet(
+    title: str, detail: str, width: float, height: float, *, title_size: float = 3
+) -> ET.Element:
     ET.register_namespace("", SVG[1:-1])
     svg = ET.Element(
         SVG + "svg",
@@ -329,7 +352,7 @@ def sheet(title: str, detail: str, width: float, height: float) -> ET.Element:
     )
     draw(svg, "title").text = title
     draw(svg, "rect", width=width, height=height, fill=PAPER)
-    text(svg, 4, 6, title, size=3, font_weight="bold")
+    text(svg, 4, 6, title, size=title_size, font_weight="bold")
     text(svg, 4, 9.5, detail, colour="#475569")
     return svg
 
@@ -362,10 +385,12 @@ def drill_map(
     svg = sheet(
         "Drill and slot map",
         "Top view · Actual drill sizes · Millimetres",
-        w + 8,
+        max(w, 70) + 8,
         h + 24,
     )
-    panel = draw(svg, "g", transform=f"translate({4 - x0} {14 - y0})")
+    panel = draw(
+        svg, "g", transform=f"translate({4 - x0 + max(0, (70 - w) / 2)} {14 - y0})"
+    )
     for (x1, y1), (x2, y2) in edges:
         draw(
             panel,
@@ -543,7 +568,11 @@ def panel_drawing(path: Path, board: Board, bounds: Box) -> None:
     scale, rail = 16, 10
     left, top = 128, 120
     panel_height = height + 2 * rail
-    right = left + round(width * scale)
+    # A square board needs side rails too. Leave connector relief for CAM.
+    side = max(0, (70 - width) / 2)
+    panel_width = width + 2 * side
+    right = left + round(panel_width * scale)
+    board_left, board_right = left + side * scale, right - side * scale
     bottom = top + round(panel_height * scale)
     image = Image.new("RGB", (right + 135, bottom + 96), "white")
     pen = ImageDraw.Draw(image)
@@ -554,12 +583,35 @@ def panel_drawing(path: Path, board: Board, bounds: Box) -> None:
     board_top = top + rail * scale
     board_bottom = bottom - rail * scale
     pen.rectangle((left, top, right, bottom), fill="#dce4e9")
-    pen.rectangle((left, board_top, right, board_bottom), fill="#f4f8f7")
+    if side:
+        pen.text(
+            (left, 24),
+            f"{board.name}   /   {width:g} x {height:g} mm board   /   {panel_width:g} x {panel_height:g} mm carrier",
+            font=font,
+            fill=ink,
+        )
+        pen.text(
+            (left, 65),
+            "CAM proposal   /   Route clear of J1-J5   /   Factory to position tabs",
+            font=font,
+            fill=ink,
+        )
+        relief = 3 * scale
+        pen.rectangle(
+            (
+                board_left - relief,
+                board_top - relief,
+                board_right + relief,
+                board_bottom + relief,
+            ),
+            fill="white",
+        )
+    pen.rectangle((board_left, board_top, board_right, board_bottom), fill="#f4f8f7")
     for footprint in board.footprints:
         for pad in footprint.pads:
             if not pad.on_layer("F.Cu"):
                 continue
-            x = left + (pad.xy[0] - x0) * scale
+            x = board_left + (pad.xy[0] - x0) * scale
             y = board_top + (pad.xy[1] - y0) * scale
             w, h = (v * scale / 2 for v in pad.size)
             if pad.shape == "circle":
@@ -571,9 +623,14 @@ def panel_drawing(path: Path, board: Board, bounds: Box) -> None:
                 ]
                 pen.polygon([(x + u, y + v) for u, v in corners], fill="#91a49d")
 
-    for y in (board_top, board_bottom):
-        for x in range(left, right, 22):
-            pen.line((x, y, min(x + 13, right), y), fill=score, width=3)
+    if side:
+        pen.rectangle(
+            (board_left, board_top, board_right, board_bottom), outline=ink, width=3
+        )
+    else:
+        for y in (board_top, board_bottom):
+            for x in range(left, right, 22):
+                pen.line((x, y, min(x + 13, right), y), fill=score, width=3)
     pen.rectangle((left, top, right, bottom), outline=ink, width=3)
 
     def panel_point(x: float, y: float) -> Point:
@@ -603,9 +660,9 @@ def panel_drawing(path: Path, board: Board, bounds: Box) -> None:
     mark_x = 13
     marks = (
         (mark_x, mark_inset),
-        (width - mark_x, mark_inset),
+        (panel_width - mark_x, mark_inset),
         (mark_x + stagger, panel_height - mark_inset),
-        (width - mark_x, panel_height - mark_inset),
+        (panel_width - mark_x, panel_height - mark_inset),
     )
     for x, y in marks:
         centre = panel_point(x, y)
@@ -616,9 +673,9 @@ def panel_drawing(path: Path, board: Board, bounds: Box) -> None:
     hole_x = 4
     holes = (
         (hole_x, rail / 2),
-        (width - hole_x, rail / 2),
+        (panel_width - hole_x, rail / 2),
         (hole_x, panel_height - rail / 2),
-        (width - hole_x - stagger, panel_height - rail / 2),
+        (panel_width - hole_x - stagger, panel_height - rail / 2),
     )
     for x, y in holes:
         rail_circle(
@@ -635,7 +692,7 @@ def panel_drawing(path: Path, board: Board, bounds: Box) -> None:
         tick(x, width_y)
     pen.text(
         ((left + right) / 2, width_y - 19),
-        f"{width:g}",
+        f"{panel_width:g}",
         anchor="mm",
         fill=ink,
         font=font,
@@ -674,40 +731,94 @@ def panel_drawing(path: Path, board: Board, bounds: Box) -> None:
     image.save(path, quality=94, subsampling=0)
 
 
-def component_reference(
-    out: Path, board: Board, bounds: Box, fab: Path, board_name: str, version: str
-) -> None:
+def reference_offsets(bodies: Mapping[str, Box], r5: bool) -> dict[str, Point]:
+    """Align adjacent parts in the drawing. The placer still checks every hint."""
+    offsets: dict[str, Point] = {}
+
+    def row(y: float, *refs: str) -> None:
+        for ref in refs:
+            _, top, _, bottom = bodies[ref]
+            offsets[ref] = (0, y - (top + bottom) / 2)
+
+    def pair(left: str, right: str, dy: float, spread: float = 0.27) -> None:
+        offsets[left] = (-spread, dy)
+        offsets[right] = (spread, dy)
+
+    # The two buck capacitors have no room for a label above or below.
+    offsets["C4" if r5 else "C3"] = (-2.85, 0)
+    offsets["C5" if r5 else "C4"] = (-1.88, 0)
+    pair("R1", "R2", 1.6)
+    if r5:
+        row(-1, "SW1", "C9", "C10")
+        row(0.95, "D1", "C11", "C12", "R10", "D2", "R11")
+        # Both axes share the gap between the small capacitors and C40.
+        y = (bodies["C39"][3] + bodies["C40"][1]) / 2
+        row(y, "C31", "C32", "C33", "C37", "C38", "C39")
+        pair("R6", "R7", 1.6)
+        pair("R8", "R9", -1.6)
+        pair("R20", "R21", 1.41, 0.5)
+        pair("R28", "R29", 1.6, 0.5)
+        offsets.update(dict.fromkeys(("R14", "R15", "C17", "C18"), (2.4, 0)))
+        offsets.update(dict.fromkeys(("C27", "C28"), (-2.4, 0)))
+        offsets["C2"] = (2, 0)
+        offsets["C8"] = (1.65, 0)
+        offsets["D6"] = (0, 3.2)
+        offsets["L3"] = (0.45, 1.29)
+        offsets["R23"] = (-1.9, 0)
+        offsets["R31"] = (0.52, -1.34)
+        offsets["U2"] = (0.65, 2.45)
+        offsets["U4"] = (0, -2.1)
+    else:
+        row(-1, "SW1", "C8", "C9", "R11", "D1")
+        offsets["C8"] = (-0.4, offsets["C8"][1])
+        row(bodies["C35"][3] + 0.94, "C26", "C27", "C28", "C33", "C34", "C35")
+        offsets.update(dict.fromkeys(("C10", "C11", "C12"), (2.48, -0.12)))
+        offsets["R15"] = (1.2, 1.4)
+        offsets["R17"] = (-2.45, 0)
+        offsets["D5"] = (2, 0)
+    return offsets
+
+
+def component_reference(out: Path, board: Board, bounds: Box, fab: Path) -> None:
     """Draw the component references in the routing views' board orientation."""
     x0, y0, width, height = bounds
     svg = sheet(
         "Component reference",
-        f"{board_name} · {version} · Top view",
-        width + 16,
-        height + 22,
+        f"{board.name} · {board.revision} · Top view",
+        width + 9,
+        height + 16,
+        title_size=2.5,
     )
+    svg.set("font-family", "Arial, Helvetica, sans-serif")
     # Keep the print scale and give the standalone SVG a readable screen width.
     draw(svg, "style").text = """
         @media screen {
             :root { width: min(100%, 1360px); height: auto; }
-            [data-label]:hover .package { fill: #fcd34d; fill-opacity: .65; }
+            [data-label]:hover .package { fill: #fcd34d; fill-opacity: .65; stroke: #b45309; stroke-width: .12; }
+            [data-label]:hover line { stroke: #b45309; stroke-width: .18; }
             [data-label]:hover text { fill: #0f172a; paint-order: stroke; stroke: #fde68a; stroke-width: .23; }
         }
     """
     panel = plot_panel(
         svg,
         fab,
-        3,
-        12,
-        width + 10,
-        height + 8,
-        f"-5 -4 {width + 10:g} {height + 8:g}",
+        0,
+        10,
+        width + 9,
+        height + 6,
+        f"-4.5 -3 {width + 9:g} {height + 6:g}",
         "#8a97a8",
     )
     draw(panel, "rect", behind=True, width=width, height=height, fill="white")
-    for key_x, kind, name in ((51, "R", "Resistors"), (66, "C", "Capacitors")):
+    r5 = board.name == "PCW-MC-R5"
+    key_y = 9.5
+    for key_x, kind, name in (
+        (width - 19, "R", "Resistors"),
+        (width - 6, "C", "Capacitors"),
+    ):
         colour = REFERENCE_COLOURS[kind]
-        text(svg, key_x, 8, kind, size=1.65, colour=colour, font_weight="bold")
-        text(svg, key_x + 2, 8, name, size=1.35, colour=colour)
+        text(svg, key_x, key_y, kind, size=1.65, colour=colour, font_weight="bold")
+        text(svg, key_x + 2, key_y, name, size=1.35, colour=colour)
     for pad in mounting_pads(board):
         x, y = pad.xy
         draw(
@@ -734,33 +845,24 @@ def component_reference(
             parts[fp.ref] = fp
             a, b, c, d = bodies[fp.ref]
             anchors.append(((a + c) / 2, (b + d) / 2, fp.ref))
-    # Align the exposed top-edge references on a common baseline.
-    top_row = {
-        ref: (-0.4 if ref == "C8" else 0, -0.95 - y)
-        for _, y, ref in anchors
-        if ref in {"SW1", "C8", "C9", "Q1", "R11", "D1"}
-    }
+    if r5:
+        captions = {"U3": "MCU", "U8": "X AXIS", "U9": "Y AXIS"}
+    else:
+        captions = {"U3": "ESP32", "U9": "X AXIS", "U10": "Y AXIS"}
     place_labels(
         panel,
         anchors,
-        (-4.8, -3.8, width + 9.6, height + 7.6),
-        size=1.10,
+        (-4.2, -2.8, width + 8.4, height + 5.6),
+        size=1.04 if r5 else 1.10,
         clearance=0.12,
-        spacing=0.26,
-        preferred_offsets={
-            **top_row,
-            **dict.fromkeys(("C10", "C11", "C12"), (2.48, -0.12)),
-            "R1": (-0.28, 1.8),
-            "R2": (0.28, 1.8),
-        },
+        spacing=0.18,
+        preferred_offsets=reference_offsets(bodies, r5),
         captions={
-            "U3": "ESP32",
+            **captions,
             "J1": "USB-C",
             "J3": "12 V IN",
             "J4": "X MOTOR",
             "J5": "Y MOTOR",
-            "U9": "X AXIS",
-            "U10": "Y AXIS",
         },
         artwork=list(artwork_boxes(panel)),
         footprint_boxes=bodies,
@@ -772,12 +874,6 @@ def component_reference(
 def style_component_reference(
     panel: ET.Element, bodies: Mapping[str, Box], parts: Mapping[str, Footprint]
 ) -> None:
-    for line in panel.findall(".//*[@data-for]"):
-        colour = REFERENCE_COLOURS.get(line.attrib["data-for"][0], "#475569")
-        line.set("stroke", colour)
-        draw(
-            panel, "circle", cx=line.get("x1"), cy=line.get("y1"), r=0.105, fill=colour
-        )
     for group in panel.findall(".//*[@data-label]"):
         ref = group.attrib["data-label"]
         label_colour = REFERENCE_COLOURS.get(ref[0])
@@ -797,7 +893,7 @@ def style_component_reference(
             width=c - a,
             height=d - b,
             fill=label_colour or "transparent",
-            fill_opacity=0.12 if label_colour else 0,
+            fill_opacity=0.16 if label_colour else 0,
         )
         body.set("class", "package")
         if "CP_Radial" in fp.land:
@@ -836,7 +932,7 @@ def mask_and_paste(
         path = work / f"{layer}.svg"
         plot(pcb, layer, path)
         text(svg, x, y, label, font_weight="bold")
-        plot_panel(svg, path, x, y + 2, 70, 50, colour=colour)
+        plot_panel(svg, path, x, y + 2, *bounds[2:], colour=colour)
     detail_plots = {layer: work / f"detail-{layer}.svg" for layer, *_ in detail_columns}
     for layer, path in detail_plots.items():
         plot(detail_pcb, layer, path)
@@ -884,10 +980,10 @@ def usb_review(out: Path, board: Board, bounds: Box, fab: Path) -> None:
     anchors = []
     for footprint in board.footprints:
         if footprint.ref in usb_refs:
-            # Use the upper signal pad to keep the U5 callout above the pair.
+            # Use the upper signal pad to keep the ESD callout above the pair.
             xy = (
                 next(p.xy for p in footprint.pads if p.number == "1")
-                if footprint.ref == "U5"
+                if footprint.fields.get("MPN") == "TPD4E05U06DQAR"
                 else footprint.xy
             )
             anchors.append((*xy, footprint.ref))
@@ -1003,16 +1099,22 @@ def usb_review(out: Path, board: Board, bounds: Box, fab: Path) -> None:
 
 def probe_map(out: Path, csv_path: Path, bounds: Box, fab: Path, board: Board) -> None:
     x0, y0, w, h = bounds
+    by_side = defaultdict(list)
     with csv_path.open(encoding="utf-8", newline="") as f:
-        rows = list(csv.DictReader(f))
+        for row in csv.DictReader(f):
+            by_side[row["Side"]].append(row)
+    sides = [side for side in ("Top", "Bottom") if side in by_side]
     svg = sheet(
         "Probe locations",
-        "Board sides as viewed from above and below",
-        2 * w + 16,
+        "Board sides as viewed from above and below"
+        if len(sides) == 2
+        else f"All test points on the {sides[0].lower()} side",
+        (w + 8) * len(sides),
         h + 48,
     )
     mounting_holes = list(mounting_pads(board))
-    for side, x in (("Top", 4), ("Bottom", w + 12)):
+    for index, side in enumerate(sides):
+        x = 4 + index * (w + 8)
         text(svg, x, 15, side, font_weight="bold")
         draw(
             svg,
@@ -1044,9 +1146,8 @@ def probe_map(out: Path, csv_path: Path, bounds: Box, fab: Path, board: Board) -
                 stroke="#94a3b8",
                 stroke_width=0.13,
             )
-        entries = [row for row in rows if row["Side"] == side]
         anchors = []
-        for i, row in enumerate(entries):
+        for i, row in enumerate(by_side[side]):
             px = float(row["CAD_X_mm"]) - x0
             py = float(row["CAD_Y_down_mm"]) - y0
             if side == "Bottom":
@@ -1054,7 +1155,7 @@ def probe_map(out: Path, csv_path: Path, bounds: Box, fab: Path, board: Board) -
             anchors.append((px, py, row["Reference"]))
             text(
                 svg,
-                x + (i // 7) * 33,
+                x + (i // 7) * min(33, w / 2),
                 h + 21 + (i % 7) * 3,
                 f"{row['Reference']}  {row['Net']}",
                 size=1.45,
