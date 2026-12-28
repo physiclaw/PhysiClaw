@@ -5,6 +5,8 @@ import base64
 import threading
 import time
 from collections.abc import AsyncIterator
+from itertools import count
+from types import SimpleNamespace
 from unittest.mock import PropertyMock
 
 import httpx
@@ -18,8 +20,10 @@ from physiclaw.common import verdict
 from physiclaw.common.assets import STATIC_DIR
 from physiclaw.common.gesture_vocab import SWIPE_DISTANCES
 from physiclaw.common.listing import KINDS, LISTING_HEADER
+from physiclaw.core.hardware import frame_reader
 from physiclaw.core.hardware.frame_reader import PublishedFrame
 from physiclaw.core.orchestration import gestures, perception
+from physiclaw.core.orchestration import rig as rig_mod
 from physiclaw.core.server import app, control, video
 from physiclaw.core.vision.util import decode_image
 from tests.timing_helpers import WAIT_TIMEOUT, ObservedLock, wait_for
@@ -32,22 +36,29 @@ BOX = [0.1, 0.2, 0.3, 0.4]
 PIXELS = np.zeros((80, 40, 3), np.uint8)
 
 
+def _capture(**kwargs) -> PublishedFrame:
+    return PublishedFrame(PIXELS, time.time())
+
+
 @pytest.fixture
-def bundle(mocker, wired_mcp_server):
+def bundle(request, mocker, wired_mcp_server):
+    # Advance 1 ms per read so the camera fakes in this module and the rig
+    # get distinct timestamps even on coarse Windows clocks.
+    milliseconds = count(100_000)
+    clock = SimpleNamespace(
+        time=lambda: next(milliseconds) / 1000, monotonic=time.monotonic
+    )
+    for module in (request.module, rig_mod, frame_reader, control):
+        mocker.patch.object(module, "time", clock)
+
     pl = wired_mcp_server.physiclaw
     pl._observer.GRAB_BLUR_THRESHOLD = pl._observer.PEEK_BLUR_THRESHOLD = 0
-    mocker.patch.object(
-        pl.perception,
-        "cropped_snapshot",
-        side_effect=lambda: PublishedFrame(PIXELS, time.time()),
-    )
+    mocker.patch.object(pl.perception, "cropped_snapshot", side_effect=_capture)
     mocker.patch.object(pl.perception, "detect", return_value=(LISTING_HEADER, PIXELS))
     mocker.patch.object(
         perception, "rectify_phone_screen", side_effect=lambda frame, *_: frame
     )
-    pl.rig.cam.preview_with_time.side_effect = lambda **kwargs: PublishedFrame(
-        PIXELS, time.time()
-    )
+    pl.rig.cam.preview_with_time.side_effect = _capture
     return wired_mcp_server
 
 
@@ -345,7 +356,7 @@ async def test_stream_stops_when_control_service_drains(http, bundle, mocker):
     def capture(**kwargs):
         if preview.call_count == 2:
             AppStatus.should_exit = True
-        return PublishedFrame(PIXELS, time.time())
+        return _capture()
 
     preview.side_effect = capture
     async with asyncio.timeout(WAIT_TIMEOUT):
@@ -432,7 +443,7 @@ async def test_live_gesture_meters_the_next_preview_without_blocking_on_a_view(
     schedule = mocker.patch.object(pl.perception, "_schedule_retune")
     save = mocker.patch("physiclaw.common.dumps.save_tool_call")
     payload = await _payload(http, "tap", bbox=BOX)
-    stamp = time.time()
+    before = time.time()
     assert (await http.post(ACTION, json=payload)).json() == {"ok": True}
     assert park.call_count == 2
     pl.perception.cropped_snapshot.assert_not_called()
@@ -441,12 +452,13 @@ async def test_live_gesture_meters_the_next_preview_without_blocking_on_a_view(
     save.assert_not_called()
     fix.assert_not_called()
 
-    # Only idle pixels from after the gesture can trigger an adjustment.
+    # Only frames strictly newer than the release can trigger an adjustment.
     preview = pl.rig.cam.preview_with_time
-    preview.side_effect = lambda **kwargs: PublishedFrame(PIXELS, stamp)
-    _assert_display_only(await http.get(FRAME))
+    for stamp in (before, pl.rig.revision.finished_at):
+        preview.side_effect = [PublishedFrame(PIXELS, stamp)]
+        _assert_display_only(await http.get(FRAME))
     schedule.assert_not_called()
-    preview.side_effect = lambda **kwargs: PublishedFrame(PIXELS, time.time())
+    preview.side_effect = _capture
     await _frame(http)
     await _frame(http)
     schedule.assert_called_once()
@@ -698,13 +710,9 @@ async def test_requires_fresh_camera_frames_even_on_failed_actions(
     failed = await http.post(ACTION, json=payload)
     assert failed.json()["code"] == "failed" and "arm offline" in failed.json()["error"]
     assert (await http.post(ACTION, json=payload)).json()["code"] == "stale"
-    pl.rig.cam.preview_with_time.side_effect = lambda **kwargs: PublishedFrame(
-        PIXELS, stamp
-    )
+    preview = pl.rig.cam.preview_with_time
+    preview.side_effect = [PublishedFrame(PIXELS, stamp), _capture()]
     _assert_display_only(await http.get(FRAME))
-    pl.rig.cam.preview_with_time.side_effect = lambda **kwargs: PublishedFrame(
-        PIXELS, time.time()
-    )
     payload["frame"] = await _frame(http)
     mocker.patch.object(control, "MAX_FRAME_AGE", 0)
     assert (await http.post(ACTION, json=payload)).json()["code"] == "stale"
@@ -718,7 +726,7 @@ async def test_gesture_during_preview_retires_the_in_flight_image(http, bundle, 
     entered, finish = threading.Event(), threading.Event()
 
     def capture(**kwargs):
-        frame = PublishedFrame(PIXELS, time.time())
+        frame = _capture()
         entered.set()
         assert finish.wait(WAIT_TIMEOUT)
         return frame
@@ -929,7 +937,7 @@ async def test_target_is_rechecked_under_lock_before_even_parking(
             with pl.rig.locked():
                 pass
         elif change == "expiry":
-            clock = mocker.patch.object(control, "time", wraps=time)
+            clock = mocker.patch.object(control, "time")
             clock.time.return_value = time.time() + control.MAX_FRAME_AGE + 1
         else:
             pl.rig.unmark_ready()
@@ -957,7 +965,7 @@ async def test_mcp_video_endpoint_and_plain_frame_share_pixels_without_detection
         "max_fps": 15,
     }
     preview.assert_not_called()
-    sample = PublishedFrame(PIXELS, time.time())
+    sample = _capture()
     preview.side_effect = [sample, sample, RuntimeError("lost camera")]
     park = mocker.spy(phone.rig, "park")
     [image] = (await bundle.mcp.call_tool("frame", {})).content
@@ -1071,9 +1079,7 @@ async def test_connection_discovers_video_once_and_handles_tool_failures(
 
 
 async def test_stream_ends_when_the_camera_stops_publishing(http, bundle, mocker):
-    from physiclaw.core.hardware.frame_reader import FrameReader
-
-    reader = FrameReader(mocker.Mock(), mocker.Mock())
+    reader = frame_reader.FrameReader(mocker.Mock(), mocker.Mock())
     reader.publish(PIXELS)
     mocker.patch.object(reader, "FRAME_WAIT_SECONDS", 0)
     preview = bundle.physiclaw.rig.cam.preview_with_time
