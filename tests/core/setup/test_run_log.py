@@ -957,7 +957,7 @@ async def test_cleanup_failure_does_not_hide_original_calibration_failure(
         setup_recording=recorder,
         cam=SimpleNamespace(rotation=-1),
         calibration=SimpleNamespace(),
-        locked=nullcontext,
+        locked=lambda **kwargs: nullcontext(),
         unmark_ready=lambda: None,
         park=mocker.Mock(side_effect=[None, RuntimeError("park also failed")]),
     )

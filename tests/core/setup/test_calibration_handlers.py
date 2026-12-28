@@ -1374,18 +1374,20 @@ async def test_trace_refuses_arm_missing_after_failed_reconnection(mocker):
 @pytest.mark.parametrize("route", ["validate", "trace", "verify"])
 async def test_verification_rechecks_origin_after_acquiring_lock(mocker, route):
     rig, cal, bridge, phone = _active_setup(mocker)
+    before = rig.revision
     locked = rig.locked
 
     @contextmanager
-    def reconnect_before_acquire():
+    def reconnect_before_acquire(**kwargs):
         rig.connect_arm()
-        with locked():
+        with locked(**kwargs):
             yield
 
     mocker.patch.object(rig, "locked", side_effect=reconnect_before_acquire)
 
     response = await _invoke_setup(route, rig, cal, bridge, phone)
 
+    assert rig.revision == before
     assert response.status_code == 409
     assert "not pinned" in _read_json(response)["message"]
     rig.arm.rapid_to.assert_not_called()

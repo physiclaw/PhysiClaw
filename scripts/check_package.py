@@ -101,6 +101,7 @@ RESOURCES = (
     "agent/context/PHYSICLAW.md",
     "static/trace/viewer.html",
     "static/studio/studio.html",
+    "static/control/control.html",
     "static/setup/setup-hardware.html",
     "static/setup/bridge.html",
     "static/setup/qr.html",
@@ -459,6 +460,7 @@ def _smoke_server_attempt(
                         raise ValueError(f"Unexpected fresh-server status: {status!r}")
                     for number, path in (
                         (port, "/setup-hardware"),
+                        (port, "/control"),
                         (port + 1, "/bridge"),
                     ):
                         content_type, body = _server_response(
@@ -473,7 +475,7 @@ def _smoke_server_attempt(
                     if time.monotonic() >= deadline:
                         raise TimeoutError("Installed server did not become HTTP-ready")
                     print(
-                        "Installed server status, setup page and phone bridge passed",
+                        "Installed server status, setup, phone control and bridge passed",
                         flush=True,
                     )
                     ready = True

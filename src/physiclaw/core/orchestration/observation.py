@@ -6,7 +6,7 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from physiclaw.common import verdict
 from physiclaw.common.listing import KINDS, LISTING_HEADER, DetectionKinds, ElementKind
@@ -19,6 +19,8 @@ if TYPE_CHECKING:
     import numpy as np
 
 log = logging.getLogger(__name__)
+
+ObservationMode = Literal["peek", "frame", "none"]
 
 
 @dataclass(frozen=True)
@@ -36,8 +38,8 @@ class ViewResult:
 class GestureResult:
     """Action text and the optional view captured after the gesture.
 
-    When available, the JPEG and listing come from the same frame used for
-    the screen-change comparison. A rendering failure leaves both absent.
+    A peek includes a JPEG and an element listing. A plain frame omits
+    the listing. Both fields are absent when the view is unavailable or skipped.
     """
 
     text: str
@@ -243,13 +245,17 @@ class GestureObserver:
         return self._acquire_frame("peek")
 
     def grab_screen(self, settle: float = 0.0) -> Grab:
-        """Park and capture a gesture frame while the caller holds the rig lock.
-
-        Wait ``settle`` seconds after parking. Return a grab with no frame if
-        parking or capture raises an exception.
-        """
+        """Return an empty grab if parking or capture fails after the action."""
         try:
             self._park()
+        except Exception:
+            log.warning("could not park for post-action view", exc_info=True)
+            return Grab(frame=None, report=None, sharp=False, retuned=False)
+        return self._grab_parked(settle)
+
+    def _grab_parked(self, settle: float = 0.0) -> Grab:
+        """Capture from a parked position, returning an empty grab on camera failure."""
+        try:
             if settle:
                 time.sleep(settle)
             grab = self._acquire_frame("gesture view")
@@ -304,7 +310,9 @@ class GestureObserver:
         with the initial capture. Rendering and comparison can fail independently.
         An exception from the action propagates to the caller.
         """
-        before = self.grab_screen()
+        # Parking must succeed before motion. The comparison image is optional.
+        self._park()
+        before = self._grab_parked()
         result = action()
         after, settled = self._after_action(before)
         changed = None

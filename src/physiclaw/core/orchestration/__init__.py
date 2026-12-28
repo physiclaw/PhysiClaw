@@ -5,9 +5,20 @@
 combines them to perform gestures and report the outcome.
 """
 
-from physiclaw.core.orchestration.observation import GestureResult, ViewResult
+from physiclaw.core.orchestration.observation import (
+    GestureResult,
+    ObservationMode,
+    ViewResult,
+)
 from physiclaw.core.orchestration.orchestrator import PhysiClaw
 from physiclaw.core.orchestration.perception import Perception
 from physiclaw.core.orchestration.rig import HardwareRig
 
-__all__ = ["GestureResult", "HardwareRig", "Perception", "PhysiClaw", "ViewResult"]
+__all__ = [
+    "GestureResult",
+    "HardwareRig",
+    "ObservationMode",
+    "Perception",
+    "PhysiClaw",
+    "ViewResult",
+]

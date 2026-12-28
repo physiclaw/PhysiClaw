@@ -6,34 +6,20 @@ stored context can therefore reuse the same system prefix across wakes.
 
 import hashlib
 from collections.abc import Sequence
-from pathlib import Path
 
 from physiclaw.agent import layout
 from physiclaw.agent.engine import memory
 from physiclaw.agent.llm.context_policy import context_policy_for
-from physiclaw.common.doctrine import fill_tokens
-from physiclaw.common.text import read_text
+from physiclaw.common import doctrine
 from physiclaw.contract.dto import ToolSchema
 
-CONTEXT_DIR = Path(__file__).resolve().parent.parent / "context"
-
-# Doctrine quotes engine-enforced thresholds via `{{token}}` placeholders
-# rendered by `common.doctrine.fill_tokens` — shared with the MCP
-# instructions path (`core.server.mcp`), so both deliveries of the same
-# file substitute identically. Config is process-constant, so the
-# rendered bytes stay cache-stable across turns.
-
-
-# OpenClaw-style modular doctrine: each named file is a slot with a defined
-# role. Files are rendered in this fixed order; any missing file contributes
-# nothing. Drop a new file in src/physiclaw/agent/context/ to opt into a slot — picked up
-# on next session start without touching code.
+# Keep the prompt prefix stable across sessions.
 DOCTRINE_FILE_ORDER = (
     "IDENTITY.md",  # who PhysiClaw is — short, one-paragraph card
     "USER.md",  # who PhysiClaw serves — read from memory/USER.md
     "SOUL.md",  # personality / tone / voice
     "AGENT.md",  # operational rules: Loop / Boundaries / Rules / Continuity
-    "PHYSICLAW.md",  # tool-surface mechanics — also shipped via MCP initialize
+    "PHYSICLAW.md",  # also sent to MCP clients at initialization
     "TOOLS.md",  # extra user-authored tool guidance
     "PERSISTENCE.md",  # memory.md vs YYYY-MM-DD.md + read/write tools
     "JOBS.md",  # jobs.md + create_job/get_job/list_jobs/finish_job (immutable, append-only)
@@ -107,13 +93,12 @@ def _load_doctrine_files(skip: tuple[str, ...] = ()) -> list[tuple[str, str]]:
         if name in skip:
             continue
         if name == "USER.md":
-            body = memory.load_user()
+            body = doctrine.fill_tokens(name, memory.load_user())
         else:
-            path = CONTEXT_DIR / name
-            body = read_text(path).rstrip() if path.exists() else ""
-        if not body:
-            continue
-        out.append((name, fill_tokens(name, body)))
+            path = doctrine.CONTEXT_DIR / name
+            body = doctrine.read_instructions(path).rstrip() if path.exists() else ""
+        if body:
+            out.append((name, body))
     return out
 
 

@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from physiclaw.common import paths
 from physiclaw.common.logger.evidence import OperationRecorder
@@ -28,10 +29,34 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-# How long a TOOL gesture waits for the hardware lock before reporting
-# busy. Background work (watchdog frames, exposure retune) holds the
-# lock for O(seconds); a session's tap must outwait that, not lose to it.
+# Guarded actions skip this wait because their target can expire.
 TOOL_LOCK_WAIT_SECONDS = 10.0
+
+
+class RigBusyError(RuntimeError):
+    """Another operation holds the hardware lock."""
+
+
+class ArmParkError(RuntimeError):
+    """An operation returned a result but the arm failed to park."""
+
+    def __init__(self, *, receipt: str | None = None) -> None:
+        message = "The action ran but the arm could not park."
+        if receipt:
+            message = f"{receipt}\nThe arm could not park."
+        super().__init__(f"{message} Check its position before continuing.")
+
+
+class RigRevision(NamedTuple):
+    """Last completed mutating operation, timed on the same clock as camera frames."""
+
+    number: int
+    finished_at: float
+
+    @property
+    def next_number(self) -> int:
+        """Revision published when the next mutating operation releases the lock."""
+        return self.number + 1
 
 
 def _layout_learned() -> bool:
@@ -59,12 +84,15 @@ class HardwareRig:
         self._cam: Camera | None = None
         self.calibration: Calibration = Calibration()
         self._lock = threading.Lock()
+        self._revision = RigRevision(0, 0.0)
+        self._mutating = False
         self._lock_owner: int | None = None  # thread ident; see assert_locked
         self._lifecycle_lock = threading.Lock()  # device publication vs shutdown
         self._closed = False
         self._assistive_touch = AssistiveTouch()
         self._bridge: BridgeState | None = None
         self._ready = False
+        self._park_failed = False
         # Does the GRBL work frame match `calibration`'s affine? See park().
         self._origin_pinned = False
         self.setup_recording: OperationRecorder | None = None
@@ -80,7 +108,7 @@ class HardwareRig:
     @property
     def ready(self) -> bool:
         """True only after setup has fully completed AND hardware is still up."""
-        return self._ready and self.setup_complete
+        return self._ready and not self._park_failed and self.setup_complete
 
     @property
     def setup_complete(self) -> bool:
@@ -157,19 +185,25 @@ class HardwareRig:
 
     # ─── Concurrency ──────────────────────────────────────────
 
+    @property
+    def busy(self) -> bool:
+        """True during a mutating operation. Read-only lock holders leave this false."""
+        return self._mutating
+
+    @property
+    def revision(self) -> RigRevision:
+        """Read without blocking. Recheck under the lock before using a target."""
+        return self._revision
+
     def _require_open(self) -> None:
         if self._closed:
             raise RuntimeError("Hardware rig has shut down")
 
-    def acquire(self, wait_seconds: float = 0) -> None:
-        """Acquire the hardware lock within ``wait_seconds``, or raise RuntimeError.
-
-        The default checks immediately. Interactive tools can wait for a brief
-        background operation to finish.
-        """
+    def acquire(self, wait_seconds: float = 0, *, read_only: bool = False) -> None:
+        """Acquire the hardware lock within the requested wait or raise RigBusyError."""
         self._require_open()
         if not self._lock.acquire(timeout=wait_seconds):
-            raise RuntimeError(
+            raise RigBusyError(
                 "PhysiClaw is busy — wait for the current operation to finish, then retry."
             )
         self._lock_owner = threading.get_ident()
@@ -178,9 +212,14 @@ class HardwareRig:
         except BaseException:
             self.release()
             raise
+        self._mutating = not read_only
 
     def release(self) -> None:
-        """Release the hardware lock."""
+        """Publish any new revision before releasing the hardware lock."""
+        # Even a failed operation may have moved the arm or changed calibration.
+        if self._mutating:
+            self._revision = RigRevision(self._revision.next_number, time.time())
+            self._mutating = False
         self._lock_owner = None
         self._lock.release()
 
@@ -215,6 +254,7 @@ class HardwareRig:
             got = False
         if got:
             self._lock_owner = threading.get_ident()
+            self._mutating = True
         try:
             yield got
         finally:
@@ -222,44 +262,74 @@ class HardwareRig:
                 self.release()
 
     @contextmanager
-    def locked(self, wait_seconds: float = 0) -> Iterator[None]:
+    def locked(
+        self,
+        wait_seconds: float = 0,
+        *,
+        check: Callable[[], None] | None = None,
+        read_only: bool = False,
+    ) -> Iterator[None]:
         """Hold the hardware lock for the block and release it on exit.
 
-        Setup and calibration use this before the rig is ready. The caller
-        decides when to park. A busy rig raises RuntimeError after the
-        requested wait.
+        The caller decides when to park. Read-only operations and failed
+        precondition checks leave the revision unchanged.
         """
-        self.acquire(wait_seconds)
+        self.acquire(wait_seconds, read_only=True)
         try:
+            if check is not None:
+                check()
+            self._mutating = not read_only
             yield
         finally:
             self.release()
 
     @contextmanager
-    def engaged(self, wait_seconds: float = 0) -> Iterator[None]:
+    def engaged(
+        self,
+        wait_seconds: float = 0,
+        *,
+        check: Callable[[], None] | None = None,
+        require_park: bool = False,
+    ) -> Iterator[None]:
         """Hold the lock for an operation that needs calibrated hardware.
 
-        Recheck the devices after acquiring the lock. Attempt to park before
-        releasing it, including when the operation raises.
+        Recheck the devices and any caller precondition under the lock, before
+        moving the stylus (even for parking). Attempt to park before
+        releasing it, including when the operation raises. A failed final park
+        blocks further actions. With require_park, it also fails the current
+        call unless the operation already raised its own error.
         """
-        self.require_hardware()
-        with self.locked(wait_seconds=wait_seconds):
+
+        def admit() -> None:
+            if check is not None:
+                check()
             self.require_hardware()
+            if self._park_failed:
+                raise RuntimeError(
+                    "The previous operation could not park the arm. "
+                    "Check its position and complete hardware setup before continuing."
+                )
+
+        self.require_hardware()
+        with self.locked(wait_seconds=wait_seconds, check=admit):
+            completed = False
             try:
                 yield
+                completed = True
             finally:
                 try:
                     self.park()
-                except Exception:
-                    # Best-effort like shutdown's _safe, but never silent: a
-                    # persistently failing inter-gesture park leaves the tip
-                    # over the glass while gestures keep running.
+                except Exception as exc:
+                    self._park_failed = True
+                    self.unmark_ready()
                     log.exception(
                         "engaged(): auto-park failed",
                         extra={
                             "console_message": "Arm could not park — check its position before continuing"
                         },
                     )
+                    if require_park and completed:
+                        raise ArmParkError() from exc
 
     # ─── Hardware connection ──────────────────────────────────
 
@@ -523,6 +593,13 @@ class HardwareRig:
 
     # ─── Primitive movements ─────────────────────────────────
 
+    def recover_park(self) -> None:
+        """Retry a failed park before setup's Home gesture, which precedes readiness."""
+        if self._park_failed:
+            with self.locked(wait_seconds=TOOL_LOCK_WAIT_SECONDS):
+                self.require_hardware()
+                self.park()
+
     def park(self) -> None:
         """Move the stylus to its off-screen rest position. The caller holds the rig lock.
 
@@ -545,6 +622,7 @@ class HardwareRig:
             return
         self._arm.rapid_to(*park_xy)
         self._arm.wait_idle()
+        self._park_failed = False
 
     def move_to_bbox_center(self, bbox: Sequence[float]) -> None:
         """Move arm to the center of a bbox [left, top, right, bottom] (0-1).

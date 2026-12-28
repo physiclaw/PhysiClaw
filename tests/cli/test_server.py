@@ -380,6 +380,7 @@ def test_connection_notice_keeps_the_default_view_short(mocker, caplog, no_runti
     assert "Phone: http://rig.local:8049/bridge" in normal
     assert "Logs:" in normal
     assert ("MCP: http://127.0.0.1:8048/mcp" in normal) is no_runtime
+    assert ("Phone Control: http://127.0.0.1:8048/control" in normal) is no_runtime
     assert all(
         text not in normal
         for text in ("cli.server", "QR code", "Fallback", "Connections")
@@ -387,11 +388,25 @@ def test_connection_notice_keeps_the_default_view_short(mocker, caplog, no_runti
     assert "QR code" in diagnostic and "Fallback" in diagnostic
     assert logs.getMessage().startswith("Logs: ")
     assert normal.splitlines()[-1].endswith("[physiclaw] " + logs.getMessage())
-    assert len(visible) == (4 if no_runtime else 2)
+    assert len(visible) == (5 if no_runtime else 2)
     assert ("Keep this terminal open" in normal) is no_runtime
     assert all("[physiclaw] " in message.splitlines()[0] for message in normal_messages)
     assert normal.count("Phone:") == diagnostic.count("Phone:") == 1
     assert normal.count("Logs:") == diagnostic.count("Logs:") == 1
+
+
+@pytest.mark.parametrize("mode", ["warm_start", "hot_start"])
+def test_resume_prints_control_link_without_opening_browser(mocker, caplog, mode):
+    _patch_server_runtime_deps(mocker)
+    wizard = mocker.patch.object(server_mod, "_open_hardware_wizard")
+    with caplog.at_level(logging.INFO, logger="physiclaw.cli.server"):
+        server_mod.server(host="::1", port=9123, no_runtime=True, **{mode: True})
+
+    wizard.assert_not_called()
+    assert any(
+        r.getMessage() == "Phone Control: http://[::1]:9123/control" and r.console
+        for r in caplog.records
+    )
 
 
 def test_server_drops_uvicorn_invalid_http_noise(mocker) -> None:
@@ -1515,13 +1530,16 @@ def test_server_reserves_control_and_adjacent_bridge_ports(port, mocker):
     ]
 
 
+@pytest.mark.parametrize("command", ["server", "mcp", "auto", "now"])
 @pytest.mark.parametrize("port", ["-1", "0", "65535", "65536"])
-def test_server_cli_rejects_invalid_ports_before_vision_preflight(port, mocker):
+def test_server_cli_rejects_invalid_ports_before_vision_preflight(
+    command, port, mocker
+):
     from physiclaw.cli import app
 
     vision = mocker.patch.object(server_mod, "_require_vision_model")
 
-    result = runner.invoke(app, ["server", "--port", port])
+    result = runner.invoke(app, [command, "--port", port])
 
     assert result.exit_code == 2
     assert "Invalid value" in result.output

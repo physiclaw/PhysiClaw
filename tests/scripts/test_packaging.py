@@ -31,6 +31,7 @@ def test_sdist_skips_local_artifacts_and_rebuilds_wheel(tmp_path, monkeypatch):
         "src/physiclaw/__init__.py",
         "src/physiclaw/py.typed",
         "src/physiclaw/agent/context/AGENT.md",
+        "src/physiclaw/agent/context/PHYSICLAW.md",
         *static_files,
     )
     for name in source_files:
@@ -95,6 +96,7 @@ def test_sdist_skips_local_artifacts_and_rebuilds_wheel(tmp_path, monkeypatch):
         assert "physiclaw/__init__.py" in members
         assert "physiclaw/py.typed" in members
         assert "physiclaw/agent/context/AGENT.md" in members
+        assert "physiclaw/agent/context/PHYSICLAW.md" in members
         for name in static_files:
             assert (
                 wheel_archive.read(name.removeprefix("src/"))

@@ -167,9 +167,13 @@ class FrameReader:
             return reached and not self._stopped.is_set()
 
     def fresh_frame(
-        self, *, next_timeout: float | None = None
+        self, *, next_timeout: float | None = None, previous_at: float | None = None
     ) -> PublishedFrame | None:
-        """Return a recent frame, or wait for a new publication if next_timeout is set."""
+        """Return a fresh frame or None on timeout or shutdown.
+
+        ``previous_at`` excludes one publication by timestamp. ``next_timeout``
+        requires a frame published after this call and limits the wait in seconds.
+        """
         timeout = self.FRAME_WAIT_SECONDS if next_timeout is None else next_timeout
         with self._cond:
             target = self._frame_seq + (1 if next_timeout is not None else 0)
@@ -178,6 +182,7 @@ class FrameReader:
                 return self._stopped.is_set() or (
                     self._frame_seq >= target
                     and self._frame is not None
+                    and self._published_at != previous_at
                     and time.monotonic() - self._frame_time < self.FRESH_MAX_AGE_SECONDS
                 )
 

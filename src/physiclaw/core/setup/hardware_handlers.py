@@ -142,7 +142,7 @@ async def handle_connect_camera(
             if rig.calibration.cam_size is not None:
                 # The same device can reopen in a different capture mode.
                 try:
-                    frame = cam.peek()
+                    frame = cam.rotated_frame()
                 except Exception:
                     invalidate_camera_mapping(rig)
                     raise
@@ -218,7 +218,7 @@ async def handle_camera_preview(request: Request, rig: "HardwareRig") -> JSONRes
 
         def _do() -> tuple[int, bytes]:
             index = int(raw_index)
-            with rig.locked():
+            with rig.locked(read_only=True):
                 return index, camera_preview(index, watermark, connected=rig.cam)
 
         index, jpeg = await asyncio.to_thread(

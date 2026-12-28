@@ -1,11 +1,4 @@
-"""Tests for `physiclaw.agent.engine.mcp_inventory`.
-
-The module AST-parses `core/server/tools.py` to enumerate
-`@mcp.tool()`-decorated functions without importing the file.
-
-Tests use `monkeypatch.setattr` to point `_TOOLS_PY` at synthetic
-fixture files, so we don't depend on the actual tools.py contents.
-"""
+"""Check offline tool discovery against source fixtures and the live MCP catalog."""
 
 from __future__ import annotations
 
@@ -246,30 +239,8 @@ def test_tools_py_path_resolves_under_core_server() -> None:
 # ---------- contract: static inventory vs live registration ----------
 
 
-def test_discovered_names_equal_the_actually_registered_tool_set(mocker) -> None:
-    """`discover_mcp_tools` AST-parses core's tools.py by hardcoded path and
-    returns [] silently if that path or shape drifts — this contract turns
-    the fail-open into a red test by comparing against the @mcp.tool set a
-    real `register()` call produces. Tests may import both layers."""
-    from unittest.mock import MagicMock
-
-    from physiclaw.core.server import tools as tools_mod
-
-    class RecorderMcp:
-        def __init__(self) -> None:
-            self.names: set[str] = set()
-
-        def tool(self, **kwargs):
-            def deco(fn):
-                self.names.add(fn.__name__)
-                return fn
-
-            return deco
-
-    mcp = RecorderMcp()
-    mocker.patch.object(tools_mod, "save_tool_call")
-    tools_mod.register(MagicMock(tool=mcp.tool), MagicMock())
-
-    discovered = {t["name"] for t in mcp_inventory.discover_mcp_tools()}
-    assert discovered == mcp.names
-    assert discovered  # not the silent-[] failure mode
+def test_discovered_names_equal_the_actually_registered_tool_set(mcp_schemas) -> None:
+    """The offline source inventory must match the MCP server's live catalog."""
+    discovered = {tool["name"] for tool in mcp_inventory.discover_mcp_tools()}
+    assert discovered
+    assert discovered == {tool["name"] for tool in mcp_schemas}

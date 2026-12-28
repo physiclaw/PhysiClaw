@@ -639,14 +639,18 @@ def test_skills_section_comment_pinned() -> None:
 @pytest.mark.parametrize(
     "section, field, expected_inline",
     [
-        ("server", "save_tool_calls", "dump every peek/screenshot output"),
+        ("server", "save_tool_calls", "save tool images with their element listings"),
         (
             "server",
             "save_snapshots",
             "dump each snapshot frame (rotated, with bbox overlay)",
         ),
         ("server", "save_screenshots", "dump every raw phone-own screenshot"),
-        ("server", "save_raw_camera", "dump every raw camera frame at capture"),
+        (
+            "server",
+            "save_raw_camera",
+            "save raw captures except plain frames and live video",
+        ),
         (
             "memory",
             "default_log_entries",
@@ -675,7 +679,7 @@ def test_to_toml_omits_comments_by_default() -> None:
 def test_to_toml_emits_inline_comments_for_known_fields() -> None:
     out = config.to_toml(config.Config(), with_comments=True)
 
-    assert "# dump every peek/screenshot output" in out
+    assert "# save tool images with their element listings" in out
 
 
 def test_to_toml_serializes_each_scalar_type_correctly() -> None:

@@ -145,6 +145,14 @@ def test_core_does_not_import_agent() -> None:
     assert not bad, "core must not import agent:\n" + "\n".join(bad)
 
 
+def test_mcp_tools_are_independent_of_phone_control() -> None:
+    """The browser consumes MCP. Server assembly wires the two together."""
+    for module in ("mcp", "tools", "types", "video"):
+        imports = _imported_modules(PKG_ROOT / f"core/server/{module}.py")
+        assert "physiclaw.core.server.control" not in imports, module
+        assert "physiclaw.core.server" not in imports, module
+
+
 def test_common_is_a_leaf() -> None:
     """Shared infra depends on neither domain layer — keeps the graph acyclic."""
     bad = _violations("common", "physiclaw.core") + _violations(
@@ -482,6 +490,7 @@ CORE_LAYERING = {
     "hardware": ("bridge", "calibration", "orchestration", "server"),
     "bridge": ("hardware", "calibration", "orchestration", "server"),
     "calibration": ("orchestration", "server"),
+    "orchestration": ("server",),
 }
 
 

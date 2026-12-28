@@ -8,11 +8,10 @@ Tests may import both layers; the architecture rule binds src/ only.
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock
-
 import pytest
 
 from physiclaw.common.gesture_vocab import (
+    FRAME,
     NAV_TOOLS,
     PEEK,
     PRESS_TOOLS,
@@ -23,6 +22,7 @@ from physiclaw.common.gesture_vocab import (
     STEP_ACTIONS,
     STEP_ARG,
     STEP_TOOL,
+    STREAM,
     SWIPE,
     SWIPE_DISTANCES,
     SWIPE_SPEEDS,
@@ -43,30 +43,9 @@ def test_step_keys() -> None:
 # ---------- cross-layer contracts ----------
 
 
-class _RecorderMcp:
-    """Records @mcp.tool()'d function names (test_tools.py's FakeMcp shape)."""
-
-    def __init__(self) -> None:
-        self.names: set[str] = set()
-
-    def tool(self, **kwargs):
-        def deco(fn):
-            self.names.add(fn.__name__)
-            return fn
-
-        return deco
-
-
-def test_registered_tool_names_cover_the_vocabulary(mocker) -> None:
-    """Every vocabulary name must exist as a registered @mcp.tool — a
-    rename in tools.py without a vocabulary update fails here, not in
-    production where the guards would silently stop classifying it."""
-    from physiclaw.core.server import tools as tools_mod
-
-    mcp = _RecorderMcp()
-    mocker.patch.object(tools_mod, "save_tool_call")
-    tools_mod.register(MagicMock(tool=mcp.tool), MagicMock())
-
+def test_registered_tool_names_cover_the_vocabulary(mcp_schemas) -> None:
+    """A renamed tool must still match the vocabulary used by the engine."""
+    names = {tool["name"] for tool in mcp_schemas}
     vocabulary = (
         PRESS_TOOLS
         | NAV_TOOLS
@@ -75,15 +54,17 @@ def test_registered_tool_names_cover_the_vocabulary(mocker) -> None:
             SEQUENCE,
             PEEK,
             SCREENSHOT,
+            FRAME,
+            STREAM,
             SEND_TO_CLIPBOARD,
             UNLOCK_PHONE,
         }
     )
-    assert vocabulary <= mcp.names
+    assert vocabulary <= names
     # RUN_MACRO lives in this module because the engine's classifiers have to
     # name it, but it is a LOCAL tool — it must never appear in the server
     # registration, or a macro would become a gesture a macro could nest.
-    assert RUN_MACRO not in mcp.names
+    assert RUN_MACRO not in names
 
 
 def test_parse_step_accepts_every_press_tool() -> None:

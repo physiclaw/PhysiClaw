@@ -412,6 +412,36 @@ def test_locked_does_not_require_hardware() -> None:
     r.release()
 
 
+def test_rig_revision_tracks_even_failed_operations_at_the_same_timestamp(rig, mocker):
+    mocker.patch.object(rig_mod, "time").time.return_value = 123.0
+    rig.acquire()
+    rig.release()
+    first = rig.revision
+
+    with pytest.raises(RuntimeError, match="failed"), rig.locked():
+        raise RuntimeError("failed")
+
+    assert rig.revision.number == first.number + 1
+    assert first.finished_at == rig.revision.finished_at == 123.0
+    assert not rig.busy
+
+
+def test_rejected_precondition_does_not_move_or_retire_current_targets(rig, wire_rig):
+    arm, _ = wire_rig(rig)
+    before = rig.revision
+
+    def reject():
+        rig.assert_locked()
+        raise ValueError("stale")
+
+    with pytest.raises(ValueError, match="stale"), rig.engaged(check=reject):
+        pytest.fail("rejected action ran")
+
+    arm.rapid_to.assert_not_called()
+    assert rig.revision == before
+    assert not rig.busy
+
+
 def test_engaged_acquires_and_parks_on_exit(rig, wire_rig) -> None:
     wire_rig(rig)
     rig.calibration.pct_to_grbl_mm.return_value = (5.0, 6.0)
@@ -433,6 +463,16 @@ def test_engaged_swallows_park_exception(rig, wire_rig) -> None:
     with rig.engaged():
         pass
     rig.acquire()  # lock should have been released anyway
+    rig.release()
+
+
+def test_required_park_preserves_the_action_error_and_releases_rig(rig, wire_rig):
+    arm, _ = wire_rig(rig)
+    arm.rapid_to.side_effect = RuntimeError("arm jammed")
+    with pytest.raises(ValueError, match="blocked"), rig.engaged(require_park=True):
+        raise ValueError("blocked")
+    arm.rapid_to.assert_called_once()
+    rig.acquire()
     rig.release()
 
 

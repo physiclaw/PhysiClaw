@@ -186,6 +186,35 @@ async def test_private_macro_setup_preserves_remote_tool_dispatch(private_macro_
     assert ("remote_probe", {"value": 5}) in state.mcp.tool_calls
 
 
+async def test_plugin_and_model_pass_mcp_observation_choices_unchanged(
+    private_macro_run, mocker, mcp_schemas
+):
+    state = private_macro_run
+    mocker.patch.object(engine_mod, "list_tools_cached", return_value=mcp_schemas)
+    bbox = [0.1, 0.2, 0.3, 0.4]
+    state.plugin.advance.side_effect = [
+        ProposedTurn(_asst(tool_calls=[_tc("tap", {"bbox": bbox, "observe": "none"})])),
+        None,
+    ]
+    state.provider._responses[:0] = [
+        _reply(action={"frame": {}}),
+        _reply(action={"stream": {}}),
+        _reply(action={"tap": {"bbox": bbox, "observe": "frame"}}),
+        _reply(action={"tap": {"bbox": bbox}}),
+    ]
+
+    outcome = await engine_mod.run([Trigger(description="t")], model_ref="fake/model")
+
+    assert outcome.status == DONE
+    assert state.mcp.tool_calls == [
+        ("tap", {"bbox": bbox, "observe": "none"}),
+        ("frame", {}),
+        ("stream", {}),
+        ("tap", {"bbox": bbox, "observe": "frame"}),
+        ("tap", {"bbox": bbox}),
+    ]
+
+
 def _async_returning(value):
     async def _coro(*a, **kw):
         return value

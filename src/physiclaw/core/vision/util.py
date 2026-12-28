@@ -32,7 +32,9 @@ _ROTATION_DEBUG_PATH = str(
 
 def encode_jpeg(frame: np.ndarray, quality: int = 85) -> bytes:
     """Encode a BGR frame to JPEG bytes."""
-    _, jpeg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, quality])
+    ok, jpeg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, quality])
+    if not ok or not jpeg.size:
+        raise RuntimeError("Failed to encode JPEG")
     return jpeg.tobytes()
 
 

@@ -536,12 +536,10 @@ def test_format_args_send_to_clipboard_handles_missing_text() -> None:
 
 
 def test_format_args_sequence_summarizes_tool_names() -> None:
-    # Real MCPServer shape: ONE kwarg holding the list of step dicts. The
-    # old test passed steps as separate kwargs — an encoding the tool
-    # never receives — which let every live batch log as "0 steps".
     out = _format_args(
         "sequence",
         {
+            "observe": "frame",
             "actions": [
                 {"tool_name": "tap", "arg": [0, 0, 1, 1]},
                 {"tool_name": "send_to_clipboard", "arg": "secret text"},

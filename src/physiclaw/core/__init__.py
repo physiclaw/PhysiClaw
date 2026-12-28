@@ -5,7 +5,7 @@ see how the MCP tools, HTTP routes and devices are connected.
 
 * ``server`` exposes the control API and the phone's LAN routes.
 * ``setup`` connects devices, runs calibration steps and records diagnostics.
-* ``orchestration`` holds the rig lock across each gesture and its camera captures.
+* ``orchestration`` serializes gestures and annotated views. Plain previews can run concurrently.
 * ``hardware`` controls the camera, arm and stylus.
 * ``calibration`` measures and saves coordinate mappings.
 * ``geometry`` defines coordinate transforms and on-screen target positions.

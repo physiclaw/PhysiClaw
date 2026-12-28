@@ -1,15 +1,14 @@
-"""Run the MCP server, phone bridge, and setup endpoints for an external client
-without starting the built-in agent.
-"""
-
-from typing import Annotated
-
-import typer
+"""Run MCP, Phone Control, hardware setup and the phone bridge without the built-in agent."""
 
 from physiclaw.cli.server import (
+    CameraIndexOption,
+    HostOption,
     HotStartOption,
     IconsOption,
+    NoSetupHardwareOption,
     OCROption,
+    PortOption,
+    VerboseOption,
     WarmStartOption,
     server,
 )
@@ -17,42 +16,22 @@ from physiclaw.common.config import CONFIG
 
 
 def mcp(
-    port: Annotated[
-        int, typer.Option("--port", help="MCP server port.")
-    ] = CONFIG.server.port,
-    host: Annotated[
-        str, typer.Option("--host", help="Bind address.")
-    ] = CONFIG.server.host,
-    verbose: Annotated[
-        bool,
-        typer.Option("-v", "--verbose", help="Show detailed debug output."),
-    ] = False,
+    port: PortOption = CONFIG.server.port,
+    host: HostOption = CONFIG.server.host,
+    verbose: VerboseOption = False,
     warm_start: WarmStartOption = False,
     hot_start: HotStartOption = False,
-    cam_index: Annotated[
-        int | None,
-        typer.Option(
-            "--cam-index",
-            help="Camera index override for --warm-start / --hot-start "
-            "(default: value stored in the bundle).",
-        ),
-    ] = None,
-    no_setup_hardware: Annotated[
-        bool,
-        typer.Option(
-            "--no-setup-hardware",
-            help="Don't auto-open the browser hardware-setup wizard on start.",
-        ),
-    ] = False,
+    cam_index: CameraIndexOption = None,
+    no_setup_hardware: NoSetupHardwareOption = False,
     *,
     ocr: OCROption = True,
     icons: IconsOption = True,
 ) -> None:
-    """Run the MCP server only — your own agent drives, no built-in runtime.
+    """Run MCP and Phone Control without the built-in agent.
 
-    Connect an external MCP client (Claude Code, Claude Desktop, …) to the
-    logged /mcp URL. Same as ``physiclaw server --no-runtime``; like every
-    server mode it owns the arm, so only one can run per machine.
+    Open /control in a browser or connect your agent to /mcp. Both URLs
+    appear in the terminal. This command is equivalent to
+    `physiclaw server --no-runtime`. Only one server can use the arm at a time.
     """
     server(
         port=port,

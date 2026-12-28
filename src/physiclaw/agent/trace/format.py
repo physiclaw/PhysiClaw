@@ -319,12 +319,14 @@ def _at(args: Mapping[str, Any]) -> str:
 _TOOL_VERBS: dict[str, str | Callable[[Mapping[str, object]], str]] = {
     gesture_vocab.PEEK: "Looked at the screen",
     gesture_vocab.SCREENSHOT: "Took a phone screenshot",
+    gesture_vocab.FRAME: "Captured a camera frame",
+    gesture_vocab.STREAM: "Requested the live stream URL",
     "tap": lambda a: f"Tapped {_at(a)}",
     "double_tap": lambda a: f"Double-tapped {_at(a)}",
     "long_press": lambda a: f"Long-pressed {_at(a)}",
     gesture_vocab.SWIPE: lambda a: f"Swiped {a.get('direction', '')}",
     gesture_vocab.GO_BACK: "Tried to go back",
-    "home_screen": "Went to the home screen",
+    gesture_vocab.HOME_SCREEN: "Went to the home screen",
     gesture_vocab.FORCE_QUIT: "Force-quit the app",
     gesture_vocab.UNLOCK_PHONE: "Unlocked the phone",
     gesture_vocab.SEND_TO_CLIPBOARD: lambda a: (

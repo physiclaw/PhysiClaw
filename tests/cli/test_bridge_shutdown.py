@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import pytest
 import uvicorn
+from sse_starlette.sse import AppStatus
 
 from tests.timing_helpers import WAIT_TIMEOUT, ManualTimeouts, wait_for
 
@@ -19,6 +20,8 @@ server_mod = importlib.import_module("physiclaw.cli.server")
 
 @pytest.fixture
 def http_servers(mocker):
+    # Tests call shutdown after _serve returns, so isolate the global exit flag.
+    mocker.patch.object(AppStatus, "should_exit", False)
     servers = []
     entered = threading.Event()
 
@@ -69,6 +72,7 @@ async def test_late_interrupt_does_not_repeat_control_cleanup(http_servers, mock
 
     control.lifespan.shutdown = mocker.AsyncMock(side_effect=finish)
     await wait_for(control.shutdown())
+    assert AppStatus.should_exit
     control.lifespan.shutdown.assert_awaited_once()
 
 

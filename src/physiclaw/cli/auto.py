@@ -6,25 +6,16 @@ flow as ``physiclaw setup hardware --auto``, but triggered by the phone
 connecting rather than an operator at the terminal.
 """
 
-from typing import Annotated
-
 import typer
 
-from physiclaw.cli.server import server
+from physiclaw.cli.server import HostOption, PortOption, VerboseOption, server
 from physiclaw.common.config import CONFIG
 
 
 def auto(
-    port: Annotated[
-        int, typer.Option("--port", help="MCP server port.")
-    ] = CONFIG.server.port,
-    host: Annotated[
-        str, typer.Option("--host", help="Bind address.")
-    ] = CONFIG.server.host,
-    verbose: Annotated[
-        bool,
-        typer.Option("-v", "--verbose", help="Show detailed debug output."),
-    ] = False,
+    port: PortOption = CONFIG.server.port,
+    host: HostOption = CONFIG.server.host,
+    verbose: VerboseOption = False,
 ) -> None:
     """Start the server and calibrate automatically when the phone bridge connects.
 

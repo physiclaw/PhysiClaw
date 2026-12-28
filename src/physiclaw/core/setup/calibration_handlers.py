@@ -88,9 +88,7 @@ async def _run_locked_step(
     def _step() -> Mapping[str, object]:
         if precheck is not None:
             precheck()
-        with rig.locked():
-            if precheck is not None:
-                precheck()
+        with rig.locked(check=precheck):
             try:
                 capture_setup_view(rig, "before_step")
                 result = do()

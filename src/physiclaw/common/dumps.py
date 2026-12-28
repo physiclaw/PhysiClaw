@@ -32,8 +32,6 @@ def _mkdir(d: Path) -> Path:
     return d
 
 
-# The view-producing tool being dumped: "peek", "screenshot", or any
-# gesture name — every gesture attaches a fused post-action view now.
 ToolKind = str
 
 

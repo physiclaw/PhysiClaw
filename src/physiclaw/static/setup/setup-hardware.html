@@ -182,9 +182,11 @@ h1{font-size:30px;line-height:1.16;margin:0 0 13px;letter-spacing:-.025em;font-w
 .url.alt{color:var(--faint)}
 
 .success-hero{text-align:center;padding:18px 0}
-.mcp-connect{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:center;gap:6px 12px;
-  width:fit-content;max-width:100%;margin:26px auto 0;padding:16px 4px 0;
+.success-hero h1{margin:0}
+.success-hero .lede{margin:10px auto 0;max-width:42ch;text-wrap:balance}
+.mcp-connect{margin:26px auto 0;
   font-size:14.5px;line-height:1.6;color:var(--muted);--mcp-color:var(--amber)}
+.mcp-endpoint{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:center;gap:6px 12px}
 .mcp-connect[data-state="online"]{--mcp-color:var(--ok)}
 .mcp-connect[data-state="offline"]{--mcp-color:var(--red)}
 .mcp-label{position:relative;flex:none;padding-inline-start:14px}
@@ -199,6 +201,8 @@ h1{font-size:30px;line-height:1.16;margin:0 0 13px;letter-spacing:-.025em;font-w
   clip-path:inset(50%);white-space:nowrap;border:0}
 #mcpAddress{min-width:0;overflow-wrap:anywhere;text-align:left;color:var(--txt);
   -webkit-user-select:all;user-select:all}
+.mcp-action{display:grid;place-items:center;min-height:50px;margin-top:16px}
+.mcp-action [hidden]{display:none}
 .success-hero .big{width:80px;height:80px;border-radius:50%;margin:0 auto 18px;display:grid;place-items:center;
   font-size:40px;background:linear-gradient(135deg,var(--accent-lt),var(--accent-d));color:var(--accent-ink);
   box-shadow:0 12px 40px rgba(212,81,26,.4)}
@@ -524,7 +528,11 @@ const STR = {
   s_finish_homeErr: { en: (r) => `Couldn't return the phone to the Home Screen: ${msg(r)}.`, zh: (r) => `无法让手机返回主屏幕：${msg(r)}。` },
   s_finish_retry: { en: "Retry", zh: "重试" },
   s_finish_readyTitle: { en: "PhysiClaw is ready", zh: "PhysiClaw 已就绪" },
-  s_finish_readyLedeShort: { en: "Calibration is complete. The arm and camera are ready to use.", zh: "硬件已校准，可以开始使用了。" },
+  s_finish_mcp_title: { en: (when) => `Setup complete${when}`, zh: (when) => `硬件设置已完成${when}` },
+  s_finish_mcp_lede: {
+    en: "Control your phone in this browser or connect your agent using the MCP address below.",
+    zh: "你可以在浏览器中手动操作手机，也可以通过下方的 MCP 地址接入智能体。",
+  },
   s_finish_readyLede: {
     en: (when) => `Setup completed${when}. The arm and camera are ready to use.`,
     zh: (when) => `硬件设置已完成${when}，现在可以使用 PhysiClaw 了。`,
@@ -539,6 +547,7 @@ const STR = {
   s_finish_mcp_online: { en: "Online", zh: "在线" },
   s_finish_mcp_offline: { en: "Offline", zh: "离线" },
   s_finish_mcp_waiting: { en: "Setup required", zh: "待设置" },
+  s_finish_control: { en: "Open Phone Control", zh: "打开手机控制" },
 };
 const normLang = (l) => (l === "zh" ? "zh" : "en");
 let LANG = "en";
@@ -1086,54 +1095,72 @@ function assistiveTouch(ctx) {
 }
 
 /* ── 10. Finish ────────────────────────────────────── */
-let finishFailure = null;
-function finish(ctx) {
-  // Already done (e.g. a page refresh after setup) → show the ready state
-  // straight away. Only a genuine first finish runs home + mark-ready, so a
-  // refresh never re-homes the phone or re-fires the setup actions.
-  const alreadyReady = STATUS.ready;
-  const c = card($(`<div class="success-hero" id="hero">
-    <div class="big">${alreadyReady ? "✓" : '<span class="spin" style="width:30px;height:30px;border-width:3px"></span>'}</div>
-    <h1 style="margin:0">${alreadyReady ? t("s_finish_readyTitle") : t("s_finish_finishingTitle")}</h1>
-    <p class="lede" style="margin-top:8px">${alreadyReady ? t("s_finish_readyLedeShort") : t("s_finish_finishingLede")}</p></div>`));
-  const wrap = shell({ n: 10, eyebrow: t("finalStep"), title: "", cards: [c] });
-  const hero = c.querySelector("#hero");
+function mcpConnection(ctx) {
+  const connect = $(`<div class="mcp-connect">
+    <p class="mcp-endpoint"><span class="mcp-label">MCP:</span> <span id="mcpAddress"></span></p>
+    <div class="mcp-action">
+      <span id="mcpStatus" role="status"></span>
+      <a id="openControl" class="btn primary" href="/control">${t("s_finish_control")}</a>
+    </div>
+  </div>`);
+  connect.querySelector("#mcpAddress").textContent = window.location.origin + "/mcp";
+  const status = connect.querySelector("#mcpStatus");
+  const control = connect.querySelector("#openControl");
 
-  function showReady(when) {
-    hero.innerHTML = `<div class="big">✓</div>
-      <h1 style="margin:0">${t("s_finish_readyTitle")}</h1>
-      <p class="lede" style="margin:10px auto 0;max-width:42ch">${t("s_finish_readyLede", when)}</p>`;
-    // Only the built-in runtime automatically learns the screen layout.
-    if (__NO_RUNTIME__) {
-      const connect = $(`<p class="mcp-connect"><span class="mcp-label">MCP:<span class="sr-only" id="mcpStatus" role="status"></span></span> <span id="mcpAddress"></span></p>`);
-      connect.querySelector("#mcpAddress").textContent = window.location.origin + "/mcp";
-      hero.appendChild(connect);
-      const status = connect.querySelector("#mcpStatus");
-      function setState(state) {
-        if (connect.dataset.state === state) return;
-        connect.dataset.state = state;
-        status.textContent = t("s_finish_mcp_" + state);
-      }
-      let timer;
-      _stopHooks.push(() => clearTimeout(timer));
-      setState("checking");
-      (async function checkConnection() {
-        if (!ctx.active()) return;
-        // Use a fresh response; refreshStatus keeps old data after a disconnect.
-        const r = await api("GET", "/api/status", null, 2000);
-        if (!ctx.active()) return;
-        if (!r.ok || typeof r.body?.ready !== "boolean") setState("offline");
-        else setState(r.body.ready ? "online" : "waiting");
-        timer = setTimeout(checkConnection, 3000);
-      })();
-    } else if (!STATUS.layout_learned)
-      hero.appendChild($(`<div class="note info center">${t("s_finish_learning")}</div>`));
-    // Housekeeping line — kept faint so it doesn't compete with the info note.
-    hero.appendChild($(`<p style="text-align:center;color:var(--faint);font-size:12.5px;margin:14px 0 0">${t("s_finish_close")}</p>`));
+  function setState(state) {
+    if (connect.dataset.state === state) return;
+    connect.dataset.state = state;
+    control.hidden = state !== "online";
+    status.classList.toggle("sr-only", state === "online");
+    status.textContent = t("s_finish_mcp_" + state);
   }
 
-  if (alreadyReady) { finishFailure = null; showReady(""); return wrap; }
-  const active = ctx.active;
+  let timer;
+  async function checkConnection() {
+    if (!ctx.active()) return;
+    // refreshStatus() keeps the last successful response on failure.
+    const r = await api("GET", "/api/status", null, 2000);
+    if (!ctx.active()) return;
+    if (!r.ok || typeof r.body?.ready !== "boolean") setState("offline");
+    else setState(r.body.ready ? "online" : "waiting");
+    timer = setTimeout(checkConnection, 3000);
+  }
+  _stopHooks.push(() => clearTimeout(timer));
+  setState("checking");
+  checkConnection();
+  return connect;
+}
+
+let finishFailure = null;
+function finish(ctx) {
+  const hero = $(`<div class="success-hero" id="hero"></div>`);
+  const wrap = shell({ n: 10, eyebrow: t("finalStep"), cards: [card(hero)] });
+
+  function showStatus(title, lede, icon = "✓") {
+    hero.innerHTML = `<div class="big">${icon}</div>
+      <h1>${title}</h1>
+      <p class="lede">${lede}</p>`;
+  }
+
+  function showReady(when) {
+    if (__NO_RUNTIME__) {
+      showStatus(t("s_finish_mcp_title", when), t("s_finish_mcp_lede"));
+      hero.appendChild(mcpConnection(ctx));
+      return;
+    }
+    showStatus(t("s_finish_readyTitle"), t("s_finish_readyLede", when));
+    if (!STATUS.layout_learned) {
+      hero.appendChild($(`<div class="note info center">${t("s_finish_learning")}</div>`));
+    }
+    hero.appendChild($(`<p style="color:var(--faint);font-size:12.5px;margin:14px 0 0">${t("s_finish_close")}</p>`));
+  }
+
+  // Reloading a completed setup must never send a second Home gesture.
+  if (STATUS.ready) {
+    finishFailure = null;
+    showReady("");
+    return wrap;
+  }
 
   function showFailure(...reason) {
     finishFailure = reason;
@@ -1148,23 +1175,25 @@ function finish(ctx) {
   _stopHooks.push(() => { if (CURRENT !== STEPS.length - 1) finishFailure = null; });
   if (finishFailure) { showFailure(...finishFailure); return wrap; }
 
+  showStatus(t("s_finish_finishingTitle"), t("s_finish_finishingLede"),
+    '<span class="spin" style="width:30px;height:30px;border-width:3px"></span>');
   // Rerendering Finish would start a second Home gesture.
   const lang = document.getElementById("langToggle");
   lang.disabled = true;
   _stopHooks.push(() => { lang.disabled = false; });
   (async () => {
     const home = await api("POST", "/api/phone/home");
-    if (!active()) return;
+    if (!ctx.active()) return;
     if (!isOk(home)) { showFailure("s_finish_homeErr", home); return; }
     await sleep(3000);
-    if (!active()) return;
+    if (!ctx.active()) return;
     const requested = await api("POST", "/api/ready");
     if (requested.ok && requested.body && requested.body.ok) {
       const deadline = Date.now() + 45000;
-      while (active() && Date.now() < deadline) {
+      while (ctx.active() && Date.now() < deadline) {
         // Read a fresh response: refreshStatus retains old state on error.
         const r = await api("GET", "/api/status", null, Math.min(5000, deadline - Date.now()));
-        if (!active()) return;
+        if (!ctx.active()) return;
         if (!r.ok || !r.body) break;
         STATUS = r.body;
         if (STATUS.ready) {
@@ -1176,8 +1205,8 @@ function finish(ctx) {
         await sleep(1000);
       }
     }
-    if (active()) showFailure("s_finish_err");
-  })().finally(() => { if (active()) lang.disabled = false; });
+    if (ctx.active()) showFailure("s_finish_err");
+  })().finally(() => { if (ctx.active()) lang.disabled = false; });
   return wrap;
 }
 
@@ -1194,7 +1223,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key !== "Enter" || e.isComposing) return;
   if (e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return;
   const t = e.target;
-  if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+  if (t && (["A", "BUTTON", "INPUT", "SELECT", "TEXTAREA"].includes(t.tagName) || t.isContentEditable)) return;
   const btn = enterTarget();
   if (btn) { e.preventDefault(); btn.click(); }
 });

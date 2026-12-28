@@ -267,7 +267,7 @@ async def test_reconnecting_same_camera_checks_live_geometry(size, compatible):
     cal = rig.calibration = Calibration(
         cam_index=2, cam_size=(20, 40), pct_to_cam=mapping, validated=True
     )
-    rig.cam.peek.return_value = (
+    rig.cam.rotated_frame.return_value = (
         np.zeros((size[1], size[0], 3), np.uint8) if size else None
     )
 
@@ -490,11 +490,13 @@ async def test_camera_preview_route_reuses_exclusively_owned_camera(fake_mcp, mo
     )
     register(fake_mcp, rig, MagicMock())
 
+    before = rig.revision
     response = await fake_mcp.get("/api/camera-preview/{index}")(
         _fake_request(path_params={"index": "2"})
     )
 
     assert response.status_code == 200
+    assert rig.revision == before
     jpeg = base64.b64decode(_read_json(response)["image"])
     assert present(
         cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)

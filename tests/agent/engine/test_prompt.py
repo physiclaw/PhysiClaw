@@ -1,8 +1,4 @@
-"""Tests for `physiclaw.agent.engine.prompt` — system prompt assembly.
-
-Module-level `CONTEXT_DIR` points at `agent/context/` in the repo;
-tests redirect it to a per-test tmp dir so doctrine slot rendering
-is deterministic.
+"""Test system prompt assembly with isolated instruction files.
 
 Accepted mutation survivors change unknown-provider defaults or placeholder
 wording, or include a separator space that is immediately stripped. Public
@@ -20,6 +16,7 @@ from hypothesis import strategies as st
 
 from physiclaw.agent import layout
 from physiclaw.agent.engine import memory, prompt
+from physiclaw.common import doctrine
 from physiclaw.contract.dto import ToolSchema
 
 _DATA_DIR = Path(__file__).resolve().parents[2] / "data" / "agent"
@@ -27,7 +24,7 @@ _DATA_DIR = Path(__file__).resolve().parents[2] / "data" / "agent"
 
 @pytest.fixture
 def doctrine_default_dir() -> Path:
-    return prompt.CONTEXT_DIR
+    return doctrine.CONTEXT_DIR
 
 
 @pytest.fixture(autouse=True)
@@ -36,7 +33,7 @@ def _isolate_context_dir(
 ) -> Path:
     ctx = tmp_path / "context"
     ctx.mkdir()
-    monkeypatch.setattr(prompt, "CONTEXT_DIR", ctx)
+    monkeypatch.setattr(doctrine, "CONTEXT_DIR", ctx)
     return ctx
 
 
@@ -323,10 +320,11 @@ def test_shipped_doctrine_has_no_unresolved_tokens(
     # thresholds actually appear where doctrine quotes them.
     from physiclaw.common.config import CONFIG
 
-    monkeypatch.setattr(prompt, "CONTEXT_DIR", doctrine_default_dir)
+    monkeypatch.setattr(doctrine, "CONTEXT_DIR", doctrine_default_dir)
 
     out = prompt.dump()
 
+    assert "## PHYSICLAW.md\n" in out
     assert "{{" not in out
     assert f"press #{CONFIG.engine.same_target_block}" in out
     assert f"after {CONFIG.engine.plan_required_after} turns" in out

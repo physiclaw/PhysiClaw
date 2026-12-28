@@ -34,7 +34,8 @@ from physiclaw.contract.dto import (
 from physiclaw.contract.observation import OBSERVATION_META, read_observation
 from physiclaw.contract.plugin import PluginServices, ProposedTurn
 from physiclaw.core.orchestration import GestureResult, ViewResult
-from physiclaw.core.server import tools as tools_mod
+from physiclaw.core.server import tools
+from physiclaw.core.server.mcp import GESTURE_HINTS
 from physiclaw.decision.plugin import DecisionPlugin
 from tests.agent.engine.engine_fakes import (
     FakeProvider,
@@ -90,8 +91,8 @@ async def test_real_server_client_and_dispatch_preserve_a_single_view(
         ),
     )
     server = MCPServer("test")
-    tools_mod.register(server, rig)
-    mocker.patch.object(tools_mod, "save_tool_call")
+    tools.register(server, rig)
+    mocker.patch("physiclaw.common.dumps.save_tool_call")
     client = mcp_tool.McpClient()
     mocker.patch.object(client, "_session", server)
     run = _mk_run(
@@ -132,15 +133,62 @@ async def test_real_server_client_and_dispatch_preserve_a_single_view(
     assert [e.tool for e in session.facts.events] == ["peek", "tap"]
     assert session.facts.events[-1].changed is True
     assert (
-        session.facts.events[-1].result_text
-        == f"{action_text} {tools_mod.HINT_VIEW_AFTER_TAP}"
+        session.facts.events[-1].result_text == f"{action_text} {GESTURE_HINTS['tap']}"
     )
     assert session.facts.events[-1].observation_id == after.id
-    rig.tap.assert_called_once_with([0.1, 0.2, 0.3, 0.4])
+    rig.tap.assert_called_once_with([0.1, 0.2, 0.3, 0.4], observe="peek")
     screenshot = read_observation(await client.call_tool("screenshot", {}))
     assert screenshot is not None
     assert screenshot.source == "screenshot"
     assert screenshot.id not in {before.id, after.id}
+
+
+async def test_dispatch_keeps_completed_tap_and_view_when_cleanup_park_fails(
+    wired_mcp_server, mocker, caplog
+):
+    import numpy as np
+    from mcp import Client
+
+    from physiclaw.agent.engine.output import ActionCatalog
+    from physiclaw.core.hardware.frame_reader import PublishedFrame
+
+    phone = wired_mcp_server.physiclaw
+    arm = phone.rig.arm
+    frame = np.full((120, 80, 3), 80, dtype=np.uint8)
+    frame[40:70, 20:60] = 220
+    mocker.patch.object(
+        phone.perception, "cropped_snapshot", return_value=PublishedFrame(frame, 123.0)
+    )
+    mocker.patch.object(
+        phone.perception, "detect", return_value=(LISTING_HEADER, frame)
+    )
+
+    def after_tap():
+        # The arm parks for the photo. Only the redundant cleanup move fails.
+        arm.rapid_to.side_effect = [None, RuntimeError("arm jammed")]
+
+    arm.tap.side_effect = after_tap
+    session = Session()
+    async with Client(wired_mcp_server.mcp) as connection:
+        client = mcp_tool.McpClient()
+        client._session = connection.session
+        catalog = ActionCatalog.compile(
+            await client.list_tools(), [], max_scratchpad=32
+        )
+        run = _mk_run(mcp=client, tool_schemas=catalog.tools)
+        call = _tc("tap", {"bbox": [0.1, 0.2, 0.3, 0.4]})
+
+        result = await dispatch(run, session, call, 0)
+
+    arm.tap.assert_called_once()
+    assert "auto-park failed" in caplog.text
+    assert not result.is_error
+    assert session.facts.observation is not None
+    (event,) = session.facts.events
+    assert event.executed and not event.is_error and event.changed is False
+    assert event.observation_id == session.facts.observation.id
+    assert session.facts.observation.observed_after == 123.0
+    assert not phone.rig.ready and not phone.rig.busy
 
 
 @pytest.mark.parametrize(
@@ -172,8 +220,10 @@ async def test_runtime_uses_header_only_mcp_views_across_turns(mocker, kinds):
     report = QualityReport(sharpness=300, clip_pct=0, median_luma=80, p99_luma=220)
     before = Grab(frame, report, sharp=True, retuned=False)
     after = replace(before, frame=255 - frame)
-    mocker.patch.object(phone._observer, "peek_frame", return_value=before)
-    mocker.patch.object(phone._observer, "grab_screen", side_effect=[before, after])
+    phone._observer.GESTURE_SETTLE_SECONDS = 0
+    mocker.patch.object(
+        phone._observer, "_acquire_frame", side_effect=[before, before, after]
+    )
     press = mocker.patch.object(phone, "_press")
 
     bbox = [0.2, 0.2, 0.6, 0.35]
@@ -369,6 +419,27 @@ async def test_four_pipeline_configurations_preserve_baseline_requests_and_actio
 
     assert outcomes[0] == outcomes[1]
     no_decision_api.assert_not_called()
+
+
+async def test_plain_frame_replaces_previous_screen_without_reusing_its_listing(
+    observation_blocks, mcp_schemas, mocker
+):
+    session = Session()
+    blocks = observation_blocks()
+    session.facts.observe(blocks, tool="peek")
+    assert session.facts.observation is not None
+    frame = {key: value for key, value in blocks[0].items() if key != "_meta"}
+    run = _mk_run(
+        mcp=SimpleNamespace(call_tool=mocker.AsyncMock(return_value=[frame])),
+        tool_schemas=mcp_schemas,
+    )
+
+    result = await dispatch(run, session, _tc("frame"), 1)
+
+    assert not result.is_error
+    assert isinstance(result.content[0], ImageBlock)
+    assert session.facts.observation is None
+    assert session.facts.events[-1].observation_id is None
 
 
 async def test_unknown_or_missing_view_invalidates_prior_evidence(

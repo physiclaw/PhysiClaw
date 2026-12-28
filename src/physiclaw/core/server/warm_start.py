@@ -222,7 +222,7 @@ def _reconnect(
     cam = rig.cam
     if cam is None:
         raise RuntimeError(f"{flag}: camera missing after connect")
-    live = cam.peek()
+    live = cam.rotated_frame()
     if live is None:
         log.error(
             f"{flag}: camera produced no frame",

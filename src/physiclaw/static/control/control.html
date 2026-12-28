@@ -1,0 +1,1047 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta id="themeColor" name="theme-color" content="#16151a">
+<title>PhysiClaw · Phone Control</title>
+<style>
+:root {
+  color-scheme:dark;
+  --bg:#16151a; --card:#212026; --card2:#292831;
+  --line:#33323b; --line2:#413f4a; --txt:#efece7; --muted:#a6a199; --strong:#fff;
+  --accent-text:#e8804f; --ok:#4cc98a; --warn:#e0a93f; --red:#e0685f;
+  --blue:#93d6ff; --selected:#203f56; --selected-line:#376582;
+  --glow:#2c1d14; --shadow:0 12px 32px #07050366;
+  --phone-shadow:0 3px 6px #0007,0 16px 34px -7px #030104bd;
+}
+:root.light {
+  color-scheme:light;
+  --bg:#f7f3ee; --card:#fff; --card2:#f3eee7;
+  --line:#e6e0d6; --line2:#d8d1c5; --txt:#221f1b; --muted:#6b655c; --strong:#1a1714;
+  --accent-text:#b8440f; --ok:#207c50; --warn:#995d07; --red:#a4322a;
+  --blue:#096aa4; --selected:#ddf1ff; --selected-line:#9fcff1;
+  --glow:#f3e7dc; --shadow:0 12px 30px #3c2d1e1a;
+  --phone-shadow:0 3px 5px #24180830,0 17px 34px -8px #352a1c50;
+}
+* { box-sizing:border-box }
+[hidden] { display:none!important }
+body {
+  margin:0; height:100vh; height:100dvh; min-height:430px;
+  display:flex; flex-direction:column; overscroll-behavior:none;
+  background:radial-gradient(1100px 680px at 84% -14%,var(--glow),var(--bg) 54%);
+  color:var(--txt); font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;
+  -webkit-font-smoothing:antialiased;
+}
+h1,h2,p { margin:0 }
+button,a,textarea { font:inherit; color:inherit }
+button,a {
+  display:inline-flex; align-items:center; justify-content:center; gap:8px;
+  border:0; background:none; border-radius:10px; padding:0 12px; cursor:pointer;
+  font-size:13px; font-weight:600; min-height:40px; text-decoration:none;
+  touch-action:manipulation; -webkit-tap-highlight-color:transparent;
+}
+button:disabled { opacity:.48; cursor:default }
+button:not(:disabled):hover,a:hover { background:var(--card2); color:var(--strong) }
+button:active:not(:disabled) { transform:translateY(1px) }
+:focus-visible { outline:3px solid var(--accent-text); outline-offset:3px }
+a.primary {
+  background:linear-gradient(135deg,#dd6a34,#b8440f); color:#fff;
+  box-shadow:0 4px 14px #d4511a40;
+}
+a.primary:hover { filter:brightness(1.08); color:white }
+svg { display:block; flex:none; width:18px; height:18px }
+svg[viewBox="0 0 24 24"] { stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; fill:none }
+.icons { position:absolute; width:0; height:0 }
+.topbar {
+  display:flex; align-items:center; justify-content:space-between; position:absolute;
+  inset:16px 24px auto; height:50px; pointer-events:none; z-index:1;
+}
+.brand { display:flex; align-items:center; gap:10px; line-height:1.35 }
+.brand svg { width:46px; height:auto; filter:drop-shadow(0 3px 9px #d4511a60) }
+.brand strong { color:var(--strong); font-size:16px; letter-spacing:.2px }
+h1 { font-size:12px; font-weight:500; color:var(--muted) }
+.guide div { display:flex; align-items:center; min-height:45px; gap:12px; font-size:13px }
+.guide div svg { color:var(--blue); width:24px; height:24px }
+.guide span:first-of-type { flex:none }
+.guide span:last-child { margin-left:auto; text-align:right; color:var(--muted) }
+.guide .edge { border-top:1px solid var(--line); padding-top:9px; margin-top:9px; min-height:54px }
+.guide p:last-child { border-top:1px solid var(--line); padding-top:12px; margin-bottom:0 }
+#state {
+  flex:none; display:grid; place-items:center; width:38px; height:22px;
+  border-left:1px solid var(--line2);
+}
+#announcement {
+  position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap;
+}
+#state::before {
+  content:""; width:8px; height:8px; border-radius:50%;
+  background:var(--dot,var(--warn)); box-shadow:0 0 0 3px color-mix(in srgb,var(--dot,var(--warn)) 15%,transparent);
+}
+[data-tone="ok"] { --dot:var(--ok) }
+[data-tone="error"] { --dot:var(--red) }
+#state[data-tone="working"] { color:var(--blue) }
+#state[data-tone="working"]::before {
+  width:11px; height:11px; box-shadow:none; background:none;
+  border:2px solid color-mix(in srgb,currentColor 28%,transparent); border-top-color:currentColor;
+}
+#state[data-tone="done"] { color:var(--ok) }
+#state[data-tone="done"]::before {
+  width:18px; height:18px; background:currentColor; box-shadow:none;
+  mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.7'%3E%3Ccircle cx='8' cy='8' r='7'/%3E%3Cpath d='m4.6 8 2.3 2.3 4.5-4.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/contain no-repeat;
+}
+.tools { display:flex; align-items:center; gap:8px; pointer-events:auto }
+.tools button {
+  height:38px; min-height:38px; min-width:38px; padding:0 10px; border:1px solid var(--line2);
+  color:var(--muted); background:var(--card2); border-radius:22px; box-shadow:0 3px 10px #0001;
+}
+.tools button:hover { border-color:var(--muted) }
+main {
+  flex:1; min-height:0; display:grid; grid-template-rows:auto minmax(0,1fr);
+  padding:16px 12px max(16px,env(safe-area-inset-bottom)); gap:14px; position:relative;
+}
+.stage {
+  min-width:0; min-height:0; display:grid; place-items:center; container-type:size;
+}
+.phone {
+  --ratio:.462; --reserve:232px;
+  --bezel:clamp(6px,1cqh,9px); --rail:clamp(2px,.34cqh,3px);
+  --rim:calc(var(--bezel) + var(--rail));
+  --width:min(100cqw - var(--reserve),(100cqh - 2 * var(--rim) - 4px) * var(--ratio));
+  /* Approximate the iPhone 15 Pro's 55 pt display radius on a 393 pt short edge. */
+  --radius:calc(.14 * var(--width) / max(1,var(--ratio)));
+  width:var(--width); aspect-ratio:var(--ratio); position:relative;
+}
+.shell,.shell::before,#screen,.empty {
+  border-radius:calc((var(--radius) + var(--outset,0px)) * var(--curve-scale,1));
+}
+@supports (corner-shape:superellipse(1.3)) {
+  /* Keep the same diagonal inset as the circular fallback. */
+  .shell,.shell::before,#screen,.empty { corner-shape:superellipse(1.3); --curve-scale:1.2 }
+}
+.shell {
+  --outset:var(--rim);
+  pointer-events:none; position:absolute; inset:calc(-1 * var(--rim));
+  color:transparent;
+  background:linear-gradient(116deg,#48494d,#adadb0 3%,#57595c 9%,#393a3e 22%,
+    #737579 44%,#393a3d 65%,#626367 90%,#a0a1a3 96%,#333438);
+  box-shadow:inset 0 0 0 .6px #fff4,0 0 0 1px #08080a,0 0 0 2.5px currentColor,
+    0 0 16px color-mix(in srgb,currentColor 50%,transparent),var(--phone-shadow);
+}
+.shell::before {
+  --outset:var(--bezel);
+  content:""; position:absolute; inset:var(--rail);
+  background:#040405;
+  box-shadow:0 0 0 .7px #070709,inset 0 1px 1px #ffffff40,inset 0 -1px 1px #ffffff1a;
+}
+.shell::after {
+  content:""; position:absolute; width:16%; height:2px; left:42%; top:calc(var(--rail) + 1px);
+  border-radius:0 0 3px 3px; background:repeating-linear-gradient(90deg,#1e1f22 0 1px,#080809 1px 2px);
+  box-shadow:0 1px .5px #ffffff14;
+}
+.shell i {
+  position:absolute; right:100%; width:var(--rail); height:7%; border-radius:2px 0 0 2px;
+  background:linear-gradient(#35363a,#a4a6ab 4%,#5b5d62 13%,#404145 87%,#74757a 96%,#26272b);
+  box-shadow:inset 1px 0 #fff2,0 1px 1px #0009;
+}
+.shell i:nth-child(1) { top:17%; height:3.6% }
+.shell i:nth-child(2) { top:24% }
+.shell i:nth-child(3) { top:33% }
+.shell i:nth-child(4) { top:26%; height:11%; left:100%; transform:scaleX(-1) }
+.phone[data-phase="working"] .shell { color:var(--blue) }
+.phone[data-phase="done"] .shell { color:var(--ok) }
+#screen {
+  position:absolute; inset:0; display:block; width:100%; height:100%;
+  cursor:default; user-select:none; -webkit-user-select:none;
+}
+#screen.active { touch-action:none; -webkit-touch-callout:none }
+#screen.aiming { cursor:none }
+#aim,#mark {
+  position:absolute; pointer-events:none; display:grid; place-items:center;
+  width:clamp(20px,2.6cqh,24px); aspect-ratio:1; border-radius:50%;
+  transform:translate(-50%,-50%); background:#65bfff33;
+  box-shadow:inset 0 0 0 1.5px #4eb4ff,0 0 0 1px #ffffffdf,0 1px 4px #002a5240;
+}
+#aim::before,#mark::before {
+  content:""; width:4px; height:4px; border-radius:50%;
+  background:#087de5; box-shadow:0 0 0 1px white;
+}
+.empty {
+  position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center;
+  gap:13px; padding:6%; color:#fff; font-size:14px; text-align:center;
+  background:#16151a;
+}
+.empty svg { height:28px; width:28px; color:#a6a199 }
+.empty a { max-width:100%; font-size:12px }
+#gesture { position:absolute; pointer-events:none; color:#2dacf6 }
+#mark { transform:translate(-50%,-50%) scale(.8); background:#55b8ff66 }
+#mark::before { width:6px; height:6px }
+#path {
+  position:absolute; height:24px; top:-12px; transform-origin:left center;
+  filter:drop-shadow(0 1px 2px #07365755);
+}
+#path svg { width:100%; height:100%; overflow:visible; fill:none; stroke-linecap:round; stroke-linejoin:round }
+.dock,.palette {
+  justify-self:center; display:flex; align-items:center; gap:3px; background:var(--card);
+  border:1px solid var(--line2); border-radius:16px; padding:5px; box-shadow:var(--shadow);
+}
+.palette button { gap:7px; padding:0 14px; min-width:86px; white-space:nowrap }
+.palette svg { width:21px; height:21px; color:var(--muted) }
+.palette button[aria-pressed="true"],.dock button.preview {
+  background:var(--selected); color:var(--blue); box-shadow:inset 0 0 0 1px var(--selected-line); opacity:1;
+}
+.palette button[aria-pressed="true"] svg { color:inherit }
+.dock {
+  position:absolute; left:calc(100% + 32px); top:calc(-1 * var(--rim)); flex-direction:column; width:84px;
+}
+.dock button { width:100%; flex-direction:column; gap:4px; padding:6px 0; font-size:11.5px; min-height:54px }
+.dock .divider { height:1px; width:78%; margin:3px 0; background:var(--line) }
+#notice {
+  position:absolute; bottom:52px; left:50%; transform:translateX(-50%); width:max-content; max-width:min(480px,95%);
+  font-size:13px; padding:11px 16px; border-radius:12px; background:var(--card);
+  border:1px solid var(--line2); box-shadow:var(--shadow); overflow-wrap:anywhere;
+}
+#notice[data-tone="error"] { border-color:var(--red) }
+dialog {
+  width:min(396px,92%); color:var(--txt); padding:20px; background:var(--card);
+  border:1px solid var(--line2); border-radius:16px; box-shadow:var(--shadow);
+}
+dialog::backdrop { background:#09060a60 }
+dialog header { display:flex; align-items:center; justify-content:space-between; margin-bottom:12px }
+dialog strong { font-size:16px }
+dialog p { color:var(--muted); font-size:13px; margin:12px 0 16px }
+#closeGuide { width:36px; min-height:36px }
+#sheet {
+  width:min(420px,calc(100% - 28px)); padding:clamp(16px,4vw,22px);
+  box-shadow:0 16px 56px #0003,0 3px 10px #0001;
+}
+#sheet::backdrop { background:#09060a52; backdrop-filter:blur(4px) }
+#sheet h2 {
+  display:flex; align-items:center; gap:8px; margin-bottom:16px;
+  color:var(--strong); font-size:17px; font-weight:600;
+}
+#sheet h2 svg { width:20px; height:20px; color:var(--muted) }
+#text {
+  display:block; width:100%; resize:none; field-sizing:content;
+  min-height:clamp(80px,20dvh,128px); max-height:40dvh;
+  padding:12px 14px; border-radius:11px; border:1px solid var(--line2);
+  background:var(--bg); font-size:16px; line-height:1.5; caret-color:var(--blue);
+}
+#text::placeholder { color:var(--muted); opacity:1 }
+#tooLong { color:var(--red); margin:8px 0 0 }
+#text:focus {
+  outline:2px solid transparent; border-color:var(--blue);
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--blue) 13%,transparent);
+}
+#sheet footer { display:flex; justify-content:flex-end; gap:8px; margin-top:16px }
+#sheet button { min-width:72px; padding:0 16px; font-size:14px; white-space:nowrap }
+#copy { color:white; background:#0868ca }
+#copy:hover:not(:disabled) { background:#075db5 }
+#copy:disabled { opacity:1; background:var(--card2); color:var(--muted) }
+@media(max-width:900px) {
+  .topbar { position:static; padding:10px 16px 0; height:auto }
+  .brand svg { width:36px }
+  .brand strong { font-size:14px }
+  main { gap:10px; padding:6px 10px max(12px,env(safe-area-inset-bottom)) }
+}
+@media(max-width:670px), (max-height:500px) {
+  .phone { --reserve:32px }
+  .stage { margin-bottom:78px }
+  .dock {
+    left:50%; transform:translateX(-50%); top:calc(100% + 30px); flex-direction:row;
+    width:min(364px,100cqw); justify-content:space-around;
+  }
+  .dock .divider { height:24px; width:1px; flex:none; margin:0 3px }
+  .dock button { min-height:44px; padding:2px 0 }
+  #notice { bottom:124px }
+}
+@media(max-width:530px) {
+  .topbar { padding:10px 12px 0 }
+  .tools { gap:5px }
+  .palette { width:min(100%,364px); padding:4px; gap:2px }
+  .palette button { flex:1; min-width:0; flex-direction:column; gap:2px; font-size:11.5px; min-height:48px; padding:0 }
+  #state { width:30px; height:26px }
+}
+@media(max-width:350px) {
+  .palette button { flex-basis:auto }
+}
+@media(pointer:coarse) {
+  button { min-height:44px }
+  .tools button { height:42px; min-width:42px }
+}
+@media(prefers-reduced-motion:no-preference) {
+  button,a { transition:background .15s,color .15s,border-color .15s }
+  .shell { transition:box-shadow .2s }
+  #state[data-tone="working"]::before { animation:spin .85s linear infinite }
+  @keyframes spin { to { transform:rotate(1turn) } }
+  #gesture.sent { animation:clearTrace .6s ease-out forwards }
+  #gesture.sent[data-kind="tap"] #mark { animation:release .32s ease-out forwards }
+  #gesture.sent[data-kind="double_tap"] #mark { animation:release .26s ease-out 2 forwards }
+  @keyframes release { to { transform:translate(-50%,-50%) scale(1.25); opacity:0 } }
+  @keyframes clearTrace { 0%,60% { opacity:1 } 100% { opacity:0 } }
+}
+</style>
+</head>
+<body>
+<svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <defs>
+    <g id="question"><circle cx="12" cy="12" r="9.5"/><path d="M9 9a3 3 0 1 1 4.8 2.4c-1.3.9-1.8 1.3-1.8 2.6m0 3v.1"/></g>
+    <circle id="contact" r="2.8" fill="currentColor" stroke="none"/>
+    <g id="touch"><circle cx="12" cy="12" r="7.5" opacity=".55"/><use href="#contact" x="12" y="12"/></g>
+    <g id="twice"><use href="#touch"/><circle cx="12" cy="12" r="10.8" stroke-width="1.3"/></g>
+    <g id="press"><use href="#touch"/><path d="M12 4.5A7.5 7.5 0 1 1 4.5 12" stroke-width="2.6"/></g>
+    <g id="drag"><use href="#contact" x="4" y="12"/><path d="M9 12h12m-5-5 5 5-5 5"/></g>
+    <g id="edgeBack"><use href="#drag" transform="translate(4 0) scale(.88 1)"/><path d="M2 3v18" opacity=".55"/></g>
+    <g id="edgeHome"><use href="#edgeBack" transform="rotate(-90 12 12)"/></g>
+    <g id="house"><path d="m3 10 9-8 9 8v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z"/></g>
+    <g id="arrow"><path d="M20 12H4m7-7-7 7 7 7"/></g>
+    <g id="board"><rect x="8" y="2" width="8" height="5" rx="1.5"/><path d="M8 4H6Q4 4 4 6v14q0 2 2 2h12q2 0 2-2V6q0-2-2-2h-2m-7 8h6m-6 4h4"/></g>
+    <g id="rotate"><path d="M20 10a8.2 8.2 0 1 0-.7 6M20 4v6h-6"/></g>
+    <g id="sun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></g>
+    <g id="moon"><path d="M20.5 13a9 9 0 1 1-10-10 7.5 7.5 0 0 0 10 10Z"/></g>
+    <g id="device"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></g>
+    <g id="cross"><path d="m6 6 12 12M6 18 18 6"/></g>
+  </defs>
+</svg>
+<header class="topbar">
+  <div class="brand">
+    <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 280" fill="none">
+        <defs>
+        <radialGradient id="bg" cx="50%" cy="50%" r="48%">
+        <stop offset="0%" stop-color="#d4511a" stop-opacity="0.04"/>
+        <stop offset="100%" stop-color="#d4511a" stop-opacity="0"/>
+        </radialGradient>
+        </defs>
+        <circle cx="180" cy="115" r="110" fill="url(#bg)"/>
+        <g>
+        <path d="M68 182 C50 156, 26 120, 14 102 C10 96, 18 92, 26 98 C36 106, 46 128, 46 150 C46 160, 42 168, 36 172" fill="#d4511a"/>
+        <path d="M68 192 C44 198, 10 190, -2 166 C-8 152, 0 140, 14 142 C28 144, 38 156, 40 170 C42 176, 46 180, 52 182" fill="#d4511a"/>
+        </g>
+        <g>
+        <path d="M292 182 C310 156, 334 120, 346 102 C350 96, 342 92, 334 98 C324 106, 314 128, 314 150 C314 160, 318 168, 324 172" fill="#d4511a"/>
+        <path d="M292 192 C316 198, 350 190, 362 166 C368 152, 360 140, 346 142 C332 144, 322 156, 320 170 C318 176, 314 180, 308 182" fill="#d4511a"/>
+        </g>
+        <path d="M180 55 C248 55, 300 85, 300 125 C300 160, 252 182, 180 182 C108 182, 60 160, 60 125 C60 85, 112 55, 180 55Z" fill="#d4511a" />
+        <path d="M180 62 C242 62, 290 88, 290 125 C290 155, 248 176, 180 176 C112 176, 70 155, 70 125 C70 88, 118 62, 180 62Z" fill="none" stroke="#e07a45" stroke-width="1.5" opacity="0.2" />
+        <line x1="180" y1="60" x2="180" y2="178" stroke="#b8440f" stroke-width="1" opacity="0.1"/>
+        <rect x="128" y="24" width="12" height="34" rx="4" fill="#d4511a"/>
+        <rect x="220" y="24" width="12" height="34" rx="4" fill="#d4511a"/>
+        <circle cx="148" cy="105" r="14" fill="#1a1a1e"/>
+        <circle cx="212" cy="105" r="14" fill="#1a1a1e"/>
+        <circle cx="150" cy="103" r="5.5" fill="#34d399"/>
+        <circle cx="214" cy="103" r="5.5" fill="#34d399"/>
+        <circle cx="153" cy="100" r="2" fill="white" opacity="0.25"/>
+        <circle cx="217" cy="100" r="2" fill="white" opacity="0.25"/>
+        </svg>
+    <div><strong>PhysiClaw</strong><h1 data-t="title"></h1></div>
+  </div>
+  <div class="tools">
+    <button id="help" aria-haspopup="dialog" aria-keyshortcuts="?"><svg viewBox="0 0 24 24"><use href="#question"/></svg></button>
+    <button id="language"></button>
+    <button id="theme"><svg viewBox="0 0 24 24"><use id="themeIcon" href="#sun"/></svg></button>
+  </div>
+</header>
+<main>
+  <div class="palette" id="palette" role="group">
+    <button id="tap" aria-pressed="true" aria-keyshortcuts="1"><svg viewBox="0 0 24 24"><use href="#touch"/></svg><span data-t="tap"></span></button>
+    <button id="swipe" aria-pressed="false" aria-keyshortcuts="2"><svg viewBox="0 0 24 24"><use href="#drag"/></svg><span data-t="swipe"></span></button>
+    <button id="long_press" aria-pressed="false" aria-keyshortcuts="3"><svg viewBox="0 0 24 24"><use href="#press"/></svg><span data-t="long_press"></span></button>
+    <button id="double_tap" aria-pressed="false" aria-keyshortcuts="4"><svg viewBox="0 0 24 24"><use href="#twice"/></svg><span data-t="double_tap"></span></button>
+    <span id="state" role="status" aria-atomic="true"><span id="announcement"></span></span>
+  </div>
+  <div class="stage">
+    <div class="phone" id="phone">
+      <div class="shell" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      <div class="dock" role="group" id="dock">
+        <button id="back" disabled aria-keyshortcuts="B"><svg viewBox="0 0 24 24"><use href="#arrow"/></svg><span data-t="back"></span></button>
+        <button id="home" disabled aria-keyshortcuts="H"><svg viewBox="0 0 24 24"><use href="#house"/></svg><span data-t="home"></span></button>
+        <span class="divider"></span>
+        <button id="clipboard" disabled aria-haspopup="dialog" aria-keyshortcuts="C"><svg viewBox="0 0 24 24"><use href="#board"/></svg><span data-t="clipboard"></span></button>
+        <button id="refresh" aria-keyshortcuts="R"><svg viewBox="0 0 24 24"><use href="#rotate"/></svg><span data-t="refresh"></span></button>
+      </div>
+      <canvas id="screen" role="img" aria-describedby="announcement"></canvas>
+      <div id="aim" aria-hidden="true" hidden></div>
+      <div id="gesture" aria-hidden="true">
+        <div id="path" hidden>
+          <svg>
+            <defs><path id="trace"/></defs>
+            <use href="#trace" stroke="white" stroke-width="6.5"/>
+            <use href="#trace" stroke="currentColor" stroke-width="3.5"/>
+          </svg>
+        </div>
+        <div id="mark" hidden></div>
+      </div>
+      <div id="empty" class="empty">
+        <svg viewBox="0 0 24 24"><use href="#device"/></svg>
+        <span id="reason"></span>
+        <a id="setup" class="primary" href="/setup-hardware" data-t="setup" hidden></a>
+      </div>
+    </div>
+  </div>
+  <div id="notice" role="status" hidden></div>
+</main>
+<dialog id="guide" class="guide" aria-labelledby="guideTitle">
+  <header><strong id="guideTitle" data-t="gestures"></strong><button id="closeGuide"><svg viewBox="0 0 24 24"><use href="#cross"/></svg></button></header>
+  <p data-t="chooseHelp"></p>
+  <div><svg viewBox="0 0 24 24"><use href="#touch"/></svg><span data-t="tap"></span><span data-t="once"></span></div>
+  <div><svg viewBox="0 0 24 24"><use href="#drag"/></svg><span data-t="swipe"></span><span data-t="drag"></span></div>
+  <div><svg viewBox="0 0 24 24"><use href="#press"/></svg><span data-t="long_press"></span><span data-t="once"></span></div>
+  <div><svg viewBox="0 0 24 24"><use href="#twice"/></svg><span data-t="double_tap"></span><span data-t="once"></span></div>
+  <div class="edge"><svg viewBox="0 0 24 24"><use href="#edgeBack"/></svg><span data-t="back"></span><span data-t="edgeBack"></span></div>
+  <div><svg viewBox="0 0 24 24"><use href="#edgeHome"/></svg><span data-t="home"></span><span data-t="edgeHome"></span></div>
+  <p data-t="feedbackHelp"></p>
+</dialog>
+<dialog id="sheet" aria-labelledby="sheetTitle">
+  <h2 id="sheetTitle"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#board"/></svg><span data-t="sheetTitle"></span></h2>
+  <textarea id="text" rows="4" spellcheck="false" autocomplete="off" autofocus aria-describedby="tooLong"></textarea>
+  <p id="tooLong" role="alert" hidden></p>
+  <footer>
+    <button id="close" data-t="cancel"></button>
+    <button id="copy" data-t="copy" aria-keyshortcuts="Meta+Enter Control+Enter" disabled></button>
+  </footer>
+</dialog>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const screenView = $("screen");
+const ctx = screenView.getContext("2d", {alpha:false});
+const sheet = $("sheet"), draft = $("text"), copyButton = $("copy");
+const guide = $("guide");
+const pref = key => { try { return localStorage.getItem("physiclaw-" + key); } catch { return null; } };
+function remember(key, value) {
+  try { localStorage.setItem("physiclaw-" + key, value); } catch { /* Storage is optional. */ }
+}
+let lang = pref("lang") || (navigator.language.toLowerCase().startsWith("zh") ? "zh" : "en");
+let theme = pref("theme") || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+const messages = {
+  title:["Phone Control","手机控制"], help:["Gesture guide","手势说明"],
+  gestures:["Gestures","手势"], tap:["Tap","轻点"], swipe:["Swipe","滑动"],
+  long_press:["Long press","长按"], double_tap:["Double tap","双击"],
+  chooseHelp:["Tap is the default. Choose a gesture above the phone or press 1–4. After one gesture, Tap is active again. The blue circle marks the touch point.",
+              "默认使用轻点。点击上方按钮或按数字键 1–4 切换手势。滑动、长按和双击用一次后自动切回轻点。蓝色圆圈标出触点。"],
+  feedbackHelp:["A green dot means ready. The blue ring means the arm is working. A green check means the action finished and the view refreshed. Check the screen for the result.",
+                "绿点表示可以操作，蓝色圆环表示执行中。绿勾表示动作已完成、画面已刷新。请看屏幕确认手机的响应。"],
+  once:["Click once","点击一次"], drag:["Drag or scroll","拖动或滚动"],
+  connecting:["Connecting…","正在连接…"], reconnect:["Reconnecting…","正在重连…"],
+  setup:["Set up hardware","设置硬件"], not_ready:["Setup required","请先完成硬件设置"],
+  ready:["Ready","就绪"],
+  edgeBack:["In Swipe, drag right from the left edge","选择「滑动」，从左边缘右滑"],
+  edgeHome:["In Swipe, drag up from the bottom edge","选择「滑动」，从底部边缘上滑"],
+  busy:["Arm busy","机械臂忙碌"], updating:["Updating…","正在刷新…"],
+  tap_working:["Tapping…","正在轻点…"], tap_done:["Tap complete","轻点完成"],
+  swipe_working:["Swiping…","正在滑动…"], swipe_done:["Swipe complete","滑动完成"],
+  long_press_working:["Long pressing…","正在长按…"], long_press_done:["Long press complete","长按完成"],
+  double_tap_working:["Double tapping…","正在双击…"], double_tap_done:["Double tap complete","双击完成"],
+  go_back_working:["Going back…","正在返回…"], go_back_done:["Back gesture complete","返回手势完成"],
+  home_screen_working:["Going home…","正在回到主屏幕…"], home_screen_done:["Home gesture complete","主屏幕手势完成"],
+  send_to_clipboard_working:["Copying…","正在复制…"], send_to_clipboard_done:["Text copied","文字已复制"],
+  stale:["Waiting for camera","等待画面"], refresh:["Refresh","刷新"], frame:["Phone camera view","手机屏幕画面"],
+  back:["Back","返回"], home:["Home","主屏幕"], clipboard:["Clipboard","剪贴板"],
+  controls:["Phone controls","手机操作"], copy:["Copy to iPhone","复制到 iPhone"],
+  sheetTitle:["iPhone clipboard","iPhone 剪贴板"], close:["Close","关闭"], cancel:["Cancel","取消"],
+  text:["Type or paste text","输入或粘贴文字"],
+  tooLong:["Shorten the text to {limit} characters or fewer.","请将文字缩短至 {limit} 个字符以内。"],
+  copied:["Copied. Select Long press, click the field, then choose Paste.","已复制。选择「长按」，点击输入框，再选「粘贴」。"],
+  refreshed:["Camera refreshed","画面已刷新"],
+  language:["Switch to Chinese","切换到英文"],
+  theme:["Switch between light and dark themes","切换浅色或深色主题"],
+  network:["Connection interrupted. Check the phone before trying again.","连接中断。请先查看手机状态，再决定是否重试。"],
+  invalid:["Invalid gesture. Check the screen and try again.","手势无效。请检查画面后重试。"],
+  failed:["Action failed. Check the phone and arm before trying again.","操作失败。请检查手机和机械臂后再试。"],
+  park_failed:["The action ran, but the arm could not park. Check its position before continuing.","动作已执行，但机械臂未能归位。请检查机械臂的位置后再继续。"],
+  clipboard_unconfirmed:["Copy not confirmed. Don’t paste yet. Check the iPhone shortcut and connection.","未确认复制成功。请先不要粘贴，检查 iPhone 快捷指令和网络连接。"],
+  missed:["Action canceled. Check the screen and try again.","操作已取消，请确认画面后重试。"],
+  blocked:["Avoid the AssistiveTouch button.","请避开辅助触控按钮。"],
+};
+const gestures = $("palette").querySelectorAll("button");
+const shortcuts = new Map();
+for (const button of [...gestures, ...$("dock").querySelectorAll("button")]) {
+  shortcuts.set(button.getAttribute("aria-keyshortcuts").toLowerCase(), button);
+}
+let selected = "tap", resetToTap = false;
+const t = key => messages[key][lang === "zh" ? 1 : 0];
+function label(id, text) {
+  $(id).title = text;
+  $(id).setAttribute("aria-label", text);
+}
+function preferences() {
+  document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+  document.documentElement.classList.toggle("light", theme === "light");
+  $("themeColor").content = theme === "light" ? "#f7f3ee" : "#16151a";
+  document.title = "PhysiClaw · " + t("title");
+  document.querySelectorAll("[data-t]").forEach(node => node.textContent = t(node.dataset.t));
+  $("themeIcon").setAttribute("href", theme === "light" ? "#moon" : "#sun");
+  $("language").textContent = lang === "zh" ? "EN" : "中文";
+  for (const id of ["language","theme","help"]) label(id,t(id));
+  label("closeGuide",t("close"));
+  $("dock").setAttribute("aria-label",t("controls"));
+  $("palette").setAttribute("aria-label",t("gestures"));
+  for (const [key, button] of shortcuts) button.title = t(button.id) + " (" + key.toUpperCase() + ")";
+  screenView.setAttribute("aria-label",t("frame"));
+  draft.setAttribute("aria-label",t("text"));
+  draft.placeholder = t("text");
+  $("notice").hidden = true;
+  render();
+}
+$("theme").onclick = () => { theme = theme === "light" ? "dark" : "light"; remember("theme", theme); preferences(); };
+$("language").onclick = () => { lang = lang === "zh" ? "en" : "zh"; remember("lang", lang); preferences(); };
+$("help").onclick = () => { resetPointer(); guide.showModal(); };
+$("closeGuide").onclick = () => guide.close();
+
+const ACTION_MARGIN_MS = 200; // Allow time for the action to reach the server.
+let status; // Undefined before the first connection, null when disconnected.
+let acting = null, refreshing = false;
+let frame = null, hasImage = false, cameraError = false, noticeTimer;
+let awaitingFrame = null, completed = null, doneTimer;
+function resetCompletion() {
+  clearTimeout(doneTimer);
+  awaitingFrame = completed = null;
+}
+const fresh = () => !!frame?.token && performance.now() < frame.until;
+const enabled = () => fresh() && status.ready && !acting && !awaitingFrame && !document.hidden;
+// The action reply and the first idle frame can arrive in either order.
+function checkCompletion() {
+  if (!awaitingFrame || !fresh() || frame.generation === awaitingFrame.before) return false;
+  const {action, expected} = awaitingFrame;
+  awaitingFrame = null;
+  // A newer generation allows input but cannot confirm this action.
+  if (frame.generation === expected) {
+    completed = action;
+    doneTimer = setTimeout(() => { completed = null; render(); },2200);
+  }
+  return true;
+}
+
+function notify(text, error = false) {
+  clearTimeout(noticeTimer);
+  $("notice").textContent = text;
+  $("notice").dataset.tone = error ? "error" : "";
+  $("notice").hidden = false;
+  noticeTimer = setTimeout(() => $("notice").hidden = true, error ? 5500 : 2100);
+}
+function explain(err) {
+  if (err.code === "stale") return t("missed");
+  return t(Object.hasOwn(messages, err.code) ? err.code : "network");
+}
+function feedback(canAct) {
+  if (status === undefined) return ["connecting", ""];
+  if (!status) return ["reconnect", "error"];
+  if (!status.ready) return ["not_ready", ""];
+  if (cameraError) return ["stale", "error"];
+  if (acting) return [acting + "_working", "working"];
+  if (awaitingFrame) return ["updating", "working"];
+  if (status.busy) return ["busy", ""];
+  if (!canAct) return ["updating", ""];
+  return completed ? [completed + "_done", "done"] : ["ready", "ok"];
+}
+function render() {
+  const ready = status?.ready;
+  if (completed && status?.busy) resetCompletion();
+  const canAct = enabled();
+  const [key, tone] = feedback(canAct);
+  const message = t(key);
+  if ($("announcement").textContent !== message) $("announcement").textContent = message;
+  $("state").dataset.tone = $("phone").dataset.phase = tone;
+  for (const name of ["back","home","clipboard"]) $(name).disabled = !canAct;
+  $("refresh").disabled = !!(acting || awaitingFrame || refreshing);
+  if (!ready) {
+    if (sheet.open) sheet.close();
+    draft.value = "";
+  }
+  if (sheet.open) updateCopy();
+  screenView.classList.toggle("active", canAct);
+  updateAim();
+  $("empty").hidden = !!ready && !cameraError && hasImage;
+  $("reason").textContent = $("empty").hidden ? "" : message;
+  $("setup").hidden = !status || ready;
+}
+
+async function request(path, body, timeout = 3500) {
+  const options = {cache:"no-store", signal:AbortSignal.timeout(timeout)};
+  if (body) {
+    options.headers = {"Content-Type":"application/json"};
+    options.method = "POST";
+    options.body = JSON.stringify(body);
+  }
+  const response = await fetch("/api/control/" + path, options);
+  const result = await response.json();
+  if (!response.ok) throw Object.assign(new Error(result.error), {code:result.code});
+  if (path === "action") result.generation = response.headers.get("X-Frame-Generation");
+  return result;
+}
+
+let connection, retryTimer, expiryTimer;
+function invalidate() {
+  frame = null;
+  cancelGesture();
+}
+function disconnect() {
+  connection?.abort();
+  clearTimeout(retryTimer);
+  clearTimeout(expiryTimer);
+  invalidate();
+}
+function cameraFailed() {
+  disconnect();
+  cameraError = true;
+  refreshing = false;
+  resetCompletion();
+  render();
+  retryTimer = setTimeout(sync, 950);
+}
+function displayFrame(image, next) {
+  if (image.width !== screenView.width || image.height !== screenView.height) {
+    resetPointer();
+    screenView.width = image.width;
+    screenView.height = image.height;
+    $("phone").style.setProperty("--ratio", image.width / image.height);
+  }
+  ctx.drawImage(image,0,0);
+  hasImage = true;
+  // An entire operation can occur between idle frames.
+  const generationChanged = frame?.generation !== next.generation;
+  if (generationChanged && completed) resetCompletion();
+  if ((pointer || wheel) && (generationChanged || !fresh())) cancelGesture();
+  frame = next;
+  status.busy = !next.token;
+  cameraError = false;
+  clearTimeout(expiryTimer);
+  expiryTimer = setTimeout(cameraFailed, frame.until - performance.now());
+
+  checkCompletion();
+  if (refreshing) notify(t("refreshed"));
+  refreshing = false;
+  if (generationChanged) render();
+}
+// An MJPEG <img> hides the headers that pair each JPEG with its frame ID.
+function frameHeader(header, started, boundary) {
+  const lines = header.trim().split("\r\n");
+  if (lines.shift() !== "--" + boundary) throw new Error("Unexpected stream boundary");
+  const fields = new Headers();
+  for (const line of lines) {
+    const colon = line.indexOf(":");
+    if (colon < 1) throw new Error("Malformed frame header");
+    fields.append(line.slice(0,colon), line.slice(colon + 1));
+  }
+  const size = Number(fields.get("Content-Length"));
+  const age = Number(fields.get("X-Frame-Age-Ms") || NaN);
+  const busy = fields.get("X-Frame-Busy") === "1";
+  const token = busy ? null : fields.get("X-Frame-Id");
+  const generation = busy ? null : fields.get("X-Frame-Generation");
+  if (fields.get("Content-Type") !== "image/jpeg" || !Number.isSafeInteger(size) || size < 1 ||
+      size > 8 * 1024 * 1024 || !Number.isFinite(age) || age < 0 || (!busy && (!token || !generation)))
+    throw new Error("Invalid frame metadata");
+  return {size, token, generation, until:started + status.frame_max_age_ms - ACTION_MARGIN_MS - age};
+}
+
+async function streamFrames(signal) {
+  const response = await fetch(status.stream.url, {cache:"no-store", mode:"same-origin", signal});
+  if (!response.ok) throw new Error("Camera unavailable");
+  const type = response.headers.get("Content-Type");
+  const boundary = type?.match(/;\s*boundary="?([^";\s]+)"?/i)?.[1];
+  if (!boundary) throw new Error("Missing stream boundary");
+  const reader = response.body.getReader(), decoder = new TextDecoder();
+  let header = "", started, sample, remaining = 0, parts = [];
+  let latest, decoding = false;
+
+  // A new header or action reply can invalidate a frame during decoding.
+  function canPaint(view) {
+    if (signal.aborted || view.generation !== sample.generation ||
+        view.generation === awaitingFrame?.before) return false;
+    if (performance.now() >= view.until) throw new Error("Stale camera");
+    return true;
+  }
+
+  // While decoding, keep only the newest complete JPEG waiting to be drawn.
+  async function paint() {
+    decoding = true;
+    try {
+      while (latest && !signal.aborted) {
+        const {view, chunks} = latest;
+        latest = null;
+        if (!canPaint(view)) continue;
+        const image = await createImageBitmap(new Blob(chunks, {type:"image/jpeg"}));
+        try {
+          if (canPaint(view)) displayFrame(image, view);
+        } finally {
+          image.close();
+        }
+      }
+    } catch {
+      if (!signal.aborted) cameraFailed();
+    } finally {
+      decoding = false;
+    }
+  }
+
+  while (!signal.aborted) {
+    const {value,done} = await reader.read();
+    if (done || signal.aborted) return;
+    for (let i = 0; i < value.length;) {
+      if (!remaining) {
+        if (!header) started = performance.now();
+        const newline = value.indexOf(10,i);
+        const end = newline < 0 ? value.length : newline + 1;
+        header += decoder.decode(value.subarray(i,end));
+        i = end;
+        if (header.length > 2048) throw new Error("Oversized frame header");
+        if (header === "\r\n") header = "";
+        if (!header.endsWith("\r\n\r\n")) continue;
+        sample = frameHeader(header, started, boundary);
+        header = "";
+        remaining = sample.size;
+        // Disable input as soon as the header shows a change in generation.
+        if (frame?.token && frame.generation !== sample.generation) {
+          invalidate();
+          render();
+        }
+      }
+      const count = Math.min(remaining, value.length - i);
+      parts.push(value.subarray(i,i + count));
+      i += count;
+      remaining -= count;
+      if (!remaining) {
+        latest = {view:sample, chunks:parts};
+        parts = [];
+      }
+    }
+    if (latest && !decoding) paint();
+  }
+}
+
+async function readStatus() {
+  try {
+    const info = await request("status");
+    if (typeof info.ready !== "boolean" || (info.ready && !info.stream?.url)) return null;
+    if (!Number.isFinite(info.frame_max_age_ms) || info.frame_max_age_ms <= ACTION_MARGIN_MS) return null;
+    if (!Number.isSafeInteger(info.clipboard_max_chars) || info.clipboard_max_chars < 1) return null;
+    const sizes = Object.entries(info.swipe_sizes);
+    if (!sizes.length || sizes.some(([,d]) => !Number.isFinite(d) || d <= 0 || d > 1)) return null;
+    return {...info, swipeSizeEntries:sizes};
+  } catch {
+    return null;
+  }
+}
+
+async function sync() {
+  disconnect();
+  connection = new AbortController();
+  const {signal} = connection;
+  const info = await readStatus();
+  if (signal.aborted) return;
+  status = info;
+  if (!status?.ready) {
+    resetCompletion();
+    refreshing = hasImage = false;
+    render();
+    retryTimer = setTimeout(sync, 1500);
+    return;
+  }
+  render();
+  expiryTimer = setTimeout(cameraFailed, status.frame_max_age_ms);
+  try {
+    await streamFrames(signal);
+  } catch {
+    // A dropped connection and a clean EOF both trigger reconnection below.
+  }
+  if (!signal.aborted) cameraFailed();
+}
+$("refresh").onclick = () => {
+  resetCompletion();
+  refreshing = true;
+  sync();
+  render();
+};
+
+async function act(action, args = {}, fromCanvas = false) {
+  if (!enabled()) return;
+  const {token, generation} = frame;
+  resetCompletion();
+  // Dock actions preserve the selected gesture.
+  resetToTap = fromCanvas && selected !== "tap";
+  acting = action;
+  if (!mark.hidden && gesture.dataset.kind === action) {
+    gesture.classList.add("sent");
+    traceTimer = setTimeout(clearTrace,800);
+  } else clearTrace();
+  $("notice").hidden = true;
+  invalidate();
+  render();
+  try {
+    // A timeout can occur after the arm moves. Never retry automatically.
+    const result = await request("action", {action,frame:token,...args}, 90000);
+    if (!result.ok || !result.generation) throw new Error("Unexpected action result");
+    if (!document.hidden) awaitingFrame = {action,before:generation,expected:result.generation};
+    if (action === "send_to_clipboard") {
+      draft.value = "";
+      notify(t("copied"));
+    }
+  } catch (err) {
+    notify(explain(err),true);
+  } finally {
+    if (resetToTap) setTool("tap");
+    acting = null;
+    const refreshed = checkCompletion();
+    if (refreshed) clearTrace();
+    else invalidate();
+    render();
+    if (!awaitingFrame && !refreshed && !document.hidden) sync();
+  }
+}
+const gesture = $("gesture"), mark = $("mark"), path = $("path");
+const clamp = value => Math.max(0, Math.min(1,value));
+function point({clientX,clientY}) {
+  const rect = screenView.getBoundingClientRect();
+  // Pointer capture keeps delivering events outside the rounded screen.
+  const inside = document.elementFromPoint(clientX,clientY) === screenView;
+  return {x:(clientX - rect.left) / rect.width, y:(clientY - rect.top) / rect.height,
+          w:rect.width, h:rect.height, inside};
+}
+function bbox(p) {
+  const r = .001;
+  return [clamp(p.x-r),clamp(p.y-r),clamp(p.x+r),clamp(p.y+r)];
+}
+const MIN_DRAG_PX = 7;
+function dragDelta(p,q) {
+  const dx = (q.x-p.x)*p.w, dy = (q.y-p.y)*p.h;
+  return Math.hypot(dx,dy) >= MIN_DRAG_PX ? [dx,dy] : null;
+}
+function position(node,p) {
+  node.style.left = p.x*100 + "%";
+  node.style.top = p.y*100 + "%";
+}
+function preview(kind) {
+  if (gesture.dataset.kind === kind) return;
+  gesture.dataset.kind = kind;
+  $("home").classList.toggle("preview",kind === "home_screen");
+  $("back").classList.toggle("preview",kind === "go_back");
+}
+function clearTrace() {
+  clearTimeout(traceTimer);
+  gesture.classList.remove("sent");
+  mark.hidden = path.hidden = true;
+  preview("");
+}
+function target(p, kind) {
+  position(gesture,p);
+  preview(kind);
+  mark.hidden = false;
+  path.hidden = true;
+}
+function prepareSwipe(p, [dx,dy], edges) {
+  const horizontal = Math.abs(dx) > Math.abs(dy);
+  const delta = horizontal ? dx : dy, span = horizontal ? p.w : p.h;
+  const direction = horizontal ? (dx > 0 ? "right" : "left") : (dy > 0 ? "down" : "up");
+  const fraction = Math.abs(delta) / span;
+  // Wheel input never triggers Home or Back.
+  const action = edges && p.y >= .96 && direction === "up" && fraction >= .1 ? "home_screen"
+    : edges && p.x <= .035 && direction === "right" && fraction >= .15 ? "go_back" : "swipe";
+  let args = {};
+  if (action === "swipe") {
+    const [size] = status.swipeSizeEntries.reduce((a,b) =>
+      Math.abs(a[1]-fraction) <= Math.abs(b[1]-fraction) ? a : b);
+    args = {bbox:bbox(p),direction,size};
+  }
+  const motion = action === "swipe" ? args : status.navigation_swipes?.[action];
+  const stroke = motion && swipePath(p,motion);
+  // Near an edge, a clipped swipe can register as a tap.
+  if (stroke && stroke.pixels < MIN_DRAG_PX) {
+    clearTrace();
+    return null;
+  }
+  preview(action);
+  if (stroke) drawSwipe(stroke);
+  else mark.hidden = path.hidden = true;
+  return [action,args];
+}
+function sendSwipe(p,delta,edges) {
+  const command = prepareSwipe(p,delta,edges);
+  if (command) act(...command,true);
+}
+function swipePath({w,h}, {bbox:[left,top,right,bottom],direction,size}) {
+  const x = (left+right)/2, y = (top+bottom)/2;
+  const horizontal = direction === "left" || direction === "right";
+  const start = horizontal ? x : y;
+  const available = direction === "left" || direction === "up" ? start : 1-start;
+  const pixels = Math.min(available,status.swipe_sizes[size]) * (horizontal ? w : h);
+  return {x,y,direction,pixels};
+}
+function drawSwipe({x,y,direction,pixels}) {
+  position(gesture,{x,y});
+  const tip = Math.max(0,pixels-2), head = Math.min(8,tip/3);
+  $("trace").setAttribute("d",`M0 12H${tip}m-${head} -${head}L${tip} 12l-${head} ${head}`);
+  path.style.width = pixels + "px";
+  path.style.transform = "rotate(" + ({right:0,down:90,left:180,up:270})[direction] + "deg)";
+  mark.hidden = path.hidden = false;
+}
+
+let pointer, wheelTimer, traceTimer, wheel, hover;
+const aim = $("aim");
+function updateAim() {
+  const show = !!hover && enabled() && !pointer && !guide.open && !sheet.open;
+  aim.hidden = !show;
+  screenView.classList.toggle("aiming",show || (!!pointer && pointer.tool !== "swipe"));
+  if (show) position(aim,hover);
+}
+function follow(event, p = point(event)) {
+  hover = event.pointerType !== "touch" && p.inside ? p : null;
+  updateAim();
+  return p;
+}
+function cancelGesture() {
+  clearTimeout(wheelTimer);
+  pointer = wheel = null;
+  if (!acting) clearTrace();
+  updateAim();
+}
+function resetPointer() {
+  hover = null;
+  cancelGesture();
+}
+function setTool(tool) {
+  resetToTap = false; // Keep a new choice made while the previous gesture runs.
+  selected = tool;
+  for (const button of gestures) button.setAttribute("aria-pressed", String(button.id === tool));
+}
+function selectTool(tool) {
+  cancelGesture();
+  if (completed) resetCompletion();
+  setTool(tool);
+  if ($("notice").dataset.tone !== "error") $("notice").hidden = true;
+  render();
+}
+for (const button of gestures) button.onclick = () => selectTool(button.id);
+
+screenView.addEventListener("pointerenter",follow);
+screenView.addEventListener("pointerleave", () => { hover = null; updateAim(); });
+screenView.addEventListener("pointerdown", event => {
+  if (!event.isPrimary || pointer) { resetPointer(); return; }
+  if (event.button !== 0 || sheet.open || guide.open || !enabled()) return;
+  event.preventDefault();
+  cancelGesture();
+  screenView.setPointerCapture(event.pointerId);
+  pointer = {id:event.pointerId,start:point(event),tool:selected};
+  follow(event,pointer.start);
+  target(pointer.start,pointer.tool);
+});
+screenView.addEventListener("pointermove", event => {
+  if (!event.isPrimary) return;
+  const q = follow(event);
+  if (pointer?.id !== event.pointerId) return;
+  const {start:p,tool} = pointer;
+  const delta = dragDelta(p,q);
+  if (delta && tool !== "swipe") return cancelGesture();
+  if (!q.inside) return clearTrace();
+  if (delta) prepareSwipe(p,delta,true);
+  else target(p,tool);
+});
+screenView.addEventListener("pointerup", event => {
+  if (pointer?.id !== event.pointerId) return;
+  const {start:p,tool} = pointer;
+  const q = follow(event);
+  pointer = null;
+  if (!enabled() || !q.inside) return cancelGesture();
+  const delta = dragDelta(p,q);
+  if (delta && tool === "swipe") sendSwipe(p,delta,true);
+  else if (!delta && tool !== "swipe") act(tool,{bbox:bbox(p)},true);
+  else cancelGesture();
+});
+for (const name of ["lostpointercapture","pointercancel"]) {
+  screenView.addEventListener(name, event => {
+    if (pointer?.id === event.pointerId) resetPointer();
+  });
+}
+screenView.oncontextmenu = event => event.preventDefault();
+
+// Keep tracking wheel events in Tap mode so inertia cannot trigger a second swipe.
+let lastWheel = -Infinity;
+screenView.addEventListener("wheel", event => {
+  if (event.ctrlKey || sheet.open || guide.open) return;
+  const now = performance.now(), gap = now - lastWheel;
+  lastWheel = now;
+  if (selected !== "swipe") return;
+  event.preventDefault();
+  if (!enabled() || pointer || (!wheel && gap < 200)) return;
+  if (!wheel) {
+    wheel = {start:point(event), x:0, y:0};
+    wheelTimer = setTimeout(() => {
+      const {start:p, x, y} = wheel;
+      wheel = null;
+      if (!enabled() || Math.max(Math.abs(x),Math.abs(y)) < 3) return;
+      sendSwipe(p,[-x,-y],false);
+    },65);
+  }
+  const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? wheel.start.h : 1;
+  if (event.shiftKey && !event.deltaX) wheel.x += event.deltaY * scale;
+  else { wheel.x += event.deltaX * scale; wheel.y += event.deltaY * scale; }
+},{passive:false});
+
+$("back").onclick = () => act("go_back");
+$("home").onclick = () => act("home_screen");
+function updateCopy() {
+  // MCP counts code points. Each occupies at most two UTF-16 code units.
+  const limit = status.clipboard_max_chars;
+  const text = draft.value;
+  const over = text.length > limit && Array.from(text.slice(0,2 * limit + 1)).length > limit;
+  const warning = $("tooLong");
+  const message = over ? t("tooLong").replace("{limit}",limit.toLocaleString(lang)) : "";
+  if (warning.textContent !== message) warning.textContent = message;
+  warning.hidden = !over;
+  copyButton.disabled = over || !text || !enabled();
+}
+function clipboard(value) {
+  if (!enabled()) return;
+  resetPointer();
+  if (value !== undefined) draft.value = value;
+  updateCopy();
+  sheet.showModal();
+}
+$("clipboard").onclick = () => clipboard();
+draft.oninput = updateCopy;
+$("close").onclick = () => sheet.close();
+copyButton.onclick = () => {
+  if (!enabled() || !draft.value) return;
+  sheet.close();
+  act("send_to_clipboard",{text:draft.value});
+};
+document.addEventListener("paste", event => {
+  if (sheet.open || guide.open || !enabled()) return;
+  const value = event.clipboardData?.getData("text/plain");
+  if (value) { event.preventDefault(); clipboard(value); }
+});
+document.addEventListener("keydown", event => {
+  if (event.repeat || event.isComposing || guide.open) return;
+  if (sheet.open) {
+    if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+      event.preventDefault();
+      copyButton.click();
+    }
+    return;
+  }
+  if (event.key === "?") { $("help").click(); return; }
+  if (event.key === "Escape") { cancelGesture(); return; }
+  if (event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+  const button = shortcuts.get(event.key);
+  if (button && (!pointer || button.parentElement === $("palette"))) button.click();
+});
+
+window.addEventListener("blur",resetPointer);
+window.addEventListener("resize",resetPointer);
+function pause() {
+  resetCompletion();
+  hover = null;
+  refreshing = false;
+  disconnect();
+  if (sheet.open) sheet.close();
+  hasImage = false;
+  render();
+}
+// Never reuse an image from before the tab was hidden.
+document.addEventListener("visibilitychange", () => document.hidden ? pause() : sync());
+window.addEventListener("pagehide", pause);
+window.addEventListener("pageshow", event => { if (event.persisted) sync(); });
+preferences();
+if (!document.hidden) sync();
+</script>
+</body>
+</html>

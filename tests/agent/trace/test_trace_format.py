@@ -92,6 +92,8 @@ def test_final_result_does_not_repeat_a_status_only_recap(status):
 @pytest.mark.parametrize(
     "name, arguments, expected",
     [
+        ("frame", {}, "Captured a camera frame"),
+        ("stream", {}, "Requested the live stream URL"),
         ("tap", {"bbox": [0.1, 0.2, 0.3, 0.4]}, "Tapped [0.1, 0.2, 0.3, 0.4]"),
         ("swipe", {"direction": "left"}, "Swiped left"),
         ("go_back", {}, "Tried to go back"),

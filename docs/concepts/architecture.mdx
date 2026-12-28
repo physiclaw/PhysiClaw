@@ -13,7 +13,7 @@ The MCP tools abstract over the low-level hardware, giving the agent a set of re
 
 | Group | Tools |
 | --- | --- |
-| Observe | `peek`, `screenshot` |
+| Observe | `peek`, `screenshot`, `frame`, `stream` |
 | Gestures | `tap`, `double_tap`, `long_press`, `swipe` |
 | Navigate | `home_screen`, `go_back`, `force_quit` |
 | Unlock | `unlock_phone` |
@@ -22,7 +22,7 @@ The MCP tools abstract over the low-level hardware, giving the agent a set of re
 
 ### OCR and icon detection
 
-PhysiClaw runs OCR and icon detection on the camera frame and screenshots, then hands the results, along with a compressed image, to the agent.
+For `peek` and `screenshot`, PhysiClaw runs OCR and icon detection when enabled and returns the results with a compressed image.
 
 ### Coordinate mapping
 
@@ -50,9 +50,9 @@ Once awake, the agent unlocks the phone, reads the messages, opens the relevant 
 
 ## Context management
 
-An agent usually needs many model calls to finish a single task, and every call attaches an image of the phone screen for it to look at. Without good context management, you'd quickly hit the context-window limit.
+An agent usually needs many model calls to finish a single task. Each call can include an image of the phone screen. Without good context management, you'd quickly hit the context-window limit.
 
-**Shrink the context.** On every model call, besides the action to run, the model also returns a short description. Only the most recent turn keeps its original image; images from earlier turns are replaced with OCR text, and as the turns pile up, that OCR text is further compressed into a one-line description of each step.
+**Shrink the context.** The model returns a short summary with each action. The agent keeps the latest screen image and replaces earlier images with the action results and any detected labels. As the conversation grows, it condenses older turns into one-line summaries.
 
 **Update progress.** The model is prompted to update its task progress at key steps, so it doesn't lose its way after the context is compressed. The progress sits at the end of the message list, guiding the model.
 

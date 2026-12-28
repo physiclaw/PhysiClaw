@@ -110,8 +110,7 @@ def _check_schema(schema: object) -> None:
 def _configure_sequence(tools: Mapping[str, ToolSchema]) -> None:
     """Derive each sequence action from the corresponding standalone tool schema.
 
-    Presses take a box directly, clipboard actions take text, and swipes take
-    the entire argument object. Only the copied sequence schema is modified.
+    Each step describes the action. The sequence owns the observation mode.
     """
     branches = []
     for name in sorted(gv.PRESS_TOOLS | {gv.SWIPE, gv.SEND_TO_CLIPBOARD}):
@@ -119,12 +118,21 @@ def _configure_sequence(tools: Mapping[str, ToolSchema]) -> None:
             continue
         schema = tools[name]["input_schema"]
         try:
+            fields = schema["properties"]
             if name in gv.PRESS_TOOLS:
-                argument_schema = schema["properties"]["bbox"]
+                argument_schema = fields["bbox"]
             elif name == gv.SEND_TO_CLIPBOARD:
-                argument_schema = schema["properties"]["text"]
+                argument_schema = fields["text"]
             else:
+                # Older recordings must round-trip with their original swipe schema.
+                stroke = {key: fields[key] for key in gv.SWIPE_FIELDS if key in fields}
                 argument_schema = schema
+                if stroke != fields:
+                    argument_schema = {
+                        **schema,
+                        "properties": stroke,
+                        "additionalProperties": False,
+                    }
         except (KeyError, TypeError) as error:
             raise ValueError(f"invalid {name} schema for sequence") from error
         branches.append(

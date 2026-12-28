@@ -11,15 +11,11 @@ from dataclasses import dataclass
 
 from physiclaw.common import verdict
 from physiclaw.common.gesture_vocab import (
-    NAV_TOOLS,
+    GESTURE_TOOLS,
     PEEK,
-    PRESS_TOOLS,
     RUN_MACRO,
     SCREENSHOT,
     SEND_TO_CLIPBOARD,
-    SEQUENCE,
-    SWIPE,
-    UNLOCK_PHONE,
 )
 from physiclaw.contract.decision import (
     DecisionContext,
@@ -31,7 +27,7 @@ from physiclaw.contract.turn import IN_PROGRESS, ActionEvent, TurnInput, TurnMet
 from physiclaw.decision.guard import consequential_step
 from physiclaw.decision.policy import QuestionProfile, question_profile
 
-_INTERACTIONS = PRESS_TOOLS | NAV_TOOLS | {SWIPE, SEQUENCE, RUN_MACRO, UNLOCK_PHONE}
+_INTERACTIONS = GESTURE_TOOLS | {RUN_MACRO}
 _RECEIPTS = _INTERACTIONS | {PEEK, SCREENSHOT, SEND_TO_CLIPBOARD}
 
 

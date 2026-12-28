@@ -132,7 +132,7 @@ def _ready_app(cal) -> MagicMock:
     app.rig.require_bridge.return_value = app.rig.bridge
     # A rotated live frame whose (w, h) matches the bundle's cam_size, so
     # the resolution reconcile step sees "same size" on the clean path.
-    app.rig.cam.peek.return_value = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    app.rig.cam.rotated_frame.return_value = np.zeros((1080, 1920, 3), dtype=np.uint8)
     return app
 
 
@@ -435,7 +435,7 @@ def test_bridge_timeout_and_failed_park_invalidate_saved_calibration(
     mocker, saved_bundle
 ):
     app = _ready_app(None)
-    app.rig.cam.peek.return_value = np.zeros((200, 100, 3), dtype=np.uint8)
+    app.rig.cam.rotated_frame.return_value = np.zeros((200, 100, 3), dtype=np.uint8)
     mocker.patch.object(sys.stdin, "isatty", return_value=True)
     app.rig.bridge.wait_for_connection.return_value = False
     app.rig.park.side_effect = OSError("position unknown")
@@ -452,7 +452,7 @@ def test_bridge_timeout_with_successful_park_preserves_saved_calibration(
     mocker, saved_bundle
 ):
     app = _ready_app(None)
-    app.rig.cam.peek.return_value = np.zeros((200, 100, 3), dtype=np.uint8)
+    app.rig.cam.rotated_frame.return_value = np.zeros((200, 100, 3), dtype=np.uint8)
     mocker.patch.object(sys.stdin, "isatty", return_value=True)
     app.rig.bridge.wait_for_connection.return_value = False
     original = saved_bundle.read_bytes()
@@ -466,7 +466,7 @@ def test_bridge_timeout_with_successful_park_preserves_saved_calibration(
 
 def test_interrupted_hot_start_park_invalidates_saved_calibration(saved_bundle):
     app = _ready_app(None)
-    app.rig.cam.peek.return_value = np.zeros((200, 100, 3), dtype=np.uint8)
+    app.rig.cam.rotated_frame.return_value = np.zeros((200, 100, 3), dtype=np.uint8)
     app.rig.park.side_effect = KeyboardInterrupt("interrupted while parking")
 
     with pytest.raises(KeyboardInterrupt, match="interrupted while parking"):
@@ -494,7 +494,7 @@ def test_try_resume_reconciles_live_resolution_with_bundle(mocker) -> None:
     # reconcile before running sanity.
     cal = _ready_bundle()
     app = _ready_app(cal)
-    app.rig.cam.peek.return_value = np.zeros((2160, 3840, 3), dtype=np.uint8)
+    app.rig.cam.rotated_frame.return_value = np.zeros((2160, 3840, 3), dtype=np.uint8)
     _patch_resume_env(mocker, cal)
 
     result = _resume(app)
@@ -567,7 +567,7 @@ def test_try_resume_returns_false_when_aspect_changed(mocker) -> None:
 def test_try_resume_returns_false_when_camera_has_no_frame(mocker) -> None:
     cal = _ready_bundle()
     app = _ready_app(cal)
-    app.rig.cam.peek.return_value = None
+    app.rig.cam.rotated_frame.return_value = None
     _patch_resume_env(mocker, cal)
 
     result = _resume(app)
@@ -641,7 +641,7 @@ def test_try_resume_auto_parks_before_release_even_on_early_failure(
     # a no-op rather than a move in the mis-pinned frame.
     cal = _ready_bundle()
     app = _ready_app(cal)
-    app.rig.cam.peek.return_value = None
+    app.rig.cam.rotated_frame.return_value = None
     _patch_resume_env(mocker, cal)
 
     assert _resume(app) is False

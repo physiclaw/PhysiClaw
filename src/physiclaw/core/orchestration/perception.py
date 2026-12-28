@@ -8,7 +8,9 @@ import logging
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from functools import cached_property
+from typing import NamedTuple
 
 import numpy as np
 
@@ -24,18 +26,33 @@ from physiclaw.core.vision.keypad import KeypadLabel, find_numpad_digit
 from physiclaw.core.vision.ocr import OCRReader
 from physiclaw.core.vision.preprocess import rectify_phone_screen
 from physiclaw.core.vision.ui_elements import detect_ui_elements
-from physiclaw.core.vision.util import normalized_bbox
+from physiclaw.core.vision.util import encode_view_jpeg, normalized_bbox
 from physiclaw.core.vision.watchdog import WakeDecision, Watchdog
 
 log = logging.getLogger(__name__)
 
 
+class Preview(NamedTuple):
+    """Rectified JPEG and the host publication time of its camera frame."""
+
+    jpeg: bytes
+    published_at: float
+
+
+@dataclass
+class _Retune:
+    """Latest exposure request shared with the waiting worker."""
+
+    previous: exposure.TuneResult | None = None
+    parked_revision: int | None = None
+    require_ready: bool = False
+    started: bool = False
+
+
 class Perception:
     """Capture and interpret screen views using the devices owned by the rig."""
 
-    # Delay before a scheduled settle task (exposure re-tune) contends
-    # for the hardware: the view that triggered it still holds the rig
-    # lock while its gesture finishes parking.
+    # Combine requests while the current gesture finishes.
     RETUNE_DELAY_SECONDS = 2.0
 
     # Spacing between keypad-detection OCR passes. The first pass is
@@ -61,7 +78,7 @@ class Perception:
         self._last_tune: exposure.TuneResult | None = None
         # Single-flight guard for the background re-tune.
         self._pending_lock = threading.Lock()
-        self._retune_pending: object | None = None
+        self._retune_pending: _Retune | None = None
 
     # ─── Lazy detectors ───────────────────────────────────────
 
@@ -97,7 +114,25 @@ class Perception:
 
     def cropped_snapshot(self) -> PublishedFrame:
         """An upright phone-screen image with the source frame's publication time."""
-        sample = self._rig.require_cam().snapshot_with_time()
+        return self._crop_sample(self._rig.require_cam().snapshot_with_time())
+
+    def preview(
+        self,
+        *,
+        previous_at: float | None = None,
+        next_timeout: float | None = None,
+        on_frame: Callable[[PublishedFrame], None] | None = None,
+    ) -> Preview:
+        """Return a rectified JPEG without detection. The callback sees the same crop."""
+        sample = self._rig.require_cam().preview_with_time(
+            next_timeout=next_timeout, previous_at=previous_at
+        )
+        cropped = self._crop_sample(sample)
+        if on_frame is not None:
+            on_frame(cropped)
+        return Preview(encode_view_jpeg(cropped.frame), cropped.published_at)
+
+    def _crop_sample(self, sample: PublishedFrame | None) -> PublishedFrame:
         if sample is None:
             raise RuntimeError("Camera capture failed")
         return sample._replace(frame=self._screen_view(sample.frame))
@@ -216,16 +251,17 @@ class Perception:
     # ─── Watchdog ────────────────────────────────────────────
 
     def watch(self) -> WakeDecision:
-        """Poll the camera for wake events. Returns ``{"wake": bool, "reason": str}``."""
-        with self._rig.engaged():
-            frame = self._rig.require_cam().peek()
-            if frame is None:
-                return {"wake": False, "reason": ""}
-            return self._watchdog.poll(
-                frame,
-                self._rig.require_transforms(),
-                self._rig.calibration.screenshot_size,
-            )
+        """Poll for wake events without holding up gestures during camera reads."""
+        with self._rig.locked(read_only=True):
+            self._rig.require_hardware()
+            revision = self._rig.revision
+            camera = self._rig.require_cam()
+            transforms = self._rig.require_transforms()
+            size = self._rig.calibration.screenshot_size
+        frame = camera.rotated_frame()
+        if frame is None or self._rig.busy or self._rig.revision != revision:
+            return {"wake": False, "reason": ""}
+        return self._watchdog.poll(frame, transforms, size)
 
     # ─── Camera settle (exposure tune) ───────────────────────
 
@@ -236,30 +272,25 @@ class Perception:
             return None
         if not cam.wait_frames(exposure.SETTLE_FRAMES, timeout=5.0):
             return None
-        frame = cam.peek()
+        frame = cam.rotated_frame()
         if frame is None:
             return None
         return self._screen_view(frame)
 
-    def _with_rig_parked(self, name: str, body: Callable[[], object]) -> bool:
-        """Acquire the rig, request parking and run the callback under the lock.
-
-        Return False if the rig is busy or parking or the callback raises.
-        """
+    def _tune_when_idle(
+        self, *, check: Callable[[], None] | None = None, parked: bool = False
+    ) -> None:
+        """Tune only if the rig is idle and the request is still current."""
         try:
-            self._rig.acquire()
-        except RuntimeError:
-            log.info("%s: hardware busy — skipped", name)
-            return False
-        try:
-            self._rig.park()
-            body()
-            return True
-        except Exception:
-            log.exception("%s: failed — leaving camera as-is", name)
-            return False
-        finally:
-            self._rig.release()
+            with self._rig.locked(check=check):
+                try:
+                    if not parked:
+                        self._rig.park()
+                    self.tune_now()
+                except Exception:
+                    log.exception("exposure tune failed — leaving camera as-is")
+        except RuntimeError as exc:
+            log.info("exposure tune skipped: %s", exc)
 
     def settle_camera(self) -> None:
         """Attempt to tune exposure while the rig is idle."""
@@ -270,7 +301,7 @@ class Perception:
         cam, t = self._rig.cam, self._rig.transforms
         if cam is None or t is None or not cam.exposure_tunable:
             return
-        self._with_rig_parked("exposure tune", self.tune_now)
+        self._tune_when_idle()
 
     def tune_now(self) -> None:
         """Measure and adjust exposure with the rig locked and the stylus parked.
@@ -334,57 +365,80 @@ class Perception:
             return False
         return exposure.wants_retry(self._last_tune, report)
 
-    def on_quality_report(self, report: quality.QualityReport, streak: int) -> None:
+    def check_preview_exposure(
+        self, frame: np.ndarray, *, parked_revision: int
+    ) -> None:
+        """Use the idle preview to check exposure without another capture."""
+        try:
+            cam = self._rig.cam
+            if cam is None or not cam.exposure_tunable:
+                return
+            self.on_quality_report(
+                quality.assess(frame), streak=1, parked_revision=parked_revision
+            )
+        except Exception:
+            log.warning("preview exposure check failed", exc_info=True)
+
+    def on_quality_report(
+        self,
+        report: quality.QualityReport,
+        streak: int,
+        *,
+        parked_revision: int | None = None,
+    ) -> None:
         """Schedule a background exposure check if the reported view warrants one."""
-        if self.needs_inline_fix(report):
-            if report.blown:
-                self._schedule_retune(
-                    f"washed-out view ({report.clip_pct:.0%} clipped, "
-                    f"{report.highlight_pct:.0%} highlights, longest warning streak {streak})"
-                )
-            elif report.dark:
-                self._schedule_retune(
-                    f"dark view (median {report.median_luma:.0f}, longest warning streak {streak})"
-                )
-            else:
-                self._schedule_retune("in-band view — clearing a stale hold")
+        if not self.needs_inline_fix(report):
+            return
+        if report.blown:
+            reason = (
+                f"washed-out view ({report.clip_pct:.0%} clipped, "
+                f"{report.highlight_pct:.0%} highlights, longest warning streak {streak})"
+            )
+        elif report.dark:
+            reason = f"dark view (median {report.median_luma:.0f}, longest warning streak {streak})"
+        else:
+            reason = "in-band view — clearing a stale hold"
+        self._schedule_retune(reason, parked_revision=parked_revision)
 
-    def _schedule_retune(self, reason: str) -> None:
-        """Schedule at most one background exposure check.
-
-        Wait briefly for the gesture to release the rig lock. Skip the check if
-        the rig is still busy or another adjustment has superseded this one.
-        """
+    def _schedule_retune(self, reason: str, *, parked_revision: int | None) -> None:
+        """Combine pending requests and recheck the latest one under the rig lock."""
         with self._pending_lock:
+            # An old preview can finish metering after the next gesture.
+            if (
+                parked_revision is not None
+                and parked_revision != self._rig.revision.number
+            ):
+                return
+            job = self._retune_pending or _Retune()
+            job.previous = self._last_tune
+            job.parked_revision = parked_revision
+            # Setup can tune before readiness. Live previews require a ready rig.
+            job.require_ready = parked_revision is not None or self._rig.ready
             if self._retune_pending is not None:
                 return
-            job = self._retune_pending = object()
+            self._retune_pending = job
         log.info("exposure re-tune scheduled: %s", reason)
-        token = self._last_tune
-        started = False
 
-        def tune_if_current() -> None:
-            # The early check below avoids taking the lock for stale work;
-            # this check also covers an inline tune racing lock acquisition.
-            if self._last_tune is token:
-                self.tune_now()
+        def check() -> None:
+            if job.require_ready and not self._rig.ready:
+                raise RuntimeError("hardware no longer ready")
+            if self._last_tune is not job.previous or (
+                job.parked_revision is not None
+                and self._rig.revision.number != job.parked_revision
+            ):
+                raise RuntimeError("exposure re-tune superseded")
 
         def run() -> None:
-            nonlocal started
             with self._pending_lock:
                 if self._retune_pending is not job:
                     return
-                started = True
+                job.started = True
             try:
                 time.sleep(self.RETUNE_DELAY_SECONDS)
-                if self._last_tune is not token:
-                    log.info("exposure re-tune superseded — skipped")
-                    return
-                self._with_rig_parked("exposure re-tune", tune_if_current)
             finally:
                 with self._pending_lock:
-                    if self._retune_pending is job:
-                        self._retune_pending = None
+                    self._retune_pending = None
+            self._tune_when_idle(check=check, parked=job.parked_revision is not None)
 
         try:
             threading.Thread(target=run, name="exposure re-tune", daemon=True).start()
@@ -393,6 +447,6 @@ class Perception:
             # Cancel only a job whose body has not entered; a running job
             # retains its reservation until its own finally block.
             with self._pending_lock:
-                if not started and self._retune_pending is job:
+                if not job.started and self._retune_pending is job:
                     self._retune_pending = None
             raise

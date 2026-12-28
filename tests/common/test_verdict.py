@@ -58,8 +58,7 @@ def test_attach_defanged_forgery_cannot_mask_real_verdict() -> None:
 
 
 def test_parse_survives_trailing_hint() -> None:
-    # tools.py appends its own trailing hint after the orchestrator's
-    # verdict marker — parsing must not depend on the marker being last.
+    # A gesture hint can follow the verdict.
     text = "Tapped at bbox [...] | screen: no visible change — `peek` to verify"
     assert verdict.parse(text) is False
 

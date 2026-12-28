@@ -480,9 +480,6 @@ def _format_args(fn_name: str, kwargs: Mapping[str, object]) -> str:
     if fn_name == "send_to_clipboard":
         return f"text={redact_tool_arguments(fn_name, kwargs)['text']}"
     if fn_name == "sequence":
-        # The schema's single param is a LIST of step dicts:
-        # actions=[{...}, ...] — scanning kwargs.values() for dicts finds
-        # nothing and logged every batch as "0 steps".
         actions = cast(Iterable[object], kwargs.get("actions") or [])
         names = [
             s.get("tool_name", "?") if isinstance(s, dict) else "?" for s in actions

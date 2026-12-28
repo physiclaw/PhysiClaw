@@ -619,7 +619,7 @@ class Camera:
 
     # ─── Frame accessors ────────────────────────────────────────
 
-    def _fresh_frame(
+    def _raw_frame_with_time(
         self, *, next_timeout: float | None = None
     ) -> PublishedFrame | None:
         """Copy and record a raw frame with its publication time."""
@@ -649,7 +649,7 @@ class Camera:
 
         Set next_timeout to wait up to that many seconds for a new frame.
         """
-        sample = self._fresh_frame(next_timeout=next_timeout)
+        sample = self._raw_frame_with_time(next_timeout=next_timeout)
         return sample.frame if sample is not None else None
 
     def _rotate(self, frame: np.ndarray) -> np.ndarray:
@@ -658,12 +658,31 @@ class Camera:
             return frame
         return cv2.rotate(frame, self.rotation)
 
-    def peek(self) -> np.ndarray | None:
-        """Return a recent frame with calibrated rotation, or None if capture is unavailable."""
-        frame = self._fresh_frame()
-        if frame is None:
+    def rotated_frame(self) -> np.ndarray | None:
+        """Return the full camera frame with calibrated rotation."""
+        frame = self.raw_frame()
+        return self._rotate(frame) if frame is not None else None
+
+    peek = rotated_frame  # Keep the original Camera.peek() API.
+
+    def preview_with_time(
+        self, *, next_timeout: float | None = None, previous_at: float | None = None
+    ) -> PublishedFrame | None:
+        """Return a rotated frame and its publication time without recording diagnostics.
+
+        Pass ``previous_at`` to skip the last publication before rotation.
+        Set ``next_timeout`` to wait for a frame published after this call.
+        """
+        sample = self._reader.fresh_frame(
+            next_timeout=next_timeout, previous_at=previous_at
+        )
+        if sample is None:
             return None
-        return self._rotate(frame.frame)
+        frame = self._rotate(sample.frame)
+        # Without rotation the array still belongs to the reader.
+        if frame is sample.frame:
+            frame = frame.copy()
+        return PublishedFrame(frame, sample.published_at)
 
     def snapshot(
         self, bbox: tuple[tuple[int, int], tuple[int, int]] | None = None
@@ -684,7 +703,7 @@ class Camera:
         self, bbox: tuple[tuple[int, int], tuple[int, int]] | None = None
     ) -> PublishedFrame | None:
         """A rotated snapshot bound to the reader's host publication time."""
-        sample = self._fresh_frame()
+        sample = self._raw_frame_with_time()
         if sample is None:
             return None
         frame = self._rotate(sample.frame)

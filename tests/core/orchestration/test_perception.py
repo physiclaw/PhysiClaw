@@ -74,7 +74,7 @@ class _DelayedExposureCamera:
             _, self.exposure = self.pending.pop(0)
         return True
 
-    def peek(self):
+    def rotated_frame(self):
         # The surrounding dark desk must not influence the screen meter.
         frame = np.zeros((80, 80, 3), dtype=np.uint8)
         frame[20:60, 20:60] = {-8: 3, -7: 7, -6: 10, -5: 15, -4: 32}[self.exposure]
@@ -151,6 +151,40 @@ def test_cropped_snapshot_preserves_the_selected_pixels_publication_time(
     crop.assert_called_once_with(
         frame, rig.transforms.pct_to_cam, rig.transforms.cam_size, (20, 40)
     )
+
+
+def test_preview_does_not_fall_back_to_snapshot_when_missing(rig, per):
+    rig._cam.preview_with_time.return_value = None
+    with pytest.raises(RuntimeError, match="Camera capture failed"):
+        per.preview()
+    rig._cam.snapshot_with_time.assert_not_called()
+
+
+def test_preview_rectifies_meters_and_encodes_each_publication_once(mocker, per, rig):
+    from physiclaw.core.hardware.frame_reader import PublishedFrame
+
+    pixels = np.zeros((2, 2, 3), dtype=np.uint8)
+    first = PublishedFrame(pixels, 123.0)
+    second = PublishedFrame(pixels, 124.0)
+    rig.cam.preview_with_time.side_effect = [first, second]
+    crop = mocker.patch.object(
+        perception_mod, "rectify_phone_screen", return_value=pixels
+    )
+    encode = mocker.patch.object(
+        perception_mod, "encode_view_jpeg", return_value=b"jpeg"
+    )
+    meter = mocker.Mock()
+
+    previous = per.preview(on_frame=meter)
+    current = per.preview(previous_at=previous.published_at, on_frame=meter)
+
+    assert previous.published_at == first.published_at
+    assert current.published_at == second.published_at
+    assert (
+        rig.cam.preview_with_time.call_args.kwargs["previous_at"] == first.published_at
+    )
+    assert crop.call_count == encode.call_count == 2
+    assert meter.call_args_list == [mocker.call(first), mocker.call(second)]
 
 
 # ---------- detect / _ocr_elements ----------
@@ -301,7 +335,7 @@ def test_wait_for_numpad_digit_gives_up_at_timeout(
 
 
 def test_watch_returns_no_wake_when_frame_none(rig, per: Perception) -> None:
-    rig._cam.peek.return_value = None
+    rig._cam.rotated_frame.return_value = None
 
     out = per.watch()
 
@@ -311,7 +345,7 @@ def test_watch_returns_no_wake_when_frame_none(rig, per: Perception) -> None:
 def test_watch_polls_watchdog_with_frame(rig, per: Perception) -> None:
     frame = np.zeros((4, 4, 3), dtype=np.uint8)
     rig.calibration.screenshot_size = (1170, 2532)
-    rig._cam.peek.return_value = frame
+    rig._cam.rotated_frame.return_value = frame
     per._watchdog = MagicMock()
     per._watchdog.poll.return_value = {"wake": True, "reason": "screen change"}
 
@@ -401,7 +435,7 @@ def test_tune_exposure_meter_measures_the_same_tilted_screen_as_peek(
     cv2.fillConvexPoly(frame, corners, (135, 135, 135))
     rig._cam.exposure_tunable = True
     rig._cam.wait_frames.return_value = True
-    rig._cam.peek.return_value = frame
+    rig._cam.rotated_frame.return_value = frame
     rig._cam.snapshot.return_value = frame
     conv = mocker.patch.object(
         exposure,
@@ -537,7 +571,8 @@ def test_washout_diagnostic_distinguishes_highlights_from_clipping(mocker, rig, 
     per.on_quality_report(report, streak=3)
 
     sched.assert_called_once_with(
-        "washed-out view (0% clipped, 94% highlights, longest warning streak 3)"
+        "washed-out view (0% clipped, 94% highlights, longest warning streak 3)",
+        parked_revision=None,
     )
 
 
@@ -598,6 +633,96 @@ def test_schedule_retune_runs_tune_on_a_thread_once(
     assert thread.call_count == 2
 
 
+def test_pending_exposure_check_uses_the_latest_parked_preview(
+    mocker, rig, per, at_double
+):
+    rig._assistive_touch = at_double()
+    rig.mark_ready()
+    rig.cam.exposure_tunable = True
+    thread = mocker.patch.object(threading, "Thread")
+    mocker.patch.object(time, "sleep")
+    tune = mocker.patch.object(per, "tune_now")
+
+    def report(revision):
+        per.on_quality_report(BLOWN_REPORT, streak=1, parked_revision=revision)
+
+    first = rig.revision.number
+    report(first)
+    with rig.locked():
+        pass
+    report(rig.revision.number)
+    report(first)  # A slower reader finishes metering the earlier frame.
+    thread.assert_called_once()
+    thread.call_args.kwargs["target"]()
+
+    tune.assert_called_once()
+    rig.arm.rapid_to.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "change", ["none", "during_metering", "after_metering", "operation"]
+)
+def test_preview_tune_requires_the_same_ready_parked_rig(
+    mocker, rig, per, at_double, change
+):
+    rig._assistive_touch = at_double()
+    rig.mark_ready()
+    rig.cam.exposure_tunable = True
+    thread = mocker.patch.object(threading, "Thread")
+    mocker.patch.object(time, "sleep")
+    tune = mocker.patch.object(per, "tune_now")
+
+    def assess(frame):
+        if change == "during_metering":
+            rig.unmark_ready()
+        return BLOWN_REPORT
+
+    mocker.patch.object(quality, "assess", side_effect=assess)
+    per.check_preview_exposure(
+        np.zeros((80, 40, 3), np.uint8), parked_revision=rig.revision.number
+    )
+
+    if change == "after_metering":
+        rig.unmark_ready()
+    if change == "operation":
+        with rig.locked():
+            pass
+    before = rig.revision
+    thread.call_args.kwargs["target"]()
+
+    rig.arm.rapid_to.assert_not_called()
+    if change == "none":
+        tune.assert_called_once()
+    else:
+        tune.assert_not_called()
+        assert rig.revision == before
+    assert not rig.busy
+
+
+def test_preview_exposure_failure_leaves_live_view_available(mocker, per):
+    mocker.patch.object(quality, "assess", side_effect=RuntimeError("bad meter"))
+    schedule = mocker.patch.object(per, "_schedule_retune")
+
+    per.check_preview_exposure(np.zeros((80, 40, 3), np.uint8), parked_revision=0)
+
+    schedule.assert_not_called()
+
+
+def test_preview_survives_exposure_capability_probe_failure(mocker, rig, per):
+    mocker.patch.object(
+        type(rig.cam),
+        "exposure_tunable",
+        new_callable=mocker.PropertyMock,
+        create=True,
+        side_effect=OSError("camera controls unavailable"),
+    )
+    assess = mocker.patch.object(quality, "assess")
+
+    per.check_preview_exposure(np.zeros((80, 40, 3), np.uint8), parked_revision=0)
+
+    assess.assert_not_called()
+
+
 def test_tune_exposure_records_result_for_the_retune_policy(
     mocker, rig, per: Perception
 ) -> None:
@@ -653,13 +778,13 @@ def test_tune_now_stalled_publications_defer_after_one_bounded_wait(rig, per):
     rig.cam.exposure_tunable = True
     rig.cam.wait_frames.return_value = False
     # A usable cached frame must not hide a stalled publication stream.
-    rig.cam.peek.return_value = np.full((80, 80, 3), 128, dtype=np.uint8)
+    rig.cam.rotated_frame.return_value = np.full((80, 80, 3), 128, dtype=np.uint8)
 
     with rig.locked():
         per.tune_now()
 
     rig.cam.wait_frames.assert_called_once_with(exposure.SETTLE_FRAMES, timeout=5.0)
-    rig.cam.peek.assert_not_called()
+    rig.cam.rotated_frame.assert_not_called()
     rig.cam.set_manual_exposure.assert_not_called()
     rig.cam.set_auto_exposure.assert_not_called()
     assert per._last_tune.ok is False

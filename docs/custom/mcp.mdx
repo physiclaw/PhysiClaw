@@ -11,7 +11,7 @@ PhysiClaw wraps the hardware into `peek`, `tap`, `swipe`, and other tools over M
 physiclaw mcp
 ```
 
-If the hardware hasn't moved since the last run, you can also hot-start with `physiclaw mcp -H`, reusing the saved calibration and skipping verification.
+If the hardware hasn't moved since the last run and the stylus is parked off-screen, you can also hot-start with `physiclaw mcp -H`, reusing the saved calibration and skipping verification.
 
 ## Connect your agent
 
@@ -45,12 +45,10 @@ hermes mcp add physiclaw --url http://127.0.0.1:8048/mcp
 
 ## Use it
 
-Once connected, hand your agent a task:
+Once your agent connects, tell it what to do on your phone.
 
-```text
-Open WhatsApp for me.
-```
+You can also open `http://127.0.0.1:8048/control` in your browser and operate the hardware manually or by giving voice commands to [Skydive](https://learn.chatgpt.com/docs/features/skydive).
 
 :::note[Mind the token cost]
-Every action returns a camera image of the phone screen, so tokens add up fast and long tasks can hit the context window sooner.
+By default, gestures return a camera image of the phone screen, so tokens add up fast and long tasks can hit the context window sooner.
 :::

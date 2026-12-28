@@ -1,13 +1,15 @@
-"""Substitute configured values for known placeholders in the agent's instruction
-documents.
-"""
+"""Shared phone instructions and configuration tokens for MCP and agent prompts."""
 
 import logging
 import re
+from pathlib import Path
 
 from physiclaw.common.config import CONFIG
+from physiclaw.common.text import read_text
 
 log = logging.getLogger(__name__)
+
+CONTEXT_DIR = Path(__file__).resolve().parents[1] / "agent" / "context"
 
 # Engine-enforced thresholds quoted by the doctrine files.
 DOCTRINE_TOKENS = {
@@ -17,6 +19,11 @@ DOCTRINE_TOKENS = {
     "{{step_stuck_urgent}}": str(CONFIG.engine.step_stuck_urgent),
     "{{plan_required_after}}": str(CONFIG.engine.plan_required_after),
 }
+
+
+def read_instructions(path: Path) -> str:
+    """Render a bundled instruction file without importing the agent."""
+    return fill_tokens(path.name, read_text(path))
 
 
 def fill_tokens(name: str, body: str) -> str:

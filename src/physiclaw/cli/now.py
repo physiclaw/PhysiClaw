@@ -3,32 +3,21 @@
 Hot start skips the bridge wait and on-screen target checks.
 """
 
-from typing import Annotated
-
-import typer
-
-from physiclaw.cli.server import server
+from physiclaw.cli.server import (
+    CameraIndexOption,
+    HostOption,
+    PortOption,
+    VerboseOption,
+    server,
+)
 from physiclaw.common.config import CONFIG
 
 
 def now(
-    port: Annotated[
-        int, typer.Option("--port", help="MCP server port.")
-    ] = CONFIG.server.port,
-    host: Annotated[
-        str, typer.Option("--host", help="Bind address.")
-    ] = CONFIG.server.host,
-    verbose: Annotated[
-        bool,
-        typer.Option("-v", "--verbose", help="Show detailed debug output."),
-    ] = False,
-    cam_index: Annotated[
-        int | None,
-        typer.Option(
-            "--cam-index",
-            help="Camera index override (default: value stored in the bundle).",
-        ),
-    ] = None,
+    port: PortOption = CONFIG.server.port,
+    host: HostOption = CONFIG.server.host,
+    verbose: VerboseOption = False,
+    cam_index: CameraIndexOption = None,
 ) -> None:
     """Start the server with saved calibration and skip the on-screen target checks.
 

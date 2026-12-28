@@ -1,26 +1,25 @@
-"""Pydantic `Annotated` type aliases for MCP tool signatures.
-
-MCPServer propagates the `Field(...)` constraints (ge/le/min_length/etc.)
-into each tool's JSONSchema, which the model sees via the `tools=[...]`
-API. The engine-side validator (src/physiclaw/agent/engine/validator.py)
-enforces the same schema before dispatch AND catches cross-element
-constraints JSONSchema can't express (e.g. left < right) — failing
-there produces a clean `invalid arguments` tool_result the agent can
-self-correct from, vs. a Pydantic ValidationError from the MCP layer.
-The orchestrator runs `validate_bbox` again as defense-in-depth before
-any GRBL move.
-"""
+"""Argument types, constraints and descriptions published in MCP tool schemas."""
 
 from typing import Annotated
 
 from pydantic import Field
 
-# Each bbox coordinate in [0, 1]. MCPServer emits `minimum`/`maximum` for
-# each item and `min_length`/`max_length` for the outer list. The
-# left<right / top<bottom invariant lives in the engine validator and
-# the orchestrator — see module docstring.
-# Preserve the core validator's numeric contract: never turn bools or
-# numeric strings into coordinates before it sees them. Integers stay valid.
+from physiclaw.common.gesture_vocab import CLIPBOARD_MAX_CHARS
+from physiclaw.core.orchestration import ObservationMode
+
+Observe = Annotated[
+    ObservationMode,
+    Field(
+        description=(
+            "View after the action or sequence, when available. "
+            "`peek` waits for the screen to settle and adds an image and element listing. "
+            "`frame` adds a plain JPEG after the stylus parks. "
+            "`none` returns only the action result."
+        )
+    ),
+]
+
+# Accept JSON numbers, including integer endpoints, without coercing strings or booleans.
 _BboxCoord = Annotated[float, Field(strict=True, ge=0.0, le=1.0)]
 
 Bbox = Annotated[
@@ -36,36 +35,21 @@ Bbox = Annotated[
 ]
 
 
-# Plain text to paste into the phone clipboard. Must be a string (not a
-# JSON object — a mistake seen in practice when the model wrapped the
-# value as `{"text": "..."}`). Non-empty; 10 KB cap is generous for
-# real paste content but catches pathological args.
 ClipboardText = Annotated[
     str,
     Field(
-        description=(
-            "Plain text to copy to the phone's clipboard. MUST be a "
-            "string — pass the text directly, not a JSON object."
-        ),
+        description="Plain text to copy to the phone's clipboard. Pass the string directly.",
         min_length=1,
-        max_length=10_000,
+        max_length=CLIPBOARD_MAX_CHARS,
     ),
 ]
 
 
-# The `sequence` tool's batched action list. Per-step shape (tool_name +
-# that tool's arg) is documented in the tool docstring; step dispatch
-# validates tool_name and arg shape at execution time, so the schema
-# only pins the container: 2–5 objects (a 1-action "batch" is the plain
-# tool's job — same attached view, no bundling value).
+# The orchestrator validates each step as it runs so it can report partial results.
 SequenceActions = Annotated[
     list[dict[str, object]],
     Field(
-        description=(
-            '2-5 actions, run in order. Each: {"tool_name": tap / '
-            "double_tap / long_press / swipe / send_to_clipboard, "
-            '"arg": that tool\'s argument}.'
-        ),
+        description="Run 2–5 steps in order. Each step has a `tool_name` and an `arg`.",
         min_length=2,
         max_length=5,
     ),

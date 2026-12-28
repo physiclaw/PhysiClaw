@@ -31,6 +31,42 @@ SERVER_JOIN_SECONDS = 5
 FORCED_LIFESPAN_SECONDS = 2
 
 
+PortOption = Annotated[
+    int,
+    typer.Option(
+        "--port",
+        min=1,
+        max=65534,
+        help="Port for MCP, hardware setup and Phone Control. "
+        "The phone bridge uses the next port.",
+    ),
+]
+HostOption = Annotated[
+    str,
+    typer.Option(
+        "--host",
+        help="Bind address for MCP, hardware setup and Phone Control. "
+        "Defaults to loopback. The phone bridge listens on the LAN.",
+    ),
+]
+VerboseOption = Annotated[
+    bool,
+    typer.Option("-v", "--verbose", help="Show detailed debug output."),
+]
+CameraIndexOption = Annotated[
+    int | None,
+    typer.Option(
+        "--cam-index",
+        help="Override the camera index saved with the calibration.",
+    ),
+]
+NoSetupHardwareOption = Annotated[
+    bool,
+    typer.Option(
+        "--no-setup-hardware",
+        help="Don't auto-open the browser hardware-setup wizard on start.",
+    ),
+]
 OCROption = Annotated[
     bool,
     typer.Option(
@@ -42,7 +78,7 @@ IconsOption = Annotated[
     bool,
     typer.Option(
         "--icons/--no-icons",
-        help="Detect screen icons and draw numbered boxes on returned images.",
+        help="Number detected icons in peek views and screenshots.",
     ),
 ]
 
@@ -67,28 +103,9 @@ HotStartOption = Annotated[
 
 
 def server(
-    port: Annotated[
-        int,
-        typer.Option(
-            "--port",
-            min=1,
-            max=65534,
-            help="Control-plane port (MCP + setup). The "
-            "LAN phone bridge always listens on port+1.",
-        ),
-    ] = CONFIG.server.port,
-    host: Annotated[
-        str,
-        typer.Option(
-            "--host",
-            help="Control-plane bind address. Loopback "
-            "by default — the phone bridge is the only plane that binds 0.0.0.0.",
-        ),
-    ] = CONFIG.server.host,
-    verbose: Annotated[
-        bool,
-        typer.Option("-v", "--verbose", help="Show detailed debug output."),
-    ] = False,
+    port: PortOption = CONFIG.server.port,
+    host: HostOption = CONFIG.server.host,
+    verbose: VerboseOption = False,
     no_runtime: Annotated[
         bool,
         typer.Option(
@@ -99,21 +116,8 @@ def server(
     ] = False,
     warm_start: WarmStartOption = False,
     hot_start: HotStartOption = False,
-    cam_index: Annotated[
-        int | None,
-        typer.Option(
-            "--cam-index",
-            help="Camera index override for --warm-start / --hot-start "
-            "(default: value stored in the bundle, falling back to 0).",
-        ),
-    ] = None,
-    no_setup_hardware: Annotated[
-        bool,
-        typer.Option(
-            "--no-setup-hardware",
-            help="Don't auto-open the browser hardware-setup wizard on start.",
-        ),
-    ] = False,
+    cam_index: CameraIndexOption = None,
+    no_setup_hardware: NoSetupHardwareOption = False,
     auto_calibrate: Annotated[
         bool,
         typer.Option(
@@ -127,7 +131,8 @@ def server(
         bool,
         typer.Option(
             "--save-tool-calls",
-            help="Write every peek/screenshot output under the user data dir.",
+            help="Save images and element listings from peek, screenshots and "
+            "default gesture replies under the user data dir.",
         ),
     ] = CONFIG.server.save_tool_calls,
     save_snapshots: Annotated[
@@ -149,9 +154,8 @@ def server(
         bool,
         typer.Option(
             "--save-raw-camera",
-            help="Write every raw camera frame as it's captured under the user "
-            "data dir (calibration, peek, snapshot). Clear with "
-            "`physiclaw clear`.",
+            help="Save raw camera captures under the user data dir. Plain frames "
+            "and live video are excluded. Clear with `physiclaw clear`.",
         ),
     ] = CONFIG.server.save_raw_camera,
     *,
@@ -335,19 +339,15 @@ def _serve(
     on_started: Callable[[], None],
     runtime: ManagedRuntime | None = None,
 ) -> None:
-    """Serve the two planes from one process, two listeners.
+    """Run the control server and phone bridge on separate listeners.
 
-    Control (MCP + setup + calibrate) binds `host` (loopback by default) on
-    `port`; the phone bridge binds 0.0.0.0 on `port`+1 so ONLY those seven
-    routes are reachable from the LAN — the arm-driving surface can't be.
-    Two listeners because a wildcard and a specific bind on one port don't
-    coexist on Linux.
+    MCP, setup and Phone Control listen on `host` (loopback by default) at
+    `port`. The phone bridge serves only its own routes on 0.0.0.0 at
+    `port` + 1. Linux requires separate ports for these overlapping binds.
 
-    The bridge runs in a daemon thread (uvicorn skips signal handling off
-    the main thread); the control server keeps the main thread, so Ctrl-C
-    uvicorn handles signals and shuts down gracefully. A failed bridge stops
-    the control listener too; leaving this scope cancels startup and joins both
-    worker threads. Hardware bring-up starts only after both ASGI apps are up.
+    The control server runs on the main thread so Uvicorn can handle signals.
+    Hardware startup waits for both listeners. A bridge failure also stops
+    the control server.
     """
     import uvicorn
     from sse_starlette.sse import AppStatus
@@ -366,7 +366,8 @@ def _serve(
             stopping.set()
             if runtime is not None:
                 await runtime.stop(force=lambda: self.force_exit)
-                AppStatus.should_exit = True
+            # Close long-lived streams before Uvicorn waits for requests to finish.
+            AppStatus.should_exit = True
             log.info("Control service stopping")
             await super().shutdown(sockets=sockets)
             # On a second Ctrl+C Uvicorn can skip lifespan shutdown.
@@ -490,7 +491,7 @@ def _serve(
                     thread.join(timeout=SERVER_JOIN_SECONDS)
             if runtime is not None:
                 AppStatus.enable_automatic_graceful_drain = automatic_drain
-                AppStatus.should_exit = was_exiting
+            AppStatus.should_exit = was_exiting
     if failures:
         exit_error(failures[0])
     for thread in threads:
@@ -690,12 +691,7 @@ def _resolve_runtime_model(*, no_runtime: bool) -> tuple[str | None, str | None,
 
 
 def _log_endpoints(host: str, port: int, *, no_runtime: bool) -> None:
-    """Log the MCP URL, the QR link, and the phone /bridge URLs — primary
-    (mDNS, survives IP changes) plus IP fallback, or a single URL and a
-    LocalHostName tip when the two coincide. Without a built-in runtime
-    (--no-runtime / `physiclaw mcp`) an external MCP client is the consumer,
-    so the /mcp line carries the connect hint — dialable via
-    `config.url_host`, since the client pastes it."""
+    """Log the MCP, Phone Control and phone bridge addresses."""
     log = logging.getLogger(__name__)
     from physiclaw.common import paths
     from physiclaw.core.bridge import bridge_base_urls
@@ -703,6 +699,7 @@ def _log_endpoints(host: str, port: int, *, no_runtime: bool) -> None:
     primary, fallback = bridge_base_urls(port)
     base = f"http://{url_host(host)}:{port}"
     log.info("MCP: %s/mcp", base, extra={"console": no_runtime})
+    log.info("Phone Control: %s/control", base, extra={"console": no_runtime})
     log.info("Phone: %s/bridge", primary, extra={"console": True})
     log.info("QR code: %s/api/bridge/qr (scan with your phone)", base)
     if primary != fallback:

@@ -28,9 +28,11 @@ def wire_locked(rig: MagicMock) -> MagicMock:
     """
 
     @contextmanager
-    def _locked():
+    def _locked(*, check=None, read_only=False):
         rig.acquire()
         try:
+            if check is not None:
+                check()
             yield
         finally:
             rig.release()

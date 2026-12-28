@@ -17,15 +17,39 @@ for (const language of ['en', 'zh']) {
       const learning = language === 'en' ? /learn your chat app and keyboard layout/ : /熟悉聊天应用和键盘布局/;
       assert.match(text, noRuntime ? mcp : learning);
       assert.doesNotMatch(text, noRuntime ? learning : mcp);
+      const control = ui.el('openControl');
+      if (noRuntime) {
+        assert.match(text, language === 'en' ? /in this browser.*connect your agent/ : /浏览器.*接入智能体/);
+        assert.doesNotMatch(text, /close this tab|关闭这个标签页/);
+        assert.equal(control.textContent, language === 'en' ? 'Open Phone Control' : '打开手机控制');
+        assert.equal(control.hidden, false);
+      } else {
+        assert.equal(control, null);
+      }
     });
   }
 }
+
+test('Enter respects focused controls before using the setup shortcut', async () => {
+  const ui = await createSetup({noRuntime: true, initial: {ready: true}});
+  const control = ui.el('openControl');
+  let clicks = 0;
+  control.onclick = () => clicks++;
+  const keydown = ui.document.listeners.get('keydown');
+  for (const target of [ui.el('langToggle'), ui.el('themeToggle'), control]) {
+    keydown({key: 'Enter', target, preventDefault: () => assert.fail('Intercepted native Enter')});
+  }
+  assert.equal(clicks, 0);
+  keydown({key: 'Enter', target: ui.document.body, preventDefault() {}});
+  assert.equal(clicks, 1);
+});
 
 test('MCP completion shows the current server address, including a custom port', async () => {
   const ui = await createSetup({noRuntime: true, initial: {ready: true},
     origin: 'http://[::1]:9123'});
 
   assert.equal(ui.el('mcpAddress').textContent, 'http://[::1]:9123/mcp');
+  assert.equal(ui.el('openControl').getAttribute('href'), '/control');
   assert.equal(posts(ui).length, 0);
 });
 
@@ -39,11 +63,13 @@ test('MCP indicator waits for a live response before showing connected', async (
 
   assert.equal(indicator.dataset.state, 'checking');
   assert.equal(ui.el('mcpStatus').textContent, 'Checking…');
+  assert.equal(ui.el('openControl').hidden, true);
   pending.resolve({ready: true});
   await ui.flush();
 
   assert.equal(indicator.dataset.state, 'online');
   assert.equal(ui.el('mcpStatus').textContent, 'Online');
+  assert.equal(ui.el('openControl').hidden, false);
   assert.ok(!indicator.title);
   assert.ok(!indicator.querySelector('.mcp-label').title);
   assert.ok(!ui.el('mcpAddress').title);
@@ -64,16 +90,20 @@ for (const [failure, response] of [
     await ui.advance(3000);
     assert.equal(indicator.dataset.state, 'offline');
     assert.equal(ui.el('mcpStatus').textContent, '离线');
+    assert.equal(ui.el('openControl').hidden, true);
+    assert.equal(ui.el('mcpStatus').classList.contains('sr-only'), false);
 
     ui.overrides.delete('/api/status');
     ui.status.ready = false;
     await ui.advance(3000);
     assert.equal(indicator.dataset.state, 'waiting');
     assert.equal(ui.el('mcpStatus').textContent, '待设置');
+    assert.equal(ui.el('openControl').hidden, true);
 
     ui.status.ready = true;
     await ui.advance(3000);
     assert.equal(indicator.dataset.state, 'online');
+    assert.equal(ui.el('openControl').hidden, false);
     assert.equal(posts(ui).length, 0);
   });
 }

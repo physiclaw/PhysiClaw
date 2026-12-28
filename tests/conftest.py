@@ -70,6 +70,23 @@ def mcp_schemas():
 
 
 @pytest.fixture
+def wired_mcp_server(mocker):
+    """Real MCP tools and gesture handling on a ready rig with simulated devices."""
+    from physiclaw.core.server import app
+    from tests.core.orchestration.conftest import _at_double, _wire_rig
+
+    server = app.build_server()
+    phone = server.physiclaw
+    _, camera = _wire_rig(phone.rig)
+    camera.exposure_tunable = False
+    phone.rig._assistive_touch = _at_double()
+    phone.rig.mark_ready()
+    phone._observer.GESTURE_SETTLE_SECONDS = 0
+    mocker.patch("physiclaw.common.dumps.save_tool_call")
+    return server
+
+
+@pytest.fixture
 def observation_blocks():
     """Fresh, runtime-shaped image/listing pairs with real encoded pixels."""
     import base64

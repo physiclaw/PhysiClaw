@@ -18,6 +18,7 @@ import pytest
 from physiclaw.common.listing import LISTING_HEADER
 from physiclaw.core.calibration.transforms import ScreenTransforms
 from physiclaw.core.hardware import exposure
+from physiclaw.core.hardware.frame_reader import PublishedFrame
 from physiclaw.core.orchestration import (
     gestures,
     observation,
@@ -26,7 +27,9 @@ from physiclaw.core.orchestration import (
 )
 from physiclaw.core.orchestration.clipboard import ClipboardSyncError
 from physiclaw.core.orchestration.orchestrator import PhysiClaw
+from physiclaw.core.orchestration.rig import TOOL_LOCK_WAIT_SECONDS
 from physiclaw.core.vision import quality
+from physiclaw.core.vision.util import encode_view_jpeg
 from tests.timing_helpers import WAIT_TIMEOUT
 
 # ---------- Fixtures ----------
@@ -208,9 +211,9 @@ def test_become_ready_concurrent_requests_share_one_completed_tune(
         assert finish.wait(WAIT_TIMEOUT)
         return exposure.TuneResult("auto", None, True, "settled")
 
-    def wait_for_lock(wait_seconds=0):
+    def wait_for_lock(wait_seconds=0, **kwargs):
         waiting.set()
-        return acquire(wait_seconds=wait_seconds)
+        return acquire(wait_seconds=wait_seconds, **kwargs)
 
     tune = mocker.patch.object(exposure, "converge", side_effect=converge)
 
@@ -404,6 +407,7 @@ def test_tilted_camera_raw_pixels_and_listed_box_reach_the_same_tap(
     camera = np.full((1920, 1080, 3), 90, dtype=np.uint8)
     cv2.circle(camera, transforms.pct_to_cam_pixel(*target), 16, (250, 250, 250), -1)
     pc.rig._cam.snapshot.return_value = camera
+    pc.rig._cam.preview_with_time.return_value = PublishedFrame(camera, 100.0)
 
     def locate_marker(frame, **kwargs):
         x, y, w, h = cv2.boundingRect(
@@ -417,8 +421,14 @@ def test_tilted_camera_raw_pixels_and_listed_box_reach_the_same_tap(
     ocr.return_value.read.side_effect = lambda frame: [
         TextResult("Books", locate_marker(frame)[0].bbox, 0.9)
     ]
+    # A plain frame uses the same coordinates, even during a gesture.
+    with pc.rig.locked(read_only=True):
+        plain = pc.frame()
+    assert not pc.rig._arm.method_calls
+    pc.rig._cam.snapshot.assert_not_called()
     pc.enabled_detectors = ()
     raw = pc.peek()
+    assert raw.jpeg == plain
     image = decode_image(raw.jpeg)
     assert raw.listing == LISTING_HEADER
     assert image.shape[:2] == (500, 230)
@@ -468,11 +478,12 @@ def test_tilted_camera_raw_pixels_and_listed_box_reach_the_same_tap(
     ocr.assert_called_once()
 
 
-def test_unlock_without_ocr_fails_before_moving(pc, wire_rig):
+@pytest.mark.parametrize("observe", ["peek", "frame", "none"])
+def test_unlock_without_ocr_fails_before_moving(pc, wire_rig, observe):
     wire_rig(pc.rig)
     pc.enabled_detectors = ("icon",)
     with pytest.raises(RuntimeError, match="unlock_phone requires OCR"):
-        pc.unlock_phone()
+        pc.unlock_phone(observe=observe)
     assert not pc.rig._arm.method_calls
     pc.rig._cam.snapshot.assert_not_called()
 
@@ -796,6 +807,23 @@ def test_sequence_runs_steps_in_order(pc: PhysiClaw, wire_rig) -> None:
     assert lines[1].startswith("2 double_tap ok")
 
 
+@pytest.mark.parametrize("length", [0, 10_001])
+def test_sequence_enforces_the_clipboard_limit_before_pasting(
+    pc, wire_rig, mocker, length
+):
+    arm, _ = wire_rig(pc.rig)
+    sync = mocker.patch.object(pc.rig, "sync_clipboard")
+    tap = {"tool_name": "tap", "arg": [0.1, 0.1, 0.2, 0.2]}
+    copy = {"tool_name": "send_to_clipboard", "arg": "x" * length}
+
+    result = pc.sequence([tap, copy, tap], observe="none")
+
+    assert "1 tap ok" in result.text
+    assert "2 send_to_clipboard FAIL" in result.text
+    arm.tap.assert_called_once()
+    sync.assert_not_called()
+
+
 def test_sequence_stops_on_first_failure(pc: PhysiClaw, wire_rig) -> None:
     arm, _ = wire_rig(pc.rig)
     arm.tap.side_effect = [None, RuntimeError("arm jammed")]
@@ -1020,6 +1048,145 @@ def test_low_detail_withholds_verdict_but_keeps_view(
 
 
 # ---------- fused post-gesture view ----------
+
+
+def test_action_guard_preserves_default_observation(mocker, pc, wire_rig):
+    arm, _ = wire_rig(pc.rig)
+    frame = np.full((200, 100, 3), 128, dtype=np.uint8)
+    _wire_verdict_frames(mocker, pc, [frame, frame])
+
+    def check():
+        pc.rig.assert_locked()
+        assert not arm.method_calls
+
+    guard = Mock(side_effect=check)
+    with pc.action_guard(check=guard):
+        out = pc.tap([0.1, 0.1, 0.2, 0.2])
+
+    guard.assert_called_once_with()
+    assert out.jpeg == b"VIEW_JPG" and out.listing == "LISTING"
+    assert "screen: no visible change" in out.text
+
+
+@pytest.mark.parametrize(
+    ("tool", "args"),
+    [
+        ("tap", ([0.1, 0.1, 0.2, 0.2],)),
+        ("double_tap", ([0.1, 0.1, 0.2, 0.2],)),
+        ("long_press", ([0.1, 0.1, 0.2, 0.2],)),
+        ("swipe", ([0.1, 0.1, 0.2, 0.2], "up")),
+        ("go_back", ()),
+        ("home_screen", ()),
+        ("force_quit", ()),
+        ("sequence", ([{"tool_name": "tap", "arg": [0.1, 0.1, 0.2, 0.2]}] * 2,)),
+    ],
+)
+def test_action_only_skips_all_observation_work(mocker, pc, wire_rig, tool, args):
+    arm, camera = wire_rig(pc.rig)
+    acquire = mocker.spy(pc.rig, "acquire")
+    park = mocker.spy(pc.rig, "park")
+    observe = mocker.spy(pc._observer, "with_view")
+    sleep = mocker.patch.object(time, "sleep")
+
+    out = getattr(pc, tool)(*args, observe="none")
+
+    assert out.text and "screen:" not in out.text
+    assert out.jpeg is out.listing is out.observed_after is None
+    assert out.detect == ()
+    assert arm.rapid_to.call_count > 2 and park.call_count == 2
+    assert not camera.method_calls
+    observe.assert_not_called()
+    sleep.assert_not_called()
+    acquire.assert_called_once()
+    assert acquire.call_args.args == (TOOL_LOCK_WAIT_SECONDS,)
+
+
+def test_plain_frame_uses_one_new_publication_after_the_final_park(
+    mocker, pc, wire_rig
+):
+    arm, camera = wire_rig(pc.rig)
+    pixels = np.full((80, 40, 3), 128, dtype=np.uint8)
+    park = mocker.spy(pc.rig, "park")
+    detect = mocker.patch.object(pc.perception, "detect")
+    assess = mocker.patch.object(quality, "assess")
+    sleep = mocker.patch.object(time, "sleep")
+    mocker.patch.object(perception, "rectify_phone_screen", return_value=pixels)
+
+    def publish(*, next_timeout, previous_at):
+        assert previous_at is None
+        assert 0 < next_timeout <= 1
+        assert not pc.rig.busy and park.call_count == 2
+        assert arm.tap.call_count == 2
+        return PublishedFrame(pixels, time.time())
+
+    camera.preview_with_time.side_effect = publish
+    steps = [{"tool_name": "tap", "arg": [0.1, 0.1, 0.2, 0.2]}] * 2
+
+    out = pc.sequence(steps, observe="frame")
+
+    assert "2 tap ok" in out.text and "screen:" not in out.text
+    assert out.jpeg == encode_view_jpeg(pixels)
+    assert out.observed_after >= pc.rig.revision.finished_at
+    assert out.listing is None and out.detect == ()
+    camera.preview_with_time.assert_called_once()
+    camera.snapshot.assert_not_called()
+    detect.assert_not_called()
+    assess.assert_not_called()
+    sleep.assert_not_called()
+
+
+def test_frame_timeout_preserves_action_result_without_repeating_motion(pc, wire_rig):
+    arm, camera = wire_rig(pc.rig)
+    camera.preview_with_time.return_value = None
+
+    out = pc.tap([0.1, 0.1, 0.2, 0.2], observe="frame")
+
+    assert out.text.startswith("Tapped") and out.jpeg is None
+    arm.tap.assert_called_once()
+    camera.preview_with_time.assert_called_once()
+    camera.snapshot.assert_not_called()
+
+
+def test_intervening_gesture_cannot_supply_previous_gestures_frame(
+    mocker, pc, wire_rig
+):
+    arm, _ = wire_rig(pc.rig)
+
+    def interrupted(**kwargs):
+        pc.go_back(observe="none")
+        return perception.Preview(b"other screen", time.time())
+
+    mocker.patch.object(pc.perception, "preview", side_effect=interrupted)
+
+    out = pc.tap([0.1, 0.1, 0.2, 0.2], observe="frame")
+
+    assert out.text.startswith("Tapped") and out.jpeg is None
+    arm.tap.assert_called_once()
+    arm.swipe_to.assert_called_once()
+
+
+def test_invalid_observation_rejected_before_motion(pc, wire_rig):
+    arm, camera = wire_rig(pc.rig)
+    with pytest.raises(ValueError, match="observe"):
+        pc.home_screen(observe="video")
+    assert not arm.method_calls and not camera.method_calls
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        {"tool_name": "tap", "arg": [0.1, 0.1, 0.2, 0.2], "observe": "none"},
+        {
+            "tool_name": "swipe",
+            "arg": {"bbox": [0.1, 0.1, 0.2, 0.2], "direction": "up", "observe": "peek"},
+        },
+    ],
+)
+def test_nested_observation_rejected_before_first_step(pc, wire_rig, step):
+    arm, camera = wire_rig(pc.rig)
+    with pytest.raises(ValueError, match="observe once"):
+        pc.sequence([{"tool_name": "tap", "arg": [0.1, 0.1, 0.2, 0.2]}, step])
+    assert not arm.method_calls and not camera.method_calls
 
 
 def test_gesture_returns_fused_view(mocker, pc: PhysiClaw, wire_rig) -> None:

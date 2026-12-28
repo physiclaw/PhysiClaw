@@ -536,13 +536,16 @@ _FIELD_COMMENTS: dict[tuple[str, str], str] = {
         "log_max_bytes",
     ): "UTF-8 byte limit per operational log file (10 MiB)",
     ("retention", "log_backup_count"): "maximum numbered archives per service",
-    ("server", "save_tool_calls"): "dump every peek/screenshot output",
+    ("server", "save_tool_calls"): "save tool images with their element listings",
     (
         "server",
         "save_snapshots",
     ): "dump each snapshot frame (rotated, with bbox overlay)",
     ("server", "save_screenshots"): "dump every raw phone-own screenshot",
-    ("server", "save_raw_camera"): "dump every raw camera frame at capture",
+    (
+        "server",
+        "save_raw_camera",
+    ): "save raw captures except plain frames and live video",
     (
         "agent",
         "plugins",

@@ -413,6 +413,7 @@ def test_installer_preserves_logs_when_interrupt_check_fails(bundle, tmp_path, m
         ("http-error", "HTTP Error 503"),
         ("redirect", "Unexpected HTTP response"),
         ("bad-page", "did not serve the packaged /setup-hardware page"),
+        ("bad-control", "did not serve the packaged /control page"),
         ("bad-bridge", "did not serve the packaged /bridge page"),
         ("shutdown-error", "failed during interrupt"),
         ("stale-state", "state survived interrupt"),
@@ -476,9 +477,11 @@ def test_server_smoke_checks_http_and_always_stops(
                     else:
                         self.send_header("Content-Type", "text/html")
                         body = "<html>packaged page</html>"
-                        if (mode == "bad-page" and self.path == "/setup-hardware") or (
-                            mode == "bad-bridge" and self.path == "/bridge"
-                        ):
+                        if self.path == {
+                            "bad-page": "/setup-hardware",
+                            "bad-control": "/control",
+                            "bad-bridge": "/bridge",
+                        }.get(mode):
                             body = "missing page"
                     self.end_headers()
                     self.wfile.write(body.encode())
@@ -613,7 +616,8 @@ def test_server_smoke_checks_http_and_always_stops(
         assert "CONSOLE_INTERRUPT" in output
         assert "interrupt passed; state cleared and both listeners closed" in output
         assert all(
-            path in output for path in ("/api/status", "/setup-hardware", "/bridge")
+            path in output
+            for path in ("/api/status", "/setup-hardware", "/control", "/bridge")
         )
 
 

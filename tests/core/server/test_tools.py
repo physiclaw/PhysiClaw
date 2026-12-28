@@ -1,15 +1,4 @@
-"""Tests for `physiclaw.core.server.tools` — MCP tool registrations.
-
-Each tool is registered via `@mcp.tool()` and delegates to a method on
-the PhysiClaw orchestrator via `asyncio.to_thread`. We feed register a
-fake mcp that records and exposes each registered tool, then invoke
-each one and verify it dispatches with the right args, returns the
-right shape, and ends with the right hint constant.
-
-Hint strings are pinned to module-level constants in `tools.py`. Any
-silent reword to a hint surfaces here as a failed test — the hints
-are part of the prompt contract sent to the agent.
-"""
+"""Check tool dispatch directly and verify schemas and replies through MCP."""
 
 from __future__ import annotations
 
@@ -22,19 +11,25 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.types import ImageContent, TextContent
 
-from physiclaw.common.gesture_vocab import CAMERA_VIEW_TOOLS
+from physiclaw.common.gesture_vocab import (
+    CAMERA_VIEW_TOOLS,
+    GESTURE_TOOLS,
+    SWIPE_FIELDS,
+)
 from physiclaw.common.listing import KINDS, LISTING_HEADER
 from physiclaw.common.mcp_blocks import McpImage
-from physiclaw.contract.observation import OBSERVATION_META, read_observation
+from physiclaw.contract.observation import read_observation
 from physiclaw.core.orchestration import GestureResult, ViewResult
-from physiclaw.core.server import tools as tools_mod
+from physiclaw.core.server import tools
+from physiclaw.core.server.mcp import CLIPBOARD_HINT, GESTURE_HINTS, NO_VIEW_FALLBACK
 
 # ---------- Fake MCP ----------
 
 
 class FakeMcp:
+    """Record the decorated coroutines for direct dispatch tests."""
+
     save_tool_call: Mock
-    """Records every @mcp.tool()'d coroutine in registration order."""
 
     def __init__(self) -> None:
         self.tools: dict[str, Callable[..., Awaitable[object]]] = {}
@@ -54,21 +49,16 @@ class FakeMcp:
 
 @pytest.fixture
 def registered(mocker):
-    """Build a registered mcp + a bare-mock physiclaw.
-
-    Each test stubs only the orchestrator methods it touches. The
-    fixture itself sets nothing — fewer cross-test couplings, easier
-    to add new tools."""
+    """Register the real tool functions against a mock phone."""
     mcp = FakeMcp()
     pl = MagicMock()
     pl.enabled_detectors = KINDS
-    mcp.save_tool_call = mocker.patch.object(tools_mod, "save_tool_call")
-    tools_mod.register(MagicMock(tool=mcp.tool), pl)
+    mcp.save_tool_call = mocker.patch("physiclaw.common.dumps.save_tool_call")
+    tools.register(MagicMock(tool=mcp.tool), pl)
     return mcp, pl
 
 
 def _gr(text: str, *, with_view: bool = True):
-    """Fake GestureResult for orchestrator mocks."""
     if with_view:
         return GestureResult(text=text, jpeg=b"VIEW", listing="LISTING")
     return GestureResult(text=text)
@@ -85,7 +75,6 @@ def _image_block(image: ImageContent) -> McpImage:
 
 
 def _assert_view_reply(out, prefix: str, hint: str) -> None:
-    """Pin the fused-view reply shape: [text-with-hint, Image, listing]."""
     assert isinstance(out, list) and len(out) == 3
     assert out[0].startswith(prefix)
     assert out[0].endswith(hint)
@@ -97,36 +86,13 @@ def _assert_view_reply(out, prefix: str, hint: str) -> None:
 # ---------- Registration ----------
 
 
-def test_register_wires_all_expected_tools(registered) -> None:
-    """Every documented tool is registered. Set-based — answers
-    'is anything missing or extra' independent of order."""
-    mcp, _ = registered
-
-    expected = {
-        "peek",
-        "screenshot",
-        "tap",
-        "double_tap",
-        "long_press",
-        "swipe",
-        "home_screen",
-        "go_back",
-        "force_quit",
-        "unlock_phone",
-        "send_to_clipboard",
-        "sequence",
-    }
-    assert set(mcp.tools.keys()) == expected
-
-
 def test_tool_registration_order_is_stable(registered) -> None:
-    """Source order is wire order (per module docstring); LLM position
-    bias means changing it can change agent behavior. Lock the sequence."""
     mcp, _ = registered
-
-    assert list(mcp.tools.keys()) == [
+    assert list(mcp.tools) == [
         "peek",
         "screenshot",
+        "frame",
+        "stream",
         "tap",
         "double_tap",
         "long_press",
@@ -140,16 +106,15 @@ def test_tool_registration_order_is_stable(registered) -> None:
     ]
 
 
-def test_all_tools_disable_structured_output(registered) -> None:
-    """An `Image` in a reply is unserializable by the SDK's structured-
-    output path ("Unable to serialize unknown type") — every tool must
-    register with structured_output=False so results go through the
-    content-block conversion that handles Image."""
-    mcp, _ = registered
+def test_every_gesture_has_a_view_hint() -> None:
+    assert GESTURE_HINTS.keys() == GESTURE_TOOLS
 
-    assert all(
-        kw.get("structured_output") is False for kw in mcp.tool_kwargs.values()
-    ), mcp.tool_kwargs
+
+def test_only_the_video_descriptor_uses_structured_output(registered) -> None:
+    """The SDK must route images through its content-block conversion."""
+    mcp, _ = registered
+    for name, kwargs in mcp.tool_kwargs.items():
+        assert kwargs["structured_output"] is (name == "stream")
 
 
 # ---------- peek / screenshot ----------
@@ -195,47 +160,27 @@ async def test_screenshot_returns_image_and_listing(registered) -> None:
     )
 
 
-@pytest.mark.asyncio
-async def test_boundary_does_not_invent_missing_camera_timing(observation_blocks):
-    original = observation_blocks()[0]
-    metadata = original["_meta"][OBSERVATION_META]
-    image = ImageContent(
-        type="image",
-        data=original["data"],
-        mime_type="image/jpeg",
-        _meta={OBSERVATION_META: metadata, "other": {"value": 1}},
-    )
-
-    @tools_mod._boundary
-    async def camera_view():
-        return [image]
-
-    result = await camera_view()
-    assert result[0].meta[OBSERVATION_META]["observed_after"] is None
-    assert result[0].meta["other"] == {"value": 1}
-
-
 # ---------- tap / double_tap / long_press ----------
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("name", "bbox", "hint"),
+    ("name", "bbox"),
     [
-        ("tap", [0.1, 0.1, 0.2, 0.2], tools_mod.HINT_VIEW_AFTER_TAP),
-        ("double_tap", [0, 0, 1, 1], tools_mod.HINT_VIEW_AFTER_DOUBLE_TAP),
-        ("long_press", [0, 0, 1, 1], tools_mod.HINT_VIEW_AFTER_LONG_PRESS),
+        ("tap", [0.1, 0.1, 0.2, 0.2]),
+        ("double_tap", [0, 0, 1, 1]),
+        ("long_press", [0, 0, 1, 1]),
     ],
 )
-async def test_press_dispatches_and_appends_hint(registered, name, bbox, hint) -> None:
+async def test_press_dispatches_and_appends_hint(registered, name, bbox) -> None:
     mcp, pl = registered
     method = getattr(pl, name)
     method.return_value = _gr("pressed")
 
     out = await mcp.tools[name](bbox)
 
-    method.assert_called_once_with(bbox)
-    _assert_view_reply(out, "pressed ", hint)
+    method.assert_called_once_with(bbox, observe="peek")
+    _assert_view_reply(out, "pressed ", GESTURE_HINTS[name])
 
 
 # ---------- swipe ----------
@@ -248,8 +193,8 @@ async def test_swipe_dispatches_with_all_args(registered) -> None:
 
     out = await mcp.tools["swipe"]([0, 0, 1, 1], "up", "l", "fast")
 
-    pl.swipe.assert_called_once_with([0, 0, 1, 1], "up", "l", "fast")
-    _assert_view_reply(out, "swipe result ", tools_mod.HINT_VIEW_AFTER_SWIPE)
+    pl.swipe.assert_called_once_with([0, 0, 1, 1], "up", "l", "fast", observe="peek")
+    _assert_view_reply(out, "swipe result ", GESTURE_HINTS["swipe"])
 
 
 @pytest.mark.asyncio
@@ -268,7 +213,7 @@ async def test_swipe_defaults(registered, options, size, speed) -> None:
 
     await mcp.tools["swipe"](bbox, "down", **options)
 
-    pl.swipe.assert_called_once_with(bbox, "down", size, speed)
+    pl.swipe.assert_called_once_with(bbox, "down", size, speed, observe="peek")
 
 
 # ---------- Navigation ----------
@@ -276,30 +221,20 @@ async def test_swipe_defaults(registered, options, size, speed) -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("name", "hint"),
-    [
-        ("home_screen", tools_mod.HINT_VIEW_AFTER_HOME),
-        ("go_back", tools_mod.HINT_VIEW_AFTER_BACK),
-        ("force_quit", tools_mod.HINT_VIEW_AFTER_FORCE_QUIT),
-        ("unlock_phone", tools_mod.HINT_VIEW_AFTER_UNLOCK),
-    ],
+    "name", ["home_screen", "go_back", "force_quit", "unlock_phone"]
 )
-async def test_navigation_dispatches_and_appends_hint(registered, name, hint) -> None:
+async def test_navigation_dispatches_and_appends_hint(registered, name) -> None:
     mcp, pl = registered
     method = getattr(pl, name)
     method.return_value = _gr("navigated")
 
     out = await mcp.tools[name]()
 
-    method.assert_called_once_with()
-    _assert_view_reply(out, "navigated ", hint)
+    method.assert_called_once_with(observe="peek")
+    _assert_view_reply(out, "navigated ", GESTURE_HINTS[name])
 
 
 def test_unlock_docstring_quotes_the_current_passcode(registered) -> None:
-    # Same contract class as the retry trigger above: the docstring
-    # tells the agent (and the STUCK message tells the user) the literal
-    # passcode, so a UNLOCK_PASSCODE change that skips the docstring
-    # keeps steering everyone to the old code.
     from physiclaw.core.orchestration.gestures import UNLOCK_PASSCODE
 
     mcp, _ = registered
@@ -319,54 +254,40 @@ async def test_send_to_clipboard_dispatches_and_appends_hint(registered) -> None
 
     pl.send_to_clipboard.assert_called_once_with("hello world")
     assert out.startswith("clip result ")
-    assert out.endswith(tools_mod.HINT_AFTER_CLIPBOARD)
+    assert out.endswith(CLIPBOARD_HINT)
 
 
 # ---------- sequence ----------
 
 
-@pytest.mark.asyncio
-async def test_sequence_passes_actions_through(registered) -> None:
-    mcp, pl = registered
+@pytest.mark.parametrize("count", [2, 5])
+async def test_sequence_returns_one_view_after_all_steps(real, count) -> None:
+    mcp, pl = real
     pl.sequence.return_value = _gr("seq ok")
-    actions = [
-        {"tool_name": "tap", "arg": [0, 0, 1, 1]},
-        {"tool_name": "tap", "arg": [0, 0, 1, 1]},
-    ]
+    actions = [{"tool_name": "tap", "arg": [0, 0, 1, 1]} for _ in range(count)]
 
-    out = await mcp.tools["sequence"](actions)
+    reply = await mcp.call_tool("sequence", {"actions": actions})
 
-    pl.sequence.assert_called_once_with(actions)
-    # Hint sits on its own line after a result newline; view attached.
-    assert out[0].endswith("\n" + tools_mod.HINT_VIEW_AFTER_SEQUENCE)
-    assert isinstance(out[1], ImageContent)
+    pl.sequence.assert_called_once_with(actions, observe="peek")
+    receipt, image, listing = reply.content
+    assert receipt.text == "seq ok\n— the attached view follows the last attempted step"
+    assert isinstance(image, ImageContent)
+    assert listing.text == "LISTING"
 
 
-@pytest.mark.asyncio
-async def test_sequence_single_action(registered) -> None:
-    mcp, pl = registered
-    pl.sequence.return_value = _gr("ok")
-    actions = [{"tool_name": "send_to_clipboard", "arg": "hi"}]
+@pytest.mark.parametrize("count", [1, 6])
+async def test_sequence_rejects_invalid_step_count_before_motion(real, count) -> None:
+    mcp, pl = real
+    actions = [{"tool_name": "tap", "arg": [0, 0, 1, 1]} for _ in range(count)]
 
-    await mcp.tools["sequence"](actions)
+    with pytest.raises(ToolError, match="actions"):
+        await mcp.call_tool("sequence", {"actions": actions})
 
-    pl.sequence.assert_called_once_with(actions)
-
-
-@pytest.mark.asyncio
-async def test_sequence_all_five_actions(registered) -> None:
-    mcp, pl = registered
-    pl.sequence.return_value = _gr("ok")
-    actions = [{"tool_name": "tap", "arg": [0, 0, 1, 1]} for _ in range(5)]
-
-    await mcp.tools["sequence"](actions)
-
-    pl.sequence.assert_called_once_with(actions)
+    pl.sequence.assert_not_called()
 
 
 @pytest.mark.asyncio
 async def test_gesture_without_view_falls_back_to_text(registered) -> None:
-    # Camera/detector hiccup -> text-only reply routing the agent to peek.
     mcp, pl = registered
     pl.tap.return_value = _gr("tap result", with_view=False)
 
@@ -374,8 +295,8 @@ async def test_gesture_without_view_falls_back_to_text(registered) -> None:
 
     assert isinstance(out, str)
     assert out.startswith("tap result ")
-    assert out.endswith(tools_mod.NO_VIEW_FALLBACK)
-    assert tools_mod.HINT_VIEW_AFTER_TAP not in out
+    assert out.endswith(NO_VIEW_FALLBACK)
+    assert GESTURE_HINTS["tap"] not in out
 
 
 # ---------- Error propagation ----------
@@ -383,8 +304,6 @@ async def test_gesture_without_view_falls_back_to_text(registered) -> None:
 
 @pytest.mark.asyncio
 async def test_tap_propagates_hardware_error(registered) -> None:
-    """A declared rig failure crosses the boundary as `ToolError` with its
-    text intact: the SDK forwards that text, and the engine reads it."""
     mcp, pl = registered
     pl.tap.side_effect = RuntimeError("stylus offline")
 
@@ -411,16 +330,13 @@ async def test_screenshot_propagates_timeout_error(registered) -> None:
 
 
 @pytest.mark.asyncio
-async def test_sequence_propagates_mid_flight_failure(registered) -> None:
-    """`sequence` docstring promises stop-at-first-failure, no rollback.
-    The orchestrator's exception text must reach the caller verbatim."""
+async def test_sequence_propagates_orchestrator_error(registered) -> None:
     mcp, pl = registered
     pl.sequence.side_effect = ValueError("step 2: arm jammed")
+    actions = [{"tool_name": "tap", "arg": [0, 0, 1, 1]} for _ in range(2)]
 
     with pytest.raises(ToolError, match=r"^step 2: arm jammed$"):
-        await mcp.tools["sequence"](
-            {"tool_name": "tap", "arg": [0, 0, 1, 1]},
-        )
+        await mcp.tools["sequence"](actions)
 
 
 @pytest.mark.asyncio
@@ -432,26 +348,32 @@ async def test_send_to_clipboard_propagates_bridge_error(registered) -> None:
         await mcp.tools["send_to_clipboard"]("x")
 
 
-# FakeMcp bypasses SDK serialization. A union return annotation once made
-# MCPServer treat Image as structured output and fail here.
-
-
 @pytest.fixture
 def real():
-    """A real `MCPServer` with every tool registered over a mock rig."""
+    """Exercise SDK serialization with a mock phone."""
     mcp = MCPServer("t")
     pl = MagicMock()
     pl.enabled_detectors = KINDS
-    tools_mod.register(MagicMock(tool=mcp.tool), pl)
+    tools.register(MagicMock(tool=mcp.tool), pl)
     return mcp, pl
 
 
-async def test_detector_selection_is_absent_from_all_tool_schemas(real):
-    mcp, _ = real
-    schemas = {tool.name: tool.input_schema for tool in await mcp.list_tools()}
+def test_detector_selection_is_absent_from_all_tool_schemas(mcp_schemas):
+    schemas = {t["name"]: t["input_schema"] for t in mcp_schemas}
     assert schemas.keys() >= CAMERA_VIEW_TOOLS
     assert all("detect" not in schema["properties"] for schema in schemas.values())
     assert schemas["peek"]["properties"] == {}
+
+
+@pytest.mark.parametrize("tool", ["peek", "frame"])
+@pytest.mark.parametrize("jpeg", [None, b""], ids=["missing", "empty"])
+async def test_view_tool_rejects_missing_image(real, jpeg, tool) -> None:
+    mcp, pl = real
+    pl.peek.return_value = ViewResult(jpeg, LISTING_HEADER)
+    pl.frame.return_value = jpeg
+
+    with pytest.raises(ToolError, match="incomplete screen view"):
+        await mcp.call_tool(tool, {})
 
 
 @pytest.mark.asyncio
@@ -490,11 +412,9 @@ async def test_mcp_views_bind_listing_and_capture_time(
         )
     args = {"bbox": [0, 0, 1, 1]} if tool == "tap" else {}
     blocks = (await mcp.call_tool(tool, args)).content
-    assert method.call_args.kwargs == {}
+    assert method.call_args.kwargs == ({"observe": "peek"} if tool == "tap" else {})
     if tool == "tap":
-        assert (
-            blocks[0].text == f"Done | screen: changed {tools_mod.HINT_VIEW_AFTER_TAP}"
-        )
+        assert blocks[0].text == f"Done | screen: changed {GESTURE_HINTS['tap']}"
         blocks = blocks[1:]
     if tool == "peek":
         assert blocks[-1].text == "soft frame"
@@ -521,7 +441,7 @@ async def test_real_mcpserver_serializes_text_fallback_and_view_tools(real) -> N
     fallback = (await mcp.call_tool("go_back", {})).content
     assert isinstance(fallback[0], TextContent)
     assert fallback[0].text.startswith("Swiped right from the left edge")
-    assert tools_mod.NO_VIEW_FALLBACK in fallback[0].text
+    assert NO_VIEW_FALLBACK in fallback[0].text
 
     view = (await mcp.call_tool("peek", {})).content
     assert isinstance(view[0], ImageContent)
@@ -530,8 +450,6 @@ async def test_real_mcpserver_serializes_text_fallback_and_view_tools(real) -> N
 
 @pytest.mark.asyncio
 async def test_real_mcpserver_forwards_tool_failure_text(real) -> None:
-    """A declared rig failure crosses the wire verbatim, not as the SDK's
-    masked "Error executing tool tap"."""
     mcp, pl = real
     pl.tap.side_effect = RuntimeError("stylus offline")
 
@@ -542,7 +460,6 @@ async def test_real_mcpserver_forwards_tool_failure_text(real) -> None:
 
 @pytest.mark.asyncio
 async def test_real_mcpserver_keeps_a_crash_masked(real) -> None:
-    """A bug outside the declared failure types keeps the SDK's masking."""
     mcp, pl = real
     pl.tap.side_effect = AttributeError("'NoneType' object has no attribute 'x'")
 
@@ -560,3 +477,99 @@ async def test_regression_mcp_rejects_non_numeric_bbox_before_gesture(real, coor
         await mcp.call_tool("tap", {"bbox": [coordinate, 0.1, 0.2, 0.2]})
 
     pl.tap.assert_not_called()
+
+
+def test_gestures_share_one_optional_observation_schema(mcp_schemas):
+    schemas = {t["name"]: t["input_schema"] for t in mcp_schemas}
+    mode = schemas["tap"]["properties"]["observe"]
+
+    assert set(schemas["swipe"]["properties"]) == {*SWIPE_FIELDS, "observe"}
+    assert mode["default"] == "peek"
+    assert mode["enum"] == ["peek", "frame", "none"]
+    assert all(f"`{name}`" in mode["description"] for name in mode["enum"])
+    for name, schema in schemas.items():
+        props = schema["properties"]
+        assert not (props.keys() & {"if_frame", "if_revision", "max_age_ms"})
+        if name in GESTURE_TOOLS:
+            assert props["observe"] == mode
+            assert "observe" not in schema.get("required", [])
+        else:
+            assert "observe" not in props
+
+
+@pytest.mark.parametrize("observe", ["", "video", "Peek", False, None])
+async def test_invalid_observation_never_reaches_the_rig(real, observe):
+    mcp, pl = real
+    with pytest.raises(ToolError, match="observe"):
+        await mcp.call_tool("tap", {"bbox": [0, 0, 1, 1], "observe": observe})
+    pl.tap.assert_not_called()
+
+
+async def test_frame_is_one_plain_jpeg_without_an_element_listing(real, mocker):
+    mcp, pl = real
+    save = mocker.patch("physiclaw.common.dumps.save_tool_call")
+    pl.frame.return_value = b"FRAME"
+    blocks = (await mcp.call_tool("frame", {})).content
+    assert len(blocks) == 1
+    image = blocks[0]
+    assert isinstance(image, ImageContent)
+    assert image.mime_type == "image/jpeg"
+    assert base64.b64decode(image.data) == b"FRAME"
+    assert image.meta is None
+    save.assert_not_called()
+    pl.peek.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("name", "args"),
+    [
+        ("tap", {"bbox": [0, 0, 1, 1]}),
+        ("double_tap", {"bbox": [0, 0, 1, 1]}),
+        ("long_press", {"bbox": [0, 0, 1, 1]}),
+        ("swipe", {"bbox": [0, 0, 1, 1], "direction": "up"}),
+        ("go_back", {}),
+        ("home_screen", {}),
+        ("force_quit", {}),
+        ("unlock_phone", {}),
+        ("sequence", {"actions": [{"tool_name": "tap", "arg": [0, 0, 1, 1]}] * 2}),
+    ],
+)
+@pytest.mark.parametrize("observe", ["none", "frame"])
+async def test_lightweight_replies_never_claim_annotated_evidence(
+    real, mocker, name, args, observe
+):
+    mcp, pl = real
+    save = mocker.patch("physiclaw.common.dumps.save_tool_call")
+    method = getattr(pl, name)
+    method.return_value = GestureResult(
+        "Done", jpeg=b"JPEG" if observe == "frame" else None, detect=()
+    )
+
+    blocks = (await mcp.call_tool(name, {**args, "observe": observe})).content
+
+    method.assert_called_once()
+    assert method.call_args.kwargs == {"observe": observe}
+    assert isinstance(blocks[0], TextContent)
+    assert blocks[0].text == "Done"
+    if observe == "none":
+        assert len(blocks) == 1
+    else:
+        assert len(blocks) == 2
+        image = blocks[1]
+        assert isinstance(image, ImageContent)
+        assert base64.b64decode(image.data) == b"JPEG"
+        assert image.meta is None
+    save.assert_not_called()
+
+
+@pytest.mark.parametrize("jpeg", [None, b""], ids=["missing", "empty"])
+async def test_missing_frame_retains_action_result_and_requests_only_a_view(real, jpeg):
+    mcp, pl = real
+    pl.tap.return_value = GestureResult("Tapped", jpeg=jpeg, detect=())
+    result = await mcp.call_tool("tap", {"bbox": [0, 0, 1, 1], "observe": "frame"})
+    assert not result.is_error
+    [text] = result.content
+    assert isinstance(text, TextContent)
+    assert text.text.startswith("Tapped")
+    assert "call `frame`" in text.text
+    pl.tap.assert_called_once()

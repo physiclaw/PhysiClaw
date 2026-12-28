@@ -80,13 +80,18 @@ def test_decode_invalid_output_rejects_whole_turn(actions, value):
 @pytest.mark.parametrize(
     "action",
     [
+        {"frame": {}},
+        {"stream": {}},
+        {"tap": {"bbox": [0, 0, 1, 1], "observe": "peek"}},
+        {"home_screen": {"observe": "frame"}},
         {"swipe": {"bbox": [0, 0, 1, 1], "direction": "up"}},
         {
             "sequence": {
+                "observe": "none",
                 "actions": [
                     {"tool_name": "tap", "arg": [0, 0, 1, 1]},
                     {"tool_name": "send_to_clipboard", "arg": "hello"},
-                ]
+                ],
             }
         },
         {
@@ -120,6 +125,15 @@ def test_decode_lower_roundtrip_does_not_mutate_input(actions, scratchpad, summa
         "summary": summary,
         "scratchpad": scratchpad,
     }
+
+
+def test_catalog_preserves_mcp_tools_and_observation_options(actions, mcp_schemas):
+    for tool, published in zip(actions.tools, mcp_schemas, strict=True):
+        assert tool["name"] == published["name"]
+        actual = tool["input_schema"]["properties"]
+        expected = published["input_schema"]["properties"]
+        assert actual.keys() == expected.keys()
+        assert actual.get("observe") == expected.get("observe")
 
 
 def test_catalog_local_precedence_and_snapshot_isolation(mcp_schemas):
@@ -366,6 +380,11 @@ def test_catalog_identity_ignores_object_key_order():
 def test_sequence_partial_catalog_keeps_only_eligible_members(mcp_schemas):
     tools = [t for t in mcp_schemas if t["name"] in ("sequence", "swipe")]
     actions = ActionCatalog.compile(tools, [], max_scratchpad=32)
+    inputs = {t["name"]: t["input_schema"]["properties"] for t in actions.tools}
+    (step,) = inputs["sequence"]["actions"]["items"]["oneOf"]
+    assert "observe" in inputs["sequence"]
+    assert "observe" in inputs["swipe"]
+    assert "observe" not in step["properties"]["arg"]["properties"]
     value = output(
         {
             "sequence": {
@@ -387,14 +406,29 @@ def test_sequence_partial_catalog_keeps_only_eligible_members(mcp_schemas):
     assert result.tool_calls[1].arguments == value["action"]["sequence"]
 
 
-def test_sequence_rejects_unknown_step_fields(actions):
-    value = output(
+def test_recorded_swipe_schema_before_observe_still_round_trips(mcp_schemas):
+    tools = deepcopy([t for t in mcp_schemas if t["name"] in ("sequence", "swipe")])
+    for tool in tools:
+        tool["input_schema"]["properties"].pop("observe")
+    catalog = ActionCatalog.compile(tools, [], max_scratchpad=32)
+    schemas = {tool["name"]: tool["input_schema"] for tool in catalog.tools}
+    (step,) = schemas["sequence"]["properties"]["actions"]["items"]["oneOf"]
+    assert step["properties"]["arg"] == schemas["swipe"]
+    assert ActionCatalog.from_recorded_schema(catalog.schema).schema == catalog.schema
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        {"tool_name": "tap", "arg": [0, 0, 1, 1], "extra": 3},
         {
-            "sequence": {
-                "actions": [{"tool_name": "tap", "arg": [0, 0, 1, 1], "extra": 3}] * 2
-            }
-        }
-    )
+            "tool_name": "swipe",
+            "arg": {"bbox": [0, 0, 1, 1], "direction": "up", "observe": "none"},
+        },
+    ],
+)
+def test_sequence_rejects_unknown_step_fields(actions, step):
+    value = output({"sequence": {"actions": [step] * 2}})
 
     with pytest.raises(ValidationError):
         actions.decode(value)
@@ -420,6 +454,15 @@ def test_catalog_rejects_unsupported_nested_types(kind):
     ]
 
     with pytest.raises(ValueError, match="unsupported schema type"):
+        ActionCatalog.compile(tools, [], max_scratchpad=32)
+
+
+def test_sequence_rejects_non_object_swipe_properties(mcp_schemas):
+    tools = deepcopy(mcp_schemas)
+    swipe = next(tool for tool in tools if tool["name"] == "swipe")
+    swipe["input_schema"]["properties"] = []
+
+    with pytest.raises(ValueError, match="schema"):
         ActionCatalog.compile(tools, [], max_scratchpad=32)
 
 

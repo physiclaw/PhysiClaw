@@ -16,6 +16,7 @@ from physiclaw.core.bridge import BridgeState, CalibrationState, PageState
 from physiclaw.core.server.assets import register as _register_assets
 from physiclaw.core.server.bridge import register as _register_bridge
 from physiclaw.core.server.bridge import register_phone as _register_bridge_phone
+from physiclaw.core.server.control import register as _register_control
 from physiclaw.core.server.mcp import build_mcp, mcp
 from physiclaw.core.server.planes import (
     ControlGate,
@@ -93,6 +94,7 @@ def build_server(
     phone_app = PhoneApp()
     _register_assets(mcp_)
     _register_tools(mcp_, pl)
+    _register_control(mcp_, pl)
     _register_status(mcp_, pl.rig)
     _register_bridge(mcp_, bridge, phone, pl.rig)
     _register_bridge_phone(phone_app, bridge, calib, phone)

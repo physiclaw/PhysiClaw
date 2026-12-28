@@ -23,12 +23,11 @@ from physiclaw.agent.engine import (
 )
 from physiclaw.common.config import CONFIG
 from physiclaw.common.gesture_vocab import (
-    NAV_TOOLS,
+    GESTURE_TOOLS,
     PRESS_TOOLS,
     RUN_MACRO,
     SEQUENCE,
     SWIPE,
-    UNLOCK_PHONE,
 )
 from physiclaw.contract.dto import AssistantMessage, ToolCall
 
@@ -500,7 +499,7 @@ class StuckBlock(DispatchGuard):
 # keyboard state unproven. A failed local tool (note, Skill, jobs) says
 # nothing about the phone, and demoting belief on it would disarm the
 # layout lint mid-typing.
-_SCREEN_TOOLS = _GESTURES | NAV_TOOLS | {UNLOCK_PHONE}
+_SCREEN_TOOLS = GESTURE_TOOLS | {RUN_MACRO}
 
 
 class KeyboardBelief(ResultObserver):

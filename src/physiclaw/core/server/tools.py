@@ -1,117 +1,23 @@
-"""Expose phone actions as MCP tools and format their results for the client.
-
-A tool's first sentence appears in the action catalog. The full docstring
-is its schema description, so keep parameter units and return behavior
-there. Registration order sets the order of the MCP tools in the catalog.
-
-Blocking rig calls run on worker threads. Reply helpers pair a gesture
-result with its screen view or explain how to recover a missing view.
-"""
+"""Declare MCP tools in catalog order. The SDK publishes their signatures and docstrings."""
 
 import asyncio
-import functools
-from collections.abc import Awaitable, Callable
-from typing import Literal
 
-from mcp.server.mcpserver import Image, MCPServer
-from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.mcpserver import MCPServer
 from mcp.types import ImageContent
 
-from physiclaw.common.dumps import save_tool_call
-from physiclaw.common.logger import logged
-from physiclaw.contract.observation import OBSERVATION_META, view_metadata
 from physiclaw.core import PhysiClaw
-from physiclaw.core.orchestration import GestureResult, ViewResult
-from physiclaw.core.server.types import Bbox, ClipboardText, SequenceActions
-
-# Gesture replies include a view. Asking the agent to peek again wastes a turn.
-HINT_VIEW_AFTER_TAP = (
-    "— read the attached view: did the value/state you targeted change?"
+from physiclaw.core.orchestration import ViewResult
+from physiclaw.core.orchestration.gestures import Direction, Size, Speed
+from physiclaw.core.server.mcp import (
+    GestureReply,
+    clipboard_reply,
+    gesture_reply,
+    jpeg_content,
+    tool_boundary,
+    view_reply,
 )
-HINT_VIEW_AFTER_DOUBLE_TAP = "— read the attached view: did the zoom / selection land?"
-HINT_VIEW_AFTER_LONG_PRESS = (
-    "— locate the menu item in the attached view before tapping it"
-)
-HINT_VIEW_AFTER_SWIPE = "— the attached view shows the page after the swipe"
-HINT_VIEW_AFTER_HOME = (
-    "— read the attached view. Home screen visible: the gesture is complete; "
-    "no recovery action is needed. Only if App Switcher is visible, dismiss "
-    "it by tapping a visible empty area; do not repeat `home_screen`"
-)
-HINT_VIEW_AFTER_BACK = (
-    "— if the page stayed open, look for a Back, Close, or Done control"
-)
-HINT_VIEW_AFTER_FORCE_QUIT = (
-    "— check the attached view: home screen means done, reopen the app "
-    "fresh; anything else means the gesture missed — recover from there"
-)
-HINT_VIEW_AFTER_UNLOCK = "— check the attached view: home screen means unlocked"
-HINT_AFTER_CLIPBOARD = (
-    "— now paste it. Target field's Paste box learned (SYSTEM § Screen "
-    "layout) or already grounded? Bundle `long_press` + `tap` Paste (+ the "
-    "next grounded taps) in ONE `sequence`. Otherwise: `long_press` the "
-    "field, then tap Paste from its attached view"
-)
-HINT_VIEW_AFTER_SEQUENCE = "— the attached view shows the state after the final step"
-
-# Appended instead of a view when the camera/detector hiccupped.
-NO_VIEW_FALLBACK = "(auto-view unavailable — retry `peek` for a fresh image)"
-
-
-def _view_reply(
-    name: str, view: ViewResult | GestureResult
-) -> list[str | ImageContent]:
-    """Return the image followed by its bound element listing."""
-    if view.jpeg is None or view.listing is None:
-        return []
-    save_tool_call(name, view.listing, view.jpeg)
-    image = Image(data=view.jpeg, format="jpeg").to_image_content()
-    try:
-        image.meta = {
-            OBSERVATION_META: view_metadata(
-                view.jpeg,
-                view.listing,
-                detect=view.detect,
-                source="screenshot" if name == "screenshot" else "camera",
-                observed_after=view.observed_after,
-                quality_warning=view.warning,
-            )
-        }
-    except ValueError:
-        # A bad view must still reach the LLM; it provides no decision evidence.
-        pass
-    return [image, view.listing]
-
-
-def _gesture_reply(
-    name: str, res: GestureResult, hint: str
-) -> str | list[str | ImageContent]:
-    """Return the action result and view, or a recovery hint if capture failed."""
-    blocks = _view_reply(name, res)
-    if not blocks:
-        return f"{res.text} {NO_VIEW_FALLBACK}"
-    return [f"{res.text} {hint}", *blocks]
-
-
-# Expected hardware, input and OS failures carry messages a client can act on.
-_SURFACED = (RuntimeError, ValueError, OSError)
-
-
-def _boundary[**P, R](fn: Callable[P, Awaitable[R]]) -> Callable[P, Awaitable[R]]:
-    """Log the call and expose expected rig errors to the MCP client as ToolError.
-
-    Unexpected exceptions propagate to the SDK's error handler.
-    """
-    logged_fn = logged(fn)
-
-    @functools.wraps(fn)
-    async def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
-        try:
-            return await logged_fn(*args, **kwargs)
-        except _SURFACED as e:
-            raise ToolError(str(e)) from e
-
-    return wrapper
+from physiclaw.core.server.types import Bbox, ClipboardText, Observe, SequenceActions
+from physiclaw.core.server.video import STREAM, StreamInfo
 
 
 def register(mcp: MCPServer, physiclaw: PhysiClaw) -> None:
@@ -120,7 +26,7 @@ def register(mcp: MCPServer, physiclaw: PhysiClaw) -> None:
     # ─── See ─────────────────────────────────────────────────
 
     @mcp.tool(structured_output=False)
-    @_boundary
+    @tool_boundary
     async def peek() -> list[str | ImageContent]:
         """Read the phone screen with the overhead camera when you need a fresh view.
 
@@ -134,17 +40,14 @@ def register(mcp: MCPServer, physiclaw: PhysiClaw) -> None:
             id [kind] "label" [left,top,right,bottom] conf
 
         If the listing contains only its header, measure the visible target's
-        normalized box from the JPEG. Gestures return their action result
-        followed by this camera view when available.
+        normalized box from the JPEG. By default, gestures return their
+        action result followed by this camera view when available.
         """
         view = await asyncio.to_thread(physiclaw.peek)
-        reply = _view_reply("peek", view)
-        if view.warning is not None:
-            reply.append(view.warning)
-        return reply
+        return view_reply("peek", view)
 
     @mcp.tool(structured_output=False)
-    @_boundary
+    @tool_boundary
     async def screenshot() -> list[str | ImageContent]:
         """Capture an iOS screenshot for fine detail or targets the camera misses.
 
@@ -156,53 +59,75 @@ def register(mcp: MCPServer, physiclaw: PhysiClaw) -> None:
         a captured box to confirm the target is still in the same place.
         """
         jpeg, listing = await asyncio.to_thread(physiclaw.screenshot)
-        return _view_reply(
-            "screenshot", ViewResult(jpeg, listing, detect=physiclaw.enabled_detectors)
-        )
+        view = ViewResult(jpeg, listing, detect=physiclaw.enabled_detectors)
+        return view_reply("screenshot", view)
+
+    @mcp.tool(structured_output=False)
+    @tool_boundary
+    async def frame() -> ImageContent:
+        """Get a single unannotated camera image of the phone screen.
+
+        Returns an upright, perspective-corrected JPEG without moving the
+        stylus. The stylus may be visible. Use `peek` for an element listing.
+        """
+        jpeg = await asyncio.to_thread(physiclaw.frame)
+        return jpeg_content(jpeg)
+
+    @mcp.tool(structured_output=True)
+    @tool_boundary
+    async def stream() -> StreamInfo:
+        """Get the URL for a live view of the phone screen.
+
+        Returns a relative URL, media type and maximum frame rate. Open the
+        URL on the MCP host and port to receive unannotated camera images
+        over MJPEG. Close the HTTP connection to stop viewing.
+        """
+        return STREAM
 
     # ─── Act ─────────────────────────────────────────────────
 
     @mcp.tool(structured_output=False)
-    @_boundary
-    async def tap(bbox: Bbox) -> list[str | ImageContent] | str:
+    @tool_boundary
+    async def tap(bbox: Bbox, observe: Observe = "peek") -> GestureReply:
         """Tap the center of a target box to activate a control or select an item.
 
-        Check the target in the attached view. The camera can report
+        Check the target after tapping. The camera can report
         `screen: no visible change` even when a value or toggle has changed.
         If the value is unreadable, inspect it before acting. If you confirm
         it stayed the same, retry at most once.
         """
-        res = await asyncio.to_thread(physiclaw.tap, bbox)
-        return _gesture_reply("tap", res, HINT_VIEW_AFTER_TAP)
+        result = await asyncio.to_thread(physiclaw.tap, bbox, observe=observe)
+        return gesture_reply("tap", result, observe)
 
     @mcp.tool(structured_output=False)
-    @_boundary
-    async def double_tap(bbox: Bbox) -> list[str | ImageContent] | str:
+    @tool_boundary
+    async def double_tap(bbox: Bbox, observe: Observe = "peek") -> GestureReply:
         """Tap the center of a box twice to zoom or select a word."""
-        res = await asyncio.to_thread(physiclaw.double_tap, bbox)
-        return _gesture_reply("double_tap", res, HINT_VIEW_AFTER_DOUBLE_TAP)
+        result = await asyncio.to_thread(physiclaw.double_tap, bbox, observe=observe)
+        return gesture_reply("double_tap", result, observe)
 
     @mcp.tool(structured_output=False)
-    @_boundary
-    async def long_press(bbox: Bbox) -> list[str | ImageContent] | str:
+    @tool_boundary
+    async def long_press(bbox: Bbox, observe: Observe = "peek") -> GestureReply:
         """Hold the center of a box to open a context menu or enter edit mode.
 
         To paste clipboard text, long-press the destination field. If Paste
-        appears, use its box from the attached view.
+        appears, use its box from the new view.
         """
-        res = await asyncio.to_thread(physiclaw.long_press, bbox)
-        return _gesture_reply("long_press", res, HINT_VIEW_AFTER_LONG_PRESS)
+        result = await asyncio.to_thread(physiclaw.long_press, bbox, observe=observe)
+        return gesture_reply("long_press", result, observe)
 
     # ─── Swipe ───────────────────────────────────────────────
 
     @mcp.tool(structured_output=False)
-    @_boundary
+    @tool_boundary
     async def swipe(
         bbox: Bbox,
-        direction: Literal["up", "down", "left", "right"],
-        size: Literal["s", "m", "l", "xl", "xxl"] = "m",
-        speed: Literal["slow", "medium", "fast"] = "medium",
-    ) -> list[str | ImageContent] | str:
+        direction: Direction,
+        size: Size = "m",
+        speed: Speed = "medium",
+        observe: Observe = "peek",
+    ) -> GestureReply:
         """Swipe from the center of a box to scroll, change pages, or dismiss a card.
 
         Direction follows the stylus on the phone screen. Swipe up to reveal
@@ -211,76 +136,80 @@ def register(mcp: MCPServer, physiclaw: PhysiClaw) -> None:
         `s`, `m`, `l`, `xl`, and `xxl` correspond to 10%, 30%, 50%, 75%,
         and 90%. The stroke stops at the screen edge if it reaches it sooner.
         """
-        res = await asyncio.to_thread(physiclaw.swipe, bbox, direction, size, speed)
-        return _gesture_reply("swipe", res, HINT_VIEW_AFTER_SWIPE)
+        result = await asyncio.to_thread(
+            physiclaw.swipe, bbox, direction, size, speed, observe=observe
+        )
+        return gesture_reply("swipe", result, observe)
 
     # ─── Navigate ────────────────────────────────────────────
 
     @mcp.tool(structured_output=False)
-    @_boundary
-    async def home_screen() -> list[str | ImageContent] | str:
+    @tool_boundary
+    async def home_screen(observe: Observe = "peek") -> GestureReply:
         """Swipe up from the bottom edge to leave an app for the Home Screen.
 
         Stop when the Home Screen is visible. If the gesture opens the App
         Switcher, tap an empty area outside the cards to dismiss it.
         """
-        res = await asyncio.to_thread(physiclaw.home_screen)
-        return _gesture_reply("home_screen", res, HINT_VIEW_AFTER_HOME)
+        result = await asyncio.to_thread(physiclaw.home_screen, observe=observe)
+        return gesture_reply("home_screen", result, observe)
 
     @mcp.tool(structured_output=False)
-    @_boundary
-    async def go_back() -> list[str | ImageContent] | str:
+    @tool_boundary
+    async def go_back(observe: Observe = "peek") -> GestureReply:
         """Try to go back one screen by swiping right from the left edge.
 
-        Check the attached view. If the page stays open, look for a Back
-        control. In a full-screen photo viewer, a sideways swipe may change
-        photos. Use the viewer's Close or Done control to leave it.
+        If the page stays open, look for a Back control. In a full-screen
+        photo viewer, a sideways swipe may change photos. Use the viewer's
+        Close or Done control to leave it.
         """
-        res = await asyncio.to_thread(physiclaw.go_back)
-        return _gesture_reply("go_back", res, HINT_VIEW_AFTER_BACK)
+        result = await asyncio.to_thread(physiclaw.go_back, observe=observe)
+        return gesture_reply("go_back", result, observe)
 
     @mcp.tool(structured_output=False)
-    @_boundary
-    async def force_quit() -> list[str | ImageContent] | str:
+    @tool_boundary
+    async def force_quit(observe: Observe = "peek") -> GestureReply:
         """Close the current app from the App Switcher when normal navigation is stuck.
 
         Swipes away the current app's card and dismisses the switcher.
         Confirm the Home Screen is visible before reopening the app.
         """
-        res = await asyncio.to_thread(physiclaw.force_quit)
-        return _gesture_reply("force_quit", res, HINT_VIEW_AFTER_FORCE_QUIT)
+        result = await asyncio.to_thread(physiclaw.force_quit, observe=observe)
+        return gesture_reply("force_quit", result, observe)
 
     @mcp.tool(structured_output=False)
-    @_boundary
-    async def unlock_phone() -> list[str | ImageContent] | str:
+    @tool_boundary
+    async def unlock_phone(observe: Observe = "peek") -> GestureReply:
         """Unlock the test phone when it is locked and uses the passcode `111111`.
 
-        Requires OCR. Wakes the phone, opens the keypad, and enters the code.
-        Check the attached view to confirm it unlocked. If the keypad was
-        missed and the phone is still locked, retry once. If it remains
-        locked, stop and report the failure.
+        Wakes the phone and enters the code. Locating the keypad always
+        requires OCR. Check that the phone unlocked.
+        If the keypad was missed and the phone is still locked, retry once.
+        If it remains locked, stop and report the failure.
         """
-        res = await asyncio.to_thread(physiclaw.unlock_phone)
-        return _gesture_reply("unlock_phone", res, HINT_VIEW_AFTER_UNLOCK)
+        result = await asyncio.to_thread(physiclaw.unlock_phone, observe=observe)
+        return gesture_reply("unlock_phone", result, observe)
 
     # ─── Text ────────────────────────────────────────────────
 
     @mcp.tool(structured_output=False)
-    @_boundary
+    @tool_boundary
     async def send_to_clipboard(text: ClipboardText) -> str:
         """Copy text to the phone's clipboard for pasting into a field.
 
-        After the copy succeeds, long-press the destination field and tap
+        Returns a text confirmation. Long-press the destination field and tap
         Paste (粘贴). If the field rejects paste, use the keyboard.
         """
         result = await asyncio.to_thread(physiclaw.send_to_clipboard, text)
-        return f"{result} {HINT_AFTER_CLIPBOARD}"
+        return clipboard_reply(result)
 
     # ─── Sequence ────────────────────────────────────────────
 
     @mcp.tool(structured_output=False)
-    @_boundary
-    async def sequence(actions: SequenceActions) -> list[str | ImageContent] | str:
+    @tool_boundary
+    async def sequence(
+        actions: SequenceActions, observe: Observe = "peek"
+    ) -> GestureReply:
         """Run 2–5 actions together when all targets are known and no step needs a fresh view.
 
         Ground each target in the current view or use a still-valid saved
@@ -295,8 +224,8 @@ def register(mcp: MCPServer, physiclaw: PhysiClaw) -> None:
         For `send_to_clipboard`, pass the text string.
 
         The result lists each attempted step. Execution stops at the first
-        reported failure and earlier actions stay in effect. The attached
-        view shows the screen after the last attempted step.
+        reported failure and earlier actions stay in effect. By default,
+        one camera view follows the last attempted step.
         """
-        res = await asyncio.to_thread(physiclaw.sequence, actions)
-        return _gesture_reply("sequence", res, f"\n{HINT_VIEW_AFTER_SEQUENCE}")
+        result = await asyncio.to_thread(physiclaw.sequence, actions, observe=observe)
+        return gesture_reply("sequence", result, observe)

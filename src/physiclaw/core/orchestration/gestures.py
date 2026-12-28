@@ -96,6 +96,10 @@ if len(set(UNLOCK_PASSCODE)) != 1:
     )
 
 
+class AssistiveTouchConflict(ValueError):
+    """A target or swipe path would hit the AssistiveTouch button."""
+
+
 class GestureValidator:
     """Read the current calibration for each gesture check."""
 
@@ -111,7 +115,7 @@ class GestureValidator:
         """Raise if the bbox center would hit the AssistiveTouch button."""
         cx, cy = self._transforms().bbox_center_pct(bbox)
         if self._assistive_touch().overlaps_at(cx, cy):
-            raise ValueError(
+            raise AssistiveTouchConflict(
                 f"{gesture} target {bbox} overlaps AssistiveTouch button — aim aside"
             )
 
@@ -123,7 +127,7 @@ class GestureValidator:
         cx, cy = t.bbox_center_pct(bbox)
         ex, ey = t.swipe_end_pct(bbox, direction, SWIPE_DISTANCES[size])
         if self._assistive_touch().swipe_crosses_at(cx, cy, ex, ey):
-            raise ValueError(
+            raise AssistiveTouchConflict(
                 f"swipe {direction} at {bbox} crosses AssistiveTouch button — aim aside"
             )
 

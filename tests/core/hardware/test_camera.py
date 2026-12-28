@@ -568,13 +568,13 @@ def test_close_during_reconnect_discards_verification_frame(mocker) -> None:
     assert replacement.released
 
 
-# ---------- _fresh_frame / accessors ----------
+# ---------- Frame accessors ----------
 
 
-def test_fresh_frame_returns_recent_copy(mocker) -> None:
+def test_raw_frame_with_time_returns_recent_copy(mocker) -> None:
     cam, _ = _ready_camera(mocker)
 
-    out = cam._fresh_frame()
+    out = cam._raw_frame_with_time()
 
     # Should be a copy of cam._frame.
     assert out is not None
@@ -583,13 +583,13 @@ def test_fresh_frame_returns_recent_copy(mocker) -> None:
     assert out.published_at == cam._reader._published_at
 
 
-def test_fresh_frame_returns_none_when_no_frame(mocker) -> None:
+def test_raw_frame_with_time_returns_none_when_no_frame(mocker) -> None:
     cam, _ = _ready_camera(mocker)
     cam._reader._frame = None
     cam._reader._frame_time = 0.0
     mocker.patch.object(FrameReader, "FRAME_WAIT_SECONDS", 0.01)
 
-    out = cam._fresh_frame()
+    out = cam._raw_frame_with_time()
 
     assert out is None
 
@@ -618,34 +618,97 @@ def test_raw_frame_does_not_rotate(mocker) -> None:
     np.testing.assert_array_equal(out, cam._reader._frame)
 
 
-def test_peek_applies_rotation(mocker) -> None:
+def test_rotated_frame_applies_calibration(mocker) -> None:
     cam, _ = _ready_camera(mocker)
     cam._reader.publish(_frame(h=2, w=4))  # distinct h/w to verify rotation
     cam.rotation = cv2.ROTATE_90_CLOCKWISE
 
-    out = cam.peek()
+    out = cam.rotated_frame()
 
     # 2x4 → rotated 90 CW = 4x2.
     assert out is not None
     assert out.shape[:2] == (4, 2)
 
 
-def test_peek_no_rotation_when_minus_one(mocker) -> None:
+def test_rotated_frame_skips_rotation_when_disabled(mocker) -> None:
     cam, _ = _ready_camera(mocker)
     cam.rotation = -1
 
-    out = cam.peek()
+    out = cam.rotated_frame()
 
     np.testing.assert_array_equal(out, cam._reader._frame)
 
 
-def test_peek_returns_none_when_no_frame(mocker) -> None:
+def test_rotated_frame_returns_none_when_unavailable(mocker) -> None:
     cam, _ = _ready_camera(mocker)
     cam._reader._frame = None
     cam._reader._frame_time = 0.0
     mocker.patch.object(FrameReader, "FRAME_WAIT_SECONDS", 0.01)
 
-    assert cam.peek() is None
+    assert cam.rotated_frame() is None
+
+
+@pytest.mark.parametrize("rotation", [-1, cv2.ROTATE_90_CLOCKWISE])
+def test_preview_keeps_rotation_and_time_without_recording_frames(mocker, rotation):
+    cam, _ = _ready_camera(mocker)
+    pixels = np.arange(24, dtype=np.uint8).reshape(2, 4, 3)
+    cam._reader.publish(pixels)
+    cam.rotation = rotation
+    record = mocker.patch.object(camera_mod, "record_frame")
+    raw = mocker.patch.object(camera_mod, "save_raw_camera")
+    snapshot = mocker.patch.object(camera_mod, "save_snapshot")
+
+    sample = present(cam.preview_with_time())
+    expected = pixels if rotation == -1 else cv2.rotate(pixels, rotation)
+    np.testing.assert_array_equal(sample.frame, expected)
+    assert not np.shares_memory(sample.frame, pixels)
+    assert sample.published_at == cam._reader._published_at
+    record.assert_not_called()
+    raw.assert_not_called()
+    snapshot.assert_not_called()
+
+    cam.snapshot_with_time()
+    record.assert_called_once()
+    raw.assert_called_once()
+    snapshot.assert_called_once()
+
+
+def test_preview_returns_none_without_recording_a_failed_read(mocker):
+    cam, _ = _ready_camera(mocker)
+    mocker.patch.object(cam._reader, "fresh_frame", return_value=None)
+    record = mocker.patch.object(camera_mod, "record_frame")
+    assert cam.preview_with_time() is None
+    record.assert_not_called()
+
+
+def test_preview_skips_an_already_displayed_frame_before_rotation(mocker):
+    cam, _ = _ready_camera(mocker)
+    cam.rotation = cv2.ROTATE_90_CLOCKWISE
+    first = present(cam.preview_with_time())
+    rotate = mocker.spy(cv2, "rotate")
+    mocker.patch.object(FrameReader, "FRAME_WAIT_SECONDS", 0)
+
+    assert cam.preview_with_time(previous_at=first.published_at) is None
+    rotate.assert_not_called()
+
+    mocker.patch("physiclaw.core.hardware.frame_reader.time.time", return_value=1100.1)
+    cam._reader.publish(_frame(h=10, w=20))
+    second = present(cam.preview_with_time(previous_at=first.published_at))
+    assert second.frame.shape == (20, 10, 3)
+    rotate.assert_called_once()
+
+
+def test_preview_after_motion_waits_for_new_pixels(mocker):
+    cam, _ = _ready_camera(mocker)
+    assert cam.preview_with_time() is not None
+    assert cam.preview_with_time(next_timeout=0) is None
+    new = np.full_like(cam._reader._frame, 42)
+    mocker.patch.object(
+        cam._reader._cond, "wait", side_effect=lambda timeout: cam._reader.publish(new)
+    )
+    sample = present(cam.preview_with_time(next_timeout=1))
+    np.testing.assert_array_equal(sample.frame, new)
+    assert sample.published_at == cam._reader._published_at
 
 
 def test_snapshot_draws_bbox_when_provided(mocker) -> None:
