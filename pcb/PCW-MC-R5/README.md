@@ -81,7 +81,7 @@ See `output/review/view/probe-map.svg` for the top-side pad locations.
 | TP5 | 12V | V12 | Protected supply after F1 and Q4 |
 | TP6 | GND | GND | Ground beside TP5 |
 | TP7 | TMC | TMC_BUS | Shared driver UART |
-| TP8 | DIS | DRIVERS_DISABLE | High disables both drivers |
+| TP8 | ENN | DRIVERS_DISABLE | High disables both drivers |
 
 ## Manual USB recovery
 
