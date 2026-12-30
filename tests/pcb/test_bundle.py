@@ -87,7 +87,7 @@ def test_only_order_and_design_files(builds):
 def test_system_extractor_preserves_pack_time(builds):
     if os.name == "nt":
         command = [
-            "powershell.exe",
+            shutil.which("pwsh") or "powershell.exe",
             "-NoProfile",
             "-NonInteractive",
             "-Command",

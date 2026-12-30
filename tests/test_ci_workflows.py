@@ -5,6 +5,7 @@ import re
 import shlex
 import subprocess
 import sys
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,10 @@ from physiclaw.dryrun import WORKFLOW_TIMEOUT_SECONDS
 from tests.timing_helpers import PROCESS_TIMEOUT
 
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
+
+
+def after_success(step_id: str) -> str:
+    return f"${{{{ !cancelled() && steps.{step_id}.outcome == 'success' }}}}"
 
 
 def test_release_checkout_preserves_annotated_tags():
@@ -121,45 +126,47 @@ def test_required_checks_run_after_test_failures_but_require_setup(native_job):
         assert index > setup
         # A status function overrides GitHub's implicit success() guard. The
         # setup outcome still gates execution; no OS or Python exclusions.
-        assert (
-            step["if"]
-            == f"${{{{ !cancelled() && steps.{ready}.outcome == 'success' }}}}"
-        )
+        assert step["if"] == after_success(ready)
         assert not step.get("continue-on-error", False)
 
 
 def test_paw_native_checks_and_firmware_build_run_independently_on_linux():
-    steps = YAML(typ="safe").load(WORKFLOWS / "ci.yml")["jobs"]["test"]["steps"]
-    commands = {s["run"]: s for s in steps if "run" in s}
+    workflow = YAML(typ="safe").load(WORKFLOWS / "ci.yml")
+    job = workflow["jobs"]["test"]
+    steps = job["steps"]
+    commands = {s["run"].strip(): s for s in steps if "run" in s}
     native = commands['make esp32-check PY="uv run --locked --offline"']
     clients = commands[
         "uv run --locked --offline pytest -q tests/firmware/host_clients.py"
     ]
-    build = next(s for s in steps if s.get("id") == "firmware")
+    installer = commands["cargo install espup --locked --version 0.19.0"]
+    toolchain = commands[
+        "espup install --targets esp32 --name esp-1.98 --toolchain-version 1.98.1.0 "
+        '--export-file "$RUNNER_TEMP/export-esp-198.sh"'
+    ]
+    build = commands['. "$RUNNER_TEMP/export-esp-198.sh"\nmake firmware']
     preview = commands[
         "uv run --locked --offline physiclaw flash "
         "--bundle firmware/esp32/target/paw.zip --dry-run"
     ]
-    for step in (native, clients, build):
-        assert steps.index(commands["make test-bootstrap"]) < steps.index(step)
+    bootstrap = steps.index(commands["make test-bootstrap"])
+    for step in (native, clients, installer):
+        assert bootstrap < steps.index(step)
         assert step["if"] == (
             "${{ !cancelled() && steps.bootstrap.outcome == 'success' "
             "&& runner.os == 'Linux' && matrix.python == '3.12' }}"
         )
-    assert steps.index(build) < steps.index(preview)
-    assert preview["if"] == "${{ !cancelled() && steps.firmware.outcome == 'success' }}"
-    assert all(
-        not step.get("continue-on-error", False)
-        for step in (native, clients, build, preview)
-    )
+    firmware = (installer, toolchain, build, preview)
+    for previous, step in pairwise(firmware):
+        assert steps.index(previous) < steps.index(step)
+        assert step["if"] == after_success(previous["id"])
+    for step in (native, clients, *firmware):
+        assert not step.get("continue-on-error", False)
 
-    script = build["run"].replace("\\\n", "").splitlines()
-    assert script[0] == "cargo install espup --locked --version 0.19.0"
-    assert " ".join(script[1].split()) == (
-        "espup install --targets esp32 --name esp-1.98 --toolchain-version 1.98.1.0 "
-        '--export-file "$RUNNER_TEMP/export-esp-198.sh"'
-    )
-    assert script[2:] == ['. "$RUNNER_TEMP/export-esp-198.sh"', "make firmware"]
+    assert job.get("permissions", workflow["permissions"]) == {"contents": "read"}
+    for scope in (workflow, job, *steps):
+        expected = "${{ github.token }}" if scope is toolchain else None
+        assert scope.get("env", {}).get("GITHUB_TOKEN") == expected
 
 
 def test_each_pytest_suite_keeps_its_own_report_and_temporary_logs():
@@ -207,12 +214,8 @@ def test_dryrun_runs_across_the_test_matrix_with_isolated_weights_and_logs():
         if step.get("run") == "uv run --locked --offline python scripts/check_dryrun.py"
     )
     assert steps.index(provision) < steps.index(run)
-    assert (
-        provision["if"] == "${{ !cancelled() && steps.bootstrap.outcome == 'success' }}"
-    )
-    assert (
-        run["if"] == "${{ !cancelled() && steps.dryrun-vision.outcome == 'success' }}"
-    )
+    assert provision["if"] == after_success("bootstrap")
+    assert run["if"] == after_success("dryrun-vision")
     assert not provision.get("continue-on-error", False)
     assert not run.get("continue-on-error", False)
     assert run["timeout-minutes"] * 60 > WORKFLOW_TIMEOUT_SECONDS
