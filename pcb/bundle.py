@@ -6,6 +6,7 @@ from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import localtime
 from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile, ZipInfo
 
 from pcb.build import BOARDS, ROOT
@@ -68,6 +69,7 @@ def board_files(root: Path) -> dict[str, bytes]:
 
 
 def main() -> None:
+    packed_at = localtime()[:6]
     destination = ROOT.parent / "release-bundle/pcb"
     destination.mkdir(parents=True, exist_ok=True)
     # Check both builds before replacing either archive.
@@ -77,7 +79,7 @@ def main() -> None:
             files = board_files(ROOT / board)
             with ZipFile(staging / f"{board}.zip", "w") as archive:
                 for name, data in sorted(files.items()):
-                    info = ZipInfo(name)  # Fixed timestamp, permissions and host OS.
+                    info = ZipInfo(name, date_time=packed_at)
                     info.create_system = 3
                     info.external_attr = 0o100644 << 16
                     archive.writestr(info, data, compress_type=ZIP_DEFLATED)

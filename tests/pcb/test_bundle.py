@@ -1,18 +1,27 @@
 """Check release packaging with small local outputs, independent of KiCad."""
 
 import json
+import os
+import shutil
+import subprocess
 from hashlib import sha256
+from time import localtime
 from zipfile import ZipFile
 
 import pytest
 
 from pcb import build, bundle
+from tests.timing_helpers import PROCESS_TIMEOUT
+
+# ZIP timestamps round down to the nearest even second.
+ZIP_TIME = (2026, 12, 30, 14, 37, 6)
 
 
 @pytest.fixture
 def builds(tmp_path, monkeypatch):
     root = tmp_path.resolve() / "pcb"
     monkeypatch.setattr(bundle, "ROOT", root)
+    monkeypatch.setattr(bundle, "localtime", lambda: (2026, 12, 30, 14, 37, 7))
     for board in build.BOARDS:
         output = root / board / "output"
         cad = root / board / "kicad"
@@ -69,9 +78,39 @@ def test_only_order_and_design_files(builds):
         }
         with ZipFile(destination / f"{board}.zip") as archive:
             assert archive.namelist() == sorted(expected)
+            assert {info.date_time for info in archive.infolist()} == {ZIP_TIME}
             for name in expected:
                 source = output / name.replace("design/", "review/")
                 assert archive.read(name) == source.read_bytes()
+
+
+def test_system_extractor_preserves_pack_time(builds):
+    if os.name == "nt":
+        command = [
+            "powershell.exe",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "Expand-Archive -LiteralPath PCW-MC-01.zip -DestinationPath unpacked -ErrorAction Stop",
+        ]
+    elif shutil.which("unzip"):
+        version = subprocess.run(
+            ["unzip", "-v"], capture_output=True, timeout=PROCESS_TIMEOUT
+        )
+        if b"Info-ZIP" not in version.stdout:
+            pytest.skip("requires Info-ZIP to restore file times")
+        command = ["unzip", "-q", "PCW-MC-01.zip", "-d", "unpacked"]
+    else:
+        pytest.skip("unzip is not installed")
+
+    bundle.main()
+    destination = builds.parent / "release-bundle/pcb"
+    subprocess.run(command, cwd=destination, check=True, timeout=PROCESS_TIMEOUT)
+    with ZipFile(destination / "PCW-MC-01.zip") as archive:
+        for name in archive.namelist():
+            path = destination / "unpacked" / name
+            assert localtime(path.stat().st_mtime)[:6] == ZIP_TIME
+            assert path.read_bytes() == archive.read(name)
 
 
 @pytest.mark.parametrize(
