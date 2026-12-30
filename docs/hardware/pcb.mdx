@@ -1,0 +1,82 @@
+---
+title: PCB
+description: Compare PCW-MC-01 and PCW-MC-R5 and check what to specify when ordering from JLCPCB.
+---
+
+PCW-MC-01 and PCW-MC-R5 are open-source control boards designed for PhysiClaw.
+Neither is sold preassembled. You can order fabrication and assembly from
+[JLCPCB](https://jlcpcb.com/).
+
+If you're new to PCB design, we recommend buying a ready-made control board
+and skipping this chapter.
+
+## Control boards
+
+Both boards have an ESP32 microcontroller, two TMC2209 stepper motor drivers
+and one 12 V solenoid output.
+
+| Specs and files | PCW-MC-01 | PCW-MC-R5 |
+| --- | --- | --- |
+| MCU | [ESP32-WROOM-32UE-N4](https://jlcpcb.com/partdetail/ESP32-WROOM-32UE-N4/C701344) | [ESP32-C3FH4X](https://jlcpcb.com/partdetail/EspressifSystems-ESP32C3FH4X/C39731285) |
+| MCU architecture | Xtensa LX6 (dual-core, 240 MHz) | RISC-V (single-core, 160 MHz) |
+| Motor drivers | TMC2209 | TMC2209 |
+| Board size | 70 × 50 mm | 50 × 50 mm |
+| Board material | FR-4 | FR-4 |
+| Layers | 4 | 4 |
+| Board thickness | 1.6 mm | 1.6 mm |
+| Copper weight | 1 oz outer layers, 0.5 oz inner layers | 1 oz outer layers, 0.5 oz inner layers |
+| Edge rails | 10 mm each, top and bottom | 10 mm on all four sides |
+| Circuit design | <PcbFiles board="PCW-MC-01" kind="design" /> | <PcbFiles board="PCW-MC-R5" kind="design" /> |
+| Project files | <PcbFiles board="PCW-MC-01" kind="project" /> | <PcbFiles board="PCW-MC-R5" kind="project" /> |
+| Board photos | <PcbFiles board="PCW-MC-01" kind="photos" /> | <PcbFiles board="PCW-MC-R5" kind="photos" /> |
+| Mounting hole spacing | 62 × 42 mm | 42.5 × 42.5 mm |
+| Mounting holes | 4 × Ø3.2 mm | 4 × Ø3.2 mm |
+| Power plug | 12 V DC, 2 A, 5.5 × 2.5 mm | 12 V DC, 2 A, 5.5 × 2.5 mm |
+| USB port | USB-C | USB-C |
+| Motor connectors | 4-pin JST XH, 2.5 mm pitch | 4-pin JST XH, 2.5 mm pitch |
+| Solenoid connector | Screw terminal block | Screw terminal block |
+
+## Pricing
+
+Larger orders spread solder mask, engineering and feeder setup fees across more
+boards, usually lowering the cost per board.
+
+| Order quantity | Estimated cost per assembled board (USD) |
+| --- | --- |
+| 5 | $49 |
+| 10 | $29 |
+| 20 | $19 |
+| 50 | $14 |
+| 100 | $12 |
+
+## Ordering from JLCPCB
+
+Download the PCB manufacturing files for your board.
+
+- <PcbFiles board="PCW-MC-01" kind="kit" />
+- <PcbFiles board="PCW-MC-R5" kind="kit" />
+
+### PCB fabrication
+
+Extract the download and upload `*-Gerbers.zip` intact to the [JLCPCB order page](https://cart.jlcpcb.com/quote).
+
+For either board, choose **Panel by JLCPCB** with V-cut scoring. The edge rails
+bring each panel to **70 × 70 mm**, the minimum size for Standard PCBA.
+
+The microcontroller and motor drivers have thermal vias in their ground pads.
+To keep solder from wicking into the vias, include this note with your order.
+
+> Fill the 0.32 mm via-in-pad holes marked in `sk.gbr` with resin and cap them with copper.
+
+### SMT assembly
+
+Both boards use **top-side assembly**. Upload the bill of materials (`*-BOM.csv`)
+and placement file (`*-CPL-mm.csv`). Check LCSC part numbers and stock. For any
+substitute, verify the footprint, pinout and electrical specifications.
+
+:::caution[Before production]
+- Enable **Confirm Production File** and choose manual confirmation. Check the board
+  outline, hole locations and edge rails. Confirm with JLCPCB which vias to fill.
+- Enable **Confirm Parts Placement**. Compare the DFM drawing with the silkscreen.
+  Check component positions and rotation, especially pin 1 and polarity.
+:::

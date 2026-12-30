@@ -1,11 +1,13 @@
 ---
 title: 系统架构
-description: 从 FluidNC 控制板到运行时循环和 Conductor，介绍点击指令如何转化为触控笔动作，以及系统如何降低上下文开销。
+description: 了解 PhysiClaw 如何将点击指令转化为触控笔动作，以及如何降低上下文开销。
 ---
 
 ## 硬件
 
-PhysiClaw 的硬件采用 [CoreXY](https://corexy.com/) 运动结构：两个步进电机驱动触控笔在 X/Y 平面上移动，电磁铁驱动触控笔沿 Z 轴运动，完成点击。控制板运行 [FluidNC](https://github.com/bdring/FluidNC) 固件，通过 USB 串口接收电脑上的服务器发来的 [G-code](https://zh.wikipedia.org/wiki/G代码) 指令，并转换为触控笔的移动和点击。
+PhysiClaw 采用 [CoreXY](https://corexy.com/) 运动结构。两个步进电机带动触控笔在 XY 平面内移动，电磁铁驱动触控笔沿 Z 轴运动，完成点击。
+
+电脑上的 Python 服务器通过 USB 串口发送 [G-code](https://zh.wikipedia.org/wiki/G代码) 指令。控制板上的 [Paw](https://github.com/physiclaw/PhysiClaw/tree/main/firmware) 固件将这些指令转化为触控笔的移动和点击。
 
 ## MCP 工具
 

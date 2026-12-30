@@ -1,11 +1,13 @@
 ---
 title: System architecture
-description: How a "tap that button" decision becomes a stylus on glass, bottom-up from the FluidNC board to the runtime loop and the conductor, and how it keeps its context as cheap as possible.
+description: How PhysiClaw turns a tap command into stylus motion and keeps context costs low.
 ---
 
 ## Hardware
 
-PhysiClaw's hardware uses a [CoreXY](https://corexy.com/) motion system. Two stepper motors drive the stylus across the X/Y plane, while the Z axis (the tap) is driven by a solenoid. The controller board runs [FluidNC](https://github.com/bdring/FluidNC) firmware, which receives [G-code](https://en.wikipedia.org/wiki/G-code) commands over USB serial from the Python server on your computer, and turns them into stylus moves and taps.
+PhysiClaw uses a [CoreXY](https://corexy.com/) motion system. Two stepper motors move the stylus in the XY plane. A solenoid moves it along the Z axis to tap the screen.
+
+The Python server sends [G-code](https://en.wikipedia.org/wiki/G-code) over USB serial. The control board runs [Paw](https://github.com/physiclaw/PhysiClaw/tree/main/firmware) firmware to turn those commands into stylus movements and taps.
 
 ## MCP tools
 

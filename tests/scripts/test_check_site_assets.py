@@ -45,6 +45,14 @@ class Downloads(assets.Downloads):
         return path
 
 
+def zip_bytes(files):
+    content = io.BytesIO()
+    with zipfile.ZipFile(content, "w") as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
+    return content.getvalue()
+
+
 @pytest.fixture
 def source_audit(tmp_path):
     def make(filename, root="public"):
@@ -102,14 +110,18 @@ def test_source_inventory_unlisted_bundled_image_reports_failure(source_audit):
     ]
 
 
+@pytest.mark.parametrize(
+    "check, tag",
+    [("release-tag", "physiclaw-hardware-v1.2"), ("pcb-tag", "physiclaw-pcb-v1.0")],
+)
 @pytest.mark.parametrize("stale", [False, True])
-def test_release_marker_must_match_selected_hardware_release(tmp_path, stale):
-    inventory = assets.INVENTORY.for_hardware("physiclaw-hardware-v1.2")
-    entry = next(e for e in inventory.files if e.check == "release-tag")
-    downloads = Downloads(tmp_path)
-    downloads.files[entry.web_url] = (
-        b"physiclaw-hardware-v1.1\n" if stale else b"physiclaw-hardware-v1.2\n"
+def test_release_marker_must_match_selected_release(tmp_path, check, tag, stale):
+    inventory = assets.INVENTORY.for_releases(
+        "physiclaw-hardware-v1.2", "physiclaw-pcb-v1.0"
     )
+    entry = next(e for e in inventory.files if e.check == check)
+    downloads = Downloads(tmp_path)
+    downloads.files[entry.web_url] = b"stale\n" if stale else (tag + "\n").encode()
     audit = assets.Audit(downloads, inventory, workers=1, quiet=True)
 
     audit.run(entry, audit.check)
@@ -130,8 +142,7 @@ def test_empty_exception_message_cannot_pass_verification(tmp_path, monkeypatch,
     elif stage == "manual-assets":
         rule = next(e for e in inventory.expand if e.check == "members")
         path = tmp_path / "manual.zip"
-        with zipfile.ZipFile(path, "w") as archive:
-            archive.writestr("manual/assets/diagram.svg", b"diagram")
+        path.write_bytes(zip_bytes({"manual/assets/diagram.svg": b"diagram"}))
         audit.release_paths[rule.release_asset_url] = path
         audit.run(rule, audit.expanded_files)
     else:
@@ -217,10 +228,9 @@ def test_manual_assets_use_flat_served_names_and_reject_collisions(tmp_path, col
         members["assets/diagram.svg"] = b"different diagram"
     else:
         members["wrapper/assets/other.svg"] = b"other diagram"
-    with zipfile.ZipFile(path, "w") as archive:
-        for name, data in members.items():
-            archive.writestr(name, data)
-            downloads.files[rule.web_url + name.rsplit("/", 1)[-1]] = data
+    path.write_bytes(zip_bytes(members))
+    for name, data in members.items():
+        downloads.files[rule.web_url + name.rsplit("/", 1)[-1]] = data
     audit = assets.Audit(downloads, inventory, workers=1, quiet=True)
     audit.release_paths[rule.release_asset_url] = path
 
@@ -281,19 +291,16 @@ def gallery_audit(tmp_path):
         for kind in ("thumb", "full")
         for number in (1, 2)
     }
-    content = io.BytesIO()
-    with zipfile.ZipFile(content, "w") as archive:
-        for name, data in images.items():
-            archive.writestr(name, data)
+    content = zip_bytes(images)
     release_url = f"{assets.RELEASES}/gallery/photos.zip"
-    downloads.files[release_url] = content.getvalue()
+    downloads.files[release_url] = content
     downloads.responses[f"{assets.API}/repos/{assets.REPO}/releases/tags/gallery"] = {
         "assets": [
             {
                 "name": "photos.zip",
                 "browser_download_url": release_url,
-                "size": len(content.getvalue()),
-                "digest": "sha256:" + hashlib.sha256(content.getvalue()).hexdigest(),
+                "size": len(content),
+                "digest": "sha256:" + hashlib.sha256(content).hexdigest(),
             }
         ]
     }
@@ -369,3 +376,176 @@ def test_gallery_missing_release_reports_both_resolved_page_urls(gallery_audit):
         ("https://docs.physiclaw.ai/en/hardware-gallery/", "FAIL"),
         ("https://docs.physiclaw.ai/zh/hardware-gallery/", "FAIL"),
     ]
+
+
+def test_pcb_and_hardware_versions_are_independent_across_release_pages(tmp_path):
+    downloads = Downloads(tmp_path)
+    api = f"{assets.API}/repos/{assets.REPO}/releases?per_page=100&page="
+
+    def release(tag, **flags):
+        return {"tag_name": tag, "draft": False, "prerelease": False, **flags}
+
+    downloads.responses[api + "1"] = [
+        release("physiclaw-hardware-v8.1"),
+        release("physiclaw-pcb-v1.9"),
+        release("physiclaw-pcb-v2.0", prerelease=True),
+        release("physiclaw-pcb-v3.0", draft=True),
+    ] + [release("other")] * 96
+    downloads.responses[api + "2"] = [
+        release("physiclaw-pcb-v1.10"),
+        release("physiclaw-pcb-v1.10.0"),
+    ]
+    audit = assets.Audit(downloads, assets.INVENTORY, workers=1, quiet=True)
+    assert audit.newest_hardware(None) == "physiclaw-hardware-v8.1"
+    downloads.responses.clear()
+    assert audit.newest_release(assets.PCB_PREFIX) == "physiclaw-pcb-v1.10"
+    assert audit.release("physiclaw-pcb-v1.9")["tag_name"] == "physiclaw-pcb-v1.9"
+
+
+@pytest.fixture(name="audit")
+def pcb_audit(tmp_path):
+    inventory = assets.INVENTORY.for_releases(
+        "physiclaw-hardware-v8.1", "physiclaw-pcb-v1.0"
+    )
+    return assets.Audit(Downloads(tmp_path), inventory, workers=1, quiet=True)
+
+
+@pytest.mark.parametrize("board", ["PCW-MC-01", "PCW-MC-R5"])
+@pytest.mark.parametrize("failure", ["", "missing", "extra", "stale"])
+def test_jlc_zip_contains_only_flat_production_files(audit, board, failure):
+    entry = next(
+        e for e in audit.inventory.files if e.file.endswith(f"/{board}-JLC.zip")
+    )
+    assert (
+        entry.release_asset_url == f"{assets.RELEASES}/physiclaw-pcb-v1.0/{board}.zip"
+    )
+    prefix = f"PHYSICLAW-{board}-"
+    files = {
+        prefix + "Gerbers.zip": zip_bytes({"top.gbr": b"top"}),
+        prefix + "BOM.csv": b"parts",
+        prefix + "CPL-mm.csv": b"positions",
+        prefix + "panel.jpg": b"panel",
+    }
+    bundle = {"jlc/" + name: data for name, data in files.items()}
+    bundle["design/schematic.pdf"] = b"pdf"
+    bundle["jlc/notes.txt"] = b"not part of the production ZIP"
+    path = audit.downloads.directory / "board.zip"
+    path.write_bytes(zip_bytes(bundle))
+    audit.release_paths[entry.release_asset_url] = path
+    if failure == "missing":
+        del files[prefix + "panel.jpg"]
+    elif failure == "extra":
+        files["design/schematic.pdf"] = b"pdf"
+    elif failure == "stale":
+        files[prefix + "Gerbers.zip"] = zip_bytes({"top.gbr": b"old"})
+    audit.downloads.files[entry.web_url] = zip_bytes(files)
+    audit.run(entry, audit.check)
+
+    assert audit.rows[-1].status == ("FAIL" if failure else "PASS")
+    gerber = next(row for row in audit.rows if row.file.endswith("!/top.gbr"))
+    assert gerber.release_member == f"jlc/{prefix}Gerbers.zip!/top.gbr"
+    assert gerber.status == ("FAIL" if failure == "stale" else "PASS")
+
+
+@pytest.mark.parametrize("locale", ["en", "zh"])
+def test_pcb_chapter_links_use_the_selected_version(audit, locale):
+    entries = {e.file: e for e in audit.inventory.files}
+    chapter = entries[f"{locale}/hardware/pcb/"]
+    links = []
+    for board in ("PCW-MC-01", "PCW-MC-R5"):
+        base = f"hardware/pcb/{board.lower()}"
+        for page in ("schematic", "routing", "gallery"):
+            links.append(f"/{locale}/{base}/{page}/")
+        links.append(f"/{base}/{board}-JLC.zip")
+        links.append(
+            f"https://github.com/physiclaw/PhysiClaw/tree/physiclaw-pcb-v1.0/pcb/{board}/kicad"
+        )
+    html = "".join(f'<a href="{url}">link</a>' for url in links).encode()
+    audit.downloads.files[chapter.web_url] = html
+    audit.check(chapter)
+    audit.downloads.files[chapter.web_url] = html.replace(
+        b"physiclaw-pcb-v1.0", b"main"
+    )
+    with pytest.raises(ValueError, match="missing PCB links"):
+        audit.check(chapter)
+
+
+@pytest.mark.parametrize("locale", ["en", "zh"])
+@pytest.mark.parametrize("slug", ["pcw-mc-01", "pcw-mc-r5"])
+def test_schematic_links_to_the_localized_routing_viewer(audit, locale, slug):
+    entries = {e.file: e for e in audit.inventory.files}
+    base = f"hardware/pcb/{slug}"
+    routing = entries[f"{locale}/{base}/routing/"]
+    assert routing.member == f"design/pcb-routing.{locale}.html"
+    schematic = entries[f"{locale}/{base}/schematic/"]
+    assert schematic.member == "design/schematic.html"
+    source = b'<head></head><a href="pcb-routing.en.html#U1">U1</a>'
+    updated = source.replace(b"<head>", b"<head>\n" + assets.FAVICONS.encode())
+    audit.downloads.files[schematic.web_url] = updated.replace(
+        b"pcb-routing.en.html#", b"../routing/#"
+    )
+    audit.html(schematic, source)
+    audit.downloads.files[schematic.web_url] = updated
+    with pytest.raises(ValueError, match="served HTML differs"):
+        audit.html(schematic, source)
+
+
+@pytest.fixture
+def pcb_gallery(audit):
+    rules = [e for e in audit.inventory.expand if e.check == "gallery" and e.prefix]
+    path = audit.downloads.directory / "gallery.zip"
+    names = ["top", "bottom", "angle", "zoom"]
+    path.write_bytes(
+        zip_bytes({f"pcw-mc-01/{name}.JPG": name.encode() for name in reversed(names)})
+    )
+    audit.release_paths[rules[0].release_asset_url] = path
+    files = audit.downloads.files
+    items = []
+    for name in names:
+        photo = f"/_astro/{name}.hash"
+        files[f"{assets.DOCS}{photo}.JPG"] = name.encode()
+        files[f"{assets.DOCS}{photo}_thumb.webp"] = b"RIFF\x08\0\0\0WEBPVP8 "
+        items.append(
+            f'<a class="gallery-item" href="{photo}.JPG"><img src="{photo}_thumb.webp"></a>'
+        )
+    empty = b'<p class="gallery-empty">Pending</p>'
+    for locale in ("en", "zh"):
+        base = f"{assets.DOCS}/{locale}/hardware/pcb"
+        files[f"{base}/pcw-mc-01/gallery/"] = "".join(items).encode()
+        files[f"{base}/pcw-mc-r5/gallery/"] = empty
+    return rules, items
+
+
+@pytest.mark.parametrize(
+    "failure",
+    ["", "order", "missing", "placeholder", "thumbnail", "external", "locale"],
+)
+def test_pcb_gallery_verifies_each_locale_and_allows_missing_board_photos(
+    audit, pcb_gallery, failure
+):
+    rules, items = pcb_gallery
+    files = audit.downloads.files
+    url = f"{assets.DOCS}/zh/hardware/pcb/pcw-mc-01/gallery/"
+    if failure == "locale":
+        other = url.replace("/zh/", "/en/")
+        files[url] = f'<link rel="canonical" href="{other}">'.encode() + files[other]
+    elif failure == "order":
+        files[url] = "".join([*items[:2], items[3], items[2]]).encode()
+    elif failure == "missing":
+        files[url] = "".join(items[1:]).encode()
+    elif failure == "placeholder":
+        files[url] = files[url.replace("pcw-mc-01", "pcw-mc-r5")]
+    elif failure == "thumbnail":
+        files[f"{assets.DOCS}/_astro/top.hash_thumb.webp"] = (
+            b"<html>not an image</html>"
+        )
+    elif failure == "external":
+        files[url] = files[url].replace(b'"/_astro/', b'"https://example.com/_astro/')
+    for rule in rules:
+        audit.run(rule, audit.gallery)
+    failures = {r.web_url for r in audit.rows if r.status == "FAIL"}
+    expected = {url} if failure else set()
+    if failure == "thumbnail":
+        expected.add(url.replace("/zh/", "/en/"))
+    assert failures == expected
+    assert sum("pcw-mc-r5/gallery/" in row.web_url for row in audit.rows) == 2

@@ -22,9 +22,10 @@ import tempfile
 import textwrap
 import time
 import zipfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, fields, replace
+from functools import cached_property
 from html.parser import HTMLParser
 from http.client import HTTPException, HTTPMessage
 from pathlib import Path, PurePosixPath
@@ -37,6 +38,12 @@ REPO = "physiclaw/PhysiClaw"
 API = "https://api.github.com"
 RELEASES = f"https://github.com/{REPO}/releases/download"
 HARDWARE_PREFIX = "physiclaw-hardware-v"
+PCB_PREFIX = "physiclaw-pcb-v"
+DOCS = "https://docs.physiclaw.ai"
+DOCS_SOURCE = "https://github.com/physiclaw/docs-site/blob/main"
+FETCH_SCRIPT = f"{DOCS_SOURCE}/scripts/fetch-release.mjs"
+BOARDS = ("PCW-MC-01", "PCW-MC-R5")
+LOCALES = ("en", "zh")
 FAVICONS = (
     '<link rel="icon" href="/favicon.ico" sizes="32x32">'
     '<link rel="icon" href="/favicon.svg" type="image/svg+xml">'
@@ -55,6 +62,11 @@ class Asset:
     rewrite_downloads: bool = False
     prefix: str = ""
 
+    def at_url(self, url: str, member: str = "") -> Self:
+        """Connect a generated image URL to its source file."""
+        path = unquote(urlsplit(url).path.lstrip("/"))
+        return replace(self, file=path, web_url=url, member=member)
+
 
 @dataclass(frozen=True, kw_only=True)
 class Inventory:
@@ -63,19 +75,22 @@ class Inventory:
     rewrite_downloads: tuple[str, ...]
     public_repositories: Mapping[str, str]
     hardware_tag: str = ""
+    pcb_tag: str = ""
 
     def for_hardware(self, tag: str) -> Self:
+        return self.for_releases(tag, self.pcb_tag)
+
+    def for_releases(self, hardware_tag: str, pcb_tag: str) -> Self:
         def resolve(asset: Asset) -> Asset:
-            return replace(
-                asset,
-                release_asset_url=asset.release_asset_url.replace(
-                    "{hardware_tag}", tag
-                ),
-            )
+            url = asset.release_asset_url.replace("{hardware_tag}", hardware_tag)
+            if pcb_tag:
+                url = url.replace("{pcb_tag}", pcb_tag)
+            return replace(asset, release_asset_url=url)
 
         return replace(
             self,
-            hardware_tag=tag,
+            hardware_tag=hardware_tag,
+            pcb_tag=pcb_tag,
             files=tuple(resolve(asset) for asset in self.files),
             expand=tuple(resolve(asset) for asset in self.expand),
         )
@@ -91,6 +106,58 @@ class CheckResult:
     release_member: str
     status: str
     detail: str
+
+
+def jlc_files(board: str) -> tuple[str, ...]:
+    return tuple(
+        f"PHYSICLAW-{board}-{suffix}"
+        for suffix in ("Gerbers.zip", "BOM.csv", "CPL-mm.csv", "panel.jpg")
+    )
+
+
+def docs_asset(
+    file: str,
+    check: str,
+    release: str = "",
+    member: str = "",
+    *,
+    source: str = FETCH_SCRIPT,
+    prefix: str = "",
+) -> Asset:
+    return Asset(
+        file=file,
+        web_url=f"{DOCS}/{file}",
+        github_source_url=source,
+        check=check,
+        release_asset_url=release,
+        member=member,
+        prefix=prefix,
+    )
+
+
+def pcb_files() -> Iterator[Asset]:
+    """Downloads are shared. Each language has its own chapter and viewers."""
+    yield docs_asset("hardware/pcb/.release-version", "pcb-tag")
+    for locale in LOCALES:
+        yield docs_asset(
+            f"{locale}/hardware/pcb/",
+            "pcb-links",
+            source=f"{DOCS_SOURCE}/src/components/PcbFiles.astro",
+        )
+    for board in BOARDS:
+        base = f"hardware/pcb/{board.lower()}"
+        release = f"{RELEASES}/{{pcb_tag}}/{board}.zip"
+        yield docs_asset(f"{base}/{board}.zip", "release", release)
+        yield docs_asset(f"{base}/{board}-JLC.zip", "pcb-kit", release)
+        for name in jlc_files(board):
+            yield docs_asset(f"{base}/{name}", "member", release, f"jlc/{name}")
+        for locale in LOCALES:
+            page = f"{locale}/{base}"
+            routing = f"design/pcb-routing.{locale}.html"
+            yield docs_asset(f"{page}/routing/", "html", release, routing)
+            yield docs_asset(
+                f"{page}/schematic/", "html", release, "design/schematic.html"
+            )
 
 
 # Stable served filenames and their GitHub references. Release members and gallery
@@ -151,12 +218,8 @@ INVENTORY = Inventory(
             github_source_url="https://github.com/physiclaw/PhysiClaw/tree/main/skills",
             check="skills-latest",
         ),
-        Asset(
-            file=".release-version",
-            web_url="https://docs.physiclaw.ai/.release-version",
-            github_source_url="https://github.com/physiclaw/docs-site/blob/main/scripts/fetch-release.mjs",
-            check="release-tag",
-        ),
+        docs_asset(".release-version", "release-tag"),
+        *pcb_files(),
         Asset(
             file="favicon.ico",
             web_url="https://docs.physiclaw.ai/favicon.ico",
@@ -278,14 +341,23 @@ INVENTORY = Inventory(
                 check="members",
                 prefix="assets/",
             )
-            for locale in ("en", "zh")
+            for locale in LOCALES
         ),
-        Asset(
-            file="{locale}/hardware-gallery/",
-            web_url="https://docs.physiclaw.ai/{locale}/hardware-gallery/",
-            github_source_url="https://github.com/physiclaw/docs-site/blob/main/src/components/HardwareGallery.astro",
-            release_asset_url=f"{RELEASES}/physiclaw-hardware-gallery/physiclaw_hardware_gallery.zip",
-            check="gallery",
+        docs_asset(
+            "{locale}/hardware-gallery/",
+            "gallery",
+            f"{RELEASES}/physiclaw-hardware-gallery/physiclaw_hardware_gallery.zip",
+            source=f"{DOCS_SOURCE}/src/components/HardwareGallery.astro",
+        ),
+        *(
+            docs_asset(
+                f"{{locale}}/hardware/pcb/{board.lower()}/gallery/",
+                "gallery",
+                f"{RELEASES}/physiclaw-pcb-gallery/physiclaw_pcb_gallery.zip",
+                source=f"{DOCS_SOURCE}/src/pages/[lang]/hardware/pcb/[board]/gallery.astro",
+                prefix=f"{board.lower()}/",
+            )
+            for board in BOARDS
         ),
     ),
     rewrite_downloads=(
@@ -460,6 +532,64 @@ class References(HTMLParser):
                 self.refs.add(parts[0])
 
 
+class BoardGallery(HTMLParser):
+    """Original JPEG and generated thumbnail pairs, in display order."""
+
+    def __init__(self, text: str) -> None:
+        super().__init__()
+        self.photos: list[tuple[str, str]] = []
+        self.empty = False
+        self.canonical: str | None = None
+        self.original: str | None = None
+        self.feed(text)
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = dict(attrs)
+        classes = (values.get("class") or "").split()
+        if tag == "link" and values.get("rel") == "canonical":
+            self.canonical = values.get("href")
+        if "gallery-empty" in classes:
+            self.empty = True
+        if tag == "a" and "gallery-item" in classes:
+            self.original = values.get("href") or ""
+        elif tag == "img" and self.original is not None:
+            self.photos.append((self.original, values.get("src") or ""))
+            self.original = None
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "a":
+            require(self.original is None, "gallery photo has no thumbnail")
+
+
+def board_photos(files: Mapping[str, str], prefix: str) -> dict[str, str]:
+    """Match docs-site's board folders, JPG filter and photo order."""
+
+    def photo_order(name: str) -> tuple[int, str]:
+        stem = PurePosixPath(name).stem.casefold()
+        return {"top": 0, "bottom": 1}.get(stem, 2), stem
+
+    folders = {board.lower() for board in BOARDS}
+    photos = []
+    for name in files:
+        folder, _, filename = name.partition("/")
+        if folder in folders and re.fullmatch(r"[^./][^/]*\.jpg", filename, re.I):
+            photos.append(name)
+    require(photos, "no board photos in PCB gallery release")
+    names = sorted(
+        (name for name in photos if name.startswith(prefix)), key=photo_order
+    )
+    return {name: files[name] for name in names}
+
+
+def is_webp(data: bytes) -> bool:
+    """Astro creates thumbnails at build time, so only the originals have release hashes."""
+    return (
+        data[:4] == b"RIFF"
+        and data[8:12] == b"WEBP"
+        and int.from_bytes(data[4:8], "little") + 8 == len(data)
+    )
+
+
 class Terminal:
     def __init__(self, quiet: bool = False, verbose: bool = False) -> None:
         self.quiet = quiet
@@ -563,19 +693,28 @@ class Audit:
         self.rows: list[CheckResult] = []
         self.release_cache: dict[str, _Release] = {}
         self.release_paths: dict[str, Path] = {}
+        self.release_hashes: dict[Path, dict[str, str]] = {}
         self.trees: dict[tuple[str, str], tuple[str, dict[str, str]]] = {}
         self.allowed = {entry.web_url for entry in inventory.files}
 
-    def record(self, entry: Asset, error: str = "", suffix: str = "") -> None:
+    def record(
+        self, entry: Asset, error: str = "", suffix: str = "", *, detail: str = ""
+    ) -> None:
+        member = suffix.removeprefix("!/")
+        release_member = entry.member or member
+        if member and entry.check == "pcb-kit":
+            release_member = "jlc/" + member
+        elif member and entry.check == "member":
+            release_member = entry.member + suffix
         row = CheckResult(
             file=entry.file + suffix,
             web_url=entry.web_url,
             github_source_url=entry.github_source_url,
             release_asset_url=entry.release_asset_url,
-            archive_member=suffix.removeprefix("!/"),
-            release_member=entry.member or suffix.removeprefix("!/"),
+            archive_member=member,
+            release_member=release_member,
             status="FAIL" if error else "PASS",
-            detail=error or "matches newest GitHub content",
+            detail=error or detail or "matches newest GitHub content",
         )
         self.rows.append(row)
         self.terminal.result(entry, row)
@@ -637,9 +776,18 @@ class Audit:
         check = entry.check
         if check == "source":
             self.source_file(entry)
-        elif check == "release-tag":
-            require(self.inventory.hardware_tag, "hardware release was not resolved")
-            self.compare(entry, (self.inventory.hardware_tag + "\n").encode())
+        elif check in {"release-tag", "pcb-tag"}:
+            tag = (
+                self.inventory.pcb_tag
+                if check == "pcb-tag"
+                else self.inventory.hardware_tag
+            )
+            require(tag, "release tag was not resolved")
+            self.compare(entry, (tag + "\n").encode())
+        elif check == "pcb-links":
+            self.pcb_links(entry)
+        elif check == "pcb-kit":
+            self.pcb_kit(entry)
         elif check in {"member", "html"}:
             self.member(entry)
         elif check in {"release", "repack"}:
@@ -679,35 +827,39 @@ class Audit:
         return self.release_cache[tag]
 
     def newest_hardware(self, pinned: str | None) -> str:
-        if pinned:
-            return pinned
-        releases: list[_Release] = []
+        return pinned or self.newest_release(HARDWARE_PREFIX)
+
+    @cached_property
+    def published_tags(self) -> list[str]:
+        """List both release series once and keep the asset metadata for downloads."""
+        tags = []
         page = 1
         while True:
             batch = self.downloads.json(
                 f"{API}/repos/{REPO}/releases?per_page=100&page={page}"
             )
-            releases.extend(batch)
+            for release in batch:
+                if release["draft"] or release["prerelease"]:
+                    continue
+                tag = release["tag_name"]
+                self.release_cache[tag] = release
+                tags.append(tag)
             if len(batch) < 100:
-                break
+                return tags
             page += 1
-        candidates = []
-        for release in releases:
-            version = release["tag_name"].removeprefix(HARDWARE_PREFIX)
-            if (
-                release["tag_name"].startswith(HARDWARE_PREFIX)
-                and re.fullmatch(r"\d+(\.\d+)*", version)
-                and not (release["draft"] or release["prerelease"])
-            ):
-                candidates.append((tuple(map(int, version.split("."))), release))
-        require(candidates, "no published hardware release found")
-        width = max(len(version) for version, _ in candidates)
-        newest = max(
-            candidates, key=lambda item: item[0] + (0,) * (width - len(item[0]))
-        )[1]
-        tag = newest["tag_name"]
-        self.release_cache[tag] = newest
-        return tag
+
+    def newest_release(self, prefix: str) -> str:
+        versions = {}
+        for tag in self.published_tags:
+            version = tag.removeprefix(prefix)
+            if tag.startswith(prefix) and re.fullmatch(r"\d+(\.\d+)*", version):
+                # Match docs-site's numeric comparison: v1.10 > v1.9 and v1.0 == v1.
+                parts = list(map(int, version.split(".")))
+                while parts and parts[-1] == 0:
+                    parts.pop()
+                versions[tag] = parts
+        require(versions, f"no published release matching {prefix}*")
+        return max(versions, key=versions.__getitem__)
 
     def release_file(self, entry: Asset) -> Path:
         url = entry.release_asset_url
@@ -729,6 +881,14 @@ class Audit:
         self.release_paths[url] = path
         return path
 
+    def release_members(self, source: Path | bytes) -> dict[str, str]:
+        """One release ZIP can supply several downloads or gallery pages."""
+        if isinstance(source, bytes):
+            return archive_files(source)
+        if source not in self.release_hashes:
+            self.release_hashes[source] = archive_files(source)
+        return self.release_hashes[source]
+
     def compare(
         self,
         entry: Asset,
@@ -745,7 +905,7 @@ class Audit:
             "received HTML instead of a download",
         )
         if zipped:
-            want = archive_files(expected)
+            want = self.release_members(expected)
             have = archive_files(path)
             if repack:
                 require(len(want) == 1, "assembly release ZIP must contain one file")
@@ -801,6 +961,8 @@ class Audit:
 
     def html(self, entry: Asset, expected: bytes) -> None:
         text = expected.decode("utf-8")
+        if entry.member == "design/schematic.html":
+            text = text.replace("pcb-routing.en.html#", "../routing/#")
         if entry.rewrite_downloads:
             names = "|".join(
                 re.escape(name) for name in self.inventory.rewrite_downloads
@@ -834,7 +996,40 @@ class Audit:
         if entry.check == "html":
             self.html(entry, expected)
         else:
-            self.compare(entry, expected)
+            self.compare(entry, expected, zipped=entry.file.endswith(".zip"))
+
+    def pcb_kit(self, entry: Asset) -> None:
+        # docs-site copies just the four production files to the ZIP root.
+        board = PurePosixPath(entry.release_asset_url).stem
+        required = {f"jlc/{name}" for name in jlc_files(board)}
+        bundle = self.release_members(self.release_file(entry))
+        missing = required - bundle.keys()
+        require(not missing, f"missing release files: {', '.join(sorted(missing))}")
+        expected = {
+            name.removeprefix("jlc/"): digest
+            for name, digest in bundle.items()
+            if name.partition("!/")[0] in required
+        }
+        self.compare_members(
+            entry, expected, archive_files(self.downloads.get(entry.web_url))
+        )
+        self.record(entry)
+
+    def pcb_links(self, entry: Asset) -> None:
+        text = self.downloads.get(entry.web_url).read_text(encoding="utf-8")
+        links = {urljoin(entry.web_url, ref) for ref in References(text).refs}
+        for board in BOARDS:
+            base = entry.web_url + board.lower()
+            expected = {
+                f"{base}/routing/",
+                f"{base}/schematic/",
+                f"{base}/gallery/",
+                f"{DOCS}/hardware/pcb/{board.lower()}/{board}-JLC.zip",
+                f"https://github.com/{REPO}/tree/{self.inventory.pcb_tag}/pcb/{board}/kicad",
+            }
+            missing = sorted(expected - links)
+            require(not missing, f"missing PCB links: {', '.join(missing)}")
+        self.record(entry, detail="PCB links point to the selected boards and release")
 
     def expanded_files(self, rule: Asset) -> None:
         with zipfile.ZipFile(
@@ -893,16 +1088,10 @@ class Audit:
             )
             self.allowed.add(url)
             if url not in recorded:
-                self.source_file(
-                    replace(
-                        rule,
-                        file=unquote(urlsplit(url).path.lstrip("/")),
-                        web_url=url,
-                    )
-                )
+                self.source_file(rule.at_url(url))
                 recorded.add(url)
 
-        for locale in ("en", "zh"):
+        for locale in LOCALES:
             self.run(
                 replace(
                     rule,
@@ -1060,21 +1249,75 @@ class Audit:
                 file=rule.file.format(locale=locale),
                 web_url=rule.web_url.format(locale=locale),
             )
-            for locale in ("en", "zh")
+            for locale in LOCALES
         )
 
         def check_pages(entries: Sequence[Asset]) -> None:
-            expected = archive_files(self.release_file(entries[0]))
-            recorded: set[str] = set()
+            expected = self.release_members(self.release_file(rule))
+            check = self.gallery_page
+            if rule.prefix:
+                expected = board_photos(expected, rule.prefix)
+                check = self.pcb_gallery_page
+            verified: dict[str, str] = {}
             for entry in entries:
-                self.run(
-                    entry, lambda page: self.gallery_page(page, expected, recorded)
-                )
+                self.run(entry, lambda page: check(page, expected, verified))
 
         self.group(entries, check_pages)
 
+    def pcb_gallery_page(
+        self, entry: Asset, expected: Mapping[str, str], verified: dict[str, str]
+    ) -> None:
+        gallery = BoardGallery(
+            self.downloads.get(entry.web_url).read_text(encoding="utf-8")
+        )
+        require(
+            gallery.canonical in (None, entry.web_url),
+            f"wrong gallery page: {gallery.canonical}",
+        )
+        require(gallery.empty == (not expected), "incorrect PCB gallery placeholder")
+        require(
+            len(gallery.photos) == len(expected),
+            f"expected {len(expected)} board photos, found {len(gallery.photos)}",
+        )
+        for name, (href, src) in zip(expected, gallery.photos, strict=True):
+            original = urljoin(entry.web_url, href)
+            thumb = urljoin(entry.web_url, src)
+            for url in (original, thumb):
+                require(
+                    url.startswith(f"{DOCS}/_astro/"),
+                    f"invalid gallery image URL for {name}: {url}",
+                )
+            # Astro adds a transformation hash to the original stem when generating WebP.
+            require(
+                thumb.startswith(original.rsplit(".", 1)[0] + "_")
+                and thumb.endswith(".webp"),
+                f"wrong thumbnail for {name}: {thumb}",
+            )
+            # Both languages share images, but each must preserve the release order.
+            digest = verified.get(original) or file_sha(self.downloads.get(original))
+            require(
+                digest == expected[name],
+                f"wrong PCB photo or order: expected {name}, got {original}",
+            )
+            if original not in verified:
+                self.record(entry.at_url(original, name))
+                verified[original] = digest
+            if thumb not in verified:
+                data = self.downloads.get(thumb).read_bytes()
+                require(is_webp(data), f"invalid WebP thumbnail: {thumb}")
+                self.record(
+                    entry.at_url(thumb, name), detail="generated WebP thumbnail"
+                )
+                verified[thumb] = sha(data)
+        self.record(
+            entry,
+            detail="PCB gallery matches the release"
+            if expected
+            else "no photos released for this board",
+        )
+
     def gallery_page(
-        self, entry: Asset, expected: Mapping[str, str], recorded: set[str]
+        self, entry: Asset, expected: Mapping[str, str], verified: dict[str, str]
     ) -> None:
         data = self.downloads.get(entry.web_url).read_text(encoding="utf-8")
         refs = References(data).refs
@@ -1091,11 +1334,13 @@ class Audit:
                 urlsplit(url).netloc == urlsplit(entry.web_url).netloc,
                 f"gallery image is not served by the expected website: {url}",
             )
+        new_urls = [url for url in urls if url not in verified]
         with ThreadPoolExecutor(max_workers=self.workers) as pool:
-            paths = list(pool.map(self.downloads.get, urls))
-        have = {url: file_sha(path) for url, path in zip(urls, paths, strict=True)}
+            paths = list(pool.map(self.downloads.get, new_urls))
+        have = {url: file_sha(path) for url, path in zip(new_urls, paths, strict=True)}
         covered = set()
-        for url, digest in have.items():
+        for url in urls:
+            digest = verified[url] if url in verified else have[url]
             matching = [
                 name
                 for name, value in expected.items()
@@ -1105,21 +1350,16 @@ class Audit:
                     unquote(PurePosixPath(urlsplit(url).path).name),
                 )
             ]
-            child = replace(
-                entry,
-                file=unquote(urlsplit(url).path.lstrip("/")),
-                web_url=url,
-                member=matching[0] if matching else "",
-            )
             covered.update(matching)
-            if url not in recorded:
+            if url not in verified:
+                child = entry.at_url(url, matching[0] if matching else "")
                 self.record(
                     child,
                     "image filename/content not in newest gallery release"
                     if not matching
                     else "",
                 )
-                recorded.add(url)
+                verified[url] = digest
         for name in expected:
             require(
                 name in covered,
@@ -1200,14 +1440,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.workers,
             terminal=terminal,
         )
-        terminal.section(1, "Find the newest hardware release")
+        terminal.section(1, "Resolve hardware and PCB releases")
         tag = audit.newest_hardware(args.hardware_tag)
         terminal.note(
             tag + (" (pinned)" if args.hardware_tag else " (newest published version)")
         )
-        # Only the hardware tag is templated here; gallery locale placeholders
-        # belong to the gallery expansion and must survive this substitution.
-        inventory = inventory.for_hardware(tag)
+        pcb_tag = ""
+        if any("{pcb_tag}" in entry.release_asset_url for entry in inventory.files):
+            pcb_tag = audit.newest_release(PCB_PREFIX)
+            terminal.note(f"{pcb_tag} (newest published version)")
+        inventory = inventory.for_releases(tag, pcb_tag)
         audit.inventory = inventory
         terminal.section(2, "Check the listed downloads and source files")
         seen = set()

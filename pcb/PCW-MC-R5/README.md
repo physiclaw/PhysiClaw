@@ -4,37 +4,41 @@
 
 [KiCad project](kicad/PCW-MC-R5.kicad_pro) · [Parts catalog](jlc-parts.csv) · [Build](../README.md#shared-build) · [Review files](../README.md#outputs)
 
-**R5 requires an [ESP32-C3 firmware port](#firmware).** Paw’s `--board pcw`
-profile targets MC-01.
+**PCW-MC-R5 requires [ESP32-C3 firmware](#firmware).** Paw’s `--board pcw`
+profile supports PCW-MC-01 only.
 
 ## Connections
 
-Power the board through J3, including during USB flashing. Leave J2, J4
-and J5 disconnected for initial power-up. The continuous input target is 2.5 A.
+Connect 12 V to J3 even when flashing over USB. On first power-up, leave
+the solenoid (J2) and motors (J4 and J5) disconnected.
 
-| Connector | Function |
-| --- | --- |
-| J1 | USB-C Serial/JTAG |
-| J2 | 12 V, 0.8 A solenoid. Pin 1 is switched +12 V and pin 2 is ground. |
-| J3 | 12 V, 3 A supply with short-circuit protection and a center-positive plug for a 2.5 mm pin. |
-| J4 | X motor · TMC2209 U8, UART address 0 |
-| J5 | Y motor · TMC2209 U9, UART address 1 |
+| Connector | Function | Wiring and interface |
+| --- | --- | --- |
+| J1 | USB-C | Native USB Serial/JTAG |
+| J2 | 12 V, 0.8 A solenoid | Screw terminal. Pin 1 is switched +12 V and pin 2 is ground. |
+| J3 | 12 V DC, 3 A supply | 5.5 × 2.5 mm center-positive plug |
+| J4 | X motor | TMC2209 U8, UART address 0 |
+| J5 | Y motor | TMC2209 U9, UART address 1 |
 
-J4 and J5 use 2.50 mm JST XH headers. With power disconnected, check
-continuity across each winding. The underside marks pins 1–2 as A1/A2
-and pins 3–4 as B1/B2.
+Use a supply with short-circuit protection. The board is designed for
+2.5 A continuous input. The MKS kit’s 2 A adapter has a 2.1 mm plug
+that does not fit J3.
 
-The four Ø3.2 mm mounting holes have a 42.5 × 42.5 mm pitch.
-Use washers and standoffs up to 7 mm in diameter. The
-[existing holder](../../hardware/parts/custom/pcb_holder.py) uses an
-[82 × 62 mm pattern](../../hardware/parts/_fits.py) and will not fit.
+J4 and J5 use 4-pin JST XH headers with a 2.5 mm pitch. With power off,
+check continuity across each motor winding. Pins 1–2 (A1/A2) connect to
+one winding and pins 3–4 (B1/B2) to the other. The pin labels are on
+the underside of the board.
+
+The four Ø3.2 mm mounting holes accept M3 screws on a 42.5 × 42.5 mm pattern.
+Use washers and standoffs up to 7 mm in diameter. The [PCB holder](../../hardware/parts/custom/pcb_holder.py)
+uses an [82 × 62 mm pattern](../../hardware/parts/_fits.py) and does not fit.
 
 ## Firmware
 
 [Paw](../../firmware/esp32/src/bin/esp32/main.rs) uses GPIO1 and GPIO3
-for its host UART. R5 assigns them to the interlock and solenoid.
-Use [USB Serial/JTAG](https://docs.espressif.com/projects/esp-idf/en/stable/esp32c3/api-guides/usb-serial-jtag-console.html)
-for host traffic and keep logs separate.
+for its host UART. On PCW-MC-R5, GPIO1 arms the interlock and GPIO3 drives
+the solenoid. Use [USB Serial/JTAG](https://docs.espressif.com/projects/esp-idf/en/stable/esp32c3/api-guides/usb-serial-jtag-console.html)
+for host communication and send logs over a separate channel.
 
 - Disable Wi-Fi and Bluetooth. U3 has no antenna or RF matching network.
 - Reserve GPIO11 for the flash supply. Disable the external 32 kHz oscillator
@@ -72,7 +76,7 @@ If the RMT clock is asynchronous to APB, apply the
 
 See `output/review/view/probe-map.svg` for the top-side pad locations.
 
-| Pad | Marking | Signal | Check |
+| Pad | Marking | Signal | Function |
 | --- | --- | --- | --- |
 | TP1 | 3V3 | V3V3 | Logic supply at C9 |
 | TP2 | EN | ESP_EN | SW1 pulls low during reset |
@@ -96,8 +100,8 @@ See `output/review/view/probe-map.svg` for the top-side pad locations.
 
 ## Order at JLCPCB
 
-Use the [shared order instructions](../README.md#order-at-jlcpcb) with
-`pcb/PCW-MC-R5/output/jlc/`.
+Follow the [JLCPCB ordering instructions](../README.md#order-at-jlcpcb)
+using the files in `pcb/PCW-MC-R5/output/jlc/`.
 
 | BOM lines | Placements | SMT | Through-hole | Filled vias |
 | ---: | ---: | ---: | --- | --- |
@@ -105,29 +109,32 @@ Use the [shared order instructions](../README.md#order-at-jlcpcb) with
 
 | Item | Specification |
 | --- | --- |
+| Edge rails | 10 mm on all four sides. Keep breakaway tabs clear of J1–J5. |
 | Stackup | 1.6 mm JLC04161H-7628 with ENIG finish. L2 is ground. L3 carries 12 V and 3.3 V and provides the ground return for L4 signals. |
 | USB impedance | 90 Ω ±10% differential. The coupled L1 traces are 0.28 mm wide with a 0.22 mm gap over L2. |
-| Panel | 10 mm on each side. Ask JLC to keep breakaway tabs clear of J1–J5. |
-| J1 shell | Arrange stencil openings or separate soldering for all four tabs. |
+| J1 shell | Specify top-side stencil openings for all four shell tabs or solder them separately. |
 
-Check the top view with J4 and J5 at the bottom. U3 pin 1 is at the upper
-left and Y1 pin 1 at the lower left. The cathodes of D1 and D2 face left,
-toward the silkscreen bars.
+In the top view, orient the board with J4 and J5 at the bottom. Pin 1 is
+at the upper left on U3 and the lower left on Y1. The cathodes of D1 and D2
+face left, toward the silkscreen bars.
 
-## First-article checks
+## Electrical tests
 
-1. With the loads disconnected, check 3.3 V at U3, VDD_SPI (at least 3.0 V),
-   the 40 MHz clock and boot straps. Monitor TP2, GPIO1, TP8 and J2 during
-   power loss, reset and flashing. Both drivers and the solenoid must stay
-   off until armed.
-2. Test USB alone and 12 V alone. With both connected, test both plug
-   orientations and connection orders. Check backfeed, GPIO21, enumeration,
-   manual recovery and reconnection after cycling 12 V.
-3. Verify both UART addresses and solenoid shutoff with a dummy load
-   before connecting actuators. During motion with USB traffic and solenoid
-   PWM, check pulse counts, 1 µs direction setup and 4 µs STEP high time.
-4. Under load, measure supply transients at U1, U3, U8 and U9. Check driver,
-   shunt, capacitor and regulator temperatures in the intended enclosure.
+- **Power and reset.** Disconnect the loads. Measure the 3.3 V supply at U3
+  and check that VDD_SPI is at least 3.0 V. Check the 40 MHz clock and boot
+  strap levels. Monitor TP2, GPIO1, TP8 and J2 during power loss, reset and
+  flashing. Both drivers and the solenoid must stay off until armed.
+- **USB-C.** Test USB and 12 V separately for backfeed. Test both USB plug
+  orientations with USB connected first and again with 12 V connected first.
+  Monitor GPIO21 during enumeration, [manual recovery](#manual-usb-recovery)
+  and reconnection after cycling 12 V.
+- **Motor drivers and solenoid.** Before connecting the actuators, read U8
+  at UART address 0 and U9 at address 1. Test solenoid shutoff with a dummy
+  load. During motion with USB traffic and solenoid PWM, measure the pulse
+  count, direction setup time (1 µs) and STEP high time (4 µs).
+- **Supply and temperature.** Under load, measure supply transients at U1,
+  U3, U8 and U9. Measure driver, shunt, capacitor and regulator temperatures
+  with the board installed in its enclosure.
 
 ## License
 

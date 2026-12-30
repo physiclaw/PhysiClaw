@@ -1,0 +1,71 @@
+---
+title: PCB
+description: 对比 PCW-MC-01 和 PCW-MC-R5，了解在嘉立创下单时需要确认的制板和贴装要求。
+---
+
+PCW-MC-01 和 PCW-MC-R5 是专为 PhysiClaw 设计的两款开源控制板。目前均无成品出售，可自行在[嘉立创](https://www.jlc.com/)下单制板和贴装。
+
+如果你刚接触 PCB 设计，建议直接购买成品控制板，跳过本章。
+
+## 控制板
+
+两款控制板均采用 ESP32 系列主控，集成两颗 TMC2209 步进电机驱动芯片，并提供一路 12 V 电磁铁输出。
+
+| 规格与资料 | PCW-MC-01 | PCW-MC-R5 |
+| --- | --- | --- |
+| 主控 | [ESP32-WROOM-32UE-N4](https://www.jlc-smt.com/lcsc/detail/C701344.html) | [ESP32-C3FH4X](https://www.jlc-smt.com/lcsc/detail/C39731285.html) |
+| 主控架构 | Xtensa LX6（双核，240 MHz） | RISC-V（单核，160 MHz） |
+| 电机驱动 | TMC2209 | TMC2209 |
+| 尺寸 | 70 × 50 mm | 50 × 50 mm |
+| 板材 | FR-4 | FR-4 |
+| 层数 | 4 | 4 |
+| 板厚 | 1.6 mm | 1.6 mm |
+| 铜厚 | 外层 1 oz，内层 0.5 oz | 外层 1 oz，内层 0.5 oz |
+| 工艺边 | 顶部和底部各加 10 mm | 四周各加 10 mm |
+| 电路设计 | <PcbFiles board="PCW-MC-01" kind="design" /> | <PcbFiles board="PCW-MC-R5" kind="design" /> |
+| 工程文件 | <PcbFiles board="PCW-MC-01" kind="project" /> | <PcbFiles board="PCW-MC-R5" kind="project" /> |
+| 实物照片 | <PcbFiles board="PCW-MC-01" kind="photos" /> | <PcbFiles board="PCW-MC-R5" kind="photos" /> |
+| 安装孔距 | 62 × 42 mm | 42.5 × 42.5 mm |
+| 安装孔 | 4 × Ø3.2 mm | 4 × Ø3.2 mm |
+| 电源插头 | 12 V 2 A DC 5.5 × 2.5 mm | 12 V 2 A DC 5.5 × 2.5 mm |
+| USB 接口 | USB-C | USB-C |
+| 电机接口 | 4 针 JST XH，针距 2.5 mm | 4 针 JST XH，针距 2.5 mm |
+| 电磁铁接口 | 螺钉接线端子 | 螺钉接线端子 |
+
+## 价格
+
+一次下单的数量越多，每片板分摊的阻焊覆盖费、工程费和换料费就越少，成品单价通常也越低。
+
+| 下单数量 | 每片成品价（预估） |
+| --- | --- |
+| 5 片 | ¥300 |
+| 10 片 | ¥180 |
+| 20 片 | ¥120 |
+| 50 片 | ¥90 |
+| 100 片 | ¥80 |
+
+## 嘉立创下单
+
+按型号下载 PCB 生产文件。
+
+- <PcbFiles board="PCW-MC-01" kind="kit" />
+- <PcbFiles board="PCW-MC-R5" kind="kit" />
+
+### PCB 制板
+
+解压后，在[嘉立创下单页](https://www.jlc.com/newOrder/#/pcb/newOnlinePlaceOrder)直接上传 `*-Gerbers.zip`。
+
+拼板方式可选「嘉立创帮拼」中的「常规微割顺拼」。加上工艺边后，两款板的拼板尺寸均为 **70 × 70 mm**，满足标准型 SMT 贴片的最小尺寸要求。
+
+主控和电机驱动芯片的接地焊盘上有散热过孔。为避免焊接时漏锡，请在订单中注明以下要求。
+
+> 对 `sk.gbr` 标出的 Ø0.32 mm 盘中孔进行树脂塞孔和电镀盖帽。
+
+### SMT 贴片
+
+两款板均采用**顶面贴装**，需上传物料清单 `*-BOM.csv` 和坐标文件 `*-CPL-mm.csv`。请核对立创商城料号和库存。如需换料，还要核对替代件的封装、引脚定义和电气参数。
+
+:::caution[投产前确认]
+- 制板时，务必勾选「**确认生产稿**」并选择「手动确认」。核对生产稿中的板框、钻孔位置和工艺边尺寸，并与嘉立创确认塞孔范围。
+- 贴片时，勾选「**确认 DFM**」。对照丝印检查贴片稿中的元件位置和旋转角度，重点核对芯片的 1 脚方向和元件极性。
+:::

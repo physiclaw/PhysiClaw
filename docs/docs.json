@@ -19,7 +19,8 @@
       },
       "items": [
         "hardware/assembly",
-        "hardware/sourcing"
+        "hardware/sourcing",
+        "hardware/pcb"
       ]
     },
     {

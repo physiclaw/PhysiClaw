@@ -92,6 +92,7 @@ ROUTES = [
     ),
     ("firmware", [], [["--script", "firmware/esp32/bundle.py"]]),
     ("pcb-check", [], [[*PYTEST, "-m", "", "tests/pcb"]]),
+    ("pcb-bundle", [], [["--locked", "python", "-m", "pcb.bundle"]]),
     ("pcb-build", [], [["pcb/build.py"]]),
     (
         "pcb-build",

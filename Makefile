@@ -1,4 +1,4 @@
-.PHONY: test-bootstrap test test-cov test-all-cov test-fast test-encoding test-encoding-0 test-encoding-1 test-slow test-integration test-all testall test-ui mutate lint fmt typecheck loc help firmware esp32-check pcb-build pcb-check bump build publish release release-check release-start release-status release-approve release-watch docs-deploy check-site-assets \
+.PHONY: test-bootstrap test test-cov test-all-cov test-fast test-encoding test-encoding-0 test-encoding-1 test-slow test-integration test-all testall test-ui mutate lint fmt typecheck loc help firmware esp32-check pcb-build pcb-check pcb-bundle bump build publish release release-check release-start release-status release-approve release-watch docs-deploy check-site-assets \
         manual video video-hd hw-help hw-parts hw-build hw-blender hw-video hw-check hw-step hw-print hw-manual hw-manual-pdf hw-sourcing hw-url hw-drawing hw-rebuild hw-preflight hw-prepare hw-verify hw-publish hw-release
 
 PY ?= uv run
@@ -48,6 +48,7 @@ help:
 	@echo "  loc                   - Total = Code + Test + PCB + Text (NO_COLOR=1 for plain output)"
 	@echo "  pcb-check             - run the PCB Python tests without KiCad"
 	@echo "  pcb-build             - build PCW-MC-01 and PCW-MC-R5 (use --board in ARGS to select one)"
+	@echo "  pcb-bundle            - verify and package both existing builds in release-bundle/pcb/"
 	@echo "  firmware              - build Paw for both boards at firmware/esp32/target/paw.zip"
 	@echo "  esp32-check           - format checks, Clippy, Rust tests and serial protocol tests"
 	@echo "  bump [VERSION=X.Y.Z]   - increment a stable version's patch number by default."
@@ -143,6 +144,9 @@ pcb-check:
 
 pcb-build:
 	@$(PY) pcb/build.py $(ARGS)
+
+pcb-bundle:
+	@$(PY) --locked python -m pcb.bundle
 
 # Keep release steps sequential under make -j. Use --no-project to check the tree
 # before syncing dependencies. See RELEASING.md.
