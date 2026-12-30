@@ -26,6 +26,7 @@ check continuity across each motor winding. Pins 1–2 (A1/A2) connect to
 one winding and pins 3–4 (B1/B2) to the other.
 
 The four Ø3.2 mm mounting holes accept M3 screws on a 62 × 42 mm pattern.
+Use the [PCW-MC board holder](../../hardware/README.md#pcw-mc-board-holder).
 
 ## Firmware
 

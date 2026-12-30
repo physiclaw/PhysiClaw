@@ -7,13 +7,15 @@ import pytest
 
 pytest.importorskip("build123d", reason="CAD group not installed")
 
-from build123d import Axis, GeomType
+from build123d import Align, Axis, Box, Cylinder, GeomType, Location, Plane
 
+from hardware.parts.custom import mc_pcb_holder as holder
 from hardware.parts.standard import board, pulley, solenoid
 from hardware.parts.standard.belt import Belt, _expand_wraps
-from hardware.parts.standard.extrusion import Extrusion2040
+from hardware.parts.standard.extrusion import Extrusion2040, leg
 from hardware.parts.standard.mgn9h import MGN9H
 from hardware.parts.standard.mgn9h_spec import rail_hole_count
+from hardware.parts.standard.nut import Nut
 from hardware.parts.standard.screw import Screw
 from hardware.parts.standard.teflon import Teflon
 
@@ -106,6 +108,75 @@ def test_cached_belt_cannot_mask_boolean_dimensions() -> None:
         Belt([start, ((10, 0), True), end]).build()
     with pytest.raises(ValueError, match="coordinates"):
         Belt([start, ((10, False), 1), end]).build()
+
+
+def test_mc_pcb_holder_has_flat_tab_and_through_bores() -> None:
+    part = holder.McPcbHolder().build()
+    assert part.is_valid and len(part.solids()) == 1
+    assert tuple(part.bounding_box().size) == pytest.approx((24.15, 51.75, 10))
+    assert part.volume < 2100  # mm³ of PA12 per rail
+
+    # The M5 head bears directly on a 4 mm thick annulus.
+    tab = Location((holder.tab_x, holder.tab_y, 2))
+    hole = Cylinder(3, 4).moved(tab)
+    seat = Cylinder(5, 4).moved(tab) - hole
+    assert not part.intersect(hole)
+    assert not (seat - part).solids()
+
+    # The flat M5 tip must clear the rounded slot floor at nominal tab thickness.
+    extrusion = Extrusion2040()
+    beam = extrusion.build().moved(Plane.YZ.location)
+    beam = beam.translate((-extrusion.length / 2, 0, -leg))
+    head = Location((holder.tab_x, holder.tab_y, 4))
+    bolt = Screw("BHCS", "M5", 10).build().moved(head)
+    assert part.distance_to(bolt) < 1e-7 and not part.intersect(bolt)
+    assert beam.distance_to(bolt) > 0
+
+    # Check each Ø7 post and its Ø4.2 bore from the PCB down to the base.
+    top = (Align.CENTER, Align.CENTER, Align.MAX)
+    bore = Cylinder(2.1, 10, align=top)
+    post = Cylinder(3.5, 3, align=top) - bore
+    outside_post = Box(9.5, 9.5, 3, align=top) - post
+    for _, y in holder.block_centers:
+        center = Location((holder.post_x, y, holder.post_top_z))
+        assert not part.intersect(bore.moved(center))
+        assert not (post.moved(center) - part).solids()
+        assert not part.intersect(outside_post.moved(center))
+
+
+# tests/pcb/test_projects.py verifies the hole patterns against KiCad.
+@pytest.mark.parametrize("pitch", [42.0, 42.5], ids=["PCW-MC-01", "PCW-MC-R5"])
+def test_mc_pcb_holder_fits_both_row_pitches(pitch: float) -> None:
+    # Center the rail and allow 0.3 mm error per printed dimension.
+    nut = Nut("square", "M3")
+    error = 0.3
+    offset = (abs(pitch - holder.post_pitch) + error) / 2
+    radial_gap = (holder.post_bore_d - error - 3) / 2
+    side_gap = (holder.pocket_width - error - nut.af) / 2
+    assert radial_gap - math.hypot(holder.post_x, offset) > 0.1
+    assert side_gap - offset == pytest.approx(0.225)
+    assert holder.pocket_stop_x - nut.af / 2 - error == pytest.approx(0.2)
+    assert holder.pocket_height - error > nut.thickness
+    diagonal = nut.build().rotate(Axis.Z, 45).bounding_box().size.Y
+    assert holder.pocket_width + error < diagonal
+
+    # After 1% shrinkage, the nut slides on the floor and lifts to the roof.
+    scale = 0.99
+    part = holder.McPcbHolder().build().scale(scale)
+    screw = Screw("BHCS", "M3", 10).build()
+    nut_path = Box(
+        holder.pocket_depth * scale,
+        nut.af,
+        holder.pocket_height * scale,
+        align=(Align.MAX, Align.CENTER, Align.MAX),
+    )
+    screw_z = holder.post_top_z * scale + 1.6  # PCB thickness
+    tip_z = screw_z + screw.bounding_box().min.Z
+    assert 0 < tip_z < (holder.pocket_top_z - holder.pocket_height) * scale
+    for y in (-pitch / 2, pitch / 2):
+        stop = Location((holder.pocket_stop_x * scale, y, holder.pocket_top_z * scale))
+        assert not part.intersect(nut_path.moved(stop))
+        assert part.distance_to(screw.moved(Location((0, y, screw_z)))) > 0.18
 
 
 def test_connector_contacts_reach_their_housings() -> None:

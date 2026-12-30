@@ -46,6 +46,18 @@ individual builds.
 Run `make hw-help` for all hardware targets or
 `uv run --locked python -m hardware --help` for the Python CLI.
 
+### PCW-MC board holder
+
+PCW-MC-01 and PCW-MC-R5 use the same [mounting rail](parts/custom/mc_pcb_holder.py).
+Export it separately from the `make hw-print` package.
+
+```sh
+uv run --locked --group cad python -m hardware.parts.custom.mc_pcb_holder
+```
+
+The file `hardware/output/step/mc_pcb_holder_x2.step` contains one rail.
+Print two copies per board.
+
 ### Assembly video and stills
 
 Install Blender 5.x. The build checks `PATH` first, then the standard

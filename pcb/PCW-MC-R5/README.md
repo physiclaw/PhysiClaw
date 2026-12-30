@@ -30,8 +30,8 @@ one winding and pins 3–4 (B1/B2) to the other. The pin labels are on
 the underside of the board.
 
 The four Ø3.2 mm mounting holes accept M3 screws on a 42.5 × 42.5 mm pattern.
-Use washers and standoffs up to 7 mm in diameter. The [PCB holder](../../hardware/parts/custom/pcb_holder.py)
-uses an [82 × 62 mm pattern](../../hardware/parts/_fits.py) and does not fit.
+PCB washers and standoffs must be 7 mm or less in diameter.
+Use the [PCW-MC board holder](../../hardware/README.md#pcw-mc-board-holder).
 
 ## Firmware
 
