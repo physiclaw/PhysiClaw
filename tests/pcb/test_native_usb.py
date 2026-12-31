@@ -169,10 +169,9 @@ def test_usb_lengths(name, esd, dm_resistor, dp_resistor, dm_pad, dp_pad, load_b
 
 
 @pytest.mark.parametrize("project", ["PCW-MC-R5", "PCW-MC-S3"])
-def test_usb_netclass_dimensions(load_board, project):
-    board = load_board(project)
-    path = ROOT / board.name / "kicad" / f"{board.name}.kicad_pro"
-    settings = json.loads(path.read_text())["net_settings"]
+def test_usb_netclass_dimensions(project):
+    path = ROOT / project / "kicad" / f"{project}.kicad_pro"
+    settings = json.loads(path.read_bytes())["net_settings"]
     classes = {row["name"]: row for row in settings["classes"]}
     for net in USB_DATA:
         (name,) = settings["netclass_assignments"][net]

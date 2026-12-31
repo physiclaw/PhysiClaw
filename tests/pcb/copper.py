@@ -121,7 +121,7 @@ def plot(data: bytes) -> BaseGeometry:
 
 def legend_ink(path: Path) -> BaseGeometry:
     """Measure the full positive ink before KiCad subtracts the mask openings."""
-    artwork, clear = path.read_bytes().split(b"%LPC*%")
+    artwork, clear = path.read_bytes().replace(b"\r\n", b"\n").split(b"%LPC*%")
     # No later positive artwork may be ignored.
     require(clear.split(b"%LPD*%")[1:] == [b"\nM02*\n"], "Unexpected legend polarity")
 

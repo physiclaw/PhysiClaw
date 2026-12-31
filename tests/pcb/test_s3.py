@@ -21,6 +21,7 @@ from pcb.tools.kicad_board import (
     rotate,
     values,
 )
+from tests.pcb.copper import legend_ink
 from tests.pcb.r5_planes import check_5vout, check_motor_feed, filled_copper, via_lands
 
 
@@ -538,6 +539,25 @@ def test_front_legends_follow_r5(s3, load_board):
     for label in set(PROBE_LABELS):
         expected[label] = [(0.70, 0.15)] * PROBE_LABELS.count(label)
     assert legends(s3) == expected
+
+
+def test_silkscreen_gerber_line_endings(tmp_path):
+    path = tmp_path / "front.gto"
+    # A capacitor outline followed by KiCad's solder mask subtraction.
+    gerber = (
+        b"%FSLAX46Y46*%\n%MOMM*%\n%LPD*%\n%ADD10C,0.15*%\nD10*\n"
+        b"X0Y0D02*\nG75*\nG02*\nX8240000Y0I4120000J0D01*\n"
+        b"%LPC*%\nX0Y0D03*\n%LPD*%\nM02*\n"
+    )
+    path.write_bytes(gerber)
+    ink = legend_ink(path)
+    windows = gerber.replace(b"\n", b"\r\n")
+    path.write_bytes(windows)
+    assert legend_ink(path).equals_exact(ink, 0)
+
+    path.write_bytes(windows.replace(b"M02*", b"X0Y0D03*\r\nM02*"))
+    with pytest.raises(ValueError, match="Unexpected legend polarity"):
+        legend_ink(path)
 
 
 def test_silkscreen_reading_direction(s3):
