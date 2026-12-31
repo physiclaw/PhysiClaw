@@ -334,9 +334,7 @@ def routing_art(
             **{"class": "hole"},
         )
     anchors, bodies, footprints, hits = {}, {}, {}, {}
-    for node, fp in zip(
-        children(board.tree, "footprint"), board.footprints, strict=True
-    ):
+    for node, fp in board.footprint_items():
         g = ET.Element(SVG + "g", {"data-ref": fp.ref, "class": "footprint"})
         component = parts.get(fp.ref)
         strokes = package_art(node, fp, g, fills, component)
@@ -362,7 +360,7 @@ def routing_art(
         physical_contacts,
         (x - 3, y - 3, x + w + 3, y + h + 3),
         branch_refs.values(),
-        show_module_name=board.name == "PCW-MC-01",
+        board=board,
     )
     captions = ET.Element(SVG + "g", {"aria-hidden": "true"})
     # Draw smaller hit areas last when neighbours share a touch margin.
@@ -392,18 +390,20 @@ def routing_art(
                 **{"class": "ref-label" if label == ref else "board-name"},
             ).text = label
     # Mark the controller pins only while the shared driver UART is selected.
-    controller = next(fp for fp in board.footprints if fp.ref == "U3")
+    controller = board.by_ref["U3"]
     uart = [p for p in controller.pads if p.net in {"TMC_TX", "TMC_BUS"}]
     same_row = len({p.xy[1] for p in uart}) == 1
+    # The two S3 pins are both right of the module center. Spread their
+    # labels outward from the pair and leave room for the longer module pads.
+    right = max(uart, key=lambda p: p.xy[0]) if same_row else None
     for pad in uart:
         px, py = pad.xy
-        # Adjacent QFN pins need labels above the row, facing away from each other.
         draw(
             captions,
             "text",
             x=fmt(px if same_row else px - 3.1),
-            y=fmt(py - 1.1 if same_row else py),
-            text_anchor="start" if same_row and px > controller.xy[0] else "end",
+            y=fmt(pad.bounds(pad.size)[1] - 0.7 if same_row else py),
+            text_anchor="start" if pad is right else "end",
             **{"class": "uart-pin ref-label"},
         ).text = "TX" if pad.net == "TMC_TX" else "RX"
     art.append(captions)
@@ -598,6 +598,20 @@ def bom_html(
     )
 
 
+def routing_script(board: Board) -> str:
+    """Connect the shared viewer to the regulator's input land on this board."""
+    buck = board.ref_on("U", "BUCK_SW")
+    (vin,) = (p.number for p in board.by_ref[buck].pads if p.net == "V12")
+    if not (buck[1:].isdecimal() and vin.isdecimal()):
+        raise ValueError(f"Invalid regulator reference or input pad: {buck}.{vin}")
+    return (
+        (UI / "routing.js")
+        .read_text(encoding="utf-8")
+        .replace("@BUCK_REF@", buck)
+        .replace("@VIN_PIN@", vin)
+    )
+
+
 def write_board_pages(
     output: Path,
     board: Board,
@@ -661,7 +675,7 @@ def write_board_pages(
         f'<span><i class="via-key" data-net="{net}"></i>{voltage}</span>'
         for net, voltage in VIA_RAILS.items()
     )
-    script = (UI / "routing.js").read_text(encoding="utf-8")
+    script = routing_script(board)
     for zh in (False, True):
         title = "PCB 布线图" if zh else "PCB routing"
         board_label = f"{board_name} · {'版本' if zh else 'Rev'} {revision}"

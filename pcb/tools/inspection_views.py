@@ -322,9 +322,7 @@ def component_boxes(board: Board, bounds: Box) -> dict[str, Box]:
     """Locate each visible package in the coordinate system of the KiCad plot."""
     x0, y0, _, _ = bounds
     boxes = {}
-    for node, fp in zip(
-        children(board.tree, "footprint"), board.footprints, strict=True
-    ):
+    for node, fp in board.footprint_items():
         corners = [
             rotate(x, y, fp.angle)
             for _, points in fabrication_shapes(node, fp.layer[0] + ".Fab")
@@ -440,17 +438,22 @@ def drill_map(
             length = diameter + math.dist(start, end)
             draw(hole, "title").text = f"{kind} · {diameter:g} × {length:g} mm"
     for footprint in board.footprints:
-        if footprint.ref in {"J3", "J1"}:
+        if footprint.ref.startswith("J"):
             slot_pads = [pad for pad in footprint.pads if pad.drill[0] != pad.drill[1]]
             if slot_pads:
-                x, y = min((pad.xy for pad in slot_pads), key=lambda p: p[0])
+                # Label the inboard end of the slots on either connector edge.
+                on_left = footprint.xy[0] < x0 + w / 2
+                x, y = min(
+                    (pad.xy for pad in slot_pads),
+                    key=lambda p: abs(p[0] - (x0 + w / 2)),
+                )
                 text(
                     panel,
-                    x - 1,
+                    x + 1 if on_left else x - 1,
                     y - 0.7,
                     footprint.ref,
                     size=1.25,
-                    text_anchor="end",
+                    text_anchor="start" if on_left else "end",
                     font_weight="bold",
                 )
     text(
@@ -735,7 +738,7 @@ def panel_drawing(path: Path, board: Board, bounds: Box) -> None:
     image.save(path, quality=94, subsampling=0)
 
 
-def reference_offsets(bodies: Mapping[str, Box], r5: bool) -> dict[str, Point]:
+def reference_offsets(bodies: Mapping[str, Box], board: str) -> dict[str, Point]:
     """Align adjacent parts in the drawing. The placer still checks every hint."""
     offsets: dict[str, Point] = {}
 
@@ -748,11 +751,32 @@ def reference_offsets(bodies: Mapping[str, Box], r5: bool) -> dict[str, Point]:
         offsets[left] = (-spread, dy)
         offsets[right] = (spread, dy)
 
-    # The two buck capacitors have no room for a label above or below.
-    offsets["C4" if r5 else "C3"] = (-2.85, 0)
-    offsets["C5" if r5 else "C4"] = (-1.88, 0)
-    pair("R1", "R2", 1.6)
-    if r5:
+    # Buck output capacitors in physical order.
+    left, right = {
+        "PCW-MC-01": ("C3", "C4"),
+        "PCW-MC-R5": ("C4", "C5"),
+        "PCW-MC-S3": ("C10", "C9"),
+    }[board]
+    offsets[left] = (-2.85, 0)
+    offsets[right] = (-1.88, 0)
+
+    if board == "PCW-MC-S3":
+        # Use the narrow gap between the driver capacitors and C30.
+        motor_label_y = (bodies["C29"][3] + bodies["C30"][1]) / 2
+        # D1 and D2 form the status column. D3 sits above R11.
+        row(-1, "SW1", "C4", "C5", "R13")
+        row(bodies["R15"][3] + 0.94, "R15", "R16")
+        for ref in ("R13", "R15"):
+            offsets[ref] = (-0.2, offsets[ref][1])
+        offsets.update(dict.fromkeys(("D3", "D1", "D2"), (2.2, 0)))
+        offsets.update(dict.fromkeys(("R9", "R10"), (-2.4, 0)))
+        offsets.update(dict.fromkeys(("R7", "R3"), (-0.2, -1.6)))
+        offsets["R17"] = (-0.45, 1.6)
+        offsets["R18"] = (0, 1.6)
+        offsets["C7"] = (0.45, 1.65)
+        row(motor_label_y, "C20", "C21", "C22", "C27", "C28", "C29")
+    elif board == "PCW-MC-R5":
+        pair("R1", "R2", 1.6)
         row(-1, "SW1", "C9", "C10")
         row(0.95, "D1", "C11", "C12", "R10", "D2", "R11")
         # Both axes share the gap between the small capacitors and C40.
@@ -773,13 +797,15 @@ def reference_offsets(bodies: Mapping[str, Box], r5: bool) -> dict[str, Point]:
         offsets["U2"] = (0.65, 2.45)
         offsets["U4"] = (0, -2.1)
     else:
+        pair("R1", "R2", 1.6)
+        motor_label_y = bodies["C35"][3] + 0.94
         row(-1, "SW1", "C8", "C9", "R11", "D1")
         offsets["C8"] = (-0.4, offsets["C8"][1])
-        row(bodies["C35"][3] + 0.94, "C26", "C27", "C28", "C33", "C34", "C35")
         offsets.update(dict.fromkeys(("C10", "C11", "C12"), (2.48, -0.12)))
         offsets["R15"] = (1.2, 1.4)
         offsets["R17"] = (-2.45, 0)
         offsets["D5"] = (2, 0)
+        row(motor_label_y, "C26", "C27", "C28", "C33", "C34", "C35")
     return offsets
 
 
@@ -849,10 +875,6 @@ def component_reference(out: Path, board: Board, bounds: Box, fab: Path) -> None
             parts[fp.ref] = fp
             a, b, c, d = bodies[fp.ref]
             anchors.append(((a + c) / 2, (b + d) / 2, fp.ref))
-    if r5:
-        captions = {"U3": "MCU", "U8": "X AXIS", "U9": "Y AXIS"}
-    else:
-        captions = {"U3": "ESP32", "U9": "X AXIS", "U10": "Y AXIS"}
     place_labels(
         panel,
         anchors,
@@ -860,11 +882,13 @@ def component_reference(out: Path, board: Board, bounds: Box, fab: Path) -> None
         size=1.04 if r5 else 1.10,
         clearance=0.12,
         spacing=0.18,
-        preferred_offsets=reference_offsets(bodies, r5),
+        preferred_offsets=reference_offsets(bodies, board.name),
         captions={
-            **captions,
+            "U3": board.module or "MCU",
+            board.ref_on("U", "X_A1"): "X AXIS",
+            board.ref_on("U", "Y_A1"): "Y AXIS",
             "J1": "USB-C",
-            "J3": "12 V IN",
+            board.ref_on("J", "VIN_RAW"): "12 V IN",
             "J4": "X MOTOR",
             "J5": "Y MOTOR",
         },
@@ -913,7 +937,12 @@ def mask_and_paste(
     bounds: Box,
     plot: Callable[[Path, str, Path], object],
 ) -> None:
-    detail_rows = (("U4", 77), ("U9", 110))
+    # Inspect the S3 ESD array and X driver at the same scale.
+    detail_rows = (
+        (("U2", 77), ("U8", 110))
+        if board.name == "PCW-MC-S3"
+        else (("U4", 77), ("U9", 110))
+    )
     paste_colour = "#74479b"
     top_colour = COPPER_COLOURS["F.Cu"]
     detail_columns = (
@@ -942,9 +971,8 @@ def mask_and_paste(
         plot(detail_pcb, layer, path)
 
     x0, y0, _, _ = bounds
-    positions = {footprint.ref: footprint.xy for footprint in board.footprints}
     for ref, y in detail_rows:
-        cx, cy = positions[ref]
+        cx, cy = board.by_ref[ref].xy
         text(svg, 80, y, f"{ref} aperture detail · 7 × 6 mm", font_weight="bold")
         viewbox = f"{cx - x0 - 3.5:g} {cy - y0 - 3:g} 7 6"
         for layer, x, _, colour in detail_columns:
@@ -981,15 +1009,22 @@ def usb_review(out: Path, board: Board, bounds: Box, fab: Path) -> None:
         (f.ref, p) for f in board.footprints for p in f.pads if pair.fullmatch(p.net)
     ]
     usb_refs = {ref for ref, _ in pads}
+    s3 = board.name == "PCW-MC-S3"
+    connector_y = board.by_ref["J1"].xy[1]
     anchors = []
     for footprint in board.footprints:
         if footprint.ref in usb_refs:
-            # Use the upper signal pad to keep the ESD callout above the pair.
-            xy = (
-                next(p.xy for p in footprint.pads if p.number == "1")
-                if footprint.fields.get("MPN") == "TPD4E05U06DQAR"
-                else footprint.xy
-            )
+            xy = footprint.xy
+            if footprint.fields.get("MPN") == "TPD4E05U06DQAR":
+                # Keep the ESD callout above the pair.
+                xy = min(
+                    (p.xy for p in footprint.pads if p.number in {"1", "2"}),
+                    key=lambda point: point[1],
+                )
+            elif s3 and footprint.ref == "U3":
+                # Anchor just inside the shield beside the two USB pads.
+                dm, dp = (p for ref, p in pads if ref == "U3")
+                xy = dm.bounds(dm.size)[2] + 0.3, (dm.xy[1] + dp.xy[1]) / 2
             anchors.append((*xy, footprint.ref))
     coords = (
         [values(s, k) for s in segments for k in ("start", "end")]
@@ -1074,7 +1109,7 @@ def usb_review(out: Path, board: Board, bounds: Box, fab: Path) -> None:
         if ref == "J1" and pad.number in {"B6", "B7"}:
             # Label the outer contacts of the four-pin row.
             _, pad_top, _, pad_bottom = pad.bounds(pad.size)
-            pin_y = pad_top if pad.number == "B6" else pad_bottom
+            pin_y = pad_top if y < connector_y else pad_bottom
             label = "D+" if pad.net.startswith("USB_DP") else "D−"
             anchors.append((x, pin_y, label))
             pin_nets[label] = pad.net
@@ -1097,6 +1132,9 @@ def usb_review(out: Path, board: Board, bounds: Box, fab: Path) -> None:
         spacing=0.08,
         artwork=(*fabrication_boxes, *contacts, *(box for _, box in trace_boxes)),
         leader_obstacles=leader_regions,
+        preferred_offsets={"R9": (0, -1.1), "R10": (0, 1.1), "U3": (0.8, 0)}
+        if s3
+        else None,
     )
     save(svg, out / "usb-routing.svg")
 

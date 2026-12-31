@@ -35,6 +35,7 @@ COMPONENTS = {
 # Keep the same name in the BOM and on the board, even after reannotation.
 PART_NAMES = {
     "ESP32-C3FH4X": "ESP32-C3 微控制器",
+    "ESP32-S3-WROOM-1U-N16R8": "ESP32-S3 Wi-Fi / 低功耗蓝牙模组",
     "FRM121WFR100TM": "电流采样电阻",
     "35ZLH220MEFC8X11.5": "铝电解电容",
 }
@@ -58,6 +59,8 @@ SPEC_FIELDS = {
     "2.50 mm pitch": "间距 2.50 mm",
     "Full-speed USB": "全速 USB",
     "4 MB flash": "4 MB 闪存",
+    "16 MB flash": "16 MB 闪存",
+    "8 MB PSRAM": "8 MB 伪静态内存（PSRAM）",
     "up to 240 MHz": "最高 240 MHz",
     "6 A typical saturation": "饱和电流典型值 6 A",
     "48 mΩ max DCR": "直流电阻最大值 48 mΩ",

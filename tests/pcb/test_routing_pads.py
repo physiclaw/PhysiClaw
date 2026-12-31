@@ -1,6 +1,6 @@
 """Rendering regressions for routing artwork and its electrical connections."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Iterator
 from itertools import pairwise
 from math import dist
@@ -8,8 +8,15 @@ from xml.etree import ElementTree as ET
 
 import pytest
 
-from pcb.tools.board_explorer import footprint_pads, routing_art, routing_ruler
-from pcb.tools.board_routes import board_routes, pad_id
+from pcb import build
+from pcb.tools.board_data import fitted_parts, read_catalog
+from pcb.tools.board_explorer import (
+    footprint_pads,
+    routing_art,
+    routing_ruler,
+    routing_script,
+)
+from pcb.tools.board_routes import board_routes, pad_id, trace_connections
 from pcb.tools.inspection_views import (
     SVG,
     Box,
@@ -22,9 +29,20 @@ from pcb.tools.inspection_views import (
     line_intersects_box,
     lines_intersect,
     place_labels,
+    usb_review,
 )
-from pcb.tools.kicad_board import Footprint, Pad, Point, children, point_value
-from pcb.tools.route_flow import R5_PINS, REFERENCE_PINS
+from pcb.tools.kicad_board import (
+    Footprint,
+    Pad,
+    Point,
+    children,
+    point_value,
+    read_kicad,
+    values,
+)
+from pcb.tools.route_flow import reference_pins, route_flows
+from pcb.tools.routing_reference import routing_reference
+from tests.pcb.r5_circuit import IC_PINS
 from tests.support.assertions import present
 
 
@@ -45,12 +63,13 @@ def trace_lines(trace: ET.Element) -> Iterator[Line]:
         )
 
 
-@pytest.mark.parametrize(
-    ("name", "references"), [("PCW-MC-01", REFERENCE_PINS), ("PCW-MC-R5", R5_PINS)]
-)
-def test_flow_runs_follow_copper_in_contact_order(name, references, load_board):
+@pytest.mark.parametrize("name", build.BOARDS)
+def test_flow_runs_follow_copper_in_contact_order(name, load_board):
     pcb_board = load_board(name)
+    references = reference_pins(pcb_board)
     routes, markers = board_routes(pcb_board)
+    flows = route_flows(pcb_board, routes, trace_connections(pcb_board, routes))
+    assert flows.keys() == set(range(len(routes)))
     vias = {
         f"via-{i}": point_value(via, "at")
         for i, via in enumerate(children(pcb_board.tree, "via"))
@@ -65,9 +84,23 @@ def test_flow_runs_follow_copper_in_contact_order(name, references, load_board):
         for fp in pcb_board.footprints
         for pad in fp.pads
     }
-    for net in {route.net for route in routes} - {"GND"}:
-        assert pin_nets[references[net]] == net
-    for route in routes:
+    assert references.keys() == {route.net for route in routes} - {"GND"}
+    for net, pin in references.items():
+        assert pin_nets[pin] == net
+    # The viewer follows one transmit run into the series resistor and
+    # walks the two contacts on each bus segment for both replies.
+    (tx,) = (r for r in routes if r.net == "TMC_TX")
+    assert len(tx.ends) == 2 and any(key.startswith("pad-R") for key in tx.ends)
+    for i, route in enumerate(routes):
+        if route.net == "TMC_BUS":
+            assert len(route.ends) == 2
+        if route.net in {"USB_DP", "USB_DM"} and len(route.ends) == 2:
+            # The published R5 drawing follows D− outward from the MCU.
+            start, end = reversed(route.ends) if flows[i].reverse else route.ends
+            if name == "PCW-MC-R5" and route.net == "USB_DM":
+                assert start.startswith("pad-U3-") and end.startswith("pad-R15-")
+            else:
+                assert start.startswith("pad-R") and end.startswith("pad-U3-")
         for first, second in pairwise(route.segments):
             assert first[1] == second[0]
         for contact, point in route.contact_points():
@@ -131,6 +164,11 @@ def test_reference_labels_respect_package_bodies_and_offset_connector(pcb_board)
             ("R14", "R15", "C17", "C18"),
             ("C31", "C32", "C33", "C37", "C38", "C39"),
         ),
+        (
+            "PCW-MC-S3",
+            ("R9", "R10"),
+            ("C20", "C21", "C22", "C27", "C28", "C29"),
+        ),
     ],
 )
 def test_component_map_labels(load_board, tmp_path, name, usb, motor_caps):
@@ -169,8 +207,83 @@ def test_component_map_labels(load_board, tmp_path, name, usb, motor_caps):
 
     assert len(set(positions(usb, "x"))) == 1
     assert all(a < b for a, b in pairwise(positions(usb, "y")))
+    if name == "PCW-MC-S3":
+        alarm_x, idle_x = positions(("D1", "D2"), "x")
+        assert alarm_x == idle_x
+        alarm, idle, power, boot = positions(("D1", "D2", "D3", "R11"), "y")
+        assert alarm < idle < power < boot
     assert len(set(positions(motor_caps, "y"))) == 1
     assert all(a < b for a, b in pairwise(positions(motor_caps, "x")))
+
+
+@pytest.mark.parametrize("name", build.BOARDS)
+def test_usb_review_labels_follow_connector_orientation(tmp_path, load_board, name):
+    board = load_board(name)
+    fab = tmp_path / "outline.svg"
+    fab.write_text('<svg xmlns="http://www.w3.org/2000/svg"/>', encoding="utf-8")
+    usb_review(tmp_path, board, board_bounds(board_edges(board)), fab)
+    svg = ET.parse(tmp_path / "usb-routing.svg")
+    labels = {g.attrib["data-label"]: g for g in svg.findall(".//*[@data-label]")}
+    parts = {fp.ref: fp for fp in board.footprints}
+    for pin, label in (("B6", "D+"), ("B7", "D−")):
+        pad = next(p for p in parts["J1"].pads if p.number == pin)
+        _, top, _, bottom = pad.bounds(pad.size)
+        box = label_box(labels[label])
+        if pad.xy[1] < parts["J1"].xy[1]:
+            assert box[3] < top
+        else:
+            assert box[1] > bottom
+    if name == "PCW-MC-S3":
+        assert labels.keys() == {"J1", "U2", "R9", "R10", "U3", "D+", "D−"}
+        upper, lower = label_box(labels["R9"]), label_box(labels["R10"])
+        assert upper[3] < parts["R9"].xy[1] < parts["R10"].xy[1] < lower[1]
+        assert (upper[0] + upper[2]) == pytest.approx(lower[0] + lower[2])
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("name", build.BOARDS)
+def test_regulator_selection_follows_the_boards_vin_pad(load_board, name):
+    board = load_board(name)
+    (buck,) = (fp for fp in board.footprints if fp.fields.get("MPN") == "TPS54302DDCR")
+    group = ET.Element("g", {"data-ref": buck.ref})
+    footprint_pads(group, buck.pads, set())
+    (vin,) = group.findall("./*[@data-net='V12']")
+    assert vin.get("data-pin") == "3"
+    script = routing_script(board)
+    assert f"if (target.id === '{buck.ref}')" in script
+    assert '.land[data-pin="3"]' in script
+
+
+@pytest.mark.parametrize("name", ["PCW-MC-R5", "PCW-MC-S3"])
+def test_routing_captions_follow_rotated_connectors_and_uart_pins(load_board, name):
+    board = load_board(name)
+    catalog = read_catalog(build.ROOT / name / "jlc-parts.csv")
+    parts = fitted_parts(board)
+    kinds = {ref: catalog[fp.fields["LCSC"]]["Component"] for ref, fp in parts.items()}
+    art = routing_art(board, kinds, set())
+    # Only visible tracks, vias and lands are selectable in the routing viewer.
+    assert {item.get("class") for item in art.findall(".//*[@data-net]")} == {
+        "trace top",
+        "trace bottom",
+        "via",
+        "land",
+    }
+    bodies = component_boxes(board, (0, 0, 0, 0))
+    for ref in ("J1", "J2", "J3"):
+        caption = present(art.find(f".//*[@id='caption-{ref}']"))
+        left, _, right, _ = bodies[ref]
+        assert all(left < float(t.attrib["x"]) < right for t in caption)
+
+    markers = {t.text: t for t in art.findall(".//*[@class='uart-pin ref-label']")}
+    names = {"TMC_TX": "TX", "TMC_BUS": "RX"}
+    pins = sorted(
+        (p for p in parts["U3"].pads if p.net in names), key=lambda p: p.xy[0]
+    )
+    for pin, anchor in zip(pins, ("end", "start"), strict=True):
+        marker = markers[names[pin.net]]
+        assert marker.get("text-anchor") == anchor
+        assert float(marker.attrib["x"]) == pytest.approx(pin.xy[0])
+        assert float(marker.attrib["y"]) < pin.bounds(pin.size)[1]
 
 
 @pytest.mark.parametrize("axis", ["x", "y"])
@@ -586,3 +699,146 @@ class TestRoutingPad:
                         sum(n.get("class") == "hole" for n in features)
                         == len(drills) - count
                     )
+
+
+def translation(node: ET.Element) -> Point:
+    pair = node.attrib["transform"].removeprefix("translate(").split(")")[0]
+    x, y = map(float, pair.split())
+    return x, y
+
+
+@pytest.mark.parametrize("name", build.BOARDS)
+def test_routing_reference_follows_kicad(load_board, name):
+    """Every label and copper segment should survive the two-layer overlay."""
+    board = load_board(name)
+    svg = routing_reference(board)
+    assert name in (svg.findtext(SVG + "title") or "")
+    assert Counter(t.text for t in svg.findall(".//*[@data-designator]")) == Counter(
+        f.ref for f in board.footprints
+    )
+    assert Counter(
+        (
+            land.attrib["data-ref"],
+            land.attrib["data-pad"],
+            land.attrib["data-net"],
+            translation(land),
+            float(land.attrib["width"]),
+            float(land.attrib["height"]),
+        )
+        for land in svg.findall(".//*[@data-pad]")
+    ) == Counter(
+        (f.ref, p.number, p.net, tuple(round(v, 4) for v in p.xy), *p.size)
+        for f in board.footprints
+        for p in f.pads
+        if p.number and (p.on_layer("F.Cu") or p.on_layer("B.Cu"))
+    )
+    assert Counter(
+        (via_center(v), v.attrib["data-net"], 2 * float(v.attrib["r"]))
+        for v in svg.findall(".//*[@id='vias']/*[@data-net]")
+    ) == Counter(
+        (point_value(v, "at"), values(v, "net")[0], values(v, "size")[0])
+        for v in children(board.tree, "via")
+    )
+    assert Counter(
+        translation(h)
+        for h in svg.findall(".//*[@id='drills']/*")
+        if h.get("fill") != "white"
+    ) == Counter(
+        p.xy
+        for f in board.footprints
+        if f.ref.startswith("U")
+        for p in f.pads
+        if p.drill[0]
+    )
+    expected = Counter(
+        (
+            values(s, "layer")[0],
+            values(s, "net")[0],
+            values(s, "width")[0],
+            point_value(s, "start"),
+            point_value(s, "end"),
+        )
+        for s in children(board.tree, "segment")
+    )
+    observed = Counter(
+        (
+            t.attrib["data-layer"],
+            t.attrib["data-net"],
+            float(t.attrib["stroke-width"]),
+            (float(t.attrib["x1"]), float(t.attrib["y1"])),
+            (float(t.attrib["x2"]), float(t.attrib["y2"])),
+        )
+        for t in svg.findall(".//*[@data-layer]")
+    )
+    assert observed == expected
+    dashes = svg.findall(f".//{SVG}g/{SVG}line[@stroke-dasharray][@stroke='white']")
+    assert Counter(
+        tuple(float(t.attrib[a]) for a in ("x1", "y1", "x2", "y2")) for t in dashes
+    ) == Counter((*t.start, *t.end) for t in board.tracks if t.layer == "B.Cu")
+
+
+@pytest.mark.parametrize("name", build.BOARDS)
+def test_routing_reference_pin_labels(load_board, name):
+    board = load_board(name)
+    svg = routing_reference(board)
+    labels = svg.findall(f".//{SVG}text[@data-net]")
+    by_net = {t.attrib["data-net"]: t for t in labels}
+    assert len(by_net) == len(labels)
+    for ref in ("J4", "J5"):
+        for pad in board.by_ref[ref].pads:
+            label = by_net.pop(pad.net)
+            assert label.text == pad.net.split("_")[1]
+            x, y = translation(label)
+            assert x == pad.xy[0] and y > pad.bounds(pad.size)[3]
+
+    # Check the printed GPIO numbers against the signal at each physical U3 pin.
+    pins = {p.net: p.number for p in board.by_ref["U3"].pads}
+    if name == "PCW-MC-R5":
+        assert not by_net
+        c3_pins = IC_PINS["U3"][1].split()
+
+        def gpio(net):
+            return c3_pins[int(pins[net]) - 1].removeprefix("GPIO")
+
+        note = next(t for t in svg.itertext() if t.startswith("U3 GPIO"))
+        assert " ".join(note.split()) == (
+            f"U3 GPIO / X STEP {gpio('X_STEP')}, DIR {gpio('X_DIR')} / "
+            f"Y STEP {gpio('Y_STEP')}, DIR {gpio('Y_DIR')} / "
+            f"TX {gpio('TMC_TX')}, RX {gpio('TMC_BUS')} / "
+            f"ARM {gpio('ACTUATOR_ARM')}, DIS {gpio('DRV_DISABLE_CMD')}, SOL {gpio('SOL_CMD')}"
+        )
+        return
+
+    sheet = read_kicad(build.ROOT / name / "kicad/schematics/02-mcu.kicad_sch")
+    (module,) = (
+        s for s in children(values(sheet, "lib_symbols"), "symbol") if "WROOM" in s[1]
+    )
+    functions = {
+        values(pin, "number")[0]: values(pin, "name")[0]
+        for unit in children(module, "symbol")
+        for pin in children(unit, "pin")
+    }
+    signals = {
+        "X_STEP": "STEP",
+        "Y_STEP": "STEP",
+        "X_DIR": "DIR",
+        "Y_DIR": "DIR",
+        "TMC_TX": "TX",
+        "TMC_BUS": "RX",
+        "ACTUATOR_ARM": "ARM",
+        "DRV_DISABLE_CMD": "DIS",
+        "SOL_CMD": "SOL",
+    }
+    expected = {
+        net: f"{label} {functions[pins[net]].removeprefix('IO')}"
+        for net, label in signals.items()
+    }
+    for pad in board.by_ref["U3"].pads:
+        if pad.net in {"BOOT_N", "ESP_EN", "USB_DM", "USB_DP"}:
+            assert translation(by_net[pad.net]) == pad.xy
+            expected[pad.net] = (
+                functions[pad.number].removeprefix("USB_").replace("-", "−")
+            )
+    if name == "PCW-MC-S3":
+        expected["JTAG_SEL"] = functions[pins["JTAG_SEL"]]
+    assert {net: t.text for net, t in by_net.items()} == expected

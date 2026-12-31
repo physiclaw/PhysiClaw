@@ -4,16 +4,8 @@ from collections import defaultdict
 from collections.abc import Collection, Iterable, Mapping
 
 from pcb.tools.inspection_views import Box, box_inside, boxes_overlap
-from pcb.tools.kicad_board import Point
+from pcb.tools.kicad_board import Board, Point
 
-BOARD_NAMES = {
-    "U3": ("ESP 32", 0, -4.7),
-    "J3": ("12V input", 6.4, 0),
-    "J1": ("USB-C", 1.5, 2.25),
-    "J4": ("X motor", 0, 0),
-    "J5": ("Y motor", 0, 0),
-    "J2": ("Solenoid", 0, 2.5),
-}
 LABEL_HEIGHT = 1.03
 LINE_SPACING = 1.10
 LABEL_BASELINE = 0.87
@@ -83,13 +75,24 @@ def routing_labels(
     frame: Box,
     branches: Iterable[Collection[str]],
     *,
-    show_module_name: bool,
+    board: Board,
 ) -> dict[str, list[tuple[str, Box]]]:
     result = {}
     fixed: list[Box] = []
     # Reserve space only for names visible before selection.
-    for ref, (name, dx, dy) in BOARD_NAMES.items():
-        if ref not in anchors or (ref == "U3" and not show_module_name):
+    dc_input = board.ref_on("J", "VIN_RAW")
+    solenoid = board.ref_on("J", "SOL_POS")
+    module = board.module
+    names = {
+        "U3": ("ESP 32" if module == "ESP32" else module, 0, -4.7),
+        dc_input: ("12V input", 6.4, 0),
+        "J1": ("USB-C", 1.5, 2.25),
+        "J4": ("X motor", 0, 0),
+        "J5": ("Y motor", 0, 0),
+        solenoid: ("Solenoid", 0, 2.5),
+    }
+    for ref, (name, dx, dy) in names.items():
+        if ref not in anchors or not name:
             continue
         name_w, ref_w = text_width(name), text_width(ref)
         other = [box for key, box in bodies.items() if key != ref]
@@ -106,6 +109,12 @@ def routing_labels(
         else:
             size = max(name_w, ref_w), LABEL_HEIGHT + LINE_SPACING
             x, y = anchors[ref]
+            # The side connectors turn 180° when moved to the opposite edge.
+            on_left = x < (frame[0] + frame[2]) / 2
+            if (ref in ("J1", dc_input) and on_left) or (
+                ref == solenoid and not on_left
+            ):
+                dx, dy = -dx, -dy
             box = place_label((x + dx, y + dy), size, frame, obstacles, other + fixed)
             a, b, c, d = box
             name_box, ref_box = (a, b, c, b + LABEL_HEIGHT), (a, b + LINE_SPACING, c, d)

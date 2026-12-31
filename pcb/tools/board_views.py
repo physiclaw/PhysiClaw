@@ -31,6 +31,7 @@ from pcb.tools.inspection_views import (
 )
 from pcb.tools.kicad_board import Board
 from pcb.tools.kicad_cli import KiCad, digest
+from pcb.tools.routing_reference import write_routing_reference
 
 
 def prepare_render_models(cad_source: Path, work: Path) -> None:
@@ -40,7 +41,7 @@ def prepare_render_models(cad_source: Path, work: Path) -> None:
     )
     cache = work.parent / "models"
     cache.mkdir(exist_ok=True)
-    # Both boards use ${KIPRJMOD}/../output/models.
+    # The projects use ${KIPRJMOD}/../output/models.
     render_models = work / "output/models"
     render_models.mkdir(parents=True)
     incoming = work / "new-models"
@@ -426,6 +427,7 @@ def write_views(
     capped: set[CappedDrill],
     *,
     render_3d: bool,
+    cached_images: dict[str, bytes] | None = None,
 ) -> None:
     review = work / "review"
     view = review / "view"
@@ -436,7 +438,15 @@ def write_views(
     run.export(sch, "svg", plots, "--theme", "_builtin_default")
     assembly_drawing(board, work, review / "assembly/top-assembly.pdf", run, root.name)
     pcb_views(board, pcb, work, view, capped, run)
+    write_routing_reference(view, board)
     write_board_pages(review, board, sch, plots, capped)
-    if render_3d:
-        prepare_render_models(root / "kicad", work)
+    if not render_3d:
+        return
+    # The KiCad editor needs the verified STEP files even on a cache hit.
+    prepare_render_models(root / "kicad", work)
+    if cached_images:
+        for name, data in cached_images.items():
+            (review / name).write_bytes(data)
+        print("      Reused verified assembly, top and underside views", flush=True)
+    else:
         render_assembly(pcb, view, run)

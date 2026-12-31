@@ -20,9 +20,10 @@ from pcb.tools.board_data import (
 from pcb.tools.inspection_views import component_boxes
 from pcb.tools.kicad_board import Board, Footprint, children, rotate, values
 
-# Pin 1 relative to the 0° EasyEDA body center, in mm with +Y down.
+# Pin 1 relative to the 0° EasyEDA placement origin, in mm with +Y down.
 # Keep these independent of the angles and offsets used to generate the CPL.
 PIN_ONE_MM = {
+    "C3013946": (-8.7500, -8.8950),  # WROOM-1U, measured from the pad field center
     "C39731285": (-2.4775, -1.7501),  # ESP32-C3FH4X
     "C5444549": (-1.1001, 0.8500),  # 40 MHz crystal
     "C916074": (-0.7490, 0.0),  # LED cathode
@@ -40,23 +41,23 @@ SPACING = {
 }
 
 
-# Accepted MC-01 minimum gaps in mm. All other pairs use the package limits.
+# Preserve the accepted minimum gaps in mm for the original MC-01 only.
 MC01_GAPS = {
-    ("C13", "U4"): 0.720,
-    ("C15", "U4"): 0.496815,
     ("C24", "U9"): 0.525,
     ("C25", "U9"): 0.805,
     ("C26", "U9"): 0.869626,
     ("C31", "U10"): 0.525,
     ("C32", "U10"): 0.805,
     ("C33", "U10"): 0.869626,
-    ("R12", "U4"): 0.766942,
-    ("R13", "U4"): 0.395,
-    ("R14", "U4"): 0.965,
     ("R32", "U9"): 0.750,
     ("R33", "U9"): 0.750,
     ("R37", "U10"): 0.750,
     ("R38", "U10"): 0.750,
+    ("C13", "U4"): 0.720,
+    ("C15", "U4"): 0.496815,
+    ("R12", "U4"): 0.766942,
+    ("R13", "U4"): 0.395,
+    ("R14", "U4"): 0.965,
     ("R9", "U4"): 0.727083,
 }
 
@@ -91,15 +92,16 @@ def check_spacing(board: Board, catalog: Path) -> None:
 
 def check_process(board: Board, catalog: Path) -> None:
     """Check process choices that KiCad's general clearance rules do not cover."""
-    module = board.name == "PCW-MC-01"
-    esd, land, stroke = ("U5", 0.20, 0.12) if module else ("U4", 0.25, 0.15)
+    original = board.name == "PCW-MC-01"
+    esd = {"PCW-MC-R5": "U4", "PCW-MC-S3": "U2"}.get(board.name, "U5")
+    land, stroke = (0.20, 0.12) if original else (0.25, 0.15)
     signals = {"1", "2", "4", "5", "6", "7", "9", "10"}
     (setup,) = children(board.tree, "setup")
     (stack,) = children(setup, "stackup")
-    # MC-01 leaves the finish unspecified in the KiCad stackup.
+    # Only MC-01 allows an unspecified finish in the KiCad stackup.
     finish = values(stack, "copper_finish")[0]
     require(
-        finish == "ENIG" or (module and finish == "None"), "Review the copper finish"
+        finish == "ENIG" or (original and finish == "None"), "Review the copper finish"
     )
     default = values(setup, "tenting")
     for via in children(board.tree, "via"):
@@ -161,16 +163,22 @@ def check_process(board: Board, catalog: Path) -> None:
 
 
 def check_usb_placement(jack: Footprint, x: float, y: float, angle: float) -> None:
-    """Both boards use the MC-01 connector body centre as the CPL datum."""
+    """The connector body centre is the CPL datum on all board variants."""
     holes = {
         (round(p.xy[0] - x, 3), round(p.xy[1] - y, 3)) for p in jack.pads if p.drill[0]
     }
+    # The connector faces left on the S3. Verify both mounting slots
+    # and locating pegs independently of the JLC catalog axis calculation.
+    facing = 1 if jack.angle == 90 else -1
     expected = {
-        (dx, side * dy)
+        (facing * dx, side * dy)
         for dx, dy in ((-2.60, 2.89), (-3.10, 4.325), (1.08, 4.325))
         for side in (-1, 1)
     }
-    require(angle == 90 and holes == expected, "Check J1 rotation and mounting holes")
+    require(
+        abs(jack.angle) == 90 and angle == jack.angle % 360 and holes == expected,
+        "Check J1 rotation and mounting holes",
+    )
 
 
 def check_order(board: Board, cam: Path, root: Path) -> None:

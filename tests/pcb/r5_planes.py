@@ -73,14 +73,13 @@ def _direct_returns(
     """Find explicit pad-to-via tracks, excluding nearby unrelated stitches."""
     by_end = {(p.x, p.y): p for p in stitches}
     links = []
-    for segment in children(board.tree, "segment"):
-        if values(segment, "net") == ["GND"] and values(segment, "layer") == ["F.Cu"]:
-            a, b = (point_value(segment, key) for key in ("start", "end"))
+    for layer, net, a, b, _ in board.tracks:
+        if net == "GND" and layer == "F.Cu":
             for start, end in ((a, b), (b, a)):
                 if end in by_end:
                     links.append((start, by_end[end]))
 
-    parts = {part.ref: part for part in board.footprints}
+    parts = board.by_ref
     caps = {cap for pins in BYPASS.values() for cap in pins.values()}
     for ref in sorted(caps | {"R32", "R33", "R35", "R36", "U1", "C6"}):
         (pad,) = [p for p in parts[ref].pads if p.net == "GND"]
@@ -125,15 +124,16 @@ def _check_bypass(
     require(clear and min(clear) <= 3.5, "Check the C2 to U1 input ground loop")
 
 
-def _check_5vout(
+def check_5vout(
     board: Board,
     tracks: BaseGeometry,
     top: BaseGeometry,
     ground_vias: list[tuple[Point, float]],
+    capacitors: Mapping[str, str],
 ) -> None:
     """Keep each TMC2209 regulator return separate up to the grounded MS2 pin."""
-    parts = {part.ref: part for part in board.footprints}
-    for driver, cap in (("U8", "C29"), ("U9", "C36")):
+    parts = board.by_ref
+    for driver, cap in capacitors.items():
         (land,) = [
             p
             for p in parts[driver].pads
@@ -348,29 +348,67 @@ def _check_power_paths(board: Board, planes: Mapping[str, BaseGeometry]) -> None
             )
 
 
+def filled_copper(board: Board, layer: str, net: str) -> BaseGeometry:
+    # KiCad encodes internal cutouts by retracing edges to the outer contour.
+    return union_all(
+        [
+            Polygon([(x, y) for _, x, y in values(fill, "pts")]).buffer(0)
+            for zone in children(board.tree, "zone")
+            if values(zone, "net", []) == [net]
+            for fill in children(zone, "filled_polygon")
+            if values(fill, "layer") == [layer]
+        ]
+    )
+
+
+def via_lands(board: Board) -> dict[str, list[tuple[Point, float]]]:
+    """Group through-via centres and copper radii by net."""
+    vias = defaultdict(list)
+    for via in children(board.tree, "via"):
+        (net,) = values(via, "net")
+        require(
+            values(via, "layers") == ["F.Cu", "B.Cu"], f"Review partial via on {net}"
+        )
+        vias[net].append((Point(point_value(via, "at")), values(via, "size")[0] / 2))
+
+    return vias
+
+
+def check_motor_feed(
+    board: Board, refs: tuple[str, str], vias: list[tuple[Point, float]]
+) -> list[Point]:
+    """Keep a 2 mm front supply path where the L3 motor returns displace V12."""
+    feed = filled_copper(board, "F.Cu", "V12")
+    require(isinstance(feed, Polygon), "Keep a continuous L1 motor supply pour")
+    bulk = []
+    for ref in refs:
+        (pad,) = (p for p in board.by_ref[ref].pads if p.net == "V12")
+        require(
+            pad.number == "1" and pad.kind == "thru_hole", f"Check {ref} supply pad"
+        )
+        bulk.append(Point(pad.xy))
+    require(
+        any(all(path.covers(p) for p in bulk) for path in get_parts(feed.buffer(-1))),
+        f"Keep a 2 mm V12 path between {refs[0]} and {refs[1]} on L1",
+    )
+    posts = [at for at, r in vias if feed.covers(at.buffer(r))]
+    require(len(posts) >= 13, "Check the V12 connections between L1 and L3")
+    return posts
+
+
 def check_planes(board: Board) -> Stitches:
     """Check plane connections and projected signal paths, independent of DRC."""
-    polygons = defaultdict(list)
-    for zone in children(board.tree, "zone"):
-        for fill in children(zone, "filled_polygon"):
-            (layer,) = values(fill, "layer")
-            (net,) = values(zone, "net")
-            # KiCad joins the inner rings to the outer contour with retraced
-            # edges. Dissolve those zero-width bridges before testing coverage.
-            outline = Polygon([(x, y) for _, x, y in values(fill, "pts")])
-            polygons[layer, net].append(outline.buffer(0))
-
     planes = {}
     for net, layer in (("GND", "In1.Cu"), ("V12", "In2.Cu"), ("V3V3", "In2.Cu")):
-        area = union_all(polygons[layer, net])
+        area = filled_copper(board, layer, net)
         require(
             isinstance(area, Polygon) and not area.is_empty,
             f"Expected one continuous {net} pour on {layer}",
         )
         planes[net] = area
-    l3_ground = union_all(polygons["In2.Cu", "GND"])
-    top = union_all(polygons["F.Cu", "GND"])
-    rear = union_all(polygons["B.Cu", "GND"])
+    l3_ground = filled_copper(board, "In2.Cu", "GND")
+    top = filled_copper(board, "F.Cu", "GND")
+    rear = filled_copper(board, "B.Cu", "GND")
     spreaders = {"L2": planes["GND"], "L3": l3_ground, "L4": rear}
     thermal_posts = {}
     for part in board.footprints:
@@ -407,33 +445,8 @@ def check_planes(board: Board) -> Stitches:
                     f"{part.ref} exposed pad needs continuous {layer} ground",
                 )
 
-    vias = defaultdict(list)
-    for via in children(board.tree, "via"):
-        (net,) = values(via, "net")
-        require(
-            values(via, "layers") == ["F.Cu", "B.Cu"], f"Review partial via on {net}"
-        )
-        vias[net].append((Point(point_value(via, "at")), values(via, "size")[0] / 2))
-
-    # The L3 motor ground areas displace supply copper. Keep a 2 mm wide
-    # parallel supply path between the two bulk capacitors on the front.
-    feed = union_all(polygons["F.Cu", "V12"])
-    bulk = [
-        Point(pad.xy)
-        for part in board.footprints
-        if part.ref in {"C30", "C40"}
-        for pad in part.pads
-        if pad.net == "V12"
-    ]
-    require(
-        len(bulk) == 2
-        and any(
-            all(area.covers(p) for p in bulk) for area in get_parts(feed.buffer(-1))
-        ),
-        "Keep a 2 mm V12 path between C30 and C40 on L1",
-    )
-    feed_vias = sum(feed.covers(at.buffer(r)) for at, r in vias["V12"])
-    require(feed_vias >= 13, "Check the V12 connections between L1 and L3")
+    vias = via_lands(board)
+    check_motor_feed(board, ("C30", "C40"), vias["V12"])
     _check_power_paths(board, planes)
 
     # MS1 now has a direct L3 connection too. No supply jumper on L4.
@@ -459,17 +472,14 @@ def check_planes(board: Board) -> Stitches:
     traces = defaultdict(list)
     routes = defaultdict(list)
     rear_lines = defaultdict(list)
-    for segment in children(board.tree, "segment"):
-        (layer,) = values(segment, "layer")
-        (net,) = values(segment, "net")
-        line = LineString([point_value(segment, end) for end in ("start", "end")])
+    for layer, net, a, b, width in board.tracks:
+        line = LineString([a, b])
         if layer != "F.Cu":
             require(
                 layer == "B.Cu" and net in REAR_SIGNALS,
                 f"Review return reference for {net} on {layer}",
             )
             rear_lines[net].append(line)
-        (width,) = values(segment, "width")
         traces[layer, net].append(line.buffer(width / 2))
         routes[net].append((layer, line, width))
 
@@ -606,7 +616,13 @@ def check_planes(board: Board) -> Stitches:
 
     front = {net for layer, net in traces if layer == "F.Cu"}
     require(front >= CONTROLS | USB_DATA | CLOCK | PHASES, "Missing expected L1 route")
-    _check_5vout(board, union_all(traces["F.Cu", "GND"]), top, vias["GND"])
+    check_5vout(
+        board,
+        union_all(traces["F.Cu", "GND"]),
+        top,
+        vias["GND"],
+        {"U8": "C29", "U9": "C36"},
+    )
 
     pads = {(f.ref, p.number): Point(p.xy) for f in board.footprints for p in f.pads}
     # Check both sides of the clock traces where they pass C14 and GPIO21's R12.
@@ -620,7 +636,7 @@ def check_planes(board: Board) -> Stitches:
         )
 
     # Include the clock lands and Y1 body, even where there is no routed line.
-    crystal = next(f for f in board.footprints if f.ref == "Y1")
+    crystal = board.by_ref["Y1"]
     x, y = crystal.xy
     dx, dy = (1.6, 1.25) if crystal.angle % 180 == 0 else (1.25, 1.6)
     clock = union_all(

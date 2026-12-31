@@ -8,7 +8,7 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
-from pcb.tools.kicad_board import Board, Footprint, Pad, Point, rotate
+from pcb.tools.kicad_board import Board, Footprint, Pad, Point, rotate, values
 
 type CappedDrill = tuple[float, float, float]
 type _DrillHit = tuple[Point, Point, float]
@@ -132,6 +132,33 @@ def fitted_parts(board: Board) -> dict[str, Footprint]:
     }
 
 
+def schematic_parts(board: Board, netlist: Path) -> dict[str, ET.Element]:
+    """Match each fitted reference to its specific KiCad symbol, even for identical parts."""
+    schematic = {}
+    for component in ET.parse(netlist).findall("./components/comp"):
+        ref = component.attrib["ref"]
+        if ref.startswith("#") or component.find("property[@name='dnp']") is not None:
+            continue
+        require(ref not in schematic, f"Duplicate schematic reference {ref}")
+        schematic[ref] = component
+
+    parts = fitted_parts(board)
+    require(
+        parts.keys() == schematic.keys(),
+        f"Fitted references differ: PCB only {sorted(parts.keys() - schematic.keys())}, "
+        f"schematic only {sorted(schematic.keys() - parts.keys())}",
+    )
+    for node, part in board.footprint_items():
+        if part.ref in parts:
+            # The final path component is the UUID of the symbol on its sheet.
+            symbol = values(node, "path", [""])[0].rsplit("/", 1)[-1]
+            require(
+                bool(symbol) and symbol == schematic[part.ref].findtext("tstamps"),
+                f"PCB reference {part.ref} points to a different schematic symbol",
+            )
+    return schematic
+
+
 def assembly(
     board: Board,
     netlist: Path,
@@ -143,16 +170,7 @@ def assembly(
     cpl_path: Path,
 ) -> dict[str, int]:
     parts = fitted_parts(board)
-    schematic = {
-        c.attrib["ref"]: c
-        for c in ET.parse(netlist).findall("./components/comp")
-        if not c.attrib["ref"].startswith("#")
-        and c.find("property[@name='dnp']") is None
-    }
-    require(
-        parts.keys() == schematic.keys(),
-        "Fitted references differ between the board and schematic",
-    )
+    schematic = schematic_parts(board, netlist)
     catalog = read_catalog(package_table)
     with native_positions.open(encoding="utf-8") as stream:
         positions = list(csv.DictReader(stream))
@@ -440,6 +458,7 @@ def geometry(
         holes,
     )
     write_via_fill_layer(cam / "sk.gbr", holes)
+    require(probes, "Missing PCB test points")
     probes.sort(key=lambda row: ref_key(row[0]))
     write_csv(
         out / "probe-points.csv",

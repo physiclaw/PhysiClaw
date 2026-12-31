@@ -216,8 +216,8 @@ function setSelection(target) {
       partsLink.setAttribute('href', '#' + reference.id);
     }
     // Selecting the regulator also shows its input supply path.
-    if (target.id === 'U1') {
-      highlightConnection(target.parentElement.querySelector('.land[data-pin="3"]'));
+    if (target.id === '@BUCK_REF@') {
+      highlightConnection(target.parentElement.querySelector('.land[data-pin="@VIN_PIN@"]'));
     }
   } else {
     highlightConnection(target);

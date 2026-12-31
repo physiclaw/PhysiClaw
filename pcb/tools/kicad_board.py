@@ -5,7 +5,7 @@ from collections.abc import Collection, Iterable, Iterator, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Self
+from typing import Any, NamedTuple, Self
 
 from sexpdata import Symbol, dumps, loads
 
@@ -204,6 +204,41 @@ def hide_property(prop: SExpr) -> None:
         prop.append([Symbol("hide"), Symbol("yes")])
 
 
+_MODULE_OFFSETS = {"J4": (-3.75, -1.8), "J5": (-3.75, -1.8), "SW1": (0, 0)}
+ASSEMBLY_OFFSETS: dict[str, dict[str, Point]] = {
+    "PCW-MC-01": {
+        **_MODULE_OFFSETS,
+        "J3": (5, -2.4),
+        "D2": (-4, 0),
+        "D6": (0, -2.6),
+        "D7": (0, -4),
+    },
+    "PCW-MC-R5": {"J3": (5, 2.8)},
+    "PCW-MC-S3": {
+        **_MODULE_OFFSETS,
+        "J2": (-5, -2.4),
+        "J3": (0, -2.5),
+        "D4": (0, -4),
+        "D5": (0, -2.6),
+        "D6": (0, 2.8),
+        "C23": (0, -1.75),
+        "C30": (0, -1.75),
+    },
+}
+
+
+class Track(NamedTuple):
+    layer: str
+    net: str
+    start: Point
+    end: Point
+    width: float
+
+    @property
+    def ends(self) -> tuple[Point, Point]:
+        return self.start, self.end
+
+
 class Board:
     def __init__(self, path: Path) -> None:
         self.tree = read_kicad(path)
@@ -213,6 +248,21 @@ class Board:
         self.name = values(title, "title")[0]
         self.revision = values(title, "rev")[0]
         self.footprints = [Footprint.read(f) for f in children(self.tree, "footprint")]
+        self.by_ref: dict[str, Footprint] = {}
+        for part in self.footprints:
+            if part.ref in self.by_ref:
+                raise ValueError(f"Duplicate PCB reference {part.ref} in {path}")
+            self.by_ref[part.ref] = part
+        self.tracks = [
+            Track(
+                values(seg, "layer")[0],
+                values(seg, "net")[0],
+                point_value(seg, "start"),
+                point_value(seg, "end"),
+                values(seg, "width")[0],
+            )
+            for seg in children(self.tree, "segment")
+        ]
         self.vias = []
         self.capped_vias = []
         for via in children(self.tree, "via"):
@@ -226,21 +276,28 @@ class Board:
             if capped:
                 self.capped_vias.append((x, y, drill, values(via, "net")[0]))
 
+    def footprint_items(self) -> Iterator[tuple[SExpr, Footprint]]:
+        """Pair original KiCad geometry with its parsed footprint in file order."""
+        return zip(children(self.tree, "footprint"), self.footprints, strict=True)
+
+    @property
+    def module(self) -> str:
+        """Controller module family, or an empty string for a discrete MCU."""
+        family, sep, _ = self.by_ref["U3"].fields["Value"].partition("-WROOM")
+        return family if sep else ""
+
+    def ref_on(self, prefix: str, net: str) -> str:
+        """Identify a unique part by role, independent of the board's numbering."""
+        (ref,) = (
+            fp.ref
+            for fp in self.footprints
+            if fp.ref.startswith(prefix) and any(p.net == net for p in fp.pads)
+        )
+        return ref
+
     def write_assembly_view(self, path: Path, board_name: str, version: str) -> None:
         # Move labels in the drawing copy to clear switches, slots and polarity marks.
-        label_offsets: dict[str, Point]
-        if board_name == "PCW-MC-R5":
-            label_offsets = {"J3": (5, 2.8)}
-        else:
-            label_offsets = {
-                "J3": (5, -2.4),
-                "J4": (-3.75, -1.8),
-                "J5": (-3.75, -1.8),
-                "SW1": (0, 0),
-                "D2": (-4, 0),
-                "D6": (0, -2.6),
-                "D7": (0, -4),
-            }
+        label_offsets = ASSEMBLY_OFFSETS[board_name]
         drawing = deepcopy(self.tree)
         for node, footprint in zip(
             children(drawing, "footprint"), self.footprints, strict=True
@@ -313,9 +370,7 @@ class Board:
         items = [item for item in self.tree[1:] if item[0] not in omitted]
         items.extend(
             node
-            for node, footprint in zip(
-                children(self.tree, "footprint"), self.footprints, strict=True
-            )
+            for node, footprint in self.footprint_items()
             if footprint.ref in references
         )
         write_pcb(path, items)

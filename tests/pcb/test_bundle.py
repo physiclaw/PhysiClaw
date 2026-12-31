@@ -156,7 +156,7 @@ def test_wrong_board(builds):
 @pytest.mark.parametrize(
     "names", [("top.jpg",), ("bottom.jpg",), ("top.jpg", "bottom.jpg", "side.jpg")]
 )
-def test_loose_photos_leave_both_archives_unchanged(builds, names):
+def test_loose_photos_leave_all_archives_unchanged(builds, names):
     destination = builds.parent / "release-bundle/pcb"
     bundle.main()
     hashes = build.file_list(destination)

@@ -14,7 +14,6 @@ def test_circuit(r5):
 
     r5_circuit.check_wiring(r5)
     r5_circuit.check_clock(r5)
-    r5_circuit.check_usb_lengths(r5)
 
 
 def test_thermal_holes(r5):

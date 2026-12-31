@@ -62,13 +62,10 @@ def board_routes(board: Board) -> tuple[list[Route], dict[str, tuple[Point, str]
             key = layer, net
             points[key].add(xy)
             vias[key, xy].append(f"via-{i}")
-    for seg in children(board.tree, "segment"):
-        layer = values(seg, "layer")[0]
+    for layer, net, start, end, width in board.tracks:
         if layer in layers:
-            key = layer, values(seg, "net")[0]
-            start, end = (point_value(seg, attr) for attr in ("start", "end"))
-            tracks[key].append((start, end, values(seg, "width")[0]))
-            points[key].update((start, end))
+            tracks[layer, net].append((start, end, width))
+            points[layer, net].update((start, end))
 
     routes: list[Route] = []
     for key, tracks_on_net in sorted(tracks.items()):
@@ -136,6 +133,29 @@ def board_routes(board: Board) -> tuple[list[Route], dict[str, tuple[Point, str]
     return routes, markers
 
 
+def _in_fill(point: Point, outline: Sequence[Point]) -> bool:
+    """Use even-odd crossings so retraced edges around KiCad cutouts cancel."""
+    x, y = point
+    inside = False
+    u, v = outline[-1]
+    for a, b in outline:
+        if (v > y) != (b > y) and x < u + (a - u) * (y - v) / (b - v):
+            inside = not inside
+        u, v = a, b
+    return inside
+
+
+def surface_supplies(board: Board) -> Iterator[tuple[str, str, list[Point]]]:
+    """Use the same filled polygons for route connectivity and the reference map."""
+    for zone in children(board.tree, "zone"):
+        (net,) = values(zone, "net", [""])
+        if net in {"V12", "V3V3"}:
+            for poly in children(zone, "filled_polygon"):
+                (layer,) = values(poly, "layer")
+                if layer in {"F.Cu", "B.Cu"}:
+                    yield net, layer, [(x, y) for _, x, y in values(poly, "pts")]
+
+
 def trace_connections(board: Board, routes: Sequence[Route]) -> dict[int, int]:
     """Follow drawn copper through shared contacts up to a plane connection."""
     plane_layers = defaultdict(set)
@@ -144,8 +164,21 @@ def trace_connections(board: Board, routes: Sequence[Route]) -> dict[int, int]:
             plane_layers[net].update(
                 values(zone, "layer", []) or values(zone, "layers", [])
             )
-    # A surface pad on an inner-plane supply is still part of the drawn branch.
-    # Its different trace ends can meet anywhere on the same copper land.
+    surface_fills = defaultdict(list)
+    for net, layer, polygon in surface_supplies(board):
+        surface_fills[net, layer].append(polygon)
+    # A cross feed linking only plated holes is not a plane for surface
+    # components. End branches at pads on layers that supply SMD lands.
+    for (net, layer), polygons in surface_fills.items():
+        if not any(
+            pad.net == net
+            and pad.kind == "smd"
+            and pad.on_layer(layer)
+            and any(_in_fill(pad.xy, polygon) for polygon in polygons)
+            for fp in board.footprints
+            for pad in fp.pads
+        ):
+            plane_layers[net].discard(layer)
     pads_off_plane = {
         pad_id(fp.ref, i)
         for fp in board.footprints

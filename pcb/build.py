@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["pillow==13.0.0", "sexpdata==1.0.2"]
+# dependencies = ["pillow==13.0.0", "resvg-py==0.5.0", "sexpdata==1.0.2"]
 # ///
 """Check PhysiClaw boards and build their JLCPCB order and review files."""
 
@@ -14,6 +14,7 @@ import sys
 import tempfile
 from collections.abc import Iterable, Iterator
 from contextlib import ExitStack, contextmanager
+from hashlib import sha256
 from pathlib import Path
 from platform import python_version
 from time import perf_counter
@@ -38,10 +39,12 @@ ROOT = Path(__file__).resolve().parent
 BOARDS = {
     "PCW-MC-01": (70, {"U3": 12, "U9": 16, "U10": 16}),
     "PCW-MC-R5": (50, {"U3": 9, "U8": 16, "U9": 16}),
+    "PCW-MC-S3": (60, {"U3": 12, "U8": 16, "U9": 16}),
 }
 LAYERS = (
     "F.Cu,In1.Cu,In2.Cu,B.Cu,F.Mask,B.Mask,F.Paste,F.Silkscreen,B.Silkscreen,Edge.Cuts"
 )
+RENDER_FILES = ("view/3d-assembly.png", "view/3d-top.png", "view/3d-underside.png")
 
 
 def styled(label: str, colour: str) -> str:
@@ -220,6 +223,39 @@ def build_manifest(
     }
 
 
+def cached_renders(
+    root: Path, version: str, source_cad: dict[str, str]
+) -> dict[str, bytes]:
+    """Keep KiCad ray-tracing noise out of repeated builds of the same board."""
+    review = root / "output/review"
+    try:
+        previous = json.loads((review / "manifest.json").read_bytes())
+        if previous["board"] != root.name or previous["kicad"] != version:
+            return {}
+        sources = previous["source_sha256"]
+        for name in (
+            f"{root.name}.kicad_pcb",
+            f"{root.name}.kicad_pro",
+            f"{root.name}.kicad_dru",
+            "libraries/sources.json",
+        ):
+            if sources[f"kicad/{name}"] != source_cad[name]:
+                return {}
+        for tool in ("board_views.py", "model_details.py", "kicad_cli.py"):
+            if sources[f"../tools/{tool}"] != digest(root.parent / "tools" / tool):
+                return {}
+        images = {}
+        for file in RENDER_FILES:
+            data = (review / file).read_bytes()
+            if sha256(data).hexdigest() != previous["review_sha256"][file]:
+                return {}
+            images[file] = data
+        return images
+    except (OSError, KeyError, TypeError, ValueError):
+        # A missing or incomplete previous build is a normal cold start.
+        return {}
+
+
 def build(
     work: Path, *, project: str, check_only: bool, render_3d: bool, verbose: bool
 ) -> tuple[Path, ...]:
@@ -328,7 +364,18 @@ def build(
 
     stage(3, "Generate design review files")
     run.export(sch, "pdf", review / "schematic.pdf", "--theme", "_builtin_default")
-    write_views(board, root, work, run, capped, render_3d=render_3d)
+    write_views(
+        board,
+        root,
+        work,
+        run,
+        capped,
+        render_3d=render_3d,
+        cached_images=cached_renders(root, version, source_cad) if render_3d else None,
+    )
+    if render_3d:
+        for name in RENDER_FILES:
+            require((review / name).stat().st_size, f"Empty 3D image: {name}")
 
     stage(4, "Verify the Gerber archive and record build details")
     gerbers = dist / f"{prefix}-Gerbers.zip"
@@ -419,7 +466,7 @@ def publish(work: Path, outputs: Iterable[Path]) -> Iterator[None]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--board", choices=BOARDS, help="build only this board (default: both)"
+        "--board", choices=BOARDS, help="build only this board (default: all)"
     )
     parser.add_argument(
         "--check", action="store_true", help="check without exporting fabrication files"
@@ -479,6 +526,10 @@ def main() -> None:
         (
             "review/pcb-routing.zh.html",
             "PCB routing and parts list in Simplified Chinese",
+        ),
+        (
+            "review/view/routing-reference.png",
+            "Colour routing map with component references",
         ),
         ("review/checks/", "KiCad check reports"),
         ("review/manifest.json", "Build details and file checksums"),

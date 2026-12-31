@@ -12,134 +12,159 @@ from pcb.tools.kicad_board import Board, Point
 
 type _Node = tuple[str, Point]  # Net and position distinguish crossing traces.
 
-# Schematic reference and pin, never a KiCad pad index. Follow commands on
-# bidirectional links, switch turn-on for gate controls and drive toward motors.
-REFERENCE_PINS = {
-    "V12": "Q5.3",
-    "V3V3": "L1.2",
-    "VIN_RAW": "J3.1",
-    "VIN_FUSED": "F1.2",
-    "REV_GATE": "R30.1",
-    "BUCK_SW": "U1.2",
-    "BUCK_BST": "C1.1",
-    "Net-(U1-FB)": "R2.2",
-    "POWER_LED_A": "R11.2",
-    "RESET_SINK": "U2.2",
-    "ESP_EN": "U3.3",  # Reset controls converge on the ESP32 EN input.
-    "EN_BASE": "R7.2",
-    "BOOT_BASE": "R8.2",
-    "BOOT_N": "Q2.3",
-    "ESP_TX_SRC": "U3.35",
-    "ESP_TX": "R5.2",
-    "ESP_RX": "U4.21",
-    "USB_DTR_N": "U4.23",
-    "USB_RTS_N": "U4.19",
-    "USB_BRIDGE_RESET_N": "R13.2",
-    "USB_VBUS": "J1.A4",
-    "USB_VBUS_SENSE": "R14.2",
-    "USB_CC1": "J1.A5",
-    "USB_CC2": "J1.B5",
-    "USB_DP_CONN": "J1.B6",
-    "USB_DM_CONN": "U4.4",  # Work back from the receiver to both connector pins.
-    "TMC_TX": "U3.28",
-    "TMC_BUS": "R34.2",
-    "X_STEP": "U3.10",
-    "X_DIR": "U3.11",
-    "Y_STEP": "U3.33",
-    "Y_DIR": "U3.36",
-    "ACTUATOR_ARM": "U3.12",
-    "ACT_OE_N": "U7.4",
-    "DRV_DISABLE_CMD": "U3.16",
-    "DRIVERS_DISABLE": "U8.4",
-    "SOL_CMD": "U3.8",
-    "SOL_SAFE": "U6.4",
-    "SOL_ENABLE": "R19.2",
-    "SOL_GATE_SINK": "Q3.3",
-    "SOL_GATE": "R21.2",
-    "SOL_POS": "Q4.8",
-    "STATUS_ALARM": "U3.31",
-    "STATUS_IDLE": "U3.30",
-    "SOL_OUT_LED_A": "R18.2",
-    "ALARM_LED_A": "R27.2",
-    "IDLE_LED_A": "R29.2",
-    "X_CPI": "C27.2",
-    "Y_CPI": "C34.2",
+# These branches can have several possible origins. Keep the intended
+# operating direction explicit, using schematic pins rather than pad indices.
+_SOURCE_PINS = {
+    "PCW-MC-01": {
+        "V12": "Q5.3",
+        "Net-(U1-FB)": "R2.2",
+        "SOL_GATE": "R21.2",
+        "SOL_ENABLE": "R19.2",
+        "BOOT_N": "Q2.3",
+        "USB_DM_CONN": "U4.4",
+        "USB_VBUS_SENSE": "R14.2",
+        "USB_DTR_N": "U4.23",
+        "USB_RTS_N": "U4.19",
+        "USB_BRIDGE_RESET_N": "R13.2",
+        "EN_BASE": "R7.2",
+        "BOOT_BASE": "R8.2",
+        "ESP_RX": "U4.21",
+        "ESP_TX": "R5.2",
+    },
+    "PCW-MC-R5": {
+        "V12": "Q4.3",
+        "Net-(U1-FB)": "R2.2",
+        "SOL_GATE": "R20.2",
+        "SOL_ENABLE": "R19.1",
+        "BOOT_N": "R7.2",
+        "USB_DM": "U3.25",
+        "VBUS_BASE": "R10.1",
+        "VBUS_N": "Q1.3",
+        "USB_PRESENT_N": "R12.2",
+        "VDD_RF": "L2.2",
+        "VDD_SPI": "U3.18",
+        "XTAL_N": "Y1.3",
+        "XTAL_P": "U3.30",
+        "XTAL_P_LOAD": "L3.2",
+    },
+    "PCW-MC-S3": {
+        "V12": "Q2.3",
+        "Net-(U4-FB)": "R18.2",
+        "SOL_GATE": "R27.2",
+        "SOL_ENABLE": "R26.2",
+        "BOOT_N": "R11.2",
+        "USB_DM": "R9.2",
+        "VBUS_BASE": "R4.2",
+        "USB_PRESENT_N": "Q1.3",
+        "JTAG_SEL": "R12.2",
+    },
 }
 
-# R5 overrides the pins that differ and adds the native USB and crystal nets.
-R5_PINS = {
-    **REFERENCE_PINS,
-    "V12": "Q4.3",
-    "POWER_LED_A": "R3.2",
-    "ESP_EN": "U3.7",
-    "BOOT_N": "R7.2",
-    "USB_DM_CONN": "R15.1",
-    "USB_DP": "R14.2",
-    "USB_DM": "U3.25",
-    "VBUS_BASE": "R10.1",
-    "VBUS_N": "Q1.3",
-    "USB_PRESENT_N": "R12.2",
-    "TMC_TX": "U3.13",
-    "TMC_BUS": "R6.2",
-    "X_STEP": "U3.4",
-    "X_DIR": "U3.9",
-    "Y_STEP": "U3.16",
-    "Y_DIR": "U3.10",
-    "ACTUATOR_ARM": "U3.5",
-    "ACT_OE_N": "U5.4",
-    "DRV_DISABLE_CMD": "U3.6",
-    "DRIVERS_DISABLE": "U7.4",
-    "SOL_ENABLE": "R19.1",
-    "SOL_GATE_SINK": "Q2.3",
-    "SOL_GATE": "R20.2",
-    "SOL_POS": "Q3.8",
-    "STATUS_ALARM_N": "U3.14",
-    "STATUS_IDLE_N": "U3.27",
-    "ALARM_LED_A": "R28.2",
-    "IDLE_LED_A": "R9.2",
-    "X_CPI": "C32.2",
-    "Y_CPI": "C38.2",
-    "VDD_RF": "L2.2",
-    "VDD_SPI": "U3.18",
-    "XTAL_N": "Y1.3",
-    "XTAL_P": "U3.30",
-    "XTAL_P_LOAD": "L3.2",
+# The same controller signals and TMC2209 outputs move to different pins
+# or designators on each board. Follow their actual pad nets.
+_CONTROLLER_NETS = {
+    "ESP_EN",
+    "ESP_TX_SRC",
+    "TMC_TX",
+    "X_STEP",
+    "Y_STEP",
+    "X_DIR",
+    "Y_DIR",
+    "ACTUATOR_ARM",
+    "DRV_DISABLE_CMD",
+    "SOL_CMD",
+    "STATUS_ALARM",
+    "STATUS_IDLE",
+    "STATUS_ALARM_N",
+    "STATUS_IDLE_N",
 }
-for axis, driver, r5_driver in (("X", "U9", "U8"), ("Y", "U10", "U9")):
-    for signal, pin in (
-        ("A1", 24),
-        ("A2", 21),
-        ("B1", 26),
-        ("B2", 1),
-        ("5VOUT", 8),
-        ("CPO", 4),
-        ("VCP", 6),
-        ("SENSE_A", 23),
-        ("SENSE_B", 27),
-    ):
-        REFERENCE_PINS[f"{axis}_{signal}"] = f"{driver}.{pin}"
-        R5_PINS[f"{axis}_{signal}"] = f"{r5_driver}.{pin}"
+_DRIVER_NETS = {
+    f"{axis}_{pin}"
+    for axis in ("X", "Y")
+    for pin in ("A1", "A2", "B1", "B2", "5VOUT", "CPO", "VCP", "SENSE_A", "SENSE_B")
+}
+
+
+_OUTPUTS = {
+    "U": {"RESET_SINK", "BUCK_SW", "DRIVERS_DISABLE", "SOL_SAFE"},
+    "R": {
+        "REV_GATE",
+        "POWER_LED_A",
+        "ALARM_LED_A",
+        "IDLE_LED_A",
+        "SOL_OUT_LED_A",
+        "TMC_BUS",
+        "USB_DM_CONN",
+        "USB_DP",
+    },
+    "C": {"BUCK_BST", "X_CPI", "Y_CPI"},
+    "Q": {"SOL_GATE_SINK"},
+}
+
+
+def reference_pins(board: Board) -> dict[str, str]:
+    """Pick a consistent origin for each signal on the routing drawing."""
+    pins = {
+        **_SOURCE_PINS[board.name],
+        "V3V3": "L1.2",
+        "VIN_RAW": board.ref_on("J", "VIN_RAW") + ".1",
+        "VIN_FUSED": "F1.2",
+        "USB_VBUS": "J1.A4",
+        "USB_CC1": "J1.A5",
+        "USB_CC2": "J1.B5",
+        "USB_DP_CONN": "J1.B6",
+        "SOL_POS": board.ref_on("Q", "SOL_POS") + ".8",
+    }
+    for fp in board.footprints:
+        if fp.ref == "U3":
+            outputs = _CONTROLLER_NETS
+        elif fp.fields["Value"].startswith("TMC2209"):
+            outputs = _DRIVER_NETS
+        elif fp.fields["Value"].startswith("SN74LVC1G132"):
+            outputs = {"ACT_OE_N"}
+        else:
+            outputs = _OUTPUTS.get(fp.ref[0], set())
+        for pad in fp.pads:
+            if pad.net in outputs:
+                pins[pad.net] = f"{fp.ref}.{pad.number}"
+    return pins
+
+
+# Follow these branches away from the reset line. On the S3, TP1 sits
+# directly between SW1 and U3, so the reset pulse passes through it.
+RESET_BRANCHES = {
+    "PCW-MC-01": {"TP3.1", "U7.1"},
+    "PCW-MC-R5": {"TP2.1", "U5.1"},
+    "PCW-MC-S3": {"U5.2"},
+}
 
 # Local ground links stop at the edge of the visible copper. Prefer exposed
 # ground pads and lands tied to return vias. With two returns, illustrate one.
-GROUND_RETURNS = (
-    "U9.29",
-    "U10.29",
-    "U9.10",
-    "U10.10",
-    "U1.1",
-    "U4.2",
-    "U5.3",
-    "R17.2",
-    "C14.2",
-    "C3.2",
-    "C12.2",
-    "C10.2",
-    "U8.29",
-    "U8.10",
-    "U4.3",
-    "C6.2",
-)
+GROUND_RETURNS = {
+    "PCW-MC-01": (
+        "U9.29",
+        "U10.29",
+        "U9.10",
+        "U10.10",
+        "U1.1",
+        "U4.2",
+        "U5.3",
+        "R17.2",
+        "C14.2",
+        "C3.2",
+        "C12.2",
+        "C10.2",
+    ),
+    "PCW-MC-R5": ("U8.29", "U9.29", "U8.10", "U9.10", "U1.1", "U4.3"),
+    "PCW-MC-S3": ("U8.29", "U9.29", "U8.10", "U9.10", "U4.1", "U2.3", "R28.2"),
+}
+
+
+# Direction anchors for short supply runs between two plane contacts.
+# False starts at the feed, True travels toward the load.
+LOCAL_SUPPLY_PINS = {
+    "PCW-MC-R5": (("C6.1", False), ("D6.1", False), ("Q3.3", True), ("Q3.2", True)),
+}
 
 
 @dataclass(frozen=True)
@@ -149,7 +174,11 @@ class Flow:
 
 
 def _reference(
-    net: str, pins: Mapping[str, str], vias: tuple[str, ...], sources: Mapping[str, str]
+    net: str,
+    pins: Mapping[str, str],
+    vias: tuple[str, ...],
+    sources: Mapping[str, str],
+    board: str,
 ) -> tuple[tuple[str, ...], bool]:
     """Choose the contacts to measure from and whether pulses travel toward them."""
 
@@ -159,28 +188,23 @@ def _reference(
     if net == "GND":
         if vias:
             return vias, True
+        target = next(
+            (pin for pin in GROUND_RETURNS[board] if pin in pins.values()), ""
+        )
         if len(pins) == 1:
-            # Only R17's internal link runs toward the pad centre.
-            return tuple(pins), "R17.2" in pins.values()
-        target = next((pin for pin in GROUND_RETURNS if pin in pins.values()), "")
+            # The solenoid base pull-down has a short link to its pad centre.
+            return tuple(pins), target.startswith("R")
         return contacts(target), True
 
     roots = contacts(sources[net])
-    if net not in {"V12", "V3V3"}:
-        return roots, net in {"USB_DM_CONN", "ESP_EN"}
-    if roots or vias or net == "V3V3":
-        return roots or vias, False
-
-    # Short 12 V branches on a pour run from a feed or toward the load.
-    for pin, returning in (
-        ("C6.1", False),
-        ("D6.1", False),
-        ("Q3.3", True),
-        ("Q3.2", True),
-    ):
-        if roots := contacts(pin):
-            return roots, returning
-    return (), False
+    if net in {"V12", "V3V3"}:
+        if roots or vias:
+            return roots or vias, False
+        for pin, returning in LOCAL_SUPPLY_PINS.get(board, ()):
+            if local := contacts(pin):
+                return local, returning
+        return (), False
+    return roots, net in {"USB_DM_CONN", "ESP_EN"}
 
 
 def _distances(
@@ -204,7 +228,7 @@ def _distances(
 def route_flows(
     board: Board, routes: Sequence[Route], connections: Mapping[int, int]
 ) -> dict[int, Flow]:
-    sources = R5_PINS if board.name == "PCW-MC-R5" else REFERENCE_PINS
+    sources = reference_pins(board)
     pads = {
         pad_id(fp.ref, i): (f"{fp.ref}.{pad.number}", pad.xy)
         for fp in board.footprints
@@ -235,7 +259,7 @@ def route_flows(
 
         pins = {key: pads[key][0] for key in tips if key in pads}
         vias = tuple(key for key in tips if key.startswith("via-"))
-        roots, returning = _reference(net, pins, vias, sources)
+        roots, returning = _reference(net, pins, vias, sources, board.name)
         if not roots:
             raise ValueError(f"No direction for {net} at {pins}")
 
@@ -252,11 +276,8 @@ def route_flows(
             # Equal-distance links between parallel feeds have no preferred
             # direction. Keep their illustration independent of drawing order.
             reverse = ((distances[a], a) > (distances[b], b)) != returning
-            # Reset sources converge on U3. The probe and interlock are
-            # receivers, so follow those branches away from the reset line.
             if net == "ESP_EN" and any(
-                pins.get(key, "").startswith("TP") or pins.get(key) in {"U7.1", "U5.1"}
-                for key in routes[i].ends
+                pins.get(key) in RESET_BRANCHES[board.name] for key in routes[i].ends
             ):
                 reverse = not reverse
             offset = distances[b if reverse else a]

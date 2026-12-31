@@ -27,7 +27,9 @@ def test_bom_order():
     assert [row["Designators"] for row in rows] == order
 
 
-def test_routing_pages(tmp_path, monkeypatch, pcb_board):
+@pytest.mark.parametrize("name", build.BOARDS)
+def test_routing_pages(tmp_path, monkeypatch, load_board, name):
+    pcb_board = load_board(name)
     (tmp_path / "assembly").mkdir()
     (tmp_path / "assembly/purchase.csv").write_text(
         "MPN,LCSC,Quantity,Designators,Package,Process,Component,Specification\n"
@@ -51,16 +53,19 @@ def test_routing_pages(tmp_path, monkeypatch, pcb_board):
     zh = (tmp_path / "pcb-routing.zh.html").read_text(encoding="utf-8")
     schematic = (tmp_path / "schematic.html").read_text(encoding="utf-8")
     shared = (board_explorer.UI / "fullscreen.js").read_text(encoding="utf-8")
-    for page, script in (
-        (schematic, "schematic.js"),
-        (en, "routing.js"),
-        (zh, "routing.js"),
-    ):
-        viewer = (board_explorer.UI / script).read_text(encoding="utf-8")
+    routing = board_explorer.routing_script(pcb_board)
+    sheets = (board_explorer.UI / "schematic.js").read_text(encoding="utf-8")
+    for page, viewer in ((schematic, sheets), (en, routing), (zh, routing)):
         assert page.count(f"<script>{shared}\n{viewer}</script>") == 1
 
     for page in (en, zh):
         assert '<main class="pcb-routing">' in page
+        figure = page.split('<figure class="routing-figure"', 1)[1].split(
+            "</figure>", 1
+        )[0]
+        assert figure.count("<button ") == 1
+        assert 'class="fullscreen-toggle"' in figure
+        assert re.search(r'</figcaption>\s*<div class="drawing-frame"', figure)
         assert ">X motor</text>" in page
         assert 'id="bom-J4" href="#J4"' in page
         assert 'id="bom-TP1"' not in page

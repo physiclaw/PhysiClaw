@@ -128,14 +128,14 @@ jobs:
           apt-get install --yes --no-install-recommends make xvfb xauth libgl1-mesa-dri
 
       - &pcb_tests
-        name: Test both PCB designs
+        name: Test PCB designs
         run: make pcb-check
 
-      - name: Build both boards
+      - name: Build all boards
         run: xvfb-run -a make pcb-build
 
       - &verify_orders
-        name: Verify manufacturing files for both boards
+        name: Verify manufacturing files for all boards
         env:
           EXPECTED_KICAD: ${{ matrix.kicad }}
         run: uv run --locked --group dev --group cad pytest -s tests/pcb/test_orders.py
@@ -194,7 +194,7 @@ jobs:
 
       - *pcb_tests
 
-      - name: Build both boards
+      - name: Build all boards
         run: make pcb-build
 
       - *verify_orders

@@ -267,6 +267,49 @@ def test_paste_flash_before_aperture_selection(tmp_path, pcb_board):
         check_paste(pcb_board, paste)
 
 
+@pytest.mark.parametrize("name", ["PCW-MC-01", "PCW-MC-S3"])
+def test_routed_copper_uses_45_degree_increments(name, load_board):
+    board = load_board(name)
+    assert not children(board.tree, "arc"), "Found a curved copper track"
+    segments = defaultdict(list)
+    for track in children(board.tree, "segment"):
+        (layer,) = values(track, "layer")
+        (net,) = values(track, "net")
+        segments[layer, net].append(track)
+
+    for (layer, net), tracks in segments.items():
+        directions = defaultdict(list)
+        for track in tracks:
+            start, end = segment_ends(track)
+            # Compare exact offsets at KiCad's native nanometre resolution.
+            dx, dy = (
+                round(b * 1_000_000) - round(a * 1_000_000)
+                for a, b in zip(start, end, strict=True)
+            )
+            detail = (layer, net, start, end)
+            assert (dx, dy) != (0, 0), detail
+            assert dx == 0 or dy == 0 or abs(dx) == abs(dy), detail
+            directions[start].append((dx, dy))
+            directions[end].append((-dx, -dy))
+
+        terminals = {
+            p.xy
+            for f in board.footprints
+            for p in f.pads
+            if p.net == net and p.on_layer(layer)
+        }
+        terminals.update(
+            tuple(values(via, "at"))
+            for via in children(board.tree, "via")
+            if values(via, "net") == [net]
+        )
+        for point, vectors in directions.items():
+            if len(vectors) == 2 and point not in terminals:
+                (ax, ay), (bx, by) = vectors
+                # Outward vectors meet at 135 or 180 degrees at a free bend.
+                assert ax * bx + ay * by < 0, (layer, net, point)
+
+
 @pytest.mark.slow  # Parses the full board and checks routed geometry.
 class TestPlacementGeometry:
     board: Board
@@ -381,38 +424,6 @@ class TestPlacementGeometry:
             for (layer, net), tracks in self.segments.items()
             if layer == "B.Cu" and tracks and net not in L4_POWER_AND_WINDING_NETS
         )
-
-    def test_routed_copper_uses_45_degree_increments(self):
-        assert not children(self.board.tree, "arc"), "Found a curved copper track"
-        for (layer, net), tracks in self.segments.items():
-            directions = defaultdict(list)
-            for track in tracks:
-                start, end = segment_ends(track)
-                # Compare exact offsets at KiCad's native nanometre resolution.
-                dx, dy = (
-                    round(b * 1_000_000) - round(a * 1_000_000)
-                    for a, b in zip(start, end, strict=True)
-                )
-                detail = (layer, net, start, end)
-                assert (dx, dy) != (0, 0), detail
-                assert dx == 0 or dy == 0 or abs(dx) == abs(dy), detail
-                directions[start].append((dx, dy))
-                directions[end].append((-dx, -dy))
-
-            terminals = {
-                p.xy
-                for f in self.footprints.values()
-                for p in f.pads
-                if p.net == net and p.on_layer(layer)
-            }
-            terminals.update(
-                at for at, via in self.vias.items() if values(via, "net") == [net]
-            )
-            for point, vectors in directions.items():
-                if len(vectors) == 2 and point not in terminals:
-                    (ax, ay), (bx, by) = vectors
-                    # Outward vectors meet at 135 or 180 degrees at a free bend.
-                    assert ax * bx + ay * by < 0, (layer, net, point)
 
     def test_rotated_usb_pad_positions(self):
         assert self.pad_xy("J1", "B8") == (163.14, 64.75)

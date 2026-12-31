@@ -30,6 +30,7 @@ class Supply:
     solenoid_fet: str
     drivers: tuple[str, str]
     logic: dict[str, float]
+    buck: str = "U1"
 
 
 # Allocate 0.50 A to the controller and USB interface, 10 mA per logic
@@ -54,6 +55,16 @@ SUPPLIES = {
             **dict.fromkeys(("U5.5", "U6.5", "U7.5", "U8.15", "U9.15"), 0.01),
         },
     ),
+    "PCW-MC-S3": Supply(
+        "Q2",
+        "Q4",
+        ("U8", "U9"),
+        {
+            "U3.2": 0.50,
+            **dict.fromkeys(("U7.5", "U5.5", "U6.5", "U8.15", "U9.15"), 0.01),
+        },
+        buck="U4",
+    ),
 }
 
 
@@ -69,7 +80,10 @@ def loads(net: str, stress: bool, supply: Supply) -> dict[str, dict[str, float]]
         return {
             "logic": {p: a / 0.55 if stress else a for p, a in supply.logic.items()}
         }
-    fixed = {"U1.3": 0.3, **{f"{supply.solenoid_fet}.{i}": 0.8 / 3 for i in (1, 2, 3)}}
+    fixed = {
+        f"{supply.buck}.3": 0.3,
+        **{f"{supply.solenoid_fet}.{i}": 0.8 / 3 for i in (1, 2, 3)},
+    }
     drivers = supply.drivers
     if not stress:
         return {
@@ -78,7 +92,7 @@ def loads(net: str, stress: bool, supply: Supply) -> dict[str, dict[str, float]]
                 **{f"{u}.{p}": 0.35 for u in drivers for p in (22, 28)},
             }
         }
-    # Keep the solenoid and U1 loaded. Steer each driver's full DC budget into one
+    # Keep the solenoid and buck loaded. Steer each driver's full DC budget into one
     # VS pin in turn. Include all four combinations, even mixed winding use.
     return {
         f"X{x}_Y{y}": {**fixed, f"{drivers[0]}.{x}": 0.95, f"{drivers[1]}.{y}": 0.95}

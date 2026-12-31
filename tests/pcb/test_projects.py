@@ -3,6 +3,7 @@
 import re
 import sys
 from collections import Counter
+from itertools import combinations
 from pathlib import Path
 
 import pytest
@@ -18,6 +19,7 @@ from pcb.tools.kicad_board import Board, children, point_value, read_kicad, valu
     [
         ("PCW-MC-01", "C701344", {"U3": 12, "U9": 16, "U10": 16}),
         ("PCW-MC-R5", "C39731285", {"U3": 9, "U8": 16, "U9": 16}),
+        ("PCW-MC-S3", "C3013946", {"U3": 12, "U8": 16, "U9": 16}),
     ],
 )
 def test_project_pairs_layout_with_its_own_parts_and_drills(
@@ -42,8 +44,10 @@ def test_project_pairs_layout_with_its_own_parts_and_drills(
     assert drills == thermal_counts
 
 
-def test_shared_parts_use_the_same_placement_convention(pcb_catalog):
-    r5 = read_catalog(build.ROOT / "PCW-MC-R5/jlc-parts.csv")
+@pytest.mark.parametrize("first, second", combinations(build.BOARDS, 2))
+def test_shared_parts_use_the_same_placement_convention(first, second):
+    a = read_catalog(build.ROOT / first / "jlc-parts.csv")
+    b = read_catalog(build.ROOT / second / "jlc-parts.csv")
     fields = (
         "MPN",
         "Package",
@@ -53,9 +57,60 @@ def test_shared_parts_use_the_same_placement_convention(pcb_catalog):
         "CPL offset X mm",
         "CPL offset Y mm",
     )
-    for code in pcb_catalog.keys() & r5.keys():
+    for code in a.keys() & b.keys():
         for field in fields:
-            assert pcb_catalog[code][field] == r5[code][field], (code, field)
+            assert a[code][field] == b[code][field], (code, field)
+
+
+def test_s3_uses_r5_footprints(load_board):
+    """Check catalog assignments, local libraries and the copies saved in the PCB."""
+    s3, r5 = (build.ROOT / name for name in ("PCW-MC-S3", "PCW-MC-R5"))
+    a, b = (read_catalog(root / "jlc-parts.csv") for root in (s3, r5))
+    for code in a.keys() & b.keys():
+        assert a[code] == b[code], code
+
+    def pads(node, angle=0):
+        # KiCad stores pad positions locally but pad angles in board coordinates.
+        result: Counter[tuple[object, ...]] = Counter()
+        for pad in children(node, "pad"):
+            x, y, *rotation = values(pad, "at")
+            local = ((rotation or [0])[0] - angle) % 180
+            fields = ("size", "layers", "drill", "roundrect_rratio")
+            geometry = tuple(tuple(values(pad, key, [])) for key in fields)
+            result[tuple(pad[1:4]), x, y, local, geometry] += 1
+        return result
+
+    folder = Path("kicad/libraries/Physiclaw.pretty")
+    library = {}
+    for file in (s3 / folder).glob("*.kicad_mod"):
+        template = read_kicad(file)
+        if file.stem in {"Texas_DDC0006A", "Resistor_SMD_R_0402_1005Metric"}:
+            # S3 trims the R1 and U4 ink to clear the pad openings. Keep
+            # everything else, including the electrical geometry, identical.
+            def without_ink(node):
+                return [
+                    item
+                    for item in node
+                    if not (
+                        isinstance(item, list)
+                        and str(item[0]) in {"fp_line", "fp_poly"}
+                        and values(item, "layer", []) == ["F.SilkS"]
+                    )
+                ]
+
+            assert without_ink(template) == without_ink(
+                read_kicad(r5 / folder / file.name)
+            )
+        elif file.stem != "RF_Module_ESP32-S3-WROOM-1U":
+            assert file.read_bytes() == (r5 / folder / file.name).read_bytes(), (
+                file.name
+            )
+        library[f"Physiclaw:{file.stem}"] = template
+    board = load_board(s3.name)
+    for node, part in board.footprint_items():
+        template = library[part.land]
+        assert pads(node, part.angle) == pads(template), part.ref
+        assert children(node, "model") == children(template, "model"), part.ref
 
 
 @pytest.mark.parametrize("project", build.BOARDS)
@@ -168,9 +223,7 @@ def check_via_clearances(board: Board) -> None:
     (setup,) = children(board.tree, "setup")
     default = values(setup, "pad_to_mask_clearance", [0])
     lands = []
-    for part, footprint in zip(
-        board.footprints, children(board.tree, "footprint"), strict=True
-    ):
+    for footprint, part in board.footprint_items():
         margin = values(footprint, "solder_mask_margin", default)
         for pad, node in zip(part.pads, children(footprint, "pad"), strict=True):
             if pad.kind == "smd" and (pad.on_layer("F.Cu") or pad.on_layer("B.Cu")):
@@ -216,7 +269,8 @@ def check_inner_layers(board: Board) -> None:
 
 
 @pytest.mark.parametrize(
-    "project, inset, ring", [("PCW-MC-01", 4.0, 0.15), ("PCW-MC-R5", 3.75, 0.20)]
+    "project, inset, ring",
+    [("PCW-MC-01", 4.0, 0.15), ("PCW-MC-R5", 3.75, 0.20), ("PCW-MC-S3", 4.0, 0.20)],
 )
 def test_dimensions_and_shell_slots(project, inset, ring, load_board):
     board = load_board(project)
@@ -279,6 +333,38 @@ def test_dimensions_and_shell_slots(project, inset, ring, load_board):
     )
 
 
+def test_s3_side_ports_and_motor_pin_order(load_board):
+    def connectors(name):
+        return {
+            part.ref: part
+            for part in load_board(name).footprints
+            if part.ref.startswith("J")
+        }
+
+    original = connectors("PCW-MC-01")
+    s3 = connectors("PCW-MC-S3")
+    assert s3.keys() == original.keys() == {"J1", "J2", "J3", "J4", "J5"}
+    for ref, part in s3.items():
+        counterpart = {"J2": "J3", "J3": "J2"}.get(ref, ref)
+        assert part.fields["LCSC"] == original[counterpart].fields["LCSC"], ref
+    for ref, x in (("J4", 126.943), ("J5", 140.557)):
+        assert s3[ref].xy == (x, 95.6)
+        assert s3[ref].angle == original[ref].angle
+        assert {p.number: p.net for p in s3[ref].pads} == {
+            p.number: p.net for p in original[ref].pads
+        }
+
+    # Rotate each side connector to face outwards on its new edge.
+    assert (s3["J1"].xy, s3["J1"].angle) == ((103.19, 63), -90)
+    assert (s3["J2"].xy, s3["J2"].angle) == ((110.72, 84.92), -90)
+    assert s3["J3"].angle == 90
+    # In KiCad's Y-down frame the switched terminal is now below ground.
+    assert {p.number: p.xy for p in s3["J3"].pads} == {
+        "1": (156.25, 80.67),
+        "2": (156.25, 75.67),
+    }
+
+
 @pytest.mark.parametrize("project", build.BOARDS)
 def test_manufacturing_geometry(project, load_board):
     pytest.importorskip("shapely", reason="Use make pcb-check for the CAD dependencies")
@@ -293,7 +379,7 @@ def test_accepted_mc01_spacing_cannot_shrink():
 
     root = build.ROOT / "PCW-MC-01"
     board = Board(root / "kicad/PCW-MC-01.kicad_pcb")
-    resistor = next(part for part in board.footprints if part.ref == "R13")
+    resistor = board.by_ref["R13"]
     x, y = resistor.xy
     resistor.xy = x - 0.01, y
     for pad in resistor.pads:

@@ -1,12 +1,11 @@
 """PCW-MC-R5 circuit, thermal and signal-integrity checks."""
 
-import heapq
 import math
 from collections import defaultdict
 
 from pcb.tools.board_data import THERMAL_DRILL_MM, require
 from pcb.tools.kicad_board import Board, Point, children, point_value, values
-from tests.pcb.r5_planes import THERMALS, USB_DATA
+from tests.pcb.r5_planes import THERMALS
 
 # Datasheet order, including exposed pads. A pin marked NC by the vendor
 # can still carry a routed net, e.g. the USB feedthroughs on U4.
@@ -495,105 +494,3 @@ def check_thermal_holes(board: Board) -> None:
                 and land.edge_distance(p.xy) <= -max(p.size) / 2,
                 f"Unexpected thermal geometry at {part.ref} {p.xy}",
             )
-
-
-def check_usb_lengths(board: Board) -> None:
-    """Measure both plug orientations from J1 to U3, including resistor spans."""
-    # A change to the dielectric or copper invalidates the reviewed USB geometry.
-    (stack,) = children(children(board.tree, "setup")[0], "stackup")
-    layers = {layer[1]: layer for layer in children(stack, "layer")}
-    require(
-        values(layers["F.Cu"], "thickness") == [0.035]
-        and values(layers["dielectric 1"], "thickness") == [0.2104]
-        and values(layers["dielectric 1"], "epsilon_r") == [4.4]
-        and values(layers["F.Mask"], "thickness") == [0.01524],
-        "Recheck USB impedance for the changed L1 to L2 stackup",
-    )
-    parts = {part.ref: part for part in board.footprints}
-    graph: dict[Point, list[tuple[Point, float]]] = defaultdict(list)
-
-    def contact(ref: str, pin: str) -> Point:
-        return next(p.xy for p in parts[ref].pads if p.number == pin)
-
-    def connect(a: Point, b: Point) -> None:
-        distance = math.dist(a, b)
-        graph[a].append((b, distance))
-        graph[b].append((a, distance))
-
-    for via in children(board.tree, "via"):
-        (net,) = values(via, "net")
-        require(net not in USB_DATA, f"Unexpected USB data via on {net}")
-    traces = []
-    for item in children(board.tree, "segment"):
-        (net,) = values(item, "net")
-        if net not in USB_DATA:
-            continue
-        require(
-            values(item, "layer") == ["F.Cu"] and values(item, "width") == [0.28],
-            f"Expected 0.28 mm top copper for {net}",
-        )
-        a, b = point_value(item, "start"), point_value(item, "end")
-        dx, dy = abs(b[0] - a[0]), abs(b[1] - a[1])
-        require(
-            not dx or not dy or math.isclose(dx, dy, abs_tol=1e-6),
-            f"Review USB bend on {net} at {a}",
-        )
-        connect(a, b)
-        traces.append((net, a, b))
-
-    # Local placement budget, measured along copper up to the chip-side land.
-    for net in ("USB_DP", "USB_DM"):
-        span = sum(math.dist(a, b) for n, a, b in traces if n == net)
-        require(span <= 4.0, f"Move the {net} series resistor closer to U3")
-
-    # U4 pads 9 and 10 are internally NC. Copper must bridge each pair.
-    for pin, opposite in (("1", "10"), ("2", "9")):
-        require(
-            any(pt == contact("U4", opposite) for pt, _ in graph[contact("U4", pin)]),
-            f"Missing straight copper link from U4.{pin} to U4.{opposite}",
-        )
-
-    def check_pair(x: float, slope: int, suffix: str = "_CONN") -> None:
-        # Perpendicular offsets from y = slope * x, in millimetres.
-        lanes = {}
-        for net, a, b in traces:
-            if min(a[0], b[0]) <= x < max(a[0], b[0]):
-                require(
-                    math.isclose(b[1] - a[1], slope * (b[0] - a[0]), abs_tol=1e-6)
-                    and net not in lanes,
-                    f"Unexpected USB trace at {x} mm on {net}",
-                )
-                lanes[net] = (a[1] - slope * a[0]) / math.hypot(1, slope)
-        dp, dm = "USB_DP" + suffix, "USB_DM" + suffix
-        require(
-            lanes.keys() == {dp, dm}
-            and math.isclose(lanes[dm] - lanes[dp], 0.28 + 0.22, abs_tol=1e-6),
-            f"Expected a 0.22 mm USB pair gap at {x} mm",
-        )
-
-    check_pair(
-        (contact("U3", "26")[0] + contact("R14", "2")[0]) / 2, slope=0, suffix=""
-    )
-    check_pair((contact("R15", "1")[0] + contact("U4", "1")[0]) / 2, slope=1)
-    check_pair((contact("U4", "10")[0] + contact("J1", "A7")[0]) / 2, slope=0)
-    for ref in ("R15", "R14"):
-        connect(contact(ref, "1"), contact(ref, "2"))
-
-    def length(pin: str, chip_pad: str) -> float:
-        target = contact("U3", chip_pad)
-        pending = [(0.0, contact("J1", pin))]
-        visited = set()
-        while pending:
-            distance, node = heapq.heappop(pending)
-            if node == target:
-                return distance
-            if node in visited:
-                continue
-            visited.add(node)
-            for adjacent, step in graph[node]:
-                heapq.heappush(pending, (distance + step, adjacent))
-        raise ValueError(f"Cannot trace USB path from J1.{pin} to U3.{chip_pad}")
-
-    for side in ("A", "B"):
-        dp, dm = length(side + "6", "26"), length(side + "7", "25")
-        require(abs(dp - dm) <= 1.27, f"USB mismatch on {side} exceeds 1.27 mm")

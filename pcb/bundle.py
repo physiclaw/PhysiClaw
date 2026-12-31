@@ -25,7 +25,7 @@ JLC_SUFFIXES = ("Gerbers.zip", "BOM.csv", "CPL-mm.csv", "panel.jpg")
 def verify_sources(root: Path, sources: Mapping[str, str]) -> None:
     require(f"kicad/{root.name}.kicad_pcb" in sources, "Missing PCB source checksum")
     for name, expected in sources.items():
-        # Both boards use build tools in the parent pcb/ directory.
+        # All boards use build tools in the parent pcb/ directory.
         path = (root / name).resolve()
         require(path.is_relative_to(root.parent), f"Invalid source path: {name}")
         require(digest(path) == expected, f"Source changed: {path}")
@@ -72,7 +72,7 @@ def main() -> None:
     packed_at = localtime()[:6]
     destination = ROOT.parent / "release-bundle/pcb"
     destination.mkdir(parents=True, exist_ok=True)
-    # Check both builds before replacing either archive.
+    # Check all builds before replacing any archive.
     with TemporaryDirectory(dir=destination) as temp:
         staging = Path(temp)
         for board in BOARDS:

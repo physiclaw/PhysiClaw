@@ -1,6 +1,7 @@
 """Publishing must tolerate open Windows directories and preserve prior builds."""
 
 import ctypes
+import json
 import sys
 from contextlib import contextmanager
 from pathlib import Path
@@ -23,6 +24,47 @@ def read_files(root):
         for path in root.rglob("*")
         if path.is_file()
     }
+
+
+def test_reuse_only_complete_verified_renders(tmp_path):
+    root = tmp_path / "board"
+    review = root / "output/review"
+    images = {f"view/3d-{v}.png": v.encode() for v in ("top", "assembly", "underside")}
+    cad = {
+        "board.kicad_pcb": "pcb",
+        "board.kicad_pro": "project",
+        "board.kicad_dru": "rules",
+        "libraries/sources.json": "models",
+    }
+    tools = tmp_path / "tools"
+    write_files(
+        tools,
+        {
+            f"{name}.py": b"code"
+            for name in ("board_views", "kicad_cli", "model_details")
+        },
+    )
+    assert not build.cached_renders(root, "10", cad)
+    write_files(review, images)
+    manifest = {
+        "board": root.name,
+        "kicad": "10",
+        "source_sha256": {
+            **{f"kicad/{k}": v for k, v in cad.items()},
+            **{f"../tools/{k}": v for k, v in build.file_list(tools).items()},
+        },
+        "review_sha256": build.file_list(review),
+    }
+    write_files(review, {"manifest.json": json.dumps(manifest).encode()})
+    assert build.cached_renders(root, "10", cad) == images
+    assert not build.cached_renders(root, "11", cad)
+    for name in cad:
+        assert not build.cached_renders(root, "10", {**cad, name: "changed"})
+    write_files(tools, {"model_details.py": b"new shield"})
+    assert not build.cached_renders(root, "10", cad)
+    write_files(tools, {"model_details.py": b"code"})
+    write_files(review, {"view/3d-top.png": b"corrupted"})
+    assert not build.cached_renders(root, "10", cad)
 
 
 @pytest.fixture
@@ -97,10 +139,10 @@ def assert_published(output, expected):
 @pytest.mark.parametrize(
     "args, boards, render",
     [
-        ([], ["PCW-MC-01", "PCW-MC-R5"], True),
-        (["--no-3d"], ["PCW-MC-01", "PCW-MC-R5"], False),
+        ([], list(build.BOARDS), True),
+        (["--no-3d"], list(build.BOARDS), False),
         (["--board", "PCW-MC-01", "--3d"], ["PCW-MC-01"], True),
-        (["--board", "PCW-MC-R5"], ["PCW-MC-R5"], True),
+        *((["--board", name], [name], True) for name in build.BOARDS),
     ],
 )
 def test_build_selects_and_publishes_boards(
@@ -129,8 +171,11 @@ def test_build_selects_and_publishes_boards(
 
 
 @pytest.mark.parametrize("failure", ["build", "lock", "write"])
-def test_second_board_failure_preserves_both_orders(tmp_path, monkeypatch, failure):
-    first, second = build.BOARDS
+@pytest.mark.parametrize("failed", list(build.BOARDS)[1:])
+def test_late_board_failure_preserves_all_orders(
+    tmp_path, monkeypatch, failure, failed
+):
+    first = next(iter(build.BOARDS))
     for board in build.BOARDS:
         write_files(
             tmp_path / board / "output",
@@ -140,18 +185,18 @@ def test_second_board_failure_preserves_both_orders(tmp_path, monkeypatch, failu
                 "review/view/3d-top.png": b"old render",
             },
         )
-    other_lock = tmp_path / second / "output/.publish-lock"
+    other_lock = tmp_path / failed / "output/.publish-lock"
     if failure == "lock":
         other_lock.mkdir()
     previous = read_files(tmp_path)
 
     def fake_build(work, *, project, **options):
-        if project == second:
+        if project == failed:
             assert read_files(tmp_path / first / "output/jlc") == {
                 "order.zip": first.encode()
             }
             if failure == "build":
-                raise ValueError("R5 export failed")
+                raise ValueError("export failed")
         write_files(work, {"jlc/order.zip": b"new", "review/manifest.json": b"new"})
         return work / "jlc", work / "review"
 
@@ -160,17 +205,17 @@ def test_second_board_failure_preserves_both_orders(tmp_path, monkeypatch, failu
     def fail_last_write(source, target):
         if (
             failure == "write"
-            and target == tmp_path / second / "output/review/manifest.json"
+            and target == tmp_path / failed / "output/review/manifest.json"
         ):
             assert (tmp_path / first / "output/jlc/order.zip").read_bytes() == b"new"
-            raise OSError("R5 write failed")
+            raise OSError("write failed")
         return replace(source, target)
 
     monkeypatch.setattr(build, "ROOT", tmp_path)
     monkeypatch.setattr(build, "build", fake_build)
     monkeypatch.setattr(sys, "argv", ["build.py"])
     monkeypatch.setattr(Path, "replace", fail_last_write)
-    with pytest.raises(SystemExit, match=second):
+    with pytest.raises(SystemExit, match=failed):
         build.main()
     assert read_files(tmp_path) == previous
     assert list(tmp_path.glob("*/output/.*")) == (
