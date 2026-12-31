@@ -10543,7 +10543,7 @@
 				)
 			)
 		)
-		(property "Datasheet" "https://optoelectronics.liteon.com/upload/download/DS22-2000-074/LTST-C190KGKT.PDF"
+		(property "Datasheet" "https://datasheet.lcsc.com/datasheet/pdf/5ecd81be6ed42936c34f45287edf97ba.pdf?productCode=C916074"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
@@ -10577,7 +10577,7 @@
 				)
 			)
 		)
-		(property "MPN" "LTST-C190KGKT"
+		(property "MPN" "TZ-P2-0603YGTCS1-0.6T"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
@@ -10589,7 +10589,7 @@
 				)
 			)
 		)
-		(property "LCSC" "C125094"
+		(property "LCSC" "C916074"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
@@ -14922,7 +14922,7 @@
 				)
 			)
 		)
-		(property "Datasheet" "https://optoelectronics.liteon.com/upload/download/DS22-2000-074/LTST-C190KGKT.PDF"
+		(property "Datasheet" "https://datasheet.lcsc.com/datasheet/pdf/5ecd81be6ed42936c34f45287edf97ba.pdf?productCode=C916074"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
@@ -14956,7 +14956,7 @@
 				)
 			)
 		)
-		(property "MPN" "LTST-C190KGKT"
+		(property "MPN" "TZ-P2-0603YGTCS1-0.6T"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
@@ -14968,7 +14968,7 @@
 				)
 			)
 		)
-		(property "LCSC" "C125094"
+		(property "LCSC" "C916074"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
