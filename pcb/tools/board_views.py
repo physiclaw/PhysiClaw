@@ -380,8 +380,10 @@ def render_assembly(pcb: Path, out: Path, run: KiCad) -> None:
         "0.40",
     )
     # Leave room for overhanging connectors on the square board.
-    square = pcb.stem == "PCW-MC-R5"
+    square = pcb.stem in {"PCW-MC-C3", "PCW-MC-R5"}
     assembly_zoom, flat_zoom = ("0.84", "0.88") if square else ("1.08", "1.1")
+    if pcb.stem == "PCW-MC-C3":
+        flat_zoom = "0.79"  # The antenna extends 5.4 mm past the top edge.
     assembly_height, flat_height = ("1280", "1600") if square else ("1200", "1200")
     transparent = ("--background", "transparent")
     for name, side, rotation, zoom, height, quality, options in (

@@ -18,6 +18,7 @@ from pcb.tools.kicad_board import Board, children, point_value, read_kicad, valu
     "name,controller,thermal_counts",
     [
         ("PCW-MC-01", "C701344", {"U3": 12, "U9": 16, "U10": 16}),
+        ("PCW-MC-C3", "C2838502", {"U3": 12, "U8": 16, "U9": 16}),
         ("PCW-MC-R5", "C39731285", {"U3": 9, "U8": 16, "U9": 16}),
         ("PCW-MC-S3", "C3013946", {"U3": 12, "U8": 16, "U9": 16}),
     ],
@@ -270,7 +271,12 @@ def check_inner_layers(board: Board) -> None:
 
 @pytest.mark.parametrize(
     "project, inset, ring",
-    [("PCW-MC-01", 4.0, 0.15), ("PCW-MC-R5", 3.75, 0.20), ("PCW-MC-S3", 4.0, 0.20)],
+    [
+        ("PCW-MC-01", 4.0, 0.15),
+        ("PCW-MC-C3", 3.75, 0.20),
+        ("PCW-MC-R5", 3.75, 0.20),
+        ("PCW-MC-S3", 4.0, 0.20),
+    ],
 )
 def test_dimensions_and_shell_slots(project, inset, ring, load_board):
     board = load_board(project)

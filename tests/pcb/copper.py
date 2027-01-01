@@ -7,6 +7,8 @@ are supported. Stop on other drawing commands instead of skipping geometry.
 import re
 from collections import defaultdict
 from collections.abc import Callable
+from functools import cache
+from itertools import batched
 from math import cos, pi, sin, sqrt
 from pathlib import Path
 from xml.etree import ElementTree as ET
@@ -40,6 +42,10 @@ def aperture(kind: str, dimensions: str) -> tuple[Polygon, float | None]:
     if kind == "R":
         x, y = args
         return box(-x / 2, -y / 2, x / 2, y / 2), None
+    if kind == "Outline5P":
+        # The MINI-1 exposed ground land has a clipped upper left corner.
+        require(len(args) == 11 and args[-1] == 0, "Unexpected pentagon orientation")
+        return Polygon([(x, -y) for x, y in batched(args[:-1], 2)]), None
     if kind == "O":
         x, y = args
         r = min(x, y) / 2
@@ -56,6 +62,8 @@ def aperture(kind: str, dimensions: str) -> tuple[Polygon, float | None]:
 def plot(data: bytes) -> BaseGeometry:
     """Read KiCad's 4.6 mm format, reflecting Y back to board coordinates."""
     lines = data.decode("ascii").splitlines()
+    # KiCad declares all four outline macros even if only one is used.
+    outlines = {f"%AMOutline{n}P*": n for n in range(5, 9)}
     headers = {"%FSLAX46Y46*%", "%MOMM*%", "%LPD*%", "M02*"}
     require(headers.issubset(lines), "Unexpected or incomplete Gerber file")
     tools = {}
@@ -63,7 +71,8 @@ def plot(data: bytes) -> BaseGeometry:
     region: list[tuple[float, float]] | None = None
     previous = selected = None
     macro = False
-    for line in lines:
+    commands = iter(lines)
+    for line in commands:
         if line == "%AMRoundRect*":
             macro = True
         elif macro:
@@ -72,13 +81,23 @@ def plot(data: bytes) -> BaseGeometry:
                 "Unexpected RoundRect definition",
             )
             macro = not line.endswith("*%")
+        elif line in outlines:
+            n = outlines.pop(line)
+            body = next((s for s in commands if not s.startswith("0 ")), None)
+            coords = ",".join(f"${k}" for k in range(1, 2 * n + 1))
+            require(
+                body == f"4,1,{n},{coords},$1,$2,${2 * n + 1}*%",
+                "Unexpected outline definition",
+            )
         elif (
             line in headers
             or line == "G01*"
             or line.startswith(("G04", "%TF", "%TA", "%TD", "%TO"))
         ):
             continue
-        elif add := re.fullmatch(r"%ADD(\d+)([A-Za-z]+),([0-9X.\-]+)\*%", line):
+        elif add := re.fullmatch(
+            r"%ADD(\d+)([A-Za-z]+|Outline5P),([0-9X.\-]+)\*%", line
+        ):
             tools[add[1]] = aperture(add[2], add[3])
         elif select := re.fullmatch(r"D(\d+)\*", line):
             selected = tools[select[1]]
@@ -150,7 +169,7 @@ def legend_ink(path: Path) -> BaseGeometry:
 
 
 def check_s3_process(cam: Path, plots: dict[str, BaseGeometry]) -> None:
-    """Guard the green-mask, white-legend and 0.10 mm stencil order."""
+    """Check continuity across the S3 power pads and common surface rules."""
     # D4 pin 1 has two parallel 12 V feeds to L3 vias. Keep the copper
     # continuous between them so a 0.09 mm same-net etch slot cannot recur.
     require(
@@ -162,6 +181,11 @@ def check_s3_process(cam: Path, plots: dict[str, BaseGeometry]) -> None:
         plots["gtl"].covers(box(115.50, 76.02, 118.50, 78.56)),
         "Keep the copper across Q2 pins 1–3 and their six vias solid",
     )
+    check_surface_process(cam, plots)
+
+
+def check_surface_process(cam: Path, plots: dict[str, BaseGeometry]) -> None:
+    """Guard the green-mask, white-legend and 0.10 mm stencil order."""
     for suffix, mask in (("gto", "gts"), ("gbo", "gbs")):
         (path,) = cam.glob(f"*.{suffix}")
         ink = legend_ink(path)
@@ -243,11 +267,11 @@ class CopperLayer:
         for net, shape in zip(nets, tree.geometries, strict=True):
             self.by_net[net].append(shape)
 
-    def nearest_other(self, point: Point, net: str) -> tuple[float, str]:
+    def nearest_other(self, feature: BaseGeometry, net: str) -> tuple[float, str]:
         other = self.nets != net
-        distances = shapely.distance(point, self.tree.geometries[other])
+        distances = shapely.distance(feature, self.tree.geometries[other])
         gap = float(distances.min())
-        # Include ties at Gerber precision, e.g. the GND via between D- and CC1.
+        # Include ties at Gerber precision.
         names = self.nets[other][distances <= gap + 1e-6]
         return gap, " ".join(sorted(set(names)))
 
@@ -283,6 +307,94 @@ def closest_copper(copper: Copper, plots: dict[str, BaseGeometry]) -> dict[str, 
     return nearest
 
 
+def check_c3_power(copper: Copper) -> None:
+    """Check feedback clearance and supply paths after drilling."""
+    # Include the feedback lands, which extend beyond the traces.
+    front = copper["gtl"].by_net
+    feedback = union_all(front["Net-(U1-FB)"])
+    for net, minimum in (
+        ("X_STEP", 2.81),
+        ("X_DIR", 2.29),
+        ("BUCK_BST", 1.20),
+        ("BUCK_SW", 1.65),
+    ):
+        gap = feedback.distance(union_all(front[net]))
+        require(gap >= minimum - 1e-6, f"U1 feedback to {net} is {gap:.4f} mm")
+
+    # A bridge on another layer can hide a divided plane in the netlist.
+    l3 = copper["g2"].by_net
+    for rail in ("V3V3", "V12"):
+        require(len(l3[rail]) == 1, f"Split {rail} plane on drilled L3")
+        plane = l3[rail][0].buffer(0.001)
+        for drill in copper["hole"].by_net[rail]:
+            require(
+                plane.covers(drill.boundary),
+                f"Missing direct L3 {rail} connection at {drill.centroid}",
+            )
+
+    # A 1 mm inset leaves the paths available to a 2 mm diameter disc.
+    logic = l3["V3V3"][0]
+    feed = logic.intersection(box(116, 61, 127, 69.8))
+    waypoints = shapely.multipoints(
+        [(117.2, 64.25), (118.5, 67.2), (121.61, 68.6), (125, 66.8)]
+    )
+    require(
+        any(path.covers(waypoints) for path in get_parts(feed.buffer(-1))),
+        "U5 lost the 2 mm L3 feed from the buck past the SOL_CMD return",
+    )
+    drivers = logic.intersection(box(116, 72, 137, 80.8))
+    require(
+        any(
+            path.bounds[0] <= 120.8 and path.bounds[2] >= 133.3
+            for path in get_parts(drivers.buffer(-1))
+        ),
+        "Keep a 2 mm path across the L3 driver logic supply",
+    )
+
+
+def check_c3_track_gaps(board: Board, copper: Copper, report: Path) -> None:
+    """Measure round-ended tracks against the drilled copper on their own layer."""
+    rows = []
+    for track in board.tracks:
+        layer = {"F.Cu": "gtl", "B.Cu": "gbl"}[track.layer]
+        path = LineString(track.ends)
+        distance, neighbour = copper[layer].nearest_other(path, track.net)
+        # Subtract the exact radius, including at 45 degree turns and end caps.
+        gap = distance - track.width / 2
+        # Layout regression margin above the 0.15 mm fabrication minimum.
+        require(
+            gap >= 0.16 - 1e-6,
+            f"{track} to {neighbour} on {layer} measures {gap:.6f} mm",
+        )
+        rows.append(
+            (
+                layer,
+                track.net,
+                *track.start,
+                *track.end,
+                track.width,
+                neighbour,
+                round(gap, 6),
+            )
+        )
+    rows.sort(key=lambda row: row[-1])
+    write_csv(
+        report,
+        [
+            "Layer",
+            "Net",
+            "Start_X_mm",
+            "Start_Y_down_mm",
+            "End_X_mm",
+            "End_Y_down_mm",
+            "Width_mm",
+            "Neighbour",
+            "Copper_gap_mm",
+        ],
+        rows,
+    )
+
+
 def check_via_gaps(
     board: Board,
     pth: Path,
@@ -291,9 +403,9 @@ def check_via_gaps(
     report: Path,
 ) -> None:
     """Compare through vias with every other net in the plotted copper."""
-    # All three projects specify these gaps in their .kicad_pro and .kicad_dru.
-    # The small USB return via exception changes annular width only.
+    # Common fabrication limits. The C3 has extra clearance at the via lands.
     land_limit, hole_limit = 0.15, 0.25
+    required_gap = 0.165 if board.name == "PCW-MC-C3" else land_limit
     # Excellon rounds centres to 1 µm. Keep the unrounded land centres for
     # the separate ring-edge measurement. Thermal vias are footprint pads.
     drills = read_drill(pth)
@@ -363,9 +475,10 @@ def check_via_gaps(
             require(inner or has_land, f"Missing {layer} via land at {xy}")
             limit = 0.30 if inner else 0.25
             require(
-                gap >= limit - 1e-6 and (not has_land or ring_gap >= land_limit - 1e-6),
+                gap >= limit - 1e-6
+                and (not has_land or ring_gap >= required_gap - 1e-6),
                 f"{layer} {net} via at {xy}: drill to {neighbour} {gap:.4f} mm, "
-                f"land to {adjacent} {ring_gap:.4f} mm",
+                f"land to {adjacent} {ring_gap:.6f} mm",
             )
             rows.append(
                 (
@@ -526,11 +639,12 @@ def usb_sections(
         for x in (157.5, 158.0, 160.6, 161.3):
             check(x, 63.0, 0, 1)
         check(162.065, 63.15, 1, 0, crossover=True)
-    elif board.name == "PCW-MC-R5":
+    elif board.name in {"PCW-MC-C3", "PCW-MC-R5"}:
         check(140.65, 63.0, 0, -1)
         check(137.61, 61.2, 1, 0)
         check(136.8, 59.4985535, 1, -1)
-        check(131.98, 57.79, 0, -1, "")
+        if board.name == "PCW-MC-R5":
+            check(131.98, 57.79, 0, -1, "")
     else:
         check(109.2, 63.0, 0, 1)
         for x in (112.8, 114.0, 115.2):
@@ -582,11 +696,11 @@ def check_usb_copper(board: Board, copper: Copper) -> dict[str, float]:
     }
 
 
-def check_s3_top_returns(copper: Copper) -> None:
+def check_top_returns(board: Board, copper: Copper) -> None:
     """Project front copper, including pads and branches, onto the drilled L2 plane."""
     planes = copper["g1"].by_net["GND"]
     if len(planes) != 1 or not isinstance(planes[0], Polygon):
-        raise ValueError("S3 needs a single connected L2 ground plane")
+        raise ValueError(f"{board.name} needs a single connected L2 ground plane")
     plane = planes[0]
     boundary = Polygon(plane.exterior)
     openings = STRtree([Polygon(ring) for ring in plane.interiors])
@@ -599,7 +713,8 @@ def check_s3_top_returns(copper: Copper) -> None:
         require(boundary.covers(trace), f"{net} extends beyond L2 ground")
         if net in motion:
             require(
-                net not in lanes and plane.covers(trace), f"Broken {net} lane or return"
+                net not in lanes and plane.covers(trace),
+                f"Broken {net} lane or return",
             )
             lanes.add(net)
         # A trace may enter its own drill clearance, but two different
@@ -617,14 +732,18 @@ def check_s3_top_returns(copper: Copper) -> None:
     require(lanes == motion, f"Missing top motion lanes: {motion - lanes}")
 
 
-def check_s3_ground_pads(
+def check_ground_pads(
     board: Board,
     copper: Copper,
     posts: dict[Point, tuple[BaseGeometry, float]],
 ) -> None:
     """Check the path to the plated wall so a nearby via across a slot cannot pass."""
     half = RETURN_WIDTH_MM / 2
-    paired = {"R33", "R34", "R36", "R37", "C6", "U4"}
+    paired = (
+        {"R32", "R33", "R35", "R36", "C6", "U1"}
+        if board.name == "PCW-MC-C3"
+        else {"R33", "R34", "R36", "R37", "C6", "U4"}
+    )
     for part in board.footprints:
         if (
             part.ref not in paired
@@ -655,7 +774,7 @@ def check_s3_ground_pads(
             )
 
 
-def s3_return_vias(
+def signal_return_vias(
     board: Board,
     copper: Copper,
     ground_hole: Callable[[tuple[float, float]], BaseGeometry],
@@ -675,17 +794,18 @@ def s3_return_vias(
             # The 0.73 mm rear motor trace is wider than the via land.
             edge = max(radius, 0.365) if net in PHASES else radius
             endpoints.append((net, at, at.buffer(edge + 0.21), MAX_SIGNAL_STITCH_MM))
-    for part in board.footprints:
-        if part.ref in {"J4", "J5"}:
-            for pad in part.pads:
-                if pad.net in PHASES:
-                    x, y, u, v = pad.bounds(pad.size)
-                    r = pad.radius
-                    opening = box(x + r, y + r, u - r, v - r).buffer(r + 0.21)
-                    endpoints.append((pad.net, Point(pad.xy), opening, MAX_STITCH_MM))
+    signal_count = len(endpoints)
+    header_limit = 1.60 if board.name == "PCW-MC-C3" else MAX_STITCH_MM
+    for ref in ("J4", "J5"):
+        for pad in board.by_ref[ref].pads:
+            if pad.net in PHASES:
+                x, y, u, v = pad.bounds(pad.size)
+                r = pad.radius
+                opening = box(x + r, y + r, u - r, v - r).buffer(r + 0.21)
+                endpoints.append((pad.net, Point(pad.xy), opening, header_limit))
 
     half = RETURN_WIDTH_MM / 2
-    check_s3_ground_pads(board, copper, posts)
+    check_ground_pads(board, copper, posts)
     rows = []
     selected = {}
     for net, at, opening, limit in endpoints:
@@ -720,6 +840,14 @@ def s3_return_vias(
             raise ValueError(
                 f"{net} at {at} needs a clear L2/L3/L4 ground return within {limit} mm"
             )
+    if board.name == "PCW-MC-C3":
+        # The two through-hole pins of a winding share a local return.
+        # Every routed L1/L4 transition has its own ground barrel.
+        ground_vias = {selected[n, p] for n, p, _, _ in endpoints[:signal_count]}
+        require(
+            len(ground_vias) == signal_count,
+            "Each C3 signal via needs a distinct local stitching via",
+        )
     write_csv(
         report,
         ("Net", "X_mm", "Y_mm", "GND_X_mm", "GND_Y_mm", "Distance_mm", "Limit_mm"),
@@ -754,8 +882,8 @@ def check_l3_returns(
             lines[track.net].append(LineString(track.ends))
     holes_by_net = copper["hole"].by_net
     local = None
-    if board.name == "PCW-MC-S3":
-        local = s3_return_vias(
+    if board.name in {"PCW-MC-C3", "PCW-MC-S3"}:
+        local = signal_return_vias(
             board, copper, ground_hole, report.with_name("signal-returns.csv")
         )
     if stitches is not None:
@@ -764,10 +892,6 @@ def check_l3_returns(
         )
     rails = union_all(copper["g2"].by_net["V12"] + copper["g2"].by_net["V3V3"])
     rows = []
-    # S3 has room for a wider L3 path between the two return barrels.
-    # The short links to the barrels on the outer layers are checked separately.
-    return_width = 0.60 if board.name == "PCW-MC-S3" else RETURN_WIDTH_MM
-    half = return_width / 2
     crossings: list[tuple[str, BaseGeometry, list[BaseGeometry], BaseGeometry]] = []
     for net in sorted(lines):
         rear = union_all(copper["gbl"].by_net[net])
@@ -785,11 +909,14 @@ def check_l3_returns(
         else:
             crossings.append((net, rear, terminals, union_all(lines[net])))
 
-    # Erode each drilled plane once, then clip to each crossing.
-    ground = [
-        (region, region.buffer(-half, quad_segs=32))
-        for region in copper["g2"].by_net["GND"]
-    ]
+    ground = copper["g2"].by_net["GND"]
+
+    @cache
+    def inset(region: BaseGeometry, radius: float) -> BaseGeometry:
+        """Erode each drilled L3 island once per required corridor width."""
+        return region.buffer(-radius, quad_segs=32)
+
+    default_width = 0.60 if local is not None else RETURN_WIDTH_MM
     for net, rear, terminals, route in crossings:
         gap = rear.distance(rails)
         require(gap > 0, f"{net} on L4 crosses L3 supply copper")
@@ -798,6 +925,8 @@ def check_l3_returns(
         lands = copper["g2"].by_net[net]
         # A via with unused inner lands removed clears the drill by 0.30 mm.
         expected = len(stitches[net]) if stitches is not None else 2
+        if board.name == "PCW-MC-C3" and net == "TMC_BUS":
+            expected = 3  # One plated Y junction and two driver connections.
         require(
             len(terminals) == expected, f"Expected {expected} L4 terminals for {net}"
         )
@@ -806,23 +935,24 @@ def check_l3_returns(
             if not any(land.distance(terminal) <= 0.001 for land in lands):
                 clearance = clearance.union(terminal.buffer(0.31, quad_segs=32))
         projected = rear.difference(clearance)
-        match = next((pair for pair in ground if pair[0].covers(projected)), None)
-        if match is None or projected.is_empty:
+        region = next((area for area in ground if area.covers(projected)), None)
+        if region is None or projected.is_empty:
             raise ValueError(f"{net} lost full-width L3 ground on the drilled plots")
-        region, inset = match
-        if board.name == "PCW-MC-S3":
-            # Leave extra ground on both sides, including around diagonal bends.
-            # Only the path's own terminal clearances may cut this margin.
-            require(
-                region.covers(rear.buffer(0.10).difference(clearance)),
-                f"{net} lost its 0.10 mm L3 ground margin along the L4 trace",
-            )
+        return_width = default_width
+        if board.name == "PCW-MC-C3" and net not in PHASES:
+            return_width = 1.00
+        half = return_width / 2
         # The via centres are now holes. A disc fitting inside the copper must
         # reach each plated wall from one connected corridor. Use the same
         # 1 µm wall tolerance as connected_regions.
         # Use preselected posts when the board specifies them. Otherwise
         # find a local plated return to L2 for each end on this L3 island.
         if local is not None:
+            # Only this net's terminal clearances may cut the ground margin.
+            require(
+                region.covers(rear.buffer(0.10).difference(clearance)),
+                f"{net} lost its 0.10 mm L3 ground margin along the L4 trace",
+            )
             # ACT_OE_N has two spans. Match the actual drills, not just the net.
             points = []
             for terminal in terminals:
@@ -845,7 +975,7 @@ def check_l3_returns(
         else:
             points = stitches[net]
         holes = [ground_hole(xy) for xy in points]
-        corridor = inset.intersection(route.buffer(MAX_STITCH_MM))
+        corridor = inset(region, half).intersection(route.buffer(MAX_STITCH_MM))
         require(
             len(holes) == len(terminals)
             and all(region.distance(h) <= 0.001 for h in holes)
@@ -1003,8 +1133,11 @@ def check_connectivity(
         layer: CopperLayer(tree, [owners[groups[layer, i]] for i in range(len(tree))])
         for layer, tree in trees.items()
     }
-    if board.name == "PCW-MC-S3":
-        check_s3_top_returns(copper)
+    if board.name in {"PCW-MC-S3", "PCW-MC-C3"}:
+        check_top_returns(board, copper)
+    if board.name == "PCW-MC-C3":
+        check_c3_track_gaps(board, copper, report.with_name("track-gaps.csv"))
+        check_c3_power(copper)
     check_l3_returns(board, copper, stitches, report.with_name("cam-returns.csv"))
     check_via_gaps(board, pth, copper, plots, report.with_name("via-gaps.csv"))
 

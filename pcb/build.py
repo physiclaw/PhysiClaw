@@ -38,6 +38,7 @@ from pcb.tools.kicad_cli import KiCad, digest
 ROOT = Path(__file__).resolve().parent
 BOARDS = {
     "PCW-MC-01": (70, {"U3": 12, "U9": 16, "U10": 16}),
+    "PCW-MC-C3": (50, {"U3": 12, "U8": 16, "U9": 16}),
     "PCW-MC-R5": (50, {"U3": 9, "U8": 16, "U9": 16}),
     "PCW-MC-S3": (60, {"U3": 12, "U8": 16, "U9": 16}),
 }

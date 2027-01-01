@@ -35,6 +35,7 @@ class Supply:
 
 # Allocate 0.50 A to the controller and USB interface, 10 mA per logic
 # device and driver VIO. These are scenario inputs, not measured currents.
+C3_LOGIC_LOADS = dict.fromkeys(("U5.5", "U6.5", "U7.5", "U8.15", "U9.15"), 0.01)
 SUPPLIES = {
     "PCW-MC-01": Supply(
         "Q5",
@@ -46,13 +47,14 @@ SUPPLIES = {
             **dict.fromkeys(("U6.5", "U7.5", "U8.5", "U9.15", "U10.15"), 0.01),
         },
     ),
+    "PCW-MC-C3": Supply("Q4", "Q3", ("U8", "U9"), {"U3.3": 0.50, **C3_LOGIC_LOADS}),
     "PCW-MC-R5": Supply(
         "Q4",
         "Q3",
         ("U8", "U9"),
         {
             **dict.fromkeys(("U3.11", "U3.17", "U3.31", "U3.32", "L2.1"), 0.1),
-            **dict.fromkeys(("U5.5", "U6.5", "U7.5", "U8.15", "U9.15"), 0.01),
+            **C3_LOGIC_LOADS,
         },
     ),
     "PCW-MC-S3": Supply(

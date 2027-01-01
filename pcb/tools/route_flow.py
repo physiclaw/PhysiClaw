@@ -31,16 +31,27 @@ _SOURCE_PINS = {
         "ESP_RX": "U4.21",
         "ESP_TX": "R5.2",
     },
+    "PCW-MC-C3": {
+        "V12": "Q4.3",
+        "Net-(U1-FB)": "R2.2",
+        "SOL_GATE": "R22.2",
+        "SOL_ENABLE": "R21.1",
+        "BOOT_N": "R6.2",
+        "VBUS_BASE": "R7.1",
+        "VBUS_N": "Q1.3",
+        "USB_PRESENT_N": "R9.2",
+        "USB_DM": "R12.2",
+    },
     "PCW-MC-R5": {
         "V12": "Q4.3",
         "Net-(U1-FB)": "R2.2",
         "SOL_GATE": "R20.2",
         "SOL_ENABLE": "R19.1",
         "BOOT_N": "R7.2",
-        "USB_DM": "U3.25",
         "VBUS_BASE": "R10.1",
         "VBUS_N": "Q1.3",
         "USB_PRESENT_N": "R12.2",
+        "USB_DM": "U3.25",
         "VDD_RF": "L2.2",
         "VDD_SPI": "U3.18",
         "XTAL_N": "Y1.3",
@@ -134,12 +145,14 @@ def reference_pins(board: Board) -> dict[str, str]:
 # directly between SW1 and U3, so the reset pulse passes through it.
 RESET_BRANCHES = {
     "PCW-MC-01": {"TP3.1", "U7.1"},
+    "PCW-MC-C3": {"U5.2"},
     "PCW-MC-R5": {"TP2.1", "U5.1"},
     "PCW-MC-S3": {"U5.2"},
 }
 
 # Local ground links stop at the edge of the visible copper. Prefer exposed
 # ground pads and lands tied to return vias. With two returns, illustrate one.
+_DRIVER_RETURNS = ("U8.29", "U9.29", "U8.10", "U9.10")
 GROUND_RETURNS = {
     "PCW-MC-01": (
         "U9.29",
@@ -155,16 +168,18 @@ GROUND_RETURNS = {
         "C12.2",
         "C10.2",
     ),
-    "PCW-MC-R5": ("U8.29", "U9.29", "U8.10", "U9.10", "U1.1", "U4.3"),
-    "PCW-MC-S3": ("U8.29", "U9.29", "U8.10", "U9.10", "U4.1", "U2.3", "R28.2"),
+    "PCW-MC-C3": (*_DRIVER_RETURNS, "U1.1", "U4.3", "U3.14", "U3.52"),
+    "PCW-MC-R5": (*_DRIVER_RETURNS, "U1.1", "U4.3"),
+    "PCW-MC-S3": (*_DRIVER_RETURNS, "U4.1", "U2.3", "R28.2"),
 }
 
 
 # Direction anchors for short supply runs between two plane contacts.
 # False starts at the feed, True travels toward the load.
-LOCAL_SUPPLY_PINS = {
-    "PCW-MC-R5": (("C6.1", False), ("D6.1", False), ("Q3.3", True), ("Q3.2", True)),
-}
+LOCAL_SUPPLY_PINS = dict.fromkeys(
+    ("PCW-MC-C3", "PCW-MC-R5"),
+    (("C6.1", False), ("D6.1", False), ("Q3.3", True), ("Q3.2", True)),
+)
 
 
 @dataclass(frozen=True)

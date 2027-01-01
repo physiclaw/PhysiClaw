@@ -34,6 +34,7 @@ COMPONENTS = {
 
 # Keep the same name in the BOM and on the board, even after reannotation.
 PART_NAMES = {
+    "ESP32-C3-MINI-1-N4": "ESP32-C3 Wi-Fi / 低功耗蓝牙模组",
     "ESP32-C3FH4X": "ESP32-C3 微控制器",
     "ESP32-S3-WROOM-1U-N16R8": "ESP32-S3 Wi-Fi / 低功耗蓝牙模组",
     "FRM121WFR100TM": "电流采样电阻",
@@ -47,6 +48,7 @@ def component(name: str, mpn: str) -> str:
 
 # Translate descriptive fields while retaining numeric ratings from the BOM.
 SPEC_FIELDS = {
+    "integrated PCB antenna": "板载 PCB 天线",
     "4 MB in-package flash": "封装内置 4 MB 闪存",
     "15 pF load": "负载电容 15 pF",
     "40 Ω ESR": "等效串联电阻 40 Ω",

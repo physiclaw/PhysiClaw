@@ -1,4 +1,4 @@
-"""Full-speed USB routing on the two boards with ESP32 native USB."""
+"""Full-speed USB routing on the boards with ESP32 native USB."""
 
 import heapq
 import json
@@ -20,6 +20,7 @@ S3_TRANSITIONS = {"USB_DM": (2, (116.11, 66.715)), "USB_DP": (1, (115.85, 67.34)
 @pytest.mark.parametrize(
     "name,esd,dm_resistor,dp_resistor,dm_pad,dp_pad",
     [
+        ("PCW-MC-C3", "U4", "R12", "R11", "26", "27"),
         ("PCW-MC-R5", "U4", "R15", "R14", "25", "26"),
         ("PCW-MC-S3", "U2", "R9", "R10", "13", "14"),
     ],
@@ -100,13 +101,28 @@ def test_usb_lengths(name, esd, dm_resistor, dp_resistor, dm_pad, dp_pad, load_b
             f"Expected a 0.22 mm USB pair gap at {x} mm",
         )
 
-    if name == "PCW-MC-R5":
+    if name in {"PCW-MC-C3", "PCW-MC-R5"}:
+        check_pair((contact(dm_resistor, "1")[0] + contact(esd, "1")[0]) / 2, slope=1)
+    if name == "PCW-MC-C3":
+        # MINI-1 lands are on 0.8 mm centres. Both fans leave U3 straight
+        # before splaying to the resistor pitch, then couple towards U4.
+        for net, pad, ref in (
+            ("USB_DM", dm_pad, dm_resistor),
+            ("USB_DP", dp_pad, dp_resistor),
+        ):
+            (entry, bend), diagonal, (turn, end) = sorted(
+                (a, b) for n, a, b in traces if n == net
+            )
+            assert entry == contact("U3", pad) and end == contact(ref, "2")
+            assert diagonal == (bend, turn) and bend[1] != turn[1]
+            assert entry[1] == bend[1] and turn[1] == end[1]
+            assert math.dist(entry, bend) >= 0.4
+    elif name == "PCW-MC-R5":
         check_pair(
             (contact("U3", dp_pad)[0] + contact(dp_resistor, "2")[0]) / 2,
             slope=0,
             suffix="",
         )
-        check_pair((contact(dm_resistor, "1")[0] + contact(esd, "1")[0]) / 2, slope=1)
     else:
         # D− turns first. D+ continues along the same diagonal pitch until
         # it reaches its own resistor row. Neither lane needs a second jog.
@@ -168,7 +184,7 @@ def test_usb_lengths(name, esd, dm_resistor, dp_resistor, dm_pad, dp_pad, load_b
         require(abs(dp - dm) <= 1.27, f"USB mismatch on {side} exceeds 1.27 mm")
 
 
-@pytest.mark.parametrize("project", ["PCW-MC-R5", "PCW-MC-S3"])
+@pytest.mark.parametrize("project", ["PCW-MC-C3", "PCW-MC-R5", "PCW-MC-S3"])
 def test_usb_netclass_dimensions(project):
     path = ROOT / project / "kicad" / f"{project}.kicad_pro"
     settings = json.loads(path.read_bytes())["net_settings"]

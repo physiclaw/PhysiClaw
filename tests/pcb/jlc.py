@@ -7,7 +7,8 @@ from itertools import combinations
 from math import dist
 from pathlib import Path
 
-from shapely import box, union_all
+from shapely import box, get_parts, union_all
+from shapely.geometry.base import BaseGeometry
 
 from pcb.tools.board_data import (
     GERBERS,
@@ -23,6 +24,7 @@ from pcb.tools.kicad_board import Board, Footprint, children, rotate, values
 # Pin 1 relative to the 0° EasyEDA placement origin, in mm with +Y down.
 # Keep these independent of the angles and offsets used to generate the CPL.
 PIN_ONE_MM = {
+    "C2838502": (-5.90, -4.00),  # MINI-1, relative to the centre of the land array
     "C3013946": (-8.7500, -8.8950),  # WROOM-1U, measured from the pad field center
     "C39731285": (-2.4775, -1.7501),  # ESP32-C3FH4X
     "C5444549": (-1.1001, 0.8500),  # 40 MHz crystal
@@ -93,7 +95,7 @@ def check_spacing(board: Board, catalog: Path) -> None:
 def check_process(board: Board, catalog: Path) -> None:
     """Check process choices that KiCad's general clearance rules do not cover."""
     original = board.name == "PCW-MC-01"
-    esd = {"PCW-MC-R5": "U4", "PCW-MC-S3": "U2"}.get(board.name, "U5")
+    esd = board.ref_on("U", "USB_VBUS")
     land, stroke = (0.20, 0.12) if original else (0.25, 0.15)
     signals = {"1", "2", "4", "5", "6", "7", "9", "10"}
     (setup,) = children(board.tree, "setup")
@@ -181,7 +183,34 @@ def check_usb_placement(jack: Footprint, x: float, y: float, angle: float) -> No
     )
 
 
-def check_order(board: Board, cam: Path, root: Path) -> None:
+def check_mini_placement(
+    x: float, y: float, angle: float, plots: dict[str, BaseGeometry]
+) -> None:
+    """Check C2838502 against the actual mask and stencil, excluding the antenna."""
+    require(angle == 0, "The MINI-1 antenna must face the top edge")
+    region = box(x - 6.6, y - 5.6, x + 6.6, y + 5.6)
+    mask = plots["gts"].intersection(region)
+    paste = plots["gtp"].intersection(region)
+    for layer in (mask, paste):
+        require(len(get_parts(layer)) == 52 + 9, "Check MINI-1 openings")
+        # The clipped ground land has an offset paste window. Use the array bounds.
+        left, top, right, bottom = layer.bounds
+        require(
+            abs((left + right) / 2 - x) <= 0.0005
+            and abs((top + bottom) / 2 - y) <= 0.0005,
+            "CPL centre differs from the MINI-1 pad array",
+        )
+    require(mask.covers(paste), "MINI-1 paste extends outside mask")
+    for land in get_parts(mask):
+        require(
+            len(get_parts(paste.intersection(land))) == 1,
+            f"Check MINI-1 stencil at {land.centroid}",
+        )
+
+
+def check_order(
+    board: Board, cam: Path, root: Path, plots: dict[str, BaseGeometry]
+) -> None:
     """Cross-check the final portal inputs against the design and the fill map."""
     catalog = read_catalog(root / "jlc-parts.csv")
     order = root / "output/jlc"
@@ -226,6 +255,8 @@ def check_order(board: Board, cam: Path, root: Path) -> None:
         angle = float(row["Rotation"])
         if ref == "J1":
             check_usb_placement(footprint, x, y, angle)
+        if part["LCSC"] == "C2838502":
+            check_mini_placement(x, y, angle, plots)
         if pin_one := PIN_ONE_MM.get(part["LCSC"]):
             px, py = rotate(*pin_one, angle)
             # KiCad and EasyEDA land centers differ by up to 0.039 mm.

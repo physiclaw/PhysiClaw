@@ -571,21 +571,33 @@ def mounting_pads(board: Board) -> Iterator[Pad]:
     )
 
 
+C3_TOP_RAIL = 15
+# CNC windows measured from the finished PCB's upper left corner, Y down.
+# Include the perimeter milling channel in each window's full depth.
+C3_RAIL_WINDOWS: dict[str, Box] = {
+    "U3": (16.5, -7.5, 35.5, 0),
+    "J1": (50, 6, 53, 20),
+    "J3": (50, 27.3, 53, 42.3),
+}
+
+
 def panel_drawing(path: Path, board: Board, bounds: Box) -> None:
     """Draw the proposed one-board SMT panel for JLC CAM."""
     x0, y0, width, height = bounds
-    rail = 10
+    c3 = board.name == "PCW-MC-C3"
+    top_rail = C3_TOP_RAIL if c3 else 10
+    bottom_rail = 10
     side_rail = max(0, (70 - width) / 2)
     scale, font_size, label_gap = (24, 36, 26) if side_rail else (16, 26, 19)
     left, top = 128, 120
-    panel_height = height + 2 * rail
+    panel_height = height + top_rail + bottom_rail
     panel_width = width + 2 * side_rail
     right = left + round(panel_width * scale)
     bottom = top + round(panel_height * scale)
     board_left, board_right = left + side_rail * scale, right - side_rail * scale
-    board_top, board_bottom = top + rail * scale, bottom - rail * scale
+    board_top, board_bottom = top + top_rail * scale, bottom - bottom_rail * scale
     outline = board_left, board_top, board_right, board_bottom
-    image = Image.new("RGB", (right + 135, bottom + 96), "white")
+    image = Image.new("RGB", (right + 135, bottom + (350 if c3 else 96)), "white")
     pen = ImageDraw.Draw(image)
     font = ImageFont.load_default(size=font_size)
     ink = "#263840"
@@ -663,6 +675,35 @@ def panel_drawing(path: Path, board: Board, bounds: Box) -> None:
             width=width,
         )
 
+    if c3:
+        column_width = (right - left) / len(C3_RAIL_WINDOWS)
+        for column, (ref, window) in enumerate(C3_RAIL_WINDOWS.items()):
+            x1, y1, x2, y2 = window
+            a, b = panel_point(side_rail + x1, top_rail + y1)
+            c, d = panel_point(side_rail + x2, top_rail + y2)
+            pen.rectangle((a, b, c, d), fill="white", outline=score, width=3)
+            pen.text(((a + c) / 2, (b + d) / 2), ref, anchor="mm", fill=ink, font=font)
+            position = f"X {(x1 + x2) / 2:g}" if y1 < 0 else f"Y {(y1 + y2) / 2:g}"
+            note = f"{ref}   {x2 - x1:g} x {y2 - y1:g} mm   {position}"
+            pen.text(
+                (left + column * column_width, bottom + 209),
+                note,
+                fill=ink,
+                font=font,
+            )
+        pen.text(
+            (left, bottom + 130),
+            "PCW-MC-C3    /    CAM proposal    /    CNC windows before SMT    /    No V-cut",
+            fill="#146b5a",
+            font=font,
+        )
+        pen.text(
+            (left, bottom + 279),
+            "Window centres from PCB top left, X right, Y down (mm). Confirm routed tabs with CAM.",
+            font=font,
+            fill=score,
+        )
+
     mark_diameter = 1
     mask_diameter = 2
     mark_inset = 3.85
@@ -682,10 +723,10 @@ def panel_drawing(path: Path, board: Board, bounds: Box) -> None:
     hole_diameter = 2
     hole_x = 4
     holes = (
-        (hole_x, rail / 2),
-        (panel_width - hole_x, rail / 2),
-        (hole_x, panel_height - rail / 2),
-        (panel_width - hole_x - stagger, panel_height - rail / 2),
+        (hole_x, top_rail / 2),
+        (panel_width - hole_x, top_rail / 2),
+        (hole_x, panel_height - bottom_rail / 2),
+        (panel_width - hole_x - stagger, panel_height - bottom_rail / 2),
     )
     for x, y in holes:
         rail_circle(
@@ -754,6 +795,7 @@ def reference_offsets(bodies: Mapping[str, Box], board: str) -> dict[str, Point]
     # Buck output capacitors in physical order.
     left, right = {
         "PCW-MC-01": ("C3", "C4"),
+        "PCW-MC-C3": ("C4", "C5"),
         "PCW-MC-R5": ("C4", "C5"),
         "PCW-MC-S3": ("C10", "C9"),
     }[board]
@@ -775,24 +817,39 @@ def reference_offsets(bodies: Mapping[str, Box], board: str) -> dict[str, Point]
         offsets["R18"] = (0, 1.6)
         offsets["C7"] = (0.45, 1.65)
         row(motor_label_y, "C20", "C21", "C22", "C27", "C28", "C29")
-    elif board == "PCW-MC-R5":
+    elif board in {"PCW-MC-C3", "PCW-MC-R5"}:
         pair("R1", "R2", 1.6)
         row(-1, "SW1", "C9", "C10")
-        row(0.95, "D1", "C11", "C12", "R10", "D2", "R11")
-        # Both axes share the gap between the small capacitors and C40.
-        y = (bodies["C39"][3] + bodies["C40"][1]) / 2
-        row(y, "C31", "C32", "C33", "C37", "C38", "C39")
-        pair("R6", "R7", 1.6)
-        pair("R8", "R9", -1.6)
-        pair("R20", "R21", 1.41, 0.5)
-        pair("R28", "R29", 1.6, 0.5)
-        offsets.update(dict.fromkeys(("R14", "R15", "C17", "C18"), (2.4, 0)))
-        offsets.update(dict.fromkeys(("C27", "C28"), (-2.4, 0)))
-        offsets["C2"] = (2, 0)
-        offsets["C8"] = (1.65, 0)
+        if board == "PCW-MC-R5":
+            row(0.95, "D1", "C11", "C12", "R10", "D2", "R11")
+            y = (bodies["C39"][3] + bodies["C40"][1]) / 2
+            row(y, "C31", "C32", "C33", "C37", "C38", "C39")
+            pair("R6", "R7", 1.6)
+            pair("R8", "R9", -1.6)
+            pair("R20", "R21", 1.41, 0.5)
+            pair("R28", "R29", 1.6, 0.5)
+            offsets.update(dict.fromkeys(("R14", "R15", "C17", "C18"), (2.4, 0)))
+            offsets.update(dict.fromkeys(("C27", "C28"), (-2.4, 0)))
+            offsets["C2"] = (2, 0)
+            offsets["C8"] = (1.65, 0)
+            offsets["L3"] = (0.45, 1.29)
+            offsets["R23"] = (-1.9, 0)
+        else:
+            row(0.95, "R7", "D1", "R8")
+            y = (bodies["C30"][3] + bodies["C31"][1]) / 2
+            row(y, "C21", "C22", "C23", "C28", "C29", "C30")
+            # Keep the motor capacitor labels aligned above J5, clear of TP8.
+            offsets["C29"] = (-1.35, offsets["C29"][1])
+            pair("R5", "R6", 1.6)
+            pair("R15", "R16", -1.6)
+            pair("R22", "R23", 1.41, 0.5)
+            pair("R19", "R20", 1.6, 0.5)
+            offsets.update(dict.fromkeys(("R11", "R12"), (2.4, 0)))
+            offsets.update(dict.fromkeys(("C18", "C19"), (-2.4, 0)))
+            offsets["C3"] = (2, 0)
+            offsets["C7"] = (-1.8, 0)
+            offsets["R25"] = (-1.9, 0)
         offsets["D6"] = (0, 3.2)
-        offsets["L3"] = (0.45, 1.29)
-        offsets["R23"] = (-1.9, 0)
         offsets["R31"] = (0.52, -1.34)
         offsets["U2"] = (0.65, 2.45)
         offsets["U4"] = (0, -2.1)
@@ -812,11 +869,13 @@ def reference_offsets(bodies: Mapping[str, Box], board: str) -> dict[str, Point]
 def component_reference(out: Path, board: Board, bounds: Box, fab: Path) -> None:
     """Draw the component references in the routing views' board orientation."""
     x0, y0, width, height = bounds
+    extra = board.antenna_overhang_mm
+    panel_height = height + 6 + extra
     svg = sheet(
         "Component reference",
         f"{board.name} · {board.revision} · Top view",
         width + 9,
-        height + 16,
+        panel_height + 10,
         title_size=2.5,
     )
     svg.set("font-family", "Arial, Helvetica, sans-serif")
@@ -835,12 +894,11 @@ def component_reference(out: Path, board: Board, bounds: Box, fab: Path) -> None
         0,
         10,
         width + 9,
-        height + 6,
-        f"-4.5 -3 {width + 9:g} {height + 6:g}",
+        panel_height,
+        f"-4.5 {-3 - extra:g} {width + 9:g} {panel_height:g}",
         "#8a97a8",
     )
     draw(panel, "rect", behind=True, width=width, height=height, fill="white")
-    r5 = board.name == "PCW-MC-R5"
     key_y = 9.5
     for key_x, kind, name in (
         (width - 19, "R", "Resistors"),
@@ -879,7 +937,7 @@ def component_reference(out: Path, board: Board, bounds: Box, fab: Path) -> None
         panel,
         anchors,
         (-4.2, -2.8, width + 8.4, height + 5.6),
-        size=1.04 if r5 else 1.10,
+        size=1.04 if width == height else 1.10,
         clearance=0.12,
         spacing=0.18,
         preferred_offsets=reference_offsets(bodies, board.name),
@@ -1021,10 +1079,11 @@ def usb_review(out: Path, board: Board, bounds: Box, fab: Path) -> None:
                     (p.xy for p in footprint.pads if p.number in {"1", "2"}),
                     key=lambda point: point[1],
                 )
-            elif s3 and footprint.ref == "U3":
+            elif board.name in {"PCW-MC-C3", "PCW-MC-S3"} and footprint.ref == "U3":
                 # Anchor just inside the shield beside the two USB pads.
                 dm, dp = (p for ref, p in pads if ref == "U3")
-                xy = dm.bounds(dm.size)[2] + 0.3, (dm.xy[1] + dp.xy[1]) / 2
+                x1, _, x2, _ = dm.bounds(dm.size)
+                xy = (x2 + 0.3 if s3 else x1 - 0.3), (dm.xy[1] + dp.xy[1]) / 2
             anchors.append((*xy, footprint.ref))
     coords = (
         [values(s, k) for s in segments for k in ("start", "end")]

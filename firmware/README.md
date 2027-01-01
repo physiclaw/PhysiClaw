@@ -9,7 +9,11 @@ from LittleFS to configure the motor drivers, pins and timing.
 | MKS-DLC32 V2.1 | `--board mks` | [mks-dlc32.yaml](config/mks-dlc32.yaml) |
 | [PCW-MC-01 v1.0](../pcb/PCW-MC-01/README.md) | `--board pcw` | [pcw-mc-01.yaml](config/pcw-mc-01.yaml) |
 
-[PCW-MC-R5](../pcb/PCW-MC-R5/README.md#firmware) requires an ESP32-C3 port.
+Use `--board pcw` only for PCW-MC-01. Paw does not yet support
+[PCW-MC-C3](../pcb/PCW-MC-C3/README.md#gpio-assignments) or
+[PCW-MC-R5](../pcb/PCW-MC-R5/README.md#gpio-assignments). Both need an
+ESP32-C3 port. Their pin assignments differ for ARM, X DIR, X STEP,
+Y STEP and TMC TX.
 
 To try Paw without a board, [run the simulator](esp32/README.md#run-the-simulator).
 To change a setting, edit the [board profile](esp32/README.md#configuration),

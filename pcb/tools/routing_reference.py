@@ -64,9 +64,13 @@ def line(
     )
 
 
+def antenna_margin(board: Board) -> int:
+    return round(board.antenna_overhang_mm * 36)
+
+
 def frame(board: Board, width: float, height: float, usb_left: bool) -> ET.Element:
     # Preserve a common scale for all boards, with room for connector overhang.
-    w, h = 144 + width * 36, 416 + height * 36
+    w, h = 144 + width * 36, 416 + height * 36 + antenna_margin(board)
     svg = ET.Element(
         SVG + "svg",
         {
@@ -161,8 +165,9 @@ def frame(board: Board, width: float, height: float, usb_left: bool) -> ET.Eleme
         "end",
     )
     note = "Ground pours and inner planes are hidden."
-    if board.name == "PCW-MC-R5":
-        # The C3 has no room inside its 0.5 mm pin rows for GPIO names.
+    if board.name == "PCW-MC-C3":
+        note = "U3 GPIO   /   X STEP 10, DIR 1   /   Y STEP 7, DIR 5   /   TX 4, RX 6   /   ARM 0, DIS 2, SOL 3"
+    elif board.name == "PCW-MC-R5":
         note = "U3 GPIO   /   X STEP 0, DIR 4   /   Y STEP 10, DIR 5   /   TX 7, RX 6   /   ARM 1, DIS 2, SOL 3"
     caption(72, h - 42, note, 25 if compact else 27, GRAY, weight=500)
     caption(
@@ -275,6 +280,17 @@ def copper(g: ET.Element, board: Board) -> None:
 
 # Millimetres relative to each footprint, so annotations follow edits in KiCad.
 # The final value is type size. Move captions clear of fine-pitch lands and vias.
+_SQUARE_OFFSETS = {
+    "U4": (-0.04, 0.04, 0.65),
+    "U2": (0.58, 0.65, 0.65),
+    "D6": (0, 0.48, 0.70),
+    "Q3": (-0.45, 0, 0.95),
+    "R32": (0.55, 0, 0.70),
+    "R35": (0.55, 0, 0.70),
+    "C6": (0, -0.10, 0.65),
+    "C11": (0, 0, 0.57),
+    "C12": (0, 0, 0.57),
+}
 OFFSETS: dict[str, dict[str, tuple[float, float, float]]] = {
     "PCW-MC-S3": {
         "TP1": (-0.29, -1.35, 0.65),
@@ -329,15 +345,18 @@ OFFSETS: dict[str, dict[str, tuple[float, float, float]]] = {
         "TP6": (0, 1.17, 0.65),
         "TP7": (1.6, 0, 0.65),
         "TP8": (0, 1.09, 0.65),
-        "U4": (-0.04, 0.04, 0.65),
-        "U2": (0.58, 0.65, 0.65),
-        "D6": (0, 0.48, 0.70),
-        "Q3": (-0.45, 0, 0.95),
-        "R32": (0.55, 0, 0.70),
-        "R35": (0.55, 0, 0.70),
-        "C6": (0, -0.10, 0.65),
-        "C11": (0, 0, 0.57),
-        "C12": (0, 0, 0.57),
+        **_SQUARE_OFFSETS,
+    },
+    "PCW-MC-C3": {
+        "TP1": (1.58, 0, 0.61),
+        "TP2": (1.58, 0, 0.61),
+        "TP3": (-1.82, 0, 0.65),
+        "TP4": (-1.82, 0, 0.65),
+        "TP5": (-1.75, 0, 0.65),
+        "TP6": (1.7, 0, 0.65),
+        "TP7": (0, -1.20, 0.64),
+        "TP8": (-1.85, 0, 0.65),
+        **_SQUARE_OFFSETS,
     },
 }
 
@@ -408,6 +427,9 @@ def label_part(g: ET.Element, board: str, fp: Footprint) -> None:
     elif ref == "SW1":
         size = 1.01
         mark(g, x - 0.6, y + 3.26, "RESET", 0.72)
+    elif ref == "U3" and "MINI" in value:
+        dy, size = -8.98, 1.52
+        mark(g, x, y - 7.24, value.removesuffix("-N4"), 1.0)
     elif ref == "U3" and "WROOM" in value:
         dy, size = (-5.61 if "S3" in value else -5.04), 1.52
         mark(g, x, y - 3.74, value.split("-WROOM")[0], 1.18)
@@ -424,7 +446,7 @@ def label_part(g: ET.Element, board: str, fp: Footprint) -> None:
         if board == "PCW-MC-S3":
             mark(g, x + 3.75, y - 4.57, "12V")
     elif value.endswith("3V3 PWR"):
-        if board == "PCW-MC-S3":
+        if board in {"PCW-MC-S3", "PCW-MC-C3"}:
             mark(g, x + 2.30, y, "PWR")
         else:
             mark(g, x, y + (1.6 if board == "PCW-MC-01" else -1.58), "PWR")
@@ -481,7 +503,7 @@ def pin_labels(g: ET.Element, board: str, fp: Footprint) -> None:
             "Y_DIR": "DIR 22",
         }
     else:
-        return  # R5 uses the footer.
+        return  # C3 and R5 use the footer.
 
     for pad in fp.pads:
         net = pad.net
@@ -523,7 +545,7 @@ def routing_reference(board: Board) -> ET.Element:
     g = draw(
         svg,
         "g",
-        transform=f"translate({72 + shift} 193) scale(36) translate({-x} {-y})",
+        transform=f"translate({72 + shift} {193 + antenna_margin(board)}) scale(36) translate({-x} {-y})",
     )
     rect(g, x, y, width, height, fill="#F4F8FC", stroke="#889EB1", stroke_width=0.062)
     copper(g, board)

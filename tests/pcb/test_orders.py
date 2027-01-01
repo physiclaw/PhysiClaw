@@ -123,7 +123,12 @@ def test_review_designators(name, load_board):
 
 @pytest.mark.parametrize("name", build.BOARDS)
 def test_order(name, tmp_path, load_board):
-    from tests.pcb.copper import check_connectivity, check_s3_process, read_plots
+    from tests.pcb.copper import (
+        check_connectivity,
+        check_s3_process,
+        check_surface_process,
+        read_plots,
+    )
     from tests.pcb.jlc import check_order
     from tests.pcb.power import analyse
     from tests.pcb.r5_planes import check_planes
@@ -183,7 +188,8 @@ def test_order(name, tmp_path, load_board):
         assert sorted(z.namelist()) == sorted(manifest["fabrication_sha256"])
         z.extractall(cam)
     assert build.file_list(cam) == manifest["fabrication_sha256"]
-    check_order(board, cam, root)
+    plots = read_plots(cam)
+    check_order(board, cam, root, plots)
     netlist = tmp_path / "net.xml"
     run = KiCad(tmp_path, verbose=False)
     run.export(cad / f"{name}.kicad_sch", "netlist", netlist, "--format", "kicadxml")
@@ -200,9 +206,10 @@ def test_order(name, tmp_path, load_board):
     with pytest.raises(ValueError, match="different schematic symbol"):
         schematic_parts(board, swapped)
     stitches = check_planes(board) if name == "PCW-MC-R5" else None
-    plots = read_plots(cam)
     if name == "PCW-MC-S3":
         check_s3_process(cam, plots)
+    elif name == "PCW-MC-C3":
+        check_surface_process(cam, plots)
     nets = check_connectivity(
         board, netlist, cam, plots, tmp_path / "nets.csv", stitches
     )

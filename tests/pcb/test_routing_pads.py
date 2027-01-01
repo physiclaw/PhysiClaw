@@ -160,6 +160,11 @@ def test_reference_labels_respect_package_bodies_and_offset_connector(pcb_board)
             ("C26", "C27", "C28", "C33", "C34", "C35"),
         ),
         (
+            "PCW-MC-C3",
+            ("R11", "R12"),
+            ("C21", "C22", "C23", "C28", "C29", "C30"),
+        ),
+        (
             "PCW-MC-R5",
             ("R14", "R15", "C17", "C18"),
             ("C31", "C32", "C33", "C37", "C38", "C39"),
@@ -254,7 +259,7 @@ def test_regulator_selection_follows_the_boards_vin_pad(load_board, name):
     assert '.land[data-pin="3"]' in script
 
 
-@pytest.mark.parametrize("name", ["PCW-MC-R5", "PCW-MC-S3"])
+@pytest.mark.parametrize("name", ["PCW-MC-C3", "PCW-MC-R5", "PCW-MC-S3"])
 def test_routing_captions_follow_rotated_connectors_and_uart_pins(load_board, name):
     board = load_board(name)
     catalog = read_catalog(build.ROOT / name / "jlc-parts.csv")
@@ -794,12 +799,26 @@ def test_routing_reference_pin_labels(load_board, name):
     # Check the printed GPIO numbers against the signal at each physical U3 pin.
     pins = {p.net: p.number for p in board.by_ref["U3"].pads}
     if name == "PCW-MC-R5":
+        # The discrete chip symbol names GPIOs by their alternate functions.
+        functions = {str(i): pin for i, pin in enumerate(IC_PINS["U3"][1].split(), 1)}
+    else:
+        sheet = read_kicad(build.ROOT / name / "kicad/schematics/02-mcu.kicad_sch")
+        (module,) = (
+            symbol
+            for symbol in children(values(sheet, "lib_symbols"), "symbol")
+            if symbol[1].startswith("Physiclaw:RF_Module_ESP32_")
+        )
+        functions = {
+            values(pin, "number")[0]: values(pin, "name")[0]
+            for unit in children(module, "symbol")
+            for pin in children(unit, "pin")
+        }
+
+    def gpio(net):
+        return functions[pins[net]].removeprefix("GPIO").removeprefix("IO")
+
+    if name in {"PCW-MC-C3", "PCW-MC-R5"}:
         assert not by_net
-        c3_pins = IC_PINS["U3"][1].split()
-
-        def gpio(net):
-            return c3_pins[int(pins[net]) - 1].removeprefix("GPIO")
-
         note = next(t for t in svg.itertext() if t.startswith("U3 GPIO"))
         assert " ".join(note.split()) == (
             f"U3 GPIO / X STEP {gpio('X_STEP')}, DIR {gpio('X_DIR')} / "
@@ -809,15 +828,6 @@ def test_routing_reference_pin_labels(load_board, name):
         )
         return
 
-    sheet = read_kicad(build.ROOT / name / "kicad/schematics/02-mcu.kicad_sch")
-    (module,) = (
-        s for s in children(values(sheet, "lib_symbols"), "symbol") if "WROOM" in s[1]
-    )
-    functions = {
-        values(pin, "number")[0]: values(pin, "name")[0]
-        for unit in children(module, "symbol")
-        for pin in children(unit, "pin")
-    }
     signals = {
         "X_STEP": "STEP",
         "Y_STEP": "STEP",
@@ -829,10 +839,7 @@ def test_routing_reference_pin_labels(load_board, name):
         "DRV_DISABLE_CMD": "DIS",
         "SOL_CMD": "SOL",
     }
-    expected = {
-        net: f"{label} {functions[pins[net]].removeprefix('IO')}"
-        for net, label in signals.items()
-    }
+    expected = {net: f"{label} {gpio(net)}" for net, label in signals.items()}
     for pad in board.by_ref["U3"].pads:
         if pad.net in {"BOOT_N", "ESP_EN", "USB_DM", "USB_DP"}:
             assert translation(by_net[pad.net]) == pad.xy

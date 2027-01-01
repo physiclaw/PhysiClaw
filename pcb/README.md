@@ -8,6 +8,7 @@ output. Select a board for its pinout, order settings and bench tests.
 | Board | Size | Controller | USB | Firmware |
 | --- | --- | --- | --- | --- |
 | [PCW-MC-01](PCW-MC-01/README.md) | 70 × 50 mm | ESP32-WROOM-32UE-N4 | CP2102N | [Paw](../firmware/README.md#flash-a-board) with `--board pcw` |
+| [PCW-MC-C3](PCW-MC-C3/README.md) | 50 × 50 mm PCB with 5.4 mm antenna overhang at the top | ESP32-C3-MINI-1-N4 | Native Serial/JTAG | [ESP32-C3 port required](PCW-MC-C3/README.md#firmware) |
 | [PCW-MC-R5](PCW-MC-R5/README.md) | 50 × 50 mm | ESP32-C3FH4X | Native Serial/JTAG | [ESP32-C3 port required](PCW-MC-R5/README.md#firmware) |
 | [PCW-MC-S3](PCW-MC-S3/README.md) | 60 × 50 mm | ESP32-S3-WROOM-1U-N16R8 | Native Serial/JTAG | [ESP32-S3 port required](PCW-MC-S3/README.md#firmware) |
 
@@ -54,9 +55,9 @@ mask coverage and ground continuity at selected cross-sections. The
 | PCW-MC-S3, L1 at R9/R10 | L2 GND | 0.36 / 1.34 mm with ground between traces | 90 Ω ±10% differential | 90.3 Ω |
 | PCW-MC-01, L4 D− crossover | L3 GND | 0.364 mm wide, 0.20 mm to ground | 45 Ω ±10% single-ended | 45.1 Ω |
 
-Estimates exclude pads, connector bridges, vias and short fanouts such as
-R14/R15 on PCW-MC-R5. Specify 0.20 mm nominal clearance to adjacent ground
-pours and request impedance coupon measurements.
+Estimates exclude pads, connector bridges, vias and short fanouts, including
+R11/R12 on PCW-MC-C3 and R14/R15 on PCW-MC-R5. Specify 0.20 mm nominal
+clearance to adjacent ground pours and request impedance coupon measurements.
 
 ## Outputs
 
@@ -84,15 +85,15 @@ check the proposed panel.
 
 ### Fabrication
 
-The Gerbers describe one board. Choose **Panel by JLCPCB**. For a 70 × 70 mm
-panel, use 10 mm top and bottom rails. Follow the linked board settings for
-stackup, impedance and stencil details.
+The Gerbers describe one board. Choose **Panel by JLCPCB**. Follow the
+linked board settings for stackup, impedance and stencil details.
 
-| Board settings | Side rails | Separation |
-| --- | --- | --- |
-| [PCW-MC-01](PCW-MC-01/README.md#order-at-jlcpcb) | None | V-cut |
-| [PCW-MC-R5](PCW-MC-R5/README.md#order-at-jlcpcb) | 10 mm each | V-cut |
-| [PCW-MC-S3](PCW-MC-S3/README.md#order-at-jlcpcb) | 5 mm each | Confirm with JLCPCB after rail review |
+| Board settings | Panel | Rails | Separation |
+| --- | --- | --- | --- |
+| [PCW-MC-01](PCW-MC-01/README.md#order-at-jlcpcb) | 70 × 70 mm | 10 mm top and bottom only | V-cut |
+| [PCW-MC-C3](PCW-MC-C3/README.md#order-at-jlcpcb) | 70 × 75 mm proposed | 15 mm top, 10 mm on the other three sides | Routed tabs only. Confirm with CAM that the U3, J1 and J3 windows will be milled before SMT. |
+| [PCW-MC-R5](PCW-MC-R5/README.md#order-at-jlcpcb) | 70 × 70 mm | 10 mm all around | V-cut |
+| [PCW-MC-S3](PCW-MC-S3/README.md#order-at-jlcpcb) | 70 × 70 mm | 10 mm top and bottom, 5 mm sides | Confirm with JLCPCB after rail review |
 
 Specify IPC-4761 Type VII epoxy fill, planarization and copper caps on both
 faces for the Ø0.32 mm vias in `sk.gbr`. Build locally for the fill coordinates

@@ -213,6 +213,7 @@ ASSEMBLY_OFFSETS: dict[str, dict[str, Point]] = {
         "D6": (0, -2.6),
         "D7": (0, -4),
     },
+    "PCW-MC-C3": {"J3": (5, 2.8), "U3": (0, 0)},
     "PCW-MC-R5": {"J3": (5, 2.8)},
     "PCW-MC-S3": {
         **_MODULE_OFFSETS,
@@ -283,8 +284,17 @@ class Board:
     @property
     def module(self) -> str:
         """Controller module family, or an empty string for a discrete MCU."""
-        family, sep, _ = self.by_ref["U3"].fields["Value"].partition("-WROOM")
-        return family if sep else ""
+        value = self.by_ref["U3"].fields["Value"]
+        for marker in ("-WROOM", "-MINI"):
+            family, found, _ = value.partition(marker)
+            if found:
+                return family
+        return ""
+
+    @property
+    def antenna_overhang_mm(self) -> float:
+        """Space above the top edge for the module antenna in board views."""
+        return 5.4 if self.name == "PCW-MC-C3" else 0
 
     def ref_on(self, prefix: str, net: str) -> str:
         """Identify a unique part by role, independent of the board's numbering."""
