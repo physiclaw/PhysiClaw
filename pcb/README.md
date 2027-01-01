@@ -1,6 +1,9 @@
 # PhysiClaw motion controllers
 
-Each four-layer board has two TMC2209 stepper drivers and one switched 12 V solenoid output.
+[Design guide](pcb-design.md) · [Build](#shared-build) · [Outputs](#outputs) · [Order](#order-at-jlcpcb) · [Change parts](#changing-parts) · [Add a controller](#adding-a-controller) · [Releases](#pcb-releases)
+
+Each four-layer board has two TMC2209 drivers and a switched 12 V solenoid
+output. Select a board for its pinout, order settings and bench tests.
 
 | Board | Size | Controller | USB | Firmware |
 | --- | --- | --- | --- | --- |
@@ -10,50 +13,40 @@ Each four-layer board has two TMC2209 stepper drivers and one switched 12 V sole
 
 ## Shared build
 
-Install Make, [uv](https://docs.astral.sh/uv/) and [KiCad 10 or later](https://www.kicad.org/download/)
-with the standard 3D models. Run the commands from the repository root.
+Run commands from the repository root with Make and [uv](https://docs.astral.sh/uv/).
+Install [KiCad 10 or later](https://www.kicad.org/download/) for builds
+and the standard models for 3D views.
 
-| Command | Result |
+| Task | Command |
 | --- | --- |
-| `make pcb-build` | Check and export all three boards, including 3D views |
-| `make pcb-build ARGS="--board PCW-MC-S3"` | Build one board using any name from the table above |
-| `make pcb-build ARGS=--no-3d` | Export all boards and remove previous 3D views |
-| `make pcb-build ARGS=--check` | Run ERC, DRC and schematic parity checks without replacing outputs |
-| `make pcb-check` | Run the [design tests](../tests/pcb/) without KiCad |
+| Run [design tests](../tests/pcb/) without KiCad | `make pcb-check` |
+| Check one board without replacing outputs | `make pcb-build ARGS="--board PCW-MC-S3 --check"` |
+| Check and export one board | `make pcb-build ARGS="--board PCW-MC-S3"` |
+| Check and export all boards | `make pcb-build` |
+| Export all boards and remove previous 3D views | `make pcb-build ARGS=--no-3d` |
 
-Set `KICAD_CLI` if [build.py](build.py) cannot find `kicad-cli`. On headless
-Linux, use `xvfb-run -a make pcb-build`. The build reuses verified 3D views
-when the rendering inputs and KiCad version are unchanged.
-
-## Outputs
-
-Each build writes [JLCPCB order files](#order-at-jlcpcb) to
-`pcb/<board>/output/jlc/` and the following files to `pcb/<board>/output/review/`.
-
-| Path | Contents |
-| --- | --- |
-| `schematic.html`, `schematic.pdf` | Nine schematic sheets. Select a reference in the HTML to locate the part on the PCB. |
-| `pcb-routing.en.html`, `pcb-routing.zh.html` | Interactive routing and parts list. Keep both files beside `schematic.html`. |
-| `view/routing-reference.svg`, `view/routing-reference.png` | Component-side map with designators and nets colored by function. Solid lines show L1, dashed centers show L4. |
-| `view/probe-map.svg`, `assembly/probe-points.csv` | Test pad locations, nets and coordinates in mm |
-| `view/` | Layer plots, drill map, mask, paste and optional 3D views |
-| `assembly/` | Assembly drawing, parts lists and placement review |
-| `checks/` | ERC and DRC reports |
-| `manifest.json` | Board revision, KiCad version, part counts and checksums |
+Every `pcb-build` runs ERC, DRC and schematic parity checks. The `--board`
+option accepts any board listed above. If the build cannot find `kicad-cli`,
+set `KICAD_CLI` to its path. On headless Linux, use `xvfb-run -a make pcb-build`.
 
 ## Manufacturing tests
 
-After building all three boards, run `make pcb-check EXPECTED_KICAD=10.0.8`
-with the KiCad version printed by the build. The [order tests](../tests/pcb/test_orders.py)
-verify file hashes, designators, placement, copper connectivity and ground
-returns. They also estimate DC voltage drop and USB impedance. The tests
-work with or without 3D views.
+Use current exports for **all boards** from one KiCad version. Substitute
+the `kicad` value from `output/review/manifest.json` for `10.0.8`.
+
+```sh
+make pcb-check EXPECTED_KICAD=10.0.8
+```
+
+The [order tests](../tests/pcb/test_orders.py) verify hashes, designators,
+placement, connectivity and ground returns. They also estimate voltage drop
+and USB impedance.
 
 ### USB impedance
 
 The [Gerber checks](../tests/pcb/copper.py) measure trace widths, gaps,
-mask coverage and ground continuity at selected cross sections. The
-[2D solver](../tests/pcb/usb_impedance.py) assumes the JLC04161H-7628 stackup.
+mask coverage and ground continuity at selected cross-sections. The
+[solver](../tests/pcb/usb_impedance.py) uses the JLC04161H-7628 stackup.
 
 | Section | Reference | Trace width / edge gap | Target | Estimate |
 | --- | --- | --- | --- | --- |
@@ -61,55 +54,39 @@ mask coverage and ground continuity at selected cross sections. The
 | PCW-MC-S3, L1 at R9/R10 | L2 GND | 0.36 / 1.34 mm with ground between traces | 90 Ω ±10% differential | 90.3 Ω |
 | PCW-MC-01, L4 D− crossover | L3 GND | 0.364 mm wide, 0.20 mm to ground | 45 Ω ±10% single-ended | 45.1 Ω |
 
-The model excludes pads, connector bridges, via transitions and short fanouts,
-including R14/R15 on PCW-MC-R5. Specify 0.20 mm nominal clearance to adjacent
-ground pours and ask the fabricator for impedance coupon measurements.
+Estimates exclude pads, connector bridges, vias and short fanouts such as
+R14/R15 on PCW-MC-R5. Specify 0.20 mm nominal clearance to adjacent ground
+pours and request impedance coupon measurements.
 
-## PCB releases
+## Outputs
 
-After the tests pass, run `make pcb-bundle`. It verifies the sources and
-packaged files against each build manifest and writes
-`release-bundle/pcb/<board>.zip`.
+Each export replaces [`jlc/`](#order-at-jlcpcb) and
+[`review/`](pcb-design.md#8-verify-manufacturing-files) under
+`pcb/<board>/output/`. Keep the three HTML files together.
 
-| Folder | Files |
+| In `review/` | Contents |
 | --- | --- |
-| `jlc/` | `*-Gerbers.zip`, `*-BOM.csv`, `*-CPL-mm.csv`, `*-panel.jpg` |
-| `design/` | `schematic.html`, `schematic.pdf`, `pcb-routing.en.html`, `pcb-routing.zh.html` |
-
-Tag the commit used for the build as `physiclaw-pcb-vX.Y`. Attach the ZIPs
-for the approved boards to the same GitHub release. Pass
-`--latest=false` to `gh release create` to keep the current Latest release.
-
-[docs-site](https://github.com/physiclaw/docs-site) uses the highest published
-PCB version for both the [English](https://docs.physiclaw.ai/en/hardware/pcb/)
-and [Chinese](https://docs.physiclaw.ai/zh/hardware/pcb/) chapters. It links
-to the KiCad projects at that tag, serves the HTML pages from `design/` and
-packages the four files in `jlc/` as `<board>-JLC.zip`.
-
-### Board photos
-
-In `physiclaw_pcb_gallery.zip`, put each board’s JPGs in a lowercase folder
-at the ZIP root, for example `pcw-mc-r5/`. The gallery shows `top.jpg` first,
-then `bottom.jpg`, then the remaining photos in alphabetical order.
-To update the photos, replace the ZIP on the `physiclaw-pcb-gallery` release.
-
-### Update the docs
-
-Run `make docs-deploy` after publishing boards or photos.
-Use `make check-site-assets` to test the deployed site.
+| `schematic.html`, `schematic.pdf` | Select a designator in the HTML to locate the part on the PCB. |
+| `pcb-routing.en.html`, `pcb-routing.zh.html` | Interactive routing and parts list |
+| `view/routing-reference.png`, `view/routing-reference.svg` | Designators and nets by function. Solid lines show L1, dashed centers show L4. |
+| `view/probe-map.svg`, `assembly/probe-points.csv` | Probe nets and coordinates in mm |
+| `view/` | Layer plots, drill map, mask, paste and optional 3D views |
+| `assembly/` | Assembly drawing, parts lists and placement review |
+| `checks/` | ERC and DRC reports |
+| `manifest.json` | Board revision, KiCad version, counts and checksums |
 
 ## Order at JLCPCB
 
-Upload `PHYSICLAW-<board>-Gerbers.zip` intact on the
-[JLCPCB order page](https://cart.jlcpcb.com/quote). For assembly, upload
-`PHYSICLAW-<board>-BOM.csv` and `PHYSICLAW-<board>-CPL-mm.csv` from the same
-build. Use the full board name, for example `PCW-MC-S3`.
+Use one board’s `jlc/` files from a single build or [release](#pcb-releases).
+Upload `*-Gerbers.zip` intact to [JLCPCB](https://cart.jlcpcb.com/quote).
+For assembly, add `*-BOM.csv` and `*-CPL-mm.csv`. Use `*-panel.jpg` to
+check the proposed panel.
 
 ### Fabrication
 
 The Gerbers describe one board. Choose **Panel by JLCPCB**. For a 70 × 70 mm
-panel, use 10 mm top and bottom rails. Check `*-panel.jpg` and confirm
-clearance for the USB-C and DC jacks before approving cuts or tabs.
+panel, use 10 mm top and bottom rails. Follow the linked board settings for
+stackup, impedance and stencil details.
 
 | Board settings | Side rails | Separation |
 | --- | --- | --- |
@@ -117,37 +94,88 @@ clearance for the USB-C and DC jacks before approving cuts or tabs.
 | [PCW-MC-R5](PCW-MC-R5/README.md#order-at-jlcpcb) | 10 mm each | V-cut |
 | [PCW-MC-S3](PCW-MC-S3/README.md#order-at-jlcpcb) | 5 mm each | Confirm with JLCPCB after rail review |
 
-Use the stackup and impedance settings in the board’s ordering instructions.
 Specify IPC-4761 Type VII epoxy fill, planarization and copper caps on both
-faces for the Ø0.32 mm vias in `sk.gbr`. Local builds include the fill
-coordinates and an IPC-D-356 netlist in `output/jlc/fabrication/`.
-
-Select [Confirm Production File](https://jlcpcb.com/help/article/how-to-confirm-the-production-file)
-and choose manual confirmation. Before approval, compare the production
-Gerbers with the originals. Check the outline, holes and rails, and confirm
-the via-fill locations with JLCPCB.
+faces for the Ø0.32 mm vias in `sk.gbr`. Build locally for the fill coordinates
+and IPC-D-356 netlist in `output/jlc/fabrication/`.
 
 ### Assembly
 
-Select **Standard PCBA** with top-side SMT and wave soldering for the seven
-through-hole parts. Specify how to solder all four J1 shell tabs. Check stock
-by LCSC code and allow for assembly losses.
+Choose **Standard PCBA**, top-side SMT and wave soldering for the seven
+through-hole parts. Allow for assembly losses. Use the board README for
+J1 shell instructions and part counts. Follow the [SMT checklist](pcb-design.md#jlc-smt-trial-order)
+through the placement preview.
 
-Enable **Confirm Parts Placement**. Compare the [DFM drawing](https://www.jlc.com/portal/server_guide_53182.html)
-with the top silkscreen and routing view. Check component centers, rotation,
-pin 1 and polarity. JLCPCB and the parts catalog can use different 0° orientations.
+### Production orders only
+
+- Select manual [production file confirmation](https://jlcpcb.com/help/article/how-to-confirm-the-production-file).
+  Compare factory Gerbers and panel drawings with the originals and `*-panel.jpg`.
+  Check holes, via fill, cuts and clearance around the USB-C and DC jacks.
+- For assembly, enable **Confirm Parts Placement**. Compare the factory
+  [DFM drawing](https://www.jlc.com/portal/server_guide_53182.html) with
+  the silkscreen and routing view.
 
 ## Changing parts
 
 1. Update the schematic value, footprint, manufacturer, MPN, LCSC code and
-   datasheet. Check notes that mention the designator.
-2. Keep one row per fitted LCSC code in the board’s `jlc-parts.csv`.
-   Match the schematic MPN and omit the library prefix from the footprint name.
-3. Record the catalog footprint ID. In its 0° view, measure the angle from
-   `From pad` to `To pad` counterclockwise from +X. Enter 0, 90, 180 or 270
-   in `Catalog axis CCW deg`.
-4. Enter the placement center relative to the unrotated KiCad footprint
-   origin in `CPL offset X mm` and `CPL offset Y mm`. Positive X points
-   right and positive Y points down. The exported CPL uses Y up.
-5. In KiCad, run **Update PCB from Schematic**, route, refill zones and save.
-   Rebuild and check `review/assembly/placement-review.csv`.
+   datasheet. Check notes that reference the part.
+2. In `jlc-parts.csv`, keep one row per fitted LCSC code. Match the MPN,
+   omit the footprint library prefix and record the catalog footprint ID.
+3. In the catalog’s 0° view, measure `From pad` to `To pad` counterclockwise
+   from +X. Enter 0, 90, 180 or 270 in `Catalog axis CCW deg`.
+4. Measure `CPL offset X mm` and `CPL offset Y mm` from the unrotated
+   footprint origin to the placement center. Use X right and Y down.
+   The exported CPL uses Y up.
+5. Run **Update PCB from Schematic** and [reroute](pcb-design.md#layout-and-routing)
+   as needed. [Rebuild the board](pcb-design.md#8-verify-manufacturing-files),
+   then check `output/review/assembly/placement-review.csv`.
+
+## Adding a controller
+
+Track only `README.md`, [`jlc-parts.csv`](#changing-parts) and `kicad/` at
+the root of `pcb/PCW-MC-XX/`. Put board notes in the README and footprints
+in `kicad/libraries/Physiclaw.pretty/`. Name the KiCad project, schematic,
+PCB and rules files after the board. Keep temporary files outside this directory.
+
+The [shared build](#shared-build) expects four copper layers and a rectangular
+outline 50 mm high with its top left at (100, 50) mm. For other outlines,
+adapt the outline check, panel drawing and tests.
+
+Follow the [shared tool checks](#changing-shared-tools) when extending the build.
+
+1. Register width and thermal via counts by designator in [`BOARDS`](build.py).
+2. Configure [signal paths](tools/route_flow.py), [assembly labels](tools/kicad_board.py),
+   [routing labels](tools/routing_reference.py) and [inspection views](tools/inspection_views.py).
+3. Extend the [project tests](../tests/pcb/test_projects.py) and [load model](../tests/pcb/power.py).
+
+## Changing shared tools
+
+Save each board’s `output/jlc/` outside the project before editing.
+Rebuild all boards and run the [manufacturing tests](#manufacturing-tests).
+Compare each unchanged board’s order files and ZIP contents with its saved
+copies. Ignore only known timestamp fields.
+
+## PCB releases
+
+1. After the tests pass, run `make pcb-bundle`. It verifies all builds and
+   writes `release-bundle/pcb/<board>.zip`. Each ZIP contains the four
+   [order files](#order-at-jlcpcb) in `jlc/` and the three HTML files and
+   schematic PDF in `design/`.
+2. Tag the build commit `physiclaw-pcb-vX.Y`. Attach approved ZIPs to that
+   release. Pass `--latest=false` to `gh release create`.
+
+### Board photos
+
+Replace `physiclaw_pcb_gallery.zip` on the `physiclaw-pcb-gallery` release.
+Use lowercase folders at the ZIP root, such as `pcw-mc-r5/`. The gallery
+shows `top.jpg`, `bottom.jpg`, then other JPGs alphabetically.
+
+### Update the docs
+
+Before publishing a new board, check the [site audit’s board list](../scripts/check_site_assets.py).
+After publishing boards or photos, run `make docs-deploy` to deploy and audit.
+Use `make check-site-assets` to repeat the audit without redeploying.
+
+[docs-site](https://github.com/physiclaw/docs-site) uses the highest published
+PCB version for [English](https://docs.physiclaw.ai/en/hardware/pcb/) and
+[Chinese](https://docs.physiclaw.ai/zh/hardware/pcb/). It links to the tagged
+projects, serves the HTML and packages `jlc/` as `<board>-JLC.zip`.
