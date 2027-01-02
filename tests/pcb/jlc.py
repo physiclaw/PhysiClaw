@@ -21,12 +21,13 @@ from pcb.tools.board_data import (
 from pcb.tools.inspection_views import component_boxes
 from pcb.tools.kicad_board import Board, Footprint, children, rotate, values
 
-# Pin 1 relative to the 0° EasyEDA placement origin, in mm with +Y down.
+# Expected pin 1 land center relative to the 0° EasyEDA origin, in mm with +Y down.
 # Keep these independent of the angles and offsets used to generate the CPL.
 PIN_ONE_MM = {
     "C2838502": (-5.90, -4.00),  # MINI-1, relative to the centre of the land array
     "C3013946": (-8.7500, -8.8950),  # WROOM-1U, measured from the pad field center
-    "C39731285": (-2.4775, -1.7501),  # ESP32-C3FH4X
+    # ESP32-C3FH4 land centers are 0.05 mm farther out in KiCad on all four sides.
+    "C2858491": (-2.4000 - 0.0500, -1.7501),
     "C5444549": (-1.1001, 0.8500),  # 40 MHz crystal
     "C916074": (-0.7490, 0.0),  # LED cathode
 }
@@ -259,7 +260,7 @@ def check_order(
             check_mini_placement(x, y, angle, plots)
         if pin_one := PIN_ONE_MM.get(part["LCSC"]):
             px, py = rotate(*pin_one, angle)
-            # KiCad and EasyEDA land centers differ by up to 0.039 mm.
+            # Allow for small residual differences between the two land patterns.
             require(
                 dist((x + px, y + py), pad_center(footprint, "1")) < 0.05,
                 f"CPL places pin 1 off its land at {ref}",

@@ -1,6 +1,6 @@
 # PCW-MC-R5 v1.0
 
-50 × 50 mm · ESP32-C3FH4X · 4 MB flash · USB Serial/JTAG
+50 × 50 mm · ESP32-C3FH4 · 4 MB flash · USB Serial/JTAG
 
 [KiCad project](kicad/PCW-MC-R5.kicad_pro) · [Parts catalog](jlc-parts.csv) · [Build](../README.md#shared-build) · [Review files](../README.md#outputs)
 

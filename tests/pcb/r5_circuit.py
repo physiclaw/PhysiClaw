@@ -19,10 +19,10 @@ IC_PINS = {
     "U1": ("TPS54302DDCR", "GND SW VIN FB EN BOOT"),
     "U2": ("TLV803EA30DBZR", "GND RESET_N VDD"),
     "U3": (
-        "ESP32-C3FH4X",
+        "ESP32-C3FH4",
         "LNA_IN VDD3P3 VDD3P3 GPIO0 GPIO1 GPIO2 CHIP_EN GPIO3 GPIO4 GPIO5 "
         "VDD3P3_RTC GPIO6 GPIO7 GPIO8 GPIO9 GPIO10 VDD3P3_CPU VDD_SPI "
-        "NC NC NC NC NC NC GPIO18/USB_DM GPIO19/USB_DP GPIO20 GPIO21 "
+        "SPIHD SPIWP SPICS0 SPICLK SPID SPIQ GPIO18/USB_DM GPIO19/USB_DP GPIO20 GPIO21 "
         "XTAL_N XTAL_P VDDA VDDA EP",
     ),
     "U4": ("TPD4E05U06DQAR", "D1+ D1- GND D2+ D2- NC NC GND NC NC"),
@@ -151,14 +151,14 @@ def check_wiring(board: Board) -> None:
             "33": "GND",
         },
     )
-    # Wired operation leaves RF open. FH4X does not bond out the flash bus.
+    # Leave RF open for wired operation and reserve pins 19–24 for in-package flash.
     pins("U3", dict.fromkeys(("1", "19", "20", "21", "22", "23", "24")))
 
     pins("Y1", {"1": "XTAL_P_LOAD", "2": "GND", "3": "XTAL_N", "4": "GND"})
     pins("L2", {"1": "V3V3", "2": "VDD_RF"})
     pins("L3", {"1": "XTAL_P", "2": "XTAL_P_LOAD"})
     for ref, code in (
-        ("U3", "C39731285"),
+        ("U3", "C2858491"),
         ("Y1", "C5444549"),
         ("L2", "C395081"),
         ("L3", "C516790"),

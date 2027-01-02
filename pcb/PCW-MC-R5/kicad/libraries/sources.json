@@ -107,9 +107,9 @@
       "note": "KiCad 10.0.8 single tri-state buffer with the project SOT-23-5 footprint. DBV pins verified against TI SCES223U, section 4."
     },
     {
-      "local_symbol": "MCU_Espressif_ESP32_C3FH4X",
+      "local_symbol": "MCU_Espressif_ESP32_C3FH4",
       "source": "MCU_Espressif:ESP32-C3",
-      "note": "ESP32-C3FH4X variant, Espressif datasheet v2.5, Fig. 2-2. Pads 19–24 have no internal connection. CHIP_EN set to input. https://documentation.espressif.com/esp32-c3_datasheet_en.pdf#page=15"
+      "note": "ESP32-C3FH4 variant, Espressif datasheet v2.5, Fig. 2-1 and Table 2-12. Pins 19–24 connect to the in-package flash and must remain open on the PCB. CHIP_EN set to input. https://documentation.espressif.com/esp32-c3_datasheet_en.pdf#page=14"
     },
     {
       "local_symbol": "Device_Crystal_GND24",
@@ -145,7 +145,7 @@
     "Physiclaw:Texas_DQA0010_USON-10": "TI SLVSBO7O, DQA0010A land and stencil examples, pages 29–30. Body and outlines from KiCad Package_SON:USON-10_2.5x1.0mm_P0.5mm. https://www.ti.com/lit/ds/symlink/tpd4e05u06.pdf",
     "Physiclaw:BarrelJack_HRO_DC-053D-25A": "HRO DC-053D drawing and C2686352 catalog pad identification. https://www.lcsc.com/datasheet/C2686352.pdf",
     "Physiclaw:TerminalBlock_KEFA_KF301-5.0-2P": "KEFA KF301-5.0 drawing, rev A. Two 1.20 mm finished holes on a 5 mm pitch. Housing 10 × 7.6 × 10 mm with a 0.67 mm side key. https://datasheet.lcsc.com/datasheet/pdf/dbe48a1bef5e997cc12dba31bc0ac67e.pdf",
-    "Physiclaw:Espressif_ESP32-C3FH4X_QFN32": "Package_DFN_QFN:QFN-32-1EP_5x5mm_P0.5mm_EP3.7x3.7mm_ThermalVias",
+    "Physiclaw:Espressif_ESP32-C3FH4_QFN32": "Package_DFN_QFN:QFN-32-1EP_5x5mm_P0.5mm_EP3.7x3.7mm_ThermalVias",
     "Physiclaw:Crystal_SMD_3225-4Pin_3.2x2.5mm": "Crystal:Crystal_SMD_3225-4Pin_3.2x2.5mm",
     "Physiclaw:Inductor_SMD_L_0402_1005Metric": "Inductor_SMD:L_0402_1005Metric",
     "Physiclaw:Inductor_SMD_L_0603_1608Metric": "Inductor_SMD:L_0603_1608Metric",
@@ -158,11 +158,14 @@
     "Physiclaw:Connector_USB_USB_C_Receptacle_HRO_TYPE-C-31-M-12": "HRO TYPE-C-31-M-12 drawing dated 2020-12-08, component side. The 0.60 mm locating holes are 5.78 mm apart and 5.79 mm from the board edge. Signal lands extend 0.50–1.64 mm behind the hole centreline. Shared VBUS and GND lands extend 0.54–1.64 mm to maintain 0.25 mm hole-to-copper clearance within the drawing's ±0.05 mm tolerance. Copper, mask and paste use a 0.25 roundrect ratio. Shield slots have 0.20 mm copper rings on 8.65 × 4.18 mm centres. https://datasheet.lcsc.com/datasheet/pdf/9e56b777c022540fcce7c7f67825f55e.pdf",
     "Physiclaw:TestPoint_Pad_D1.0mm_Compact": "Derived from the vendored KiCad TestPoint:TestPoint_Pad_D1.0mm. The courtyard diameter is reduced to 1.5 mm. The 1.0 mm copper and mask pad is retained.",
     "Physiclaw:Package_DFN_QFN_VQFN-28-1EP_5x5mm_P0.5mm_EP3.7x3.7mm_ThermalVias": "The 16 exposed-pad holes use 0.32 mm drills and 0.62 mm lands.",
-    "Physiclaw:Texas_DDC0006A": "TI TPS54302 datasheet, DDC0006A drawing 4214841/E. 1.10 × 0.60 mm lands, 0.95 mm pitch, 2.70 mm row spacing. The solder mask opening extends 0.05 mm beyond each copper edge. Body graphics and 3D envelope adapted from the local KiCad TSOT-23-6 footprint.",
+    "Physiclaw:Texas_DDC0006A": "TI TPS54302 datasheet, DDC0006A drawing 4214841/E. 1.10 × 0.60 mm lands, 0.95 mm pitch, 2.70 mm row spacing. The solder mask opening extends 0.05 mm beyond each copper edge. Body graphics and 3D envelope adapted from the local KiCad TSOT-23-6 footprint. Trim the silkscreen corners and pin 1 triangle to clear the mask openings.",
+    "Physiclaw:Package_TO_SOT_SMD_SOT-23-5": "Reduce the pin 1 triangle to clear C8 beside U5.",
+    "Physiclaw:Resistor_SMD_R_0402_1005Metric": "Shorten the silkscreen bars and move them outward to clear both pad openings.",
+    "Physiclaw:Capacitor_SMD_C_0402_1005Metric": "Keep one silkscreen bar facing away from Y1 on C11 and C12. Shorten it and move it outward to clear both pad openings.",
     "Physiclaw:Button_Switch_SMD_SW_SPST_TS1187A": "XKB TS-1187A-B-A-B. Dedicated 1.00 × 0.75 mm rounded paste windows follow drawing SP-A0162-41 Rev 01. The TL3342 STEP file is a body envelope.",
     "Physiclaw:Connector_JST_JST_XH_B4B-XH-A_1x04_P2.50mm_Vertical": "JST XH, four circuits and 2.50 mm pitch. Finished drill target 1.00 mm with 1.70 × 1.95 mm copper lands.",
     "Physiclaw:BarrelJack_HRO_DC-053D-25A": "The local metalwork model adds the nickel finish across the top, both sides and the front bezel, following the shell folds and retaining windows visible in the C2686352 photos. The center contact corrects the catalog model to 2.5 mm. https://item.szlcsc.com/2789321.html and https://www.lcsc.com/datasheet/C2686352.pdf",
-    "Physiclaw:Espressif_ESP32-C3FH4X_QFN32": "KiCad 10.0.8 land pattern for the Espressif QFN32 package in Fig. 7-1, 5 × 5 mm, 0.50 mm pitch, 3.70 × 3.70 mm ground pad. Nine 0.32 mm holes on 0.62 mm lands require filling and capping. Four 1.49 mm square rounded stencil openings cover approximately 63% of the exposed pad. https://documentation.espressif.com/esp32-c3_datasheet_en.pdf#page=67"
+    "Physiclaw:Espressif_ESP32-C3FH4_QFN32": "KiCad 10.0.8 land pattern for the Espressif QFN32 package in Fig. 7-1, 5 × 5 mm, 0.50 mm pitch, 3.70 × 3.70 mm ground pad. Nine 0.32 mm holes on 0.62 mm lands require filling and capping. Four 1.49 mm square rounded stencil openings cover approximately 63% of the exposed pad. https://documentation.espressif.com/esp32-c3_datasheet_en.pdf#page=67"
   },
   "models": {
     "TMC2209-envelope.wrl": {
@@ -201,9 +204,9 @@
       "url": "https://easyeda.com/api/products/C23345/components?version=6.4.19.5",
       "note": "EasyEDA package 398691f1f785460098bbe5ee6590333c has pad 1 directly left of pad 2 at zero rotation, with the placement origin midway between the pads."
     },
-    "C39731285": {
-      "url": "https://easyeda.com/api/products/C39731285/components?version=6.4.19.5",
-      "note": "Package c27b5ae7e8bf4a918da56c255dfa7c1b. Pads 1 to 8 point at 270° CCW. The catalog and KiCad placement origins coincide."
+    "C2858491": {
+      "url": "https://easyeda.com/api/products/C2858491/components?version=6.4.19.5",
+      "note": "Package b93c439f2a6c46e9929027291d760483. Pads 1 to 8 point at 270° CCW. Both origins are at pad 33. Peripheral pad centers are 2.40 mm from the centerline in EasyEDA and 2.45 mm in KiCad."
     },
     "C5444549": {
       "url": "https://easyeda.com/api/products/C5444549/components?version=6.4.19.5",

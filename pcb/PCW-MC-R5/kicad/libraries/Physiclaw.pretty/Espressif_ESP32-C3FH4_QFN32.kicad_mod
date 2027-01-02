@@ -1,8 +1,8 @@
-(footprint "Espressif_ESP32-C3FH4X_QFN32"
+(footprint "Espressif_ESP32-C3FH4_QFN32"
 	(version 20260206)
 	(generator "kicad-footprint-generator")
 	(layer "F.Cu")
-	(descr "Espressif ESP32-C3FH4X QFN32, 5 × 5 mm, 3.7 mm exposed pad with 9 filled and capped thermal holes, https://documentation.espressif.com/esp32-c3_datasheet_en.pdf#page=67")
+	(descr "Espressif ESP32-C3FH4 QFN32, 5 × 5 mm, 3.7 mm exposed pad with 9 filled and capped thermal holes, https://documentation.espressif.com/esp32-c3_datasheet_en.pdf#page=67")
 	(tags "QFN NoLead")
 	(property "Reference" "REF**"
 		(at 0 -3.8 0)

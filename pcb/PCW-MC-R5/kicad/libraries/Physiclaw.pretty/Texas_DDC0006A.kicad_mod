@@ -37,7 +37,7 @@
     (layer "F.SilkS")
   )
   (fp_line
-    (start -0.91 -1.51)
+    (start -0.91 -1.55)
     (end -0.91 -1.56)
     (stroke
       (width 0.15)
@@ -47,7 +47,7 @@
   )
   (fp_line
     (start -0.91 1.56)
-    (end -0.91 1.51)
+    (end -0.91 1.55)
     (stroke
       (width 0.15)
       (type solid)
@@ -56,7 +56,7 @@
   )
   (fp_line
     (start 0.91 -1.56)
-    (end 0.91 -1.51)
+    (end 0.91 -1.55)
     (stroke
       (width 0.15)
       (type solid)
@@ -64,7 +64,7 @@
     (layer "F.SilkS")
   )
   (fp_line
-    (start 0.91 1.51)
+    (start 0.91 1.55)
     (end 0.91 1.56)
     (stroke
       (width 0.15)
@@ -83,7 +83,7 @@
   )
   (fp_poly
     (pts
-      (xy -1.45 -1.51)
+      (xy -1.45 -1.55)
       (xy -1.69 -1.84)
       (xy -1.21 -1.84)
     )

@@ -38,17 +38,8 @@
 	(attr smd)
 	(duplicate_pad_numbers_are_jumpers no)
 	(fp_line
-		(start -0.107836 -0.36)
-		(end 0.107836 -0.36)
-		(stroke
-			(width 0.15)
-			(type solid)
-		)
-		(layer "F.SilkS")
-	)
-	(fp_line
-		(start -0.107836 0.36)
-		(end 0.107836 0.36)
+		(start -0.1 -0.48)
+		(end 0.1 -0.48)
 		(stroke
 			(width 0.15)
 			(type solid)

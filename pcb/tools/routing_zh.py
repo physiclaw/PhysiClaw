@@ -35,7 +35,7 @@ COMPONENTS = {
 # Keep the same name in the BOM and on the board, even after reannotation.
 PART_NAMES = {
     "ESP32-C3-MINI-1-N4": "ESP32-C3 Wi-Fi / 低功耗蓝牙模组",
-    "ESP32-C3FH4X": "ESP32-C3 微控制器",
+    "ESP32-C3FH4": "ESP32-C3 微控制器",
     "ESP32-S3-WROOM-1U-N16R8": "ESP32-S3 Wi-Fi / 低功耗蓝牙模组",
     "FRM121WFR100TM": "电流采样电阻",
     "35ZLH220MEFC8X11.5": "铝电解电容",

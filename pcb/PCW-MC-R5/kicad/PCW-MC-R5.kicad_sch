@@ -453,7 +453,7 @@
     )
     (uuid "597656b2-f583-5c91-8d37-49bc46f4aa51")
   )
-  (text "ESP32-C3FH4X with 4 MB flash"
+  (text "ESP32-C3FH4 with 4 MB flash"
     (at 118.11 74.93 0)
     (effects
       (font (size 1.57 1.57) (color 38 62 81 1))

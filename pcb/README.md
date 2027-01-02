@@ -9,7 +9,7 @@ output. Select a board for its pinout, order settings and bench tests.
 | --- | --- | --- | --- | --- |
 | [PCW-MC-01](PCW-MC-01/README.md) | 70 × 50 mm | ESP32-WROOM-32UE-N4 | CP2102N | [Paw](../firmware/README.md#flash-a-board) with `--board pcw` |
 | [PCW-MC-C3](PCW-MC-C3/README.md) | 50 × 50 mm PCB with 5.4 mm antenna overhang at the top | ESP32-C3-MINI-1-N4 | Native Serial/JTAG | [ESP32-C3 port required](PCW-MC-C3/README.md#firmware) |
-| [PCW-MC-R5](PCW-MC-R5/README.md) | 50 × 50 mm | ESP32-C3FH4X | Native Serial/JTAG | [ESP32-C3 port required](PCW-MC-R5/README.md#firmware) |
+| [PCW-MC-R5](PCW-MC-R5/README.md) | 50 × 50 mm | ESP32-C3FH4 | Native Serial/JTAG | [ESP32-C3 port required](PCW-MC-R5/README.md#firmware) |
 | [PCW-MC-S3](PCW-MC-S3/README.md) | 60 × 50 mm | ESP32-S3-WROOM-1U-N16R8 | Native Serial/JTAG | [ESP32-S3 port required](PCW-MC-S3/README.md#firmware) |
 
 ## Shared build

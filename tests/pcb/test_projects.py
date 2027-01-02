@@ -19,7 +19,7 @@ from pcb.tools.kicad_board import Board, children, point_value, read_kicad, valu
     [
         ("PCW-MC-01", "C701344", {"U3": 12, "U9": 16, "U10": 16}),
         ("PCW-MC-C3", "C2838502", {"U3": 12, "U8": 16, "U9": 16}),
-        ("PCW-MC-R5", "C39731285", {"U3": 9, "U8": 16, "U9": 16}),
+        ("PCW-MC-R5", "C2858491", {"U3": 9, "U8": 16, "U9": 16}),
         ("PCW-MC-S3", "C3013946", {"U3": 12, "U8": 16, "U9": 16}),
     ],
 )
@@ -85,23 +85,19 @@ def test_s3_uses_r5_footprints(load_board):
     library = {}
     for file in (s3 / folder).glob("*.kicad_mod"):
         template = read_kicad(file)
-        if file.stem in {"Texas_DDC0006A", "Resistor_SMD_R_0402_1005Metric"}:
-            # S3 trims the R1 and U4 ink to clear the pad openings. Keep
-            # everything else, including the electrical geometry, identical.
-            def without_ink(node):
-                return [
-                    item
-                    for item in node
-                    if not (
-                        isinstance(item, list)
-                        and str(item[0]) in {"fp_line", "fp_poly"}
-                        and values(item, "layer", []) == ["F.SilkS"]
-                    )
-                ]
-
-            assert without_ink(template) == without_ink(
-                read_kicad(r5 / folder / file.name)
-            )
+        if file.stem in {"Texas_DDC0006A", "Package_TO_SOT_SMD_SOT-23-5"}:
+            # Only the pin 1 triangle coordinates vary with nearby parts.
+            reference = read_kicad(r5 / folder / file.name)
+            for footprint in (template, reference):
+                (marker,) = (
+                    p
+                    for p in children(footprint, "fp_poly")
+                    if values(p, "layer") == ["F.SilkS"]
+                )
+                (points,) = children(marker, "pts")
+                assert len(children(points, "xy")) == 3
+                del points[1:]
+            assert template == reference, file.name
         elif file.stem != "RF_Module_ESP32-S3-WROOM-1U":
             assert file.read_bytes() == (r5 / folder / file.name).read_bytes(), (
                 file.name

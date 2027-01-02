@@ -1,4 +1,4 @@
-"""Check reference planes and ground connections after KiCad refills the C3 board."""
+"""Check reference planes and ground connections after KiCad refills the R5 board."""
 
 from collections import defaultdict
 from collections.abc import Iterator, Mapping
@@ -17,13 +17,15 @@ from shapely import (
 from shapely.geometry.base import BaseGeometry
 
 from pcb.tools.board_data import require
-from pcb.tools.kicad_board import Board, children, point_value, values
+from pcb.tools.kicad_board import Board, Pad, children, point_value, values
 
 # Project layout target, measured centre to centre on this four-layer board.
 THERMALS = {"U3": ("33", 9), "U8": ("29", 16), "U9": ("29", 16)}
 MAX_STITCH_MM = 2.0
 MAX_SIGNAL_STITCH_MM = 1.5
 PHASES = {f"{axis}_{coil}{end}" for axis in "XY" for coil in "AB" for end in "12"}
+R5_PHASE_WIDTH_MM = 0.70
+PAIRED_RETURNS = {"R32", "R33", "R35", "R36", "U1", "C6"}
 RETURN_WIDTH_MM = 0.35
 MOTION = {"X_STEP", "X_DIR", "Y_STEP", "Y_DIR", "DRV_DISABLE_CMD", "DRIVERS_DISABLE"}
 REAR_SIGNALS = PHASES | {"X_STEP", "X_DIR", "DRV_DISABLE_CMD", "SOL_SAFE", "TMC_BUS"}
@@ -81,7 +83,7 @@ def _direct_returns(
 
     parts = board.by_ref
     caps = {cap for pins in BYPASS.values() for cap in pins.values()}
-    for ref in sorted(caps | {"R32", "R33", "R35", "R36", "U1", "C6"}):
+    for ref in sorted(caps | PAIRED_RETURNS):
         (pad,) = [p for p in parts[ref].pads if p.net == "GND"]
         attached = {
             via
@@ -252,7 +254,10 @@ def _check_widths(
         front = {w for layer, _, w in runs if layer == "F.Cu"}
         rear = {w for layer, _, w in runs if layer == "B.Cu"}
         if net in PHASES:
-            require(rear == {0.70}, f"Keep {net} at 0.70 mm on L4")
+            require(
+                rear == {R5_PHASE_WIDTH_MM},
+                f"Keep {net} at {R5_PHASE_WIDTH_MM:.2f} mm on L4",
+            )
         elif net in {"V12", "V3V3", "GND"} or net in taps:
             pads = [p for f in board.footprints for p in f.pads if p.net == net]
             # Include T junctions in the middle of a segment. A supply and
@@ -305,8 +310,11 @@ def _check_power_paths(board: Board, planes: Mapping[str, BaseGeometry]) -> None
     # A connected polygon may narrow to a sliver between return regions.
     # A disk of this diameter must be able to travel from the source to
     # each destination, including the U9 MS1 strap.
-    for net, source in (("V12", "Q4.2"), ("V3V3", "C4.1")):
-        core = max(get_parts(planes[net].buffer(-0.50)), key=lambda p: p.area)
+    for net, source, width in (("V12", "Q4.2", 1.45), ("V3V3", "C4.1", 1.30)):
+        # Include both C34 feed vias beyond the R35 ground returns.
+        radius = width / 2
+        paths = planes[net].buffer(-radius)
+        core = max(get_parts(paths), key=lambda p: p.area)
         sites = [
             (Point(point_value(v, "at")), values(v, "drill")[0])
             for v in children(board.tree, "via")
@@ -322,18 +330,18 @@ def _check_power_paths(board: Board, planes: Mapping[str, BaseGeometry]) -> None
         require(feeds, f"Missing {net} source vias")
         for pt, _ in sites:
             require(
-                pt.distance(core) <= 0.50,
-                f"Check 1.00 mm L3 {net} path at {pt}",
+                pt.distance(core) <= radius,
+                f"Check {width:.2f} mm L3 {net} path at {pt}",
             )
         if net == "V3V3":
             require(sum(d >= 0.4 for d in feeds) >= 2, "Check L1 output vias at C4/C5")
             continue
         # A wide path around the bottom of U8 can mask a pinch above it.
         # Restrict the disk centre to the band between R31 and U8.
-        cross = planes[net].buffer(-0.70).intersection(box(116, 78, 123, 83.45))
+        cross = paths.intersection(box(116, 78, 123, 83.45))
         require(
             any(p.bounds[0] <= 117 and p.bounds[2] >= 122.5 for p in get_parts(cross)),
-            "Keep a 1.40 mm L3 V12 path across C28 above U8",
+            f"Keep a {width:.2f} mm L3 V12 path across C28 above U8",
         )
         require(
             len(feeds) >= 5 and sum(d >= 0.4 for d in feeds) >= 2,
@@ -359,6 +367,18 @@ def filled_copper(board: Board, layer: str, net: str) -> BaseGeometry:
             if values(fill, "layer") == [layer]
         ]
     )
+
+
+def via_opening(net: str, at: Point, radius: float, phase_width: float) -> Polygon:
+    """Include the wider motor trace at the via exit and 0.21 mm clearance."""
+    if net in PHASES:
+        radius = max(radius, phase_width / 2)
+    return at.buffer(radius + 0.21)
+
+
+def pad_opening(pad: Pad) -> Polygon:
+    core = box(*pad.bounds(pad.size, -pad.radius))
+    return core.buffer(pad.radius + 0.21)
 
 
 def via_lands(board: Board) -> dict[str, list[tuple[Point, float]]]:
@@ -517,20 +537,14 @@ def check_planes(board: Board) -> Stitches:
             # Allow 20 µm for the polygonal edges of KiCad's 0.20 mm clearance.
             openings[net].append(at.buffer(radius + 0.22))
             if net not in planes:
-                # Phase tracks are wider than their vias at the exit.
-                exit_radius = max(radius, 0.35) if net in PHASES else radius
-                breakout[net].append(
-                    ("Signal via", net, at, at.buffer(exit_radius + 0.21))
-                )
+                opening = via_opening(net, at, radius, R5_PHASE_WIDTH_MM)
+                breakout[net].append(("Signal via", net, at, opening))
 
     for part in board.footprints:
         for pad in part.pads:
             if pad.kind != "thru_hole":
                 continue
-            x1, y1, x2, y2 = pad.bounds(pad.size)
-            r = pad.radius
-            core = box(x1 + r, y1 + r, x2 - r, y2 - r)
-            opening = core.buffer(r + 0.21)
+            opening = pad_opening(pad)
             openings[pad.net].append(opening)
             if part.ref in {"J4", "J5"}:
                 breakout[pad.net].append(

@@ -24,14 +24,19 @@ from pcb.tools.kicad_board import Board, children, point_value, values
 from tests.pcb.r5_planes import (
     MAX_SIGNAL_STITCH_MM,
     MAX_STITCH_MM,
+    PAIRED_RETURNS,
     PHASES,
+    R5_PHASE_WIDTH_MM,
     REAR_SIGNALS,
     RETURN_WIDTH_MM,
     USB_DATA,
     Stitches,
+    pad_opening,
+    via_opening,
 )
 
 LAYERS = ("gtl", "g1", "g2", "gbl")
+LOCAL_RETURN_BOARDS = {"PCW-MC-C3", "PCW-MC-S3", "PCW-MC-R5"}
 
 
 def aperture(kind: str, dimensions: str) -> tuple[Polygon, float | None]:
@@ -307,6 +312,20 @@ def closest_copper(copper: Copper, plots: dict[str, BaseGeometry]) -> dict[str, 
     return nearest
 
 
+def check_l3_supplies(copper: Copper) -> None:
+    """Require one drilled plane per rail, directly connected at every barrel."""
+    # A bridge on another layer can hide a divided plane in the netlist.
+    l3 = copper["g2"].by_net
+    for rail in ("V3V3", "V12"):
+        require(len(l3[rail]) == 1, f"Split {rail} plane on drilled L3")
+        plane = l3[rail][0].buffer(0.001)
+        for drill in copper["hole"].by_net[rail]:
+            require(
+                plane.covers(drill.boundary),
+                f"Missing direct L3 {rail} connection at {drill.centroid}",
+            )
+
+
 def check_c3_power(copper: Copper) -> None:
     """Check feedback clearance and supply paths after drilling."""
     # Include the feedback lands, which extend beyond the traces.
@@ -321,19 +340,8 @@ def check_c3_power(copper: Copper) -> None:
         gap = feedback.distance(union_all(front[net]))
         require(gap >= minimum - 1e-6, f"U1 feedback to {net} is {gap:.4f} mm")
 
-    # A bridge on another layer can hide a divided plane in the netlist.
-    l3 = copper["g2"].by_net
-    for rail in ("V3V3", "V12"):
-        require(len(l3[rail]) == 1, f"Split {rail} plane on drilled L3")
-        plane = l3[rail][0].buffer(0.001)
-        for drill in copper["hole"].by_net[rail]:
-            require(
-                plane.covers(drill.boundary),
-                f"Missing direct L3 {rail} connection at {drill.centroid}",
-            )
-
     # A 1 mm inset leaves the paths available to a 2 mm diameter disc.
-    logic = l3["V3V3"][0]
+    logic = copper["g2"].by_net["V3V3"][0]
     feed = logic.intersection(box(116, 61, 127, 69.8))
     waypoints = shapely.multipoints(
         [(117.2, 64.25), (118.5, 67.2), (121.61, 68.6), (125, 66.8)]
@@ -704,19 +712,20 @@ def check_top_returns(board: Board, copper: Copper) -> None:
     plane = planes[0]
     boundary = Polygon(plane.exterior)
     openings = STRtree([Polygon(ring) for ring in plane.interiors])
-    motion = {"X_DIR", "X_STEP", "Y_DIR", "Y_STEP"}
-    lanes = set()
     top = copper["gtl"]
+    for net in ("X_DIR", "X_STEP", "Y_DIR", "Y_STEP"):
+        runs = top.by_net[net]
+        if board.name == "PCW-MC-R5" and net in {"X_DIR", "X_STEP"}:
+            # One L4 crossing separates the two L1 runs at their own antipads.
+            require(len(runs) == 2, f"Check both L1 runs of {net}")
+        else:
+            require(
+                len(runs) == 1 and plane.covers(runs[0]), f"Broken {net} lane or return"
+            )
     for net, trace in zip(top.nets, top.tree.geometries, strict=True):
         if net == "GND" or net.startswith(("isolated-", "unconnected-")):
             continue
         require(boundary.covers(trace), f"{net} extends beyond L2 ground")
-        if net in motion:
-            require(
-                net not in lanes and plane.covers(trace),
-                f"Broken {net} lane or return",
-            )
-            lanes.add(net)
         # A trace may enter its own drill clearance, but two different
         # nets sharing a clearance would cut the ground between them.
         for j in openings.query(trace, predicate="intersects"):
@@ -729,7 +738,6 @@ def check_top_returns(board: Board, copper: Copper) -> None:
                 drills == {net},
                 f"{net} crosses L2 opening for {drills} at {opening.centroid}",
             )
-    require(lanes == motion, f"Missing top motion lanes: {motion - lanes}")
 
 
 def check_ground_pads(
@@ -740,8 +748,8 @@ def check_ground_pads(
     """Check the path to the plated wall so a nearby via across a slot cannot pass."""
     half = RETURN_WIDTH_MM / 2
     paired = (
-        {"R32", "R33", "R35", "R36", "C6", "U1"}
-        if board.name == "PCW-MC-C3"
+        PAIRED_RETURNS
+        if board.name in {"PCW-MC-C3", "PCW-MC-R5"}
         else {"R33", "R34", "R36", "R37", "C6", "U4"}
     )
     for part in board.footprints:
@@ -773,16 +781,35 @@ def check_ground_pads(
                 f"{part.ref} at {at} needs a direct return to L2",
             )
 
+    if board.name == "PCW-MC-R5":
+        # C34's via is above the UART. Keep a short path to the shunt
+        # across the front pour without requiring a trip through that via.
+        pads = [
+            pad.xy
+            for ref in ("C34", "R35")
+            for pad in board.by_ref[ref].pads
+            if pad.net == "GND"
+        ]
+        strip = LineString(pads).buffer(0.25)
+        for layer in ("gtl", "g1"):
+            require(
+                any(area.covers(strip) for area in copper[layer].by_net["GND"]),
+                f"Keep a direct 0.50 mm C34 to R35 ground path on {layer}",
+            )
+
 
 def signal_return_vias(
     board: Board,
     copper: Copper,
     ground_hole: Callable[[tuple[float, float]], BaseGeometry],
     report: Path,
+    stitches: Stitches | None = None,
 ) -> dict[tuple[str, Point], tuple[float, float]]:
     """Find ordinary ground vias with direct access on all three drilled layers."""
     posts = {}
     endpoints = []
+    # C3 and S3 share the 0.73 mm allowance for the motor trace at the via.
+    phase_width = R5_PHASE_WIDTH_MM if board.name == "PCW-MC-R5" else 0.73
     for via in children(board.tree, "via"):
         (net,) = values(via, "net")
         xy = point_value(via, "at")
@@ -791,25 +818,25 @@ def signal_return_vias(
         if net == "GND":
             posts[at] = (ground_hole(xy), radius)
         elif net not in {"V12", "V3V3"}:
-            # The 0.73 mm rear motor trace is wider than the via land.
-            edge = max(radius, 0.365) if net in PHASES else radius
-            endpoints.append((net, at, at.buffer(edge + 0.21), MAX_SIGNAL_STITCH_MM))
+            opening = via_opening(net, at, radius, phase_width)
+            endpoints.append((net, at, opening, MAX_SIGNAL_STITCH_MM))
     signal_count = len(endpoints)
     header_limit = 1.60 if board.name == "PCW-MC-C3" else MAX_STITCH_MM
     for ref in ("J4", "J5"):
         for pad in board.by_ref[ref].pads:
             if pad.net in PHASES:
-                x, y, u, v = pad.bounds(pad.size)
-                r = pad.radius
-                opening = box(x + r, y + r, u - r, v - r).buffer(r + 0.21)
-                endpoints.append((pad.net, Point(pad.xy), opening, header_limit))
+                endpoints.append(
+                    (pad.net, Point(pad.xy), pad_opening(pad), header_limit)
+                )
 
     half = RETURN_WIDTH_MM / 2
     check_ground_pads(board, copper, posts)
     rows = []
     selected = {}
     for net, at, opening, limit in endpoints:
-        nearby = (pt for pt in posts if at.distance(pt) <= limit)
+        # R5 must use the same posts selected on the continuous PCB return.
+        candidates = posts if stitches is None else map(Point, stitches[net])
+        nearby = (pt for pt in candidates if at.distance(pt) <= limit)
         for post in sorted(nearby, key=at.distance):
             # Sweep a straight strip from the clearance edge to the plated
             # wall. Only the return's own drill may interrupt that strip.
@@ -840,13 +867,13 @@ def signal_return_vias(
             raise ValueError(
                 f"{net} at {at} needs a clear L2/L3/L4 ground return within {limit} mm"
             )
-    if board.name == "PCW-MC-C3":
+    if board.name in {"PCW-MC-C3", "PCW-MC-R5"}:
         # The two through-hole pins of a winding share a local return.
         # Every routed L1/L4 transition has its own ground barrel.
         ground_vias = {selected[n, p] for n, p, _, _ in endpoints[:signal_count]}
         require(
             len(ground_vias) == signal_count,
-            "Each C3 signal via needs a distinct local stitching via",
+            f"Each {board.name} signal via needs a distinct local stitching via",
         )
     write_csv(
         report,
@@ -882,13 +909,13 @@ def check_l3_returns(
             lines[track.net].append(LineString(track.ends))
     holes_by_net = copper["hole"].by_net
     local = None
-    if board.name in {"PCW-MC-C3", "PCW-MC-S3"}:
-        local = signal_return_vias(
-            board, copper, ground_hole, report.with_name("signal-returns.csv")
-        )
     if stitches is not None:
         require(
             lines.keys() == stitches.keys() == REAR_SIGNALS, "Review CAM return nets"
+        )
+    if board.name in LOCAL_RETURN_BOARDS:
+        local = signal_return_vias(
+            board, copper, ground_hole, report.with_name("signal-returns.csv"), stitches
         )
     rails = union_all(copper["g2"].by_net["V12"] + copper["g2"].by_net["V3V3"])
     rows = []
@@ -916,7 +943,6 @@ def check_l3_returns(
         """Erode each drilled L3 island once per required corridor width."""
         return region.buffer(-radius, quad_segs=32)
 
-    default_width = 0.60 if local is not None else RETURN_WIDTH_MM
     for net, rear, terminals, route in crossings:
         gap = rear.distance(rails)
         require(gap > 0, f"{net} on L4 crosses L3 supply copper")
@@ -938,31 +964,38 @@ def check_l3_returns(
         region = next((area for area in ground if area.covers(projected)), None)
         if region is None or projected.is_empty:
             raise ValueError(f"{net} lost full-width L3 ground on the drilled plots")
-        return_width = default_width
-        if board.name == "PCW-MC-C3" and net not in PHASES:
+        margin = 0.10
+        if board.name == "PCW-MC-R5":
+            # The long direction crossing and three-way UART need wider returns.
+            return_width = 1.00 if net in {"TMC_BUS", "X_DIR"} else RETURN_WIDTH_MM
+            if net == "DRV_DISABLE_CMD":
+                margin = 0.05
+        elif board.name == "PCW-MC-C3" and net not in PHASES:
             return_width = 1.00
-        half = return_width / 2
-        # The via centres are now holes. A disc fitting inside the copper must
-        # reach each plated wall from one connected corridor. Use the same
-        # 1 µm wall tolerance as connected_regions.
-        # Use preselected posts when the board specifies them. Otherwise
-        # find a local plated return to L2 for each end on this L3 island.
+        else:
+            return_width = 0.60 if local is not None else RETURN_WIDTH_MM
+
+        points = []
         if local is not None:
             # Only this net's terminal clearances may cut the ground margin.
             require(
-                region.covers(rear.buffer(0.10).difference(clearance)),
-                f"{net} lost its 0.10 mm L3 ground margin along the L4 trace",
+                region.covers(rear.buffer(margin, quad_segs=32).difference(clearance)),
+                f"{net} lost its {margin:.2f} mm L3 ground margin along the L4 trace",
             )
             # ACT_OE_N has two spans. Match the actual drills, not just the net.
-            points = []
             for terminal in terminals:
                 (pin,) = (p for n, p in local if n == net and terminal.covers(p))
                 points.append(local.pop((net, pin)))
-        elif stitches is None:
+            if stitches is not None:
+                require(
+                    sorted(points) == sorted(stitches[net]),
+                    f"{net} drilled returns differ from the PCB stitching vias",
+                )
+        else:
+            # MC-01 uses the nearest ground barrel on this L3 island.
             contacts = [
                 hole for hole in holes_by_net["GND"] if region.distance(hole) <= 0.001
             ]
-            points = []
             for terminal in terminals:
                 nearest = min(
                     (hole.centroid for hole in contacts), key=terminal.centroid.distance
@@ -972,8 +1005,9 @@ def check_l3_returns(
                     f"Missing local ground return for {net} at {terminal.centroid}",
                 )
                 points.append((nearest.x, nearest.y))
-        else:
-            points = stitches[net]
+        # A disc inside one connected corridor must reach each plated wall.
+        # Use the same 1 µm wall tolerance as connected_regions.
+        half = return_width / 2
         holes = [ground_hole(xy) for xy in points]
         corridor = inset(region, half).intersection(route.buffer(MAX_STITCH_MM))
         require(
@@ -1133,8 +1167,10 @@ def check_connectivity(
         layer: CopperLayer(tree, [owners[groups[layer, i]] for i in range(len(tree))])
         for layer, tree in trees.items()
     }
-    if board.name in {"PCW-MC-S3", "PCW-MC-C3"}:
+    if board.name in LOCAL_RETURN_BOARDS:
         check_top_returns(board, copper)
+    if board.name in {"PCW-MC-C3", "PCW-MC-R5"}:
+        check_l3_supplies(copper)
     if board.name == "PCW-MC-C3":
         check_c3_track_gaps(board, copper, report.with_name("track-gaps.csv"))
         check_c3_power(copper)

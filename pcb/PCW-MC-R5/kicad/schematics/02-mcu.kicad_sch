@@ -1013,7 +1013,7 @@
       )
       (embedded_fonts no)
     )
-    (symbol "Physiclaw:MCU_Espressif_ESP32_C3FH4X"
+    (symbol "Physiclaw:MCU_Espressif_ESP32_C3FH4"
       (exclude_from_sim no)
       (in_bom yes)
       (on_board yes)
@@ -1029,7 +1029,7 @@
           )
         )
       )
-      (property "Value" "ESP32-C3FH4X"
+      (property "Value" "ESP32-C3FH4"
         (at 16.256 23.876 0)
         (show_name no)
         (do_not_autoplace no)
@@ -1039,7 +1039,7 @@
           )
         )
       )
-      (property "Footprint" "Physiclaw:Espressif_ESP32-C3FH4X_QFN32"
+      (property "Footprint" "Physiclaw:Espressif_ESP32-C3FH4_QFN32"
         (at 0.508 0 0)
         (show_name no)
         (do_not_autoplace no)
@@ -1061,7 +1061,7 @@
           )
         )
       )
-      (property "Description" "ESP32-C3FH4X RISC-V MCU with 4 MB in-package flash, QFN32, revision 1.1"
+      (property "Description" "ESP32-C3FH4 RISC-V MCU with 4 MB in-package flash, QFN32, revision 0.4"
         (at 0.508 0 0)
         (show_name no)
         (do_not_autoplace no)
@@ -1083,7 +1083,7 @@
           )
         )
       )
-      (property "ki_fp_filters" "Espressif_ESP32-C3FH4X_QFN32"
+      (property "ki_fp_filters" "Espressif_ESP32-C3FH4_QFN32"
         (at 0 0 0)
         (show_name no)
         (do_not_autoplace no)
@@ -1094,7 +1094,7 @@
           )
         )
       )
-      (symbol "MCU_Espressif_ESP32_C3FH4X_1_1"
+      (symbol "MCU_Espressif_ESP32_C3FH4_1_1"
         (rectangle
           (start -20.32 22.86)
           (end 20.32 -22.86)
@@ -1434,7 +1434,7 @@
         (pin bidirectional line
           (at 22.86 -2.54 180)
           (length 2.54)
-          (name "NC"
+          (name "SPIHD"
             (effects
               (font
                 (size 1.27 1.27)
@@ -1452,7 +1452,7 @@
         (pin bidirectional line
           (at 22.86 -5.08 180)
           (length 2.54)
-          (name "NC"
+          (name "SPIWP"
             (effects
               (font
                 (size 1.27 1.27)
@@ -1470,7 +1470,7 @@
         (pin bidirectional line
           (at 22.86 -7.62 180)
           (length 2.54)
-          (name "NC"
+          (name "SPICS0"
             (effects
               (font
                 (size 1.27 1.27)
@@ -1488,7 +1488,7 @@
         (pin bidirectional line
           (at 22.86 -10.16 180)
           (length 2.54)
-          (name "NC"
+          (name "SPICLK"
             (effects
               (font
                 (size 1.27 1.27)
@@ -1506,7 +1506,7 @@
         (pin bidirectional line
           (at 22.86 -12.7 180)
           (length 2.54)
-          (name "NC"
+          (name "SPID"
             (effects
               (font
                 (size 1.27 1.27)
@@ -1524,7 +1524,7 @@
         (pin bidirectional line
           (at 22.86 -15.24 180)
           (length 2.54)
-          (name "NC"
+          (name "SPIQ"
             (effects
               (font
                 (size 1.27 1.27)
@@ -2039,7 +2039,7 @@
     (uuid "308bbac6-869e-57de-a7a2-d0ba9d2db6bf")
   )
   (symbol
-    (lib_id "Physiclaw:MCU_Espressif_ESP32_C3FH4X")
+    (lib_id "Physiclaw:MCU_Espressif_ESP32_C3FH4")
     (at 81.28 78.74 0)
     (unit 1)
     (in_bom yes)
@@ -2055,7 +2055,7 @@
         (justify right)
       )
     )
-    (property "Value" "ESP32-C3FH4X"
+    (property "Value" "ESP32-C3FH4"
       (at 59.69 53.34 0)
       (effects
         (font
@@ -2064,7 +2064,7 @@
         (justify right)
       )
     )
-    (property "Footprint" "Physiclaw:Espressif_ESP32-C3FH4X_QFN32"
+    (property "Footprint" "Physiclaw:Espressif_ESP32-C3FH4_QFN32"
       (at 81.28 78.74 0)
       (effects
         (font
@@ -2073,7 +2073,7 @@
         (hide yes)
       )
     )
-    (property "MPN" "ESP32-C3FH4X"
+    (property "MPN" "ESP32-C3FH4"
       (at 81.28 78.74 0)
       (effects
         (font
@@ -2082,7 +2082,7 @@
         (hide yes)
       )
     )
-    (property "LCSC" "C39731285"
+    (property "LCSC" "C2858491"
       (at 81.28 78.74 0)
       (effects
         (font

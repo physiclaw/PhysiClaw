@@ -208,7 +208,7 @@ def test_order(name, tmp_path, load_board):
     stitches = check_planes(board) if name == "PCW-MC-R5" else None
     if name == "PCW-MC-S3":
         check_s3_process(cam, plots)
-    elif name == "PCW-MC-C3":
+    elif name in {"PCW-MC-C3", "PCW-MC-R5"}:
         check_surface_process(cam, plots)
     nets = check_connectivity(
         board, netlist, cam, plots, tmp_path / "nets.csv", stitches
@@ -219,4 +219,9 @@ def test_order(name, tmp_path, load_board):
         rail = power[net]
         assert 0 < rail["nominal_max_drop_mV"] < rail["stress_max_drop_mV"]
         assert 0 < rail["nominal_max_barrel_A"] <= rail["stress_max_barrel_A"]
+    if name == "PCW-MC-R5":
+        # Rounded regression limits for the 0.07 mm DC mesh at 80 °C.
+        # The original R5 peaks were 33.19 mV at 3 A and 9.96 mV at 1 A.
+        assert power["V12"]["stress_max_drop_mV"] <= 34
+        assert power["V3V3"]["stress_max_drop_mV"] <= 10.5
     print(name, nets, power)
